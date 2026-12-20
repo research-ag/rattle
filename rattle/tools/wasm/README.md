@@ -16,7 +16,7 @@ usage: mir_to_wasm list MIR...
 
 | Subcommand | What it does |
 |---|---|
-| `list` | For each file: each function's name, whether it is generic, its parameter types and its result type; then the file's foreign names. |
+| `list` | For each file: each function's name, whether it is generic, its parameter types and its result type; then its declarations by kind and name, and its foreign names. It follows nothing. |
 | `dump` | Prints the MIR of each function that `CRATE::main` reaches, with each function's number, one statement on a line, and nested bodies indented. |
 | `compile` | Writes a module to `OUTPUT` that exports `CRATE::main` as `main`, a function that takes nothing and returns an `i32`. |
 
