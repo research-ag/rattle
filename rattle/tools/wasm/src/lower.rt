@@ -15,7 +15,13 @@ use mir::{
     Statement, Term, Ty, UnaryOp,
 };
 use std::collections::{BTreeMap, BTreeSet};
-use wasm_encoder::{Code, Function, ValType, module, op};
+use wasm_encoder::{Code, Function, Memory, ValType, module, op};
+
+/// The memory map of section 8.3 of `SPEC-step-2.md`. Below `STACK_LIMIT` nothing lives. The stack grows down
+/// from `STACK_TOP` to `STACK_LIMIT`. The statics start at `STATICS_BASE`.
+pub const STACK_LIMIT: u64 = 65536;
+pub const STACK_TOP: u64 = 1114112;
+pub const STATICS_BASE: u64 = 1114112;
 
 /// A value that this step supports. Every integer has at most 64 bits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -81,7 +87,11 @@ pub fn program(units: &[Unit], name: &str) -> Result<Vec<u8>, String> {
     if !errors.is_empty() {
         return Err(errors.join("\n"));
     }
-    Ok(module(&lowered, "main"))
+    let memory = Memory { stack_top: STACK_TOP as i64, data_base: STATICS_BASE, data: Vec::new() };
+    match module(&lowered, "main", &memory) {
+        Some(bytes) => Ok(bytes),
+        None => Err(String::from("error: the memory is too large")),
+    }
 }
 
 fn int_name(it: IntTy) -> String {
@@ -525,6 +535,9 @@ impl<'n> Lowering<'n> {
 
     fn unary(&mut self, op: UnaryOp, ty: Ty, a: Operand) -> Result<Scalar, String> {
         let scalar = self.scalar(ty)?;
+        if matches!(scalar, Scalar::Unit | Scalar::Never) {
+            return Err(format!("Unary {op:?} on {scalar:?}"));
+        }
         match (op, scalar) {
             (UnaryOp::Not, Scalar::Bool) => {
                 self.operand_of(scalar, a)?;
@@ -549,8 +562,8 @@ impl<'n> Lowering<'n> {
 
     fn binary(&mut self, op: BinaryOp, ty: Ty, a: Operand, b: Operand) -> Result<Scalar, String> {
         let scalar = self.scalar(ty)?;
-        if scalar == Scalar::Unit {
-            return Err(format!("{} on Unit", op_name(op)));
+        if matches!(scalar, Scalar::Unit | Scalar::Never) {
+            return Err(format!("{} on {scalar:?}", op_name(op)));
         }
         let (wide, signed) = (scalar.is_wide(), scalar.is_signed());
         // The `i32` instruction, the `i64` one, and whether to normalize after it.

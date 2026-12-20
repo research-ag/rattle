@@ -1,7 +1,7 @@
 // Copyright 2026 Anthropic PBC
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::{Code, Function, ValType, module, op, signed, unsigned};
+use crate::{Code, Function, Memory, ValType, module, op, signed, unsigned};
 
 fn constant32(n: i32) -> Vec<u8> {
     let mut code = Code::new();
@@ -19,14 +19,105 @@ fn golden_module() {
         locals: Vec::new(),
         code,
     };
-    let expected: [u8; 37] = [
+    let expected: [u8; 62] = [
         0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, //
         0x01, 0x05, 0x01, 0x60, 0x00, 0x01, 0x7f, //
         0x03, 0x02, 0x01, 0x00, //
-        0x07, 0x08, 0x01, 0x04, 0x6d, 0x61, 0x69, 0x6e, 0x00, 0x00, //
+        0x05, 0x03, 0x01, 0x04, 0x11, //
+        0x06, 0x09, 0x01, 0x7e, 0x01, 0x42, 0x80, 0x80, 0xc4, 0x00, 0x0b, //
+        0x07, 0x11, 0x02, 0x04, 0x6d, 0x61, 0x69, 0x6e, 0x00, 0x00, //
+        0x06, 0x6d, 0x65, 0x6d, 0x6f, 0x72, 0x79, 0x02, 0x00, //
         0x0a, 0x06, 0x01, 0x04, 0x00, 0x41, 0x07, 0x0b,
     ];
-    assert!(module(&[main], "main") == expected.to_vec());
+    assert!(module(&[main], "main", &no_data()) == Some(expected.to_vec()));
+}
+
+/// The memory map of section 8.3 of `SPEC-step-2.md`, without statics.
+fn no_data() -> Memory {
+    Memory { stack_top: 1114112, data_base: 1114112, data: Vec::new() }
+}
+
+/// The module of the first test of section 8.12: it reads the first byte of the data.
+fn reads_data(data: Vec<u8>) -> Option<Vec<u8>> {
+    let mut code = Code::new();
+    code.i64_const(1114112);
+    code.memory(op::I32_LOAD8_U);
+    let main = Function { parameters: Vec::new(), results: vec![ValType::I32], locals: Vec::new(), code };
+    module(&[main], "main", &Memory { stack_top: 1114112, data_base: 1114112, data })
+}
+
+/// Section 8.12, test 1: 83 bytes, and `wasmtime` gives 42.
+#[test]
+fn module_with_data() {
+    let expected: Vec<u8> = vec![
+        0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 0x01, 0x05, 0x01, 0x60, 0x00, 0x01, 0x7f, 0x03, 0x02, 0x01,
+        0x00, 0x05, 0x03, 0x01, 0x04, 0x12, 0x06, 0x09, 0x01, 0x7e, 0x01, 0x42, 0x80, 0x80, 0xc4, 0x00, 0x0b, 0x07,
+        0x11, 0x02, 0x04, 0x6d, 0x61, 0x69, 0x6e, 0x00, 0x00, 0x06, 0x6d, 0x65, 0x6d, 0x6f, 0x72, 0x79, 0x02, 0x00,
+        0x0a, 0x0c, 0x01, 0x0a, 0x00, 0x42, 0x80, 0x80, 0xc4, 0x00, 0x2d, 0x00, 0x00, 0x0b, 0x0b, 0x0d, 0x01, 0x00,
+        0x42, 0x80, 0x80, 0xc4, 0x00, 0x0b, 0x04, 0x2a, 0x01, 0x02, 0x03,
+    ];
+    assert!(expected.len() == 83);
+    assert!(reads_data(vec![0x2a, 0x01, 0x02, 0x03]) == Some(expected));
+}
+
+/// Section 8.12, test 2: without data there is no data section, and the memory has 17 pages.
+#[test]
+fn module_without_data() {
+    let Some(bytes) = reads_data(Vec::new()) else {
+        panic!("no module");
+    };
+    assert!(bytes.len() == 83 - 15);
+    assert!(bytes[19..24].to_vec() == vec![0x05, 0x03, 0x01, 0x04, 0x11]);
+    assert!(bytes[bytes.len() - 1] == 0x0b);
+}
+
+/// The prologue and the epilogue of section 8.4, for `FP = 4` and `F = 16`.
+#[test]
+fn frame() {
+    let mut code = Code::new();
+    code.global_get(0);
+    code.i64_const(16 + 65536);
+    code.op(op::I64_LT_U);
+    code.begin(op::IF);
+    code.op(op::UNREACHABLE);
+    code.op(op::END);
+    code.global_get(0);
+    code.i64_const(16);
+    code.op(op::I64_SUB);
+    code.local_tee(4);
+    code.global_set(0);
+    let prologue: Vec<u8> = vec![
+        0x23, 0x00, 0x42, 0x90, 0x80, 0x04, 0x54, 0x04, 0x40, 0x00, 0x0b, 0x23, 0x00, 0x42, 0x10, 0x7d, 0x22, 0x04,
+        0x24, 0x00,
+    ];
+    assert!(code.bytes().to_vec() == prologue);
+
+    let mut epilogue = Code::new();
+    epilogue.local_get(4);
+    epilogue.i64_const(16);
+    epilogue.op(op::I64_ADD);
+    epilogue.global_set(0);
+    assert!(epilogue.bytes().to_vec() == vec![0x20, 0x04, 0x42, 0x10, 0x7c, 0x24, 0x00]);
+
+    code.append(&epilogue);
+    assert!(code.bytes().len() == prologue.len() + 7);
+}
+
+/// Loads, stores, copies and fills.
+#[test]
+fn memory_instructions() {
+    let mut code = Code::new();
+    code.memory(op::I64_STORE32);
+    code.memory(op::I32_LOAD16_S);
+    code.memory_copy();
+    code.memory_fill();
+    code.br_if(1);
+    code.op(op::SELECT);
+    code.op(op::DROP);
+    let expected: Vec<u8> = vec![
+        0x3e, 0x00, 0x00, 0x2e, 0x00, 0x00, 0xfc, 0x0a, 0x00, 0x00, 0xfc, 0x0b, 0x00, 0x0d, 0x01, 0x1b, 0x1a,
+    ];
+    assert!(code.bytes().to_vec() == expected);
 }
 
 #[test]

@@ -1,9 +1,11 @@
 // Copyright 2026 Anthropic PBC
 // SPDX-License-Identifier: Apache-2.0
 
-//! Writes WebAssembly modules: a type, a function, an export and a code section, and nothing else.
+//! Writes WebAssembly modules: a type, a function, a memory, a global, an export, a code and a data section, and
+//! nothing else.
 //!
-//! The module has no imports, so function `i` has index `i`, and it has type `i`.
+//! The module has no imports, so function `i` has index `i`, and it has type `i`. It has one memory with 64-bit
+//! addresses, exported as `memory`, and one global, the stack pointer.
 
 #![targets("x86_64-linux")]
 #![dialect(Rust)]
@@ -18,11 +20,21 @@ const HEADER: [u8; 8] = [0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00];
 
 const TYPE_SECTION: u8 = 1;
 const FUNCTION_SECTION: u8 = 3;
+const MEMORY_SECTION: u8 = 5;
+const GLOBAL_SECTION: u8 = 6;
 const EXPORT_SECTION: u8 = 7;
 const CODE_SECTION: u8 = 10;
+const DATA_SECTION: u8 = 11;
 
 const FUNCTION_TYPE: u8 = 0x60;
 const FUNCTION_EXPORT: u8 = 0x00;
+const MEMORY_EXPORT: u8 = 0x02;
+/// The limits of a memory with 64-bit addresses and no maximum.
+const MEMORY64_NO_MAXIMUM: u8 = 0x04;
+const MUTABLE: u8 = 0x01;
+/// An active data segment in memory 0.
+const ACTIVE_IN_MEMORY_0: u8 = 0x00;
+const PAGE: u64 = 65536;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ValType {
@@ -143,6 +155,70 @@ impl Code {
         self.bytes.push(opcode);
         self.bytes.push(op::EMPTY_BLOCK_TYPE);
     }
+
+    pub fn br_if(&mut self, depth: u32) {
+        self.op_index(op::BR_IF, depth);
+    }
+
+    pub fn local_tee(&mut self, index: u32) {
+        self.op_index(op::LOCAL_TEE, index);
+    }
+
+    pub fn global_get(&mut self, index: u32) {
+        self.op_index(op::GLOBAL_GET, index);
+    }
+
+    pub fn global_set(&mut self, index: u32) {
+        self.op_index(op::GLOBAL_SET, index);
+    }
+
+    /// A load or a store, with the alignment hint 0 and the offset 0. The hint is always correct.
+    pub fn memory(&mut self, opcode: u8) {
+        self.bytes.push(opcode);
+        self.bytes.push(0);
+        self.bytes.push(0);
+    }
+
+    /// `memory.copy` in memory 0: it takes the target, the source and the length.
+    pub fn memory_copy(&mut self) {
+        self.bytes.push(op::PREFIX_FC);
+        self.bytes.push(op::MEMORY_COPY);
+        self.bytes.push(0);
+        self.bytes.push(0);
+    }
+
+    /// `memory.fill` in memory 0: it takes the target, the byte and the length.
+    pub fn memory_fill(&mut self) {
+        self.bytes.push(op::PREFIX_FC);
+        self.bytes.push(op::MEMORY_FILL);
+        self.bytes.push(0);
+    }
+
+    /// Appends the instructions of another `Code`.
+    pub fn append(&mut self, other: &Code) {
+        self.bytes.extend_from_slice(&other.bytes);
+    }
+}
+
+/// The module's memory and its stack pointer.
+#[derive(Clone, Debug)]
+pub struct Memory {
+    /// The stack pointer's first value.
+    pub stack_top: i64,
+    /// Where `data` goes.
+    pub data_base: u64,
+    /// The initial bytes from `data_base` on. No data section is written when it is empty.
+    pub data: Vec<u8>,
+}
+
+impl Memory {
+    /// Enough pages for every byte up to the end of the data, and no fewer than the stack needs.
+    pub fn pages(&self) -> Option<u64> {
+        let end = self.data_base.checked_add(self.data.len() as u64)?;
+        let top = if self.stack_top < 0 { return None } else { self.stack_top as u64 };
+        let end = if end > top { end } else { top };
+        Some(end.checked_add(PAGE - 1)? / PAGE)
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -168,8 +244,9 @@ impl Function {
     }
 }
 
-/// A module of these functions, which exports function 0 under the name `export`.
-pub fn module(functions: &[Function], export: &str) -> Vec<u8> {
+/// A module of these functions, which exports function 0 under the name `export`, and its memory as `memory`.
+/// `None` if the memory is too large to describe.
+pub fn module(functions: &[Function], export: &str, memory: &Memory) -> Option<Vec<u8>> {
     let mut out = Vec::new();
     out.extend_from_slice(&HEADER);
 
@@ -189,11 +266,31 @@ pub fn module(functions: &[Function], export: &str) -> Vec<u8> {
     }
     section(&mut out, FUNCTION_SECTION, &indices);
 
+    let mut memories = Vec::new();
+    count(&mut memories, 1);
+    memories.push(MEMORY64_NO_MAXIMUM);
+    unsigned(&mut memories, memory.pages()?);
+    section(&mut out, MEMORY_SECTION, &memories);
+
+    let mut globals = Vec::new();
+    count(&mut globals, 1);
+    globals.push(ValType::I64.byte());
+    globals.push(MUTABLE);
+    globals.push(op::I64_CONST);
+    signed(&mut globals, memory.stack_top);
+    globals.push(op::END);
+    section(&mut out, GLOBAL_SECTION, &globals);
+
     let mut exports = Vec::new();
-    count(&mut exports, 1);
+    count(&mut exports, 2);
     count(&mut exports, export.len());
     exports.extend_from_slice(export.as_bytes());
     exports.push(FUNCTION_EXPORT);
+    count(&mut exports, 0);
+    let name = "memory";
+    count(&mut exports, name.len());
+    exports.extend_from_slice(name.as_bytes());
+    exports.push(MEMORY_EXPORT);
     count(&mut exports, 0);
     section(&mut out, EXPORT_SECTION, &exports);
 
@@ -205,5 +302,21 @@ pub fn module(functions: &[Function], export: &str) -> Vec<u8> {
         code.extend_from_slice(&body);
     }
     section(&mut out, CODE_SECTION, &code);
-    out
+
+    if !memory.data.is_empty() {
+        if memory.data_base > i64::MAX as u64 {
+            return None;
+        }
+        let base = memory.data_base as i64;
+        let mut data = Vec::new();
+        count(&mut data, 1);
+        data.push(ACTIVE_IN_MEMORY_0);
+        data.push(op::I64_CONST);
+        signed(&mut data, base);
+        data.push(op::END);
+        count(&mut data, memory.data.len());
+        data.extend_from_slice(&memory.data);
+        section(&mut out, DATA_SECTION, &data);
+    }
+    Some(out)
 }

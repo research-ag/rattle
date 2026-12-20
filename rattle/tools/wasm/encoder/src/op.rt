@@ -75,3 +75,34 @@ pub const I64_EXTEND_I32_S: u8 = 0xac;
 pub const I64_EXTEND_I32_U: u8 = 0xad;
 pub const I32_EXTEND8_S: u8 = 0xc0;
 pub const I32_EXTEND16_S: u8 = 0xc1;
+
+// Step 2: memory, globals and a few more.
+pub const DROP: u8 = 0x1a;
+pub const SELECT: u8 = 0x1b;
+pub const BR_IF: u8 = 0x0d;
+pub const LOCAL_TEE: u8 = 0x22;
+pub const GLOBAL_GET: u8 = 0x23;
+pub const GLOBAL_SET: u8 = 0x24;
+
+/// Loads and stores. Each is followed by an alignment hint and an offset, which `Code::memory` writes as 0 and 0.
+pub const I32_LOAD: u8 = 0x28;
+pub const I64_LOAD: u8 = 0x29;
+pub const I32_LOAD8_S: u8 = 0x2c;
+pub const I32_LOAD8_U: u8 = 0x2d;
+pub const I32_LOAD16_S: u8 = 0x2e;
+pub const I32_LOAD16_U: u8 = 0x2f;
+pub const I64_LOAD8_U: u8 = 0x31;
+pub const I64_LOAD16_U: u8 = 0x33;
+pub const I64_LOAD32_U: u8 = 0x35;
+pub const I32_STORE: u8 = 0x36;
+pub const I64_STORE: u8 = 0x37;
+pub const I32_STORE8: u8 = 0x3a;
+pub const I32_STORE16: u8 = 0x3b;
+pub const I64_STORE8: u8 = 0x3c;
+pub const I64_STORE16: u8 = 0x3d;
+pub const I64_STORE32: u8 = 0x3e;
+
+/// The prefix of `memory.copy` and `memory.fill`, and their second bytes.
+pub const PREFIX_FC: u8 = 0xfc;
+pub const MEMORY_COPY: u8 = 0x0a;
+pub const MEMORY_FILL: u8 = 0x0b;
