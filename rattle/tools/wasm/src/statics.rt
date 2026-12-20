@@ -1,0 +1,267 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! Statics, by section 8.10 of `SPEC-step-2.md`: which ones the program reaches, their addresses, and their
+//! initial bytes, which become one data segment.
+
+use crate::frame::{self, round_up};
+use crate::lower::STATICS_BASE;
+use crate::program::Reached;
+use crate::types::{self, Class};
+use base::ItemId;
+use codegen::{Named, Unit};
+use layout::{Environment, Types};
+use mir::{Body, Constant, Declaration, Generics, PackedDeclaration, Rvalue, Statement, Static};
+use std::collections::BTreeMap;
+
+/// The reached statics, in address order.
+pub struct Statics {
+    /// By the static's id: its address and its size.
+    pub addresses: BTreeMap<ItemId, (u64, u64)>,
+    /// `(name, id)`, in address order.
+    pub order: Vec<(String, ItemId)>,
+    /// The bytes from `STATICS_BASE` on.
+    pub data: Vec<u8>,
+}
+
+type Declared<'u> = BTreeMap<ItemId, (String, &'u Named<PackedDeclaration>)>;
+
+/// Every static of every unit, by the id that `StaticPointer` and `Constant::Static` name.
+fn declared(units: &[Unit]) -> Declared<'_> {
+    let mut found = BTreeMap::new();
+    for unit in units {
+        for it in unit.declarations() {
+            if let Declaration::Static(own) = it.item().get() {
+                found.insert(own.id, (String::from(it.name().as_str()), it));
+            }
+        }
+    }
+    found
+}
+
+/// A static's declaration, read afresh.
+fn static_of(it: &Named<PackedDeclaration>) -> Option<Static<'_>> {
+    match it.item().get() {
+        Declaration::Static(own) => Some(own),
+        _ => None,
+    }
+}
+
+/// Collects the reached statics, gives them addresses and writes their bytes. The errors name the statics.
+pub fn lay_out(units: &[Unit], reached: &Reached<'_>, table: &mut Types<'_>) -> Result<Statics, Vec<String>> {
+    let declared = declared(units);
+
+    // The statics that the functions name, at their first sight, and then those that the statics name.
+    let mut ids = Vec::new();
+    for it in &reached.order {
+        pointers(it.item().get().body, &mut ids);
+    }
+    let mut next = 0;
+    let mut errors = Vec::new();
+    while let Some(id) = ids.get(next).copied() {
+        next += 1;
+        match declared.get(&id).and_then(|found| static_of(found.1)) {
+            Some(own) => named_statics(own.initial, &mut ids),
+            None => errors.push(format!("error: the static {id:?}: unsupported MIR: a static that has no declaration")),
+        }
+    }
+    if !errors.is_empty() {
+        return Err(errors);
+    }
+
+    // Addresses, in that order.
+    let mut statics = Statics { addresses: BTreeMap::new(), order: Vec::new(), data: Vec::new() };
+    let mut environments = Vec::new();
+    let mut end = STATICS_BASE;
+    for id in &ids {
+        let Some((name, it)) = declared.get(id) else {
+            continue;
+        };
+        let Some(own) = static_of(it) else {
+            continue;
+        };
+        let placed = environment(table, &own).and_then(|environment| {
+            let class = types::class(table, &environment, own.ty)?;
+            let (size, align) = frame::size_and_align(class);
+            let address = round_up(end, align).ok_or_else(|| String::from("a static beyond the memory"))?;
+            let after = address.checked_add(size).ok_or_else(|| String::from("a static beyond the memory"))?;
+            Ok((environment, address, size, after))
+        });
+        match placed {
+            Ok((environment, address, size, after)) => {
+                statics.addresses.insert(*id, (address, size));
+                statics.order.push((name.clone(), *id));
+                environments.push(environment);
+                end = after;
+            }
+            Err(what) => errors.push(format!("error: {name}: unsupported MIR: {what}")),
+        }
+    }
+    if !errors.is_empty() {
+        return Err(errors);
+    }
+
+    // Bytes, once every address is known.
+    let length = end - STATICS_BASE;
+    if length > (1u64 << 32) {
+        return Err(vec![String::from("error: the statics: unsupported MIR: statics of more than 4 GiB")]);
+    }
+    let mut data = vec![0u8; length as usize];
+    for (index, (name, id)) in statics.order.iter().enumerate() {
+        let (Some((_, it)), Some(&(address, _)), Some(environment)) =
+            (declared.get(id), statics.addresses.get(id), environments.get(index))
+        else {
+            continue;
+        };
+        let Some(own) = static_of(it) else {
+            continue;
+        };
+        let mut writer = Writer { table: &mut *table, environment, addresses: &statics.addresses, data: &mut data };
+        if let Err(what) = writer.constant(own.initial, address - STATICS_BASE) {
+            errors.push(format!("error: {name}: unsupported MIR: {what}"));
+        }
+    }
+    if !errors.is_empty() {
+        return Err(errors);
+    }
+    statics.data = data;
+    Ok(statics)
+}
+
+fn environment(table: &mut Types<'_>, own: &Static<'_>) -> Result<Environment, String> {
+    let generics = Generics { parameter_count: 0, terms: own.terms.clone() };
+    types::environment(table, &generics)
+}
+
+/// The statics that a body takes the address of, in statement order, each once.
+fn pointers(body: Body<'_>, out: &mut Vec<ItemId>) {
+    for statement in body {
+        match statement {
+            Statement::Assign(_, Rvalue::StaticPointer(id)) => {
+                if !out.contains(&id) {
+                    out.push(id);
+                }
+            }
+            Statement::WithStorage(_, _, inner)
+            | Statement::WithWitness(_, _, _, _, inner)
+            | Statement::Block(inner)
+            | Statement::Loop(inner) => pointers(inner, out),
+            Statement::Cond(_, on_true, on_false) => {
+                pointers(on_true, out);
+                pointers(on_false, out);
+            }
+            Statement::Switch(_, arms, otherwise) => {
+                for mir::Arm { keys: _, body } in arms {
+                    pointers(body, out);
+                }
+                pointers(otherwise, out);
+            }
+            _ => {}
+        }
+    }
+}
+
+/// The statics that a constant points to, each once.
+fn named_statics(constant: Constant<'_>, out: &mut Vec<ItemId>) {
+    match constant {
+        Constant::Static(id, _) => {
+            if !out.contains(&id) {
+                out.push(id);
+            }
+        }
+        Constant::Aggregate(_, _, fields) => {
+            for field in fields {
+                named_statics(field, out);
+            }
+        }
+        Constant::Repeat(_, _, element) => named_statics(element.get(), out),
+        Constant::Scalar(..) | Constant::Function(..) | Constant::Table(_) => {}
+    }
+}
+
+struct Writer<'w, 'a> {
+    table: &'w mut Types<'a>,
+    environment: &'w Environment,
+    addresses: &'w BTreeMap<ItemId, (u64, u64)>,
+    data: &'w mut Vec<u8>,
+}
+
+impl<'w, 'a> Writer<'w, 'a> {
+    /// Writes the low `size` bytes of `bits`, little-endian, at `offset` of the data.
+    fn bytes(&mut self, offset: u64, size: u64, bits: u128) -> Result<(), String> {
+        let end = offset.checked_add(size).ok_or_else(|| String::from("a constant beyond its static"))?;
+        if end > self.data.len() as u64 || size > 16 {
+            return Err(String::from("a constant beyond its static"));
+        }
+        for i in 0..size {
+            let byte = (bits >> (8 * i as u32)) as u8;
+            let Some(place) = self.data.get_mut((offset + i) as usize) else {
+                return Err(String::from("a constant beyond its static"));
+            };
+            *place = byte;
+        }
+        Ok(())
+    }
+
+    /// Writes a constant at `offset` of the data.
+    fn constant(&mut self, constant: Constant<'_>, offset: u64) -> Result<(), String> {
+        match constant {
+            Constant::Scalar(ty, bits) => {
+                let class = types::class(self.table, self.environment, ty)?;
+                match class {
+                    Class::Unit | Class::Bool | Class::Int(_) | Class::Pointer => {
+                        let (size, _) = frame::size_and_align(class);
+                        self.bytes(offset, size, bits)
+                    }
+                    other => Err(format!("a scalar constant of {other:?}")),
+                }
+            }
+            Constant::Aggregate(ty, variant, fields) => {
+                let Class::Memory(aggregate) = types::class(self.table, self.environment, ty)? else {
+                    return Err(String::from("an aggregate constant of a type that isn't an aggregate"));
+                };
+                let mut index = 0u64;
+                for field in fields {
+                    let (at, _) = types::field(self.table, aggregate, variant, index)?;
+                    let place = offset.checked_add(at).ok_or_else(|| String::from("a constant beyond its static"))?;
+                    self.constant(field, place)?;
+                    index += 1;
+                }
+                let tags = types::tags(self.table, aggregate)?;
+                if let Some(&(_, number)) = tags.numbers.iter().find(|pair| pair.0 == variant) {
+                    let place =
+                        offset.checked_add(tags.offset).ok_or_else(|| String::from("a constant beyond its static"))?;
+                    self.bytes(place, tags.size, number as u128)?;
+                }
+                Ok(())
+            }
+            Constant::Repeat(ty, count, element) => {
+                let Class::Memory(aggregate) = types::class(self.table, self.environment, ty)? else {
+                    return Err(String::from("a repeated constant of a type that isn't an array"));
+                };
+                let Some((element_type, _)) = types::array(self.table, aggregate.ty) else {
+                    return Err(String::from("a repeated constant of a type that isn't an array"));
+                };
+                let (stride, _) = frame::size_and_align(types::class_of(self.table, element_type)?);
+                let total = stride.checked_mul(count).ok_or_else(|| String::from("a constant beyond its static"))?;
+                if total > aggregate.size {
+                    return Err(String::from("a constant beyond its static"));
+                }
+                for i in 0..count {
+                    let place = offset + i * stride;
+                    self.constant(element.get(), place)?;
+                }
+                Ok(())
+            }
+            Constant::Static(id, extra) => {
+                let Some(&(address, _)) = self.addresses.get(&id) else {
+                    return Err(String::from("a pointer to a static that has no address"));
+                };
+                let target = address.checked_add(extra).ok_or_else(|| String::from("a pointer beyond the memory"))?;
+                self.bytes(offset, 8, target as u128)
+            }
+            Constant::Function(..) => Err(String::from("a static with a function pointer")),
+            Constant::Table(_) => Err(String::from("a static with a table pointer")),
+        }
+    }
+}

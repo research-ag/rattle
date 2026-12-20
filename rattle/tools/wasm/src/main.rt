@@ -9,8 +9,10 @@
 #![dialect(Rust)]
 
 mod dump;
+mod frame;
 mod lower;
 mod program;
+mod statics;
 mod types;
 
 use base::ItemId;

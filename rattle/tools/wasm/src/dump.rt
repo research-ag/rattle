@@ -3,6 +3,7 @@
 
 //! The MIR of the functions that `main` reaches, as text.
 
+use crate::frame;
 use crate::program;
 use crate::types::{self, Class};
 use base::ItemId;
@@ -42,7 +43,7 @@ pub fn program(units: &[Unit], limits: CompilationConfig, name: &str) -> Result<
         let function = it.item().get();
         let mut parameters = Vec::new();
         let mut local = 0u32;
-        for ty in function.parameters {
+        for ty in function.parameters.clone() {
             parameters.push(format!("_{local}: {}", self::ty(ty)));
             local += 1;
         }
@@ -58,19 +59,26 @@ pub fn program(units: &[Unit], limits: CompilationConfig, name: &str) -> Result<
         for term in function.generics.terms.clone() {
             out.push_str(&format!("  term {term:?}\n"));
         }
-        match types::environment(&mut table, &function.generics) {
+        let environment = match types::environment(&mut table, &function.generics) {
             Ok(environment) => {
                 let count = function.generics.terms.len() as u32;
                 layouts(&mut out, &mut table, &environment, count, &type_names);
+                Some(environment)
             }
-            Err(what) => out.push_str(&format!("  no layouts: {what}\n")),
-        }
+            Err(what) => {
+                out.push_str(&format!("  no layouts: {what}\n"));
+                None
+            }
+        };
         if !matches!(function.entry, mir::Entry::Start) {
             out.push_str("  entry: resumes\n");
         }
-        for ty in function.variables {
+        for ty in function.variables.clone() {
             out.push_str(&format!("  let _{local}: {}\n", self::ty(ty)));
             local += 1;
+        }
+        if let Some(environment) = &environment {
+            frame_lines(&mut out, &mut table, environment, &function);
         }
         body(&mut out, &names, function.body, 1);
         out.push('\n');
@@ -79,6 +87,31 @@ pub fn program(units: &[Unit], limits: CompilationConfig, name: &str) -> Result<
         out.push_str(&format!("{line}\n"));
     }
     Ok(out)
+}
+
+/// The slot of each aggregate local and each `WithStorage`, and the frame's size.
+fn frame_lines(out: &mut String, table: &mut Types<'_>, environment: &Environment, function: &mir::Function<'_>) {
+    let mut classes = Vec::new();
+    for ty in function.parameters.clone() {
+        classes.push(types::class(table, environment, ty));
+    }
+    for ty in function.variables.clone() {
+        classes.push(types::class(table, environment, ty));
+    }
+    match frame::plan(table, environment, &classes, function.body.clone()) {
+        Ok(plan) => {
+            for (local, slot) in plan.local_slots.iter().enumerate() {
+                if let Some(offset) = slot {
+                    out.push_str(&format!("  slot of _{local} at {offset}\n"));
+                }
+            }
+            for (index, offset) in plan.storage.iter().enumerate() {
+                out.push_str(&format!("  slot of WithStorage {index} at {offset}\n"));
+            }
+            out.push_str(&format!("  frame size {}\n", plan.size));
+        }
+        Err(what) => out.push_str(&format!("  no frame: {what}\n")),
+    }
 }
 
 /// For each term that names a type: its class, and the layout and shape of an aggregate.

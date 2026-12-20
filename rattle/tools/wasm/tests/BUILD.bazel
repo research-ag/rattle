@@ -52,6 +52,9 @@ CONST_EVAL = ["statics", "static_ref", "atomics"]
 # The programs that `mir_to_wasm` compiles so far. It grows task by task, up to all of `PROGRAMS`.
 WASM = [name for name, _ in PROGRAMS[:17]] + [
     "for_range",
+    # T4
+    "storage",
+    "recursion_frames",
 ]
 
 [
