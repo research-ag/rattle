@@ -11,16 +11,18 @@ use crate::program::{self, Reached};
 use base::ItemId;
 use codegen::Unit;
 use mir::{
-    Arm, BinaryOp, Body, Entry, FunctionRef, IntTy, List, Mode, Operand, Rvalue, Statement, Term,
-    Ty, UnaryOp,
+    Arm, BinaryOp, Body, Declaration, Entry, FunctionRef, IntTy, List, Mode, Operand, Rvalue,
+    Statement, Term, Ty, UnaryOp,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use wasm_encoder::{Code, Function, ValType, module, op};
 
 /// A value that this step supports. Every integer has at most 64 bits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Scalar {
     Unit,
+    /// An uninhabited type, such as `!`. It has no value, so it takes no room, as a unit does.
+    Never,
     Bool,
     Int(IntTy),
 }
@@ -28,7 +30,7 @@ enum Scalar {
 impl Scalar {
     fn val(self) -> Option<ValType> {
         match self {
-            Scalar::Unit => None,
+            Scalar::Unit | Scalar::Never => None,
             Scalar::Bool => Some(ValType::I32),
             Scalar::Int(IntTy::U64 | IntTy::I64) => Some(ValType::I64),
             Scalar::Int(_) => Some(ValType::I32),
@@ -53,10 +55,22 @@ pub fn program(units: &[Unit], name: &str) -> Result<Vec<u8>, String> {
     let main = program::find_main(&functions, name)?;
     let reached = program::reach(&functions, main);
 
+    // The types that have no values: enums without variants, as `!` is.
+    let mut empty = BTreeSet::new();
+    for unit in units {
+        for it in unit.declarations() {
+            if let Declaration::Type(definition) = it.item().get() {
+                if definition.variants.len() == 0 {
+                    empty.insert(it.id());
+                }
+            }
+        }
+    }
+
     let mut errors = reached.missing.clone();
     let mut lowered = Vec::new();
     for it in &reached.order {
-        match lower(&it.item().get(), &reached) {
+        match lower(&it.item().get(), &reached, &empty) {
             Ok(function) => lowered.push(function),
             Err(what) => errors.push(format!(
                 "error: {}: unsupported MIR: {what}",
@@ -74,7 +88,11 @@ fn int_name(it: IntTy) -> String {
     format!("the type {}", dump::int_ty(it))
 }
 
-fn lower(function: &mir::Function<'_>, reached: &Reached<'_>) -> Result<Function, String> {
+fn lower(
+    function: &mir::Function<'_>,
+    reached: &Reached<'_>,
+    empty: &BTreeSet<ItemId>,
+) -> Result<Function, String> {
     if function.generics.parameter_count != 0 {
         return Err(String::from("a generic function"));
     }
@@ -82,12 +100,13 @@ fn lower(function: &mir::Function<'_>, reached: &Reached<'_>) -> Result<Function
         return Err(String::from("a coroutine's entry"));
     }
 
-    // Only terms that name a type can be used.
+    // Only terms that name a scalar or an empty type can be used.
     let mut terms = Vec::new();
     for term in function.generics.terms.clone() {
         terms.push(match term {
-            Term::Type(ty) => Some(ty),
-            _ => None,
+            Term::Type(ty) => Named::Type(ty),
+            Term::Named(id, _) if empty.contains(&id) => Named::Never,
+            _ => Named::Other,
         });
     }
     let mut lowering = Lowering {
@@ -103,12 +122,14 @@ fn lower(function: &mir::Function<'_>, reached: &Reached<'_>) -> Result<Function
     let (mut parameters, mut locals) = (Vec::new(), Vec::new());
     let mut next = 0u32;
     for ty in function.parameters.clone() {
-        if let Some(val) = lowering.declare(ty, &mut next)? {
+        // A parameter is part of the function's type, so it has to be supported.
+        lowering.scalar(ty)?;
+        if let Some(val) = lowering.declare(ty, &mut next) {
             parameters.push(val);
         }
     }
     for ty in function.variables.clone() {
-        if let Some(val) = lowering.declare(ty, &mut next)? {
+        if let Some(val) = lowering.declare(ty, &mut next) {
             locals.push(val);
         }
     }
@@ -125,10 +146,18 @@ fn lower(function: &mir::Function<'_>, reached: &Reached<'_>) -> Result<Function
     })
 }
 
+/// What one of a function's terms names.
+#[derive(Clone, Copy)]
+enum Named {
+    Type(Ty),
+    Never,
+    Other,
+}
+
 struct Lowering<'n> {
-    terms: Vec<Option<Ty>>,
-    /// By MIR local.
-    types: Vec<Scalar>,
+    terms: Vec<Named>,
+    /// By MIR local. A local of a type that isn't supported may be declared, but not used.
+    types: Vec<Result<Scalar, String>>,
     /// The Wasm local of each MIR local, or `None` for a unit.
     locals: Vec<Option<u32>>,
     numbers: &'n BTreeMap<ItemId, u32>,
@@ -173,10 +202,11 @@ impl<'n> Lowering<'n> {
                 Ty::Int(it) if it.width() > 64 => Err(int_name(it)),
                 Ty::Int(it) => Ok(Scalar::Int(it)),
                 Ty::Term(index) => match self.terms.get(index as usize) {
-                    Some(Some(named)) => {
+                    Some(Named::Type(named)) => {
                         ty = *named;
                         continue;
                     }
+                    Some(Named::Never) => Ok(Scalar::Never),
                     _ => Err(format!("the type Term({index})")),
                 },
                 other => Err(format!("the type {}", dump::ty(other))),
@@ -186,24 +216,28 @@ impl<'n> Lowering<'n> {
     }
 
     /// Gives the next MIR local its Wasm local, unless it is a unit.
-    fn declare(&mut self, ty: Ty, next: &mut u32) -> Result<Option<ValType>, String> {
-        let scalar = self.scalar(ty)?;
+    fn declare(&mut self, ty: Ty, next: &mut u32) -> Option<ValType> {
+        let scalar = self.scalar(ty);
+        let val = match &scalar {
+            Ok(scalar) => scalar.val(),
+            Err(_) => None,
+        };
         self.types.push(scalar);
-        let val = scalar.val();
         if val.is_some() {
             self.locals.push(Some(*next));
             *next += 1;
         } else {
             self.locals.push(None);
         }
-        Ok(val)
+        val
     }
 
     fn local(&self, local: u32) -> Result<(Scalar, Option<u32>), String> {
-        let scalar = self.types.get(local as usize).copied();
+        let scalar = self.types.get(local as usize).cloned();
         let index = self.locals.get(local as usize).copied();
         match (scalar, index) {
-            (Some(scalar), Some(index)) => Ok((scalar, index)),
+            (Some(Ok(scalar)), Some(index)) => Ok((scalar, index)),
+            (Some(Err(what)), _) => Err(what),
             _ => Err(format!("the local _{local}, which the function lacks")),
         }
     }
@@ -240,6 +274,7 @@ impl<'n> Lowering<'n> {
     fn constant(&mut self, scalar: Scalar, bits: u128) -> Result<(), String> {
         match scalar {
             Scalar::Unit => Ok(()),
+            Scalar::Never => Err(String::from("a constant of an empty type")),
             Scalar::Bool if bits < 2 => {
                 self.code.i32_const(bits as i32);
                 Ok(())
