@@ -58,6 +58,15 @@ WASM = [name for name, _ in PROGRAMS[:17]] + [
     # T5
     "struct_value",
     "tuple",
+    # T6
+    "struct_ref",
+    "array",
+    "nested",
+    "array_of_structs",
+    "array_value",
+    "repeat",
+    "slice_index",
+    "deep_frames",
 ]
 
 [
