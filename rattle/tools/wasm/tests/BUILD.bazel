@@ -108,6 +108,28 @@ genrule(
     ]) + "' > $@",
 )
 
+# Each must trap in `wasmtime`, with this text in its error output. Natively it dies by a signal, so it has
+# no `program_test`.
+TRAPS = [("overflow", "unreachable")]
+
+[
+    rattle_binary(
+        name = name,
+        srcs = ["programs/" + name + ".rt"],
+        root = "programs/" + name + ".rt",
+        proved = False,
+    )
+    for name, _ in TRAPS
+]
+
+[wasm_module(name = name + "_wasm", program = name) for name, _ in TRAPS]
+
+genrule(
+    name = "traps",
+    outs = ["traps.txt"],
+    cmd = "printf '%s' '" + "".join(["%s %s\n" % (name, text) for name, text in TRAPS]) + "' > $@",
+)
+
 REFUSED = ["refuses_float", "refuses_generic_call"]
 
 [
@@ -124,7 +146,10 @@ REFUSED = ["refuses_float", "refuses_generic_call"]
     wasm_refusal_test(
         name = name + "_test",
         program = name,
-        error = "unsupported MIR",
+        error = error,
     )
-    for name in REFUSED
+    for name, error in [
+        ("refuses_float", "refuses_float::main: unsupported MIR: the type Float(Binary64)"),
+        ("refuses_generic_call", "refuses_generic_call::sum: unsupported MIR: a generic call"),
+    ]
 ]

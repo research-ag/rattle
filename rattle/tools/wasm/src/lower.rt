@@ -63,12 +63,12 @@ pub fn program(units: &[Unit], limits: CompilationConfig, name: &str) -> Result<
             }
         }
     }
-    if !errors.is_empty() {
-        return Err(errors.join("\n"));
-    }
-
     let mut lowered = Vec::new();
-    for it in &reached.order {
+    for (it, found) in reached.order.iter().zip(signatures.iter()) {
+        // Its signature's error is reported already.
+        if found.is_none() {
+            continue;
+        }
         let context = Context { numbers: &reached.numbers, signatures: &signatures, statics: &statics.addresses };
         match lower(&it.item().get(), &context, &mut types) {
             Ok(function) => lowered.push(function),
