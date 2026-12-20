@@ -1,7 +1,195 @@
 # Notes on step 2: memory and aggregates
 
-What the session that implemented `SPEC-step-2.md` found. The parts follow section 11 of the spec; they are
-filled in task by task.
+What the session that implemented `SPEC-step-2.md` found. The parts follow section 11 of the spec.
+
+## 1. Result
+
+All eleven items of section 10 hold.
+
+| Item | Result |
+|---|---|
+| 1. Only `rattle/tools/wasm/` differs from `da728931` | yes: 38 files, all under `rattle/tools/wasm/` |
+| 2. `bazel test //tools/wasm/...` | 117 of 117 pass |
+| 3. `tests/check.sh` | exits 0; 41 `ok` lines (38 programs, `overflow`, determinism of `primes` and `statics`), nothing else |
+| 4. Statuses three ways | all 38 programs (17 of step 1, 19 of section 9.1, `transmute`, `fill_bytes`) give their table status natively, under the interpreter and in `wasmtime`; none dropped |
+| 5. `overflow` | traps with `unreachable` (frames of 8192 bytes, the 1 MiB stack runs out) |
+| 6. Refusal tests | `refuses_float` and `refuses_generic_call` pass, each checks the exact error text, and no `.wasm` is written |
+| 7. `wasm-tools validate` | all 39 modules (38 programs and `overflow`) validate without flags |
+| 8. Determinism | two runs on `statics` (and on `primes`) give the same bytes |
+| 9. Every lowered form has a test | yes; the table is in part 4 |
+| 10. `README.md` | updated: supported subset, memory map, calling convention, tests |
+| 11. This file | yes |
+
+## 2. Deviations
+
+From the spec:
+
+- Every struct and enum in the new programs has `#[derive(Drop)]`, as the step-1 probes needed.
+- Two programs were added that section 9.1 does not name: `transmute` (status 10) and `fill_bytes` (status 9).
+  They are the tests for the T9 forms.
+- `refuses_generic_call` is probe P8 as first written (`xs.len()` on a slice).
+- The refusal of `refuses_generic_call` first reported only that the signature of `len` is generic. The tool now
+  computes every signature first, then lowers every function whose signature it could compute, and reports all
+  errors. So the test sees `sum: unsupported MIR: a generic call`.
+- The frame pointer is not Wasm local 0 of the worked example in 8.4: Wasm locals are numbered RP (when there is
+  one), parameters, MIR locals, then FP, then the scratch locals T32 and T64. In `storage` FP is local 11. The
+  instructions are otherwise those of the example.
+- Under rule R12 these stay refused, because no program reaches them: `SizeOf`, `AlignOf`, constants of pointer
+  types, operators on pointers (8.1 allows comparisons), `Fetch` other than `Add(Wrapping)`, `Transmute` of a
+  value or into an aggregate, `Bulk` other than `FillBytes`, and the pointer intrinsics (part 4).
+- The encoder's golden module of step 1 grew from its old size to 62 bytes, because every module now has a
+  memory, a global and the export of `memory`.
+- Commits: the T4 commit holds the code of T4 to T8; the T5 to T8 commits add their tests and notes.
+
+Where the dumps differ from section 8: see "What the dumps show" below. None changed the design.
+
+## 3. Layouts seen
+
+`dump` prints, for each term of a function that names a type, its class and, for an aggregate, its size,
+alignment, tag and fields. The layouts the layout crate gives:
+
+```
+struct_value  term 0 = struct_value::Point: Memory, size 16, align 8; untagged variant 0; variant 0: tag none; field 0 at 8: U32; field 1 at 0: U64
+struct_ref    term 0 = struct_ref::Rec: Memory, size 8, align 4; untagged variant 0; variant 0: tag none; field 0 at 6: U8; field 1 at 0: U32; field 2 at 4: U16
+enum_match    term 2 = enum_match::Shape: Memory, size 16, align 8; tag at 0, 4 bytes; variant 0: tag 0; variant 1: tag 1; field 0 at 4: U32; variant 2: tag 2; field 0 at 4: U32; field 1 at 8: U64
+enum_match    term 1 = core::option::Option: Memory, size 8, align 4; tag at 0, 4 bytes; variant 0: tag 0; variant 1: tag 1; field 0 at 4: U32
+array         term 2 = [U32; 4]: Memory, size 16, align 4; 4 elements of U32, stride 4
+tuple         term 1 = generated_5515cc7a453fbe40: Memory, size 8, align 4; untagged variant 0; variant 0: tag none; field 0 at 0: U32; field 1 at 4: U32
+slice_index   term 1 = core::slice::RefSlice: Memory, size 16, align 8; untagged variant 0; variant 0: tag none; field 0 at 0: NonNull; field 1 at 8: U64
+option_ref    term 1 = core::option::Option: Memory, size 8, align 8; tag at 0, 8 bytes; untagged variant 1; variant 0: tag 0; variant 1: tag none; field 0 at 0: NonNull
+statics       term 0 = core::sync::atomic::Ordering: Memory, size 1, align 1; tag at 0, 1 bytes; variant 0: tag 0; variant 1: tag 1; variant 2: tag 2; variant 3: tag 3; variant 4: tag 4
+statics       term 2 = core::sync::atomic::plain::Atomic: Memory, size 8, align 8; untagged variant 0; variant 0: tag none; field 0 at 0: core::cell::UnsafeCell
+```
+
+- `Point` is as the spec expected: size 16, alignment 8, `y` at 0 and `x` at 8.
+- A struct has no tag and says `untagged variant 0`.
+- `Option<&u32>` uses the niche of the pointer: the tag is the pointer's 8 bytes, `None` is the number 0, and
+  `Some` is the untagged variant. `Option<u32>` has a 4-byte tag.
+- The tuple's type is a generated declaration, `generated_...`, not a type of `core`.
+- A `Memory` type that is `Never` is told by its declaration having no variants, before any layout is asked for.
+
+
+## 4. Forms and tests
+
+Every MIR form the tool lowers, and a program that reaches it (rule R12). The forms of step 1 keep their step-1
+tests.
+
+| Form | Program |
+|---|---|
+| `WithStorage` of a value | `storage`, `recursion_frames` |
+| `WithStorage` of an aggregate, nested | `struct_ref`, `array`, `nested` |
+| `Store` of a value, of a constant | `storage`, `enum_in_memory` |
+| `Store` of an aggregate | `struct_ref`, `nested` |
+| `Load` of a value, of a `NonNull` | `storage`, `static_ref` |
+| `Load` of an aggregate | `nested`, `array_value` |
+| `AddressOf` | `storage`, `array`, `enum_in_memory` |
+| `Projection::Field` | `struct_ref`, `nested`, `array_of_structs` |
+| `Projection::Element` | `array`, `deep_frames`, `repeat` |
+| `Projection::Further` | `slice_index` |
+| `Projection::Unaligned` | `transmute` (`store_u32`) |
+| `Construct` of a struct, a tuple, an array | `struct_value`, `tuple`, `array` |
+| `Construct` of a variant (tag written) | `enum_match`, `enum_in_memory`, `statics` (`Ordering`) |
+| `Extract` | `struct_value`, `tuple`, `enum_match`, `slice_index` |
+| `VariantOf`, 4-byte tag | `enum_match` |
+| `VariantOf`, 1-byte tag | `statics` (`Ordering`) |
+| `VariantOf`, niche (`Option<NonNull>`) | `option_ref` |
+| `VariantAt` | `enum_in_memory` |
+| assignment of a `Memory` local from `Operand(Copy)` | `statics`, `atomics` (`core`'s atomic methods) |
+| aggregate parameter (copied in) | `struct_value`, `array_value` |
+| aggregate result (through RP) | `struct_value`, `enum_match`, `atomics` (`Result<u32, u32>`) |
+| `Return` inside a loop | `option_ref` |
+| `ConstValue` | `slice_index` |
+| `StaticPointer` | `statics`, `static_ref`, `atomics`, `slice_index` |
+| `Constant::Static` inside a static | `static_ref` |
+| `Intrinsic(Repeat)` | `repeat`, `deep_frames`, `array_value` |
+| `AtomicLoad` | `statics`, `atomics` |
+| `AtomicStore`, `Swap`, `CompareExchange` | `atomics` |
+| `Fetch(Add(Wrapping))` | `statics` |
+| `Transmute` from an aggregate to a value | `transmute` |
+| `Bulk(FillBytes)` | `fill_bytes` |
+| stack check in the prologue | `overflow`, `deep_frames`, `recursion_frames` |
+
+Forms left refused under T9, with the reason, are in "T9" below.
+
+## 5. What stops real programs now
+
+`compile` on a program that uses `Vec` and `Box` from `alloc` (a scratch probe, not committed) refuses 20
+functions:
+
+| Reason | Count |
+|---|---|
+| a generic function | 16 |
+| a generic call | 1 |
+| a constant of a pointer type | 1 |
+| `Binary Max` on `U64` (`core::cmp::max`) | 1 |
+| a call to a function with no MIR (`alloc::alloc::take`, the allocator import) | 1 |
+
+`compile` on step 1's `std` example (`tests/main/success`) refuses 188 functions:
+
+| Reason | Count |
+|---|---|
+| the intrinsic `Addr` | 62 |
+| a generic function | 50 |
+| a generic call | 31 |
+| a constant of a pointer type | 16 |
+| `ThreadLocalPointer` | 8 |
+| `Wait` | 5 |
+| `Wake` | 3 |
+| `WithAddr` | 2 |
+| `Saturating Sub` on `U64` | 2 |
+| `Saturating Add` on `U64` | 2 |
+| `UnmapPages`, `MapPages`, `SystemCall(report)`, `SpinLoop` | 1 each |
+| `TrailingZeros` on `U64`, on `U32` | 1 each |
+| `SizeOf` | 1 |
+
+Generic code is the largest wall in both (step 3). After it come the pointer intrinsics (`Addr`, `WithAddr`),
+pointer constants, and in `std` the host intrinsics (threads, pages, system calls), which a canister replaces.
+
+## 6. For the canister step
+
+A probe with `unsafe extern "C" { fn abs(x: i32) -> i32; }` and an export `#[unsafe(no_mangle)] pub extern "C"
+fn twice(x: u32) -> u32`. The MIR, not lowered:
+
+```
+fn 0 main:
+  _1 = call 1 foreign::abs(const I32 4294967293)
+  _4 = call 2 foreign::twice(const U32 2)
+
+fn 1 foreign::abs(_0: I32) -> I32
+  _1 = call ItemId { hash: 2423062996281216744 } (no MIR)(_0)
+  Return _1
+
+fn 2 foreign::twice(_0: U32) -> U32
+  _1 = Binary(Mul(Strict), U32, _0, const U32 2)
+  Return _1
+```
+
+- A foreign function is reached through a wrapper with MIR, which calls an item that has no MIR. That item is
+  where a Wasm import goes.
+- The exported function is an ordinary function with MIR; nothing in its body marks it as exported.
+- `list` shows two statics, `generated_29f1544b89a1bc03` and `generated_67e6dfd915c2e6af` (the records of the
+  crossings), and the foreign names `abs` and `foreign::abs::adapter`. Step 4 has to read the export and import
+  names from these, not from the MIR of the functions.
+
+## 7. Open problems
+
+- Frame slots are never reused, so a function with many `WithStorage` blocks gets a large frame. `overflow` and
+  `deep_frames` show the 1 MiB stack is enough for the tests, not for real recursion.
+- Small aggregates always go through memory; an `Option<u32>` result costs a slot and a copy.
+- The stack check traps with `unreachable`, which gives no message.
+- Every static that a function reaches is laid out, writable or not; there is no read-only region.
+- `Unaligned` changes nothing: every load and store is emitted with alignment hint 0 (byte alignment), which
+  Wasm accepts for any address. Hints from the layout would be a later optimisation.
+- Errors are reported per function in walk order; a function whose signature fails hides the errors in its body.
+
+## 8. Time
+
+From the commit stamps on the container's clock: the spec arrived at 21:43. T1 was committed at 21:51, T2 at
+21:52, T3 at 21:55, T4 to T8 at 22:00 and 22:01, T9 at 22:03, T10 at 22:07. The stamps of T4 to T8 are close
+together because their code was written in one go and committed in parts after the checks passed; the work of
+T4 to T8 took about five minutes of wall clock in all, T1 about eight, the rest two to four each. Building
+(`bazel`, the three ways of each program) took most of that time. About 25 minutes for the step, plus the writing
+of these notes.
 
 ## T1. Programs and dumps
 
@@ -62,31 +250,6 @@ No difference is more than a detail:
 9. `Further` appears only for slices (`slice_index`, `refuses_generic_call`).
 10. No program produces `SizeOf`, `AlignOf`, `Unaligned`, `Select` or `BlackBox`. By rule R12 they stay refused
     unless a later task finds a program for them.
-
-## T3. Layouts seen
-
-`dump` prints, for each term of a function that names a type, its class and, for an aggregate, its size,
-alignment, tag and fields. The layouts the layout crate gives:
-
-```
-struct_value  term 0 = struct_value::Point: Memory, size 16, align 8; untagged variant 0; variant 0: tag none; field 0 at 8: U32; field 1 at 0: U64
-struct_ref    term 0 = struct_ref::Rec: Memory, size 8, align 4; untagged variant 0; variant 0: tag none; field 0 at 6: U8; field 1 at 0: U32; field 2 at 4: U16
-enum_match    term 2 = enum_match::Shape: Memory, size 16, align 8; tag at 0, 4 bytes; variant 0: tag 0; variant 1: tag 1; field 0 at 4: U32; variant 2: tag 2; field 0 at 4: U32; field 1 at 8: U64
-enum_match    term 1 = core::option::Option: Memory, size 8, align 4; tag at 0, 4 bytes; variant 0: tag 0; variant 1: tag 1; field 0 at 4: U32
-array         term 2 = [U32; 4]: Memory, size 16, align 4; 4 elements of U32, stride 4
-tuple         term 1 = generated_5515cc7a453fbe40: Memory, size 8, align 4; untagged variant 0; variant 0: tag none; field 0 at 0: U32; field 1 at 4: U32
-slice_index   term 1 = core::slice::RefSlice: Memory, size 16, align 8; untagged variant 0; variant 0: tag none; field 0 at 0: NonNull; field 1 at 8: U64
-option_ref    term 1 = core::option::Option: Memory, size 8, align 8; tag at 0, 8 bytes; untagged variant 1; variant 0: tag 0; variant 1: tag none; field 0 at 0: NonNull
-statics       term 0 = core::sync::atomic::Ordering: Memory, size 1, align 1; tag at 0, 1 bytes; variant 0: tag 0; variant 1: tag 1; variant 2: tag 2; variant 3: tag 3; variant 4: tag 4
-statics       term 2 = core::sync::atomic::plain::Atomic: Memory, size 8, align 8; untagged variant 0; variant 0: tag none; field 0 at 0: core::cell::UnsafeCell
-```
-
-- `Point` is as the spec expected: size 16, alignment 8, `y` at 0 and `x` at 8.
-- A struct has no tag and says `untagged variant 0`.
-- `Option<&u32>` uses the niche of the pointer: the tag is the pointer's 8 bytes, `None` is the number 0, and
-  `Some` is the untagged variant. `Option<u32>` has a 4-byte tag.
-- The tuple's type is a generated declaration, `generated_...`, not a type of `core`.
-- A `Memory` type that is `Never` is told by its declaration having no variants, before any layout is asked for.
 
 ## T7. Enums
 
