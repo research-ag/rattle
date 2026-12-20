@@ -67,6 +67,10 @@ WASM = [name for name, _ in PROGRAMS[:17]] + [
     "repeat",
     "slice_index",
     "deep_frames",
+    # T7
+    "enum_match",
+    "enum_in_memory",
+    "option_ref",
 ]
 
 [

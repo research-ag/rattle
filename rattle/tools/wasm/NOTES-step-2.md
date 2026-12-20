@@ -87,3 +87,9 @@ statics       term 2 = core::sync::atomic::plain::Atomic: Memory, size 8, align 
   `Some` is the untagged variant. `Option<u32>` has a 4-byte tag.
 - The tuple's type is a generated declaration, `generated_...`, not a type of `core`.
 - A `Memory` type that is `Never` is told by its declaration having no variants, before any layout is asked for.
+
+## T7. Enums
+
+`enum_match`, `enum_in_memory` and `option_ref` are `ok`. `Option<&u32>` has the niche shape: its tag is the
+pointer itself (offset 0, 8 bytes), `None` is the number 0, and `Some` is the untagged variant, so `VariantOf`
+reads the pointer and gives 1 unless it is 0. `Option<u32>` and `Shape` have a 4-byte tag at offset 0.
