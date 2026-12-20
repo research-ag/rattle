@@ -4,7 +4,9 @@
 //! The MIR of the functions that `main` reaches, as text.
 
 use crate::frame;
+use crate::lower::STATICS_BASE;
 use crate::program;
+use crate::statics;
 use crate::types::{self, Class};
 use base::ItemId;
 use codegen::Unit;
@@ -83,8 +85,31 @@ pub fn program(units: &[Unit], limits: CompilationConfig, name: &str) -> Result<
         body(&mut out, &names, function.body, 1);
         out.push('\n');
     }
-    for line in reached.missing {
+    for line in &reached.missing {
         out.push_str(&format!("{line}\n"));
+    }
+    // The reached statics, in address order.
+    match statics::lay_out(units, &reached, &mut table) {
+        Ok(laid_out) => {
+            for (name, id) in &laid_out.order {
+                let Some(&(address, size)) = laid_out.addresses.get(id) else {
+                    continue;
+                };
+                let start = (address - STATICS_BASE) as usize;
+                let mut hex = Vec::new();
+                for i in 0..size as usize {
+                    if let Some(byte) = laid_out.data.get(start + i) {
+                        hex.push(format!("{byte:02x}"));
+                    }
+                }
+                out.push_str(&format!("static {name} at {address}, {size} bytes: {}\n", hex.join(" ")));
+            }
+        }
+        Err(errors) => {
+            for line in errors {
+                out.push_str(&format!("{line}\n"));
+            }
+        }
     }
     Ok(out)
 }

@@ -93,3 +93,21 @@ statics       term 2 = core::sync::atomic::plain::Atomic: Memory, size 8, align 
 `enum_match`, `enum_in_memory` and `option_ref` are `ok`. `Option<&u32>` has the niche shape: its tag is the
 pointer itself (offset 0, 8 bytes), `None` is the number 0, and `Some` is the untagged variant, so `VariantOf`
 reads the pointer and gives 1 unless it is 0. `Option<u32>` and `Shape` have a 4-byte tag at offset 0.
+
+## T8. Statics
+
+`statics`, `static_ref`, `atomics` and `slice_index` are `ok`. `dump` prints the reached statics in address order:
+
+```
+static statics::COUNT at 1114112, 8 bytes: 00 00 00 00 00 00 00 00
+static statics::LIMIT at 1114120, 4 bytes: 28 00 00 00
+static statics::TABLE at 1114124, 4 bytes: 01 02 03 04
+static static_ref::B at 1114112, 8 bytes: 08 00 11 00 00 00 00 00
+static static_ref::A at 1114120, 4 bytes: 0b 00 00 00
+static atomics::CELL at 1114112, 4 bytes: 05 00 00 00
+static slice_index::main::string-0 at 1114112, 2 bytes: 61 62
+```
+
+- `StaticPointer` and `Constant::Static` name the `id` field of `mir::Static`, as section 8.10 says.
+- `B = &A` is a `Constant::Static(A, 0)`: its 8 bytes are `A`'s address, 0x110008.
+- `COUNT` comes first because `main` reaches it first: the order is that of first sight, not of declaration.

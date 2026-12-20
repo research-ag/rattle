@@ -71,6 +71,10 @@ WASM = [name for name, _ in PROGRAMS[:17]] + [
     "enum_match",
     "enum_in_memory",
     "option_ref",
+    # T8
+    "statics",
+    "static_ref",
+    "atomics",
 ]
 
 [
