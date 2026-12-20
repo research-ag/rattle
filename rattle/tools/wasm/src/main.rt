@@ -1,7 +1,7 @@
 // Copyright 2026 Anthropic PBC
 // SPDX-License-Identifier: Apache-2.0
 
-//! `mir_to_wasm` turns the MIR of a program of integers and booleans into a WebAssembly module.
+//! `mir_to_wasm` turns the MIR of a program into a WebAssembly module.
 //!
 //! `README.md` says what it supports.
 
@@ -11,6 +11,7 @@
 mod dump;
 mod lower;
 mod program;
+mod types;
 
 use base::ItemId;
 use codegen::Unit;
@@ -50,15 +51,15 @@ fn run(words: &[String]) -> Result<(), String> {
     match words {
         [command, files @ ..] if command.as_str() == "list" && !files.is_empty() => list(files),
         [command, name, files @ ..] if command.as_str() == "dump" && !files.is_empty() => {
-            let units = read_all(files)?;
-            let text = dump::program(&units, name)?;
+            let (units, limits) = read_all(files)?;
+            let text = dump::program(&units, limits, name)?;
             io::stdout()
                 .write_all(text.as_bytes())
                 .map_err(|error| format!("error: can't print the dump: {error}"))
         }
         [command, name, output, files @ ..] if command.as_str() == "compile" && !files.is_empty() => {
-            let units = read_all(files)?;
-            let bytes = lower::program(&units, name)?;
+            let (units, limits) = read_all(files)?;
+            let bytes = lower::program(&units, limits, name)?;
             fs::write(output.as_str(), &bytes)
                 .map_err(|error| format!("error: can't write {output}: {error}"))
         }
@@ -80,27 +81,32 @@ fn damaged(path: &str) -> String {
     format!("error: {path} is damaged, or is the wrong kind of file")
 }
 
-fn read_one(path: &str) -> Result<(Unit, Foreign), String> {
+fn read_one(path: &str) -> Result<(Unit, Foreign, CompilationConfig), String> {
     let file = read(path)?;
-    let (_, rest) = limits_and_contents(&file).ok_or_else(|| damaged(path))?;
+    let (limits, rest) = limits_and_contents(&file).ok_or_else(|| damaged(path))?;
     let (unit, foreign): (Unit, Foreign) = encoding::from_bytes(rest).map_err(|_| damaged(path))?;
-    Ok((unit, foreign))
+    Ok((unit, foreign, limits))
 }
 
-fn read_all(paths: &[String]) -> Result<Vec<Unit>, String> {
-    let mut units = Vec::new();
+/// The units of these files, and the limits that they were all built with.
+fn read_all(paths: &[String]) -> Result<(Vec<Unit>, CompilationConfig), String> {
+    let (mut units, mut limits) = (Vec::new(), CompilationConfig::default());
     for path in paths {
-        let (unit, _) = read_one(path)?;
+        let (unit, _, found) = read_one(path)?;
+        if !units.is_empty() && !found.is_same(limits) {
+            return Err(format!("error: {path} was built with other limits than the files before it"));
+        }
+        limits = found;
         units.push(unit);
     }
-    Ok(units)
+    Ok((units, limits))
 }
 
 /// Each function of each file, and then the file's foreign names. It follows nothing.
 fn list(paths: &[String]) -> Result<(), String> {
     let mut text = String::new();
     for path in paths {
-        let (unit, foreign) = read_one(path)?;
+        let (unit, foreign, _) = read_one(path)?;
         text.push_str(&format!("{path}\n"));
         for it in unit.functions() {
             let function = it.item().get();

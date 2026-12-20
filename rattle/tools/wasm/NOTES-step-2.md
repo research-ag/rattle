@@ -62,3 +62,28 @@ No difference is more than a detail:
 9. `Further` appears only for slices (`slice_index`, `refuses_generic_call`).
 10. No program produces `SizeOf`, `AlignOf`, `Unaligned`, `Select` or `BlackBox`. By rule R12 they stay refused
     unless a later task finds a program for them.
+
+## T3. Layouts seen
+
+`dump` prints, for each term of a function that names a type, its class and, for an aggregate, its size,
+alignment, tag and fields. The layouts the layout crate gives:
+
+```
+struct_value  term 0 = struct_value::Point: Memory, size 16, align 8; untagged variant 0; variant 0: tag none; field 0 at 8: U32; field 1 at 0: U64
+struct_ref    term 0 = struct_ref::Rec: Memory, size 8, align 4; untagged variant 0; variant 0: tag none; field 0 at 6: U8; field 1 at 0: U32; field 2 at 4: U16
+enum_match    term 2 = enum_match::Shape: Memory, size 16, align 8; tag at 0, 4 bytes; variant 0: tag 0; variant 1: tag 1; field 0 at 4: U32; variant 2: tag 2; field 0 at 4: U32; field 1 at 8: U64
+enum_match    term 1 = core::option::Option: Memory, size 8, align 4; tag at 0, 4 bytes; variant 0: tag 0; variant 1: tag 1; field 0 at 4: U32
+array         term 2 = [U32; 4]: Memory, size 16, align 4; 4 elements of U32, stride 4
+tuple         term 1 = generated_5515cc7a453fbe40: Memory, size 8, align 4; untagged variant 0; variant 0: tag none; field 0 at 0: U32; field 1 at 4: U32
+slice_index   term 1 = core::slice::RefSlice: Memory, size 16, align 8; untagged variant 0; variant 0: tag none; field 0 at 0: NonNull; field 1 at 8: U64
+option_ref    term 1 = core::option::Option: Memory, size 8, align 8; tag at 0, 8 bytes; untagged variant 1; variant 0: tag 0; variant 1: tag none; field 0 at 0: NonNull
+statics       term 0 = core::sync::atomic::Ordering: Memory, size 1, align 1; tag at 0, 1 bytes; variant 0: tag 0; variant 1: tag 1; variant 2: tag 2; variant 3: tag 3; variant 4: tag 4
+statics       term 2 = core::sync::atomic::plain::Atomic: Memory, size 8, align 8; untagged variant 0; variant 0: tag none; field 0 at 0: core::cell::UnsafeCell
+```
+
+- `Point` is as the spec expected: size 16, alignment 8, `y` at 0 and `x` at 8.
+- A struct has no tag and says `untagged variant 0`.
+- `Option<&u32>` uses the niche of the pointer: the tag is the pointer's 8 bytes, `None` is the number 0, and
+  `Some` is the untagged variant. `Option<u32>` has a 4-byte tag.
+- The tuple's type is a generated declaration, `generated_...`, not a type of `core`.
+- A `Memory` type that is `Never` is told by its declaration having no variants, before any layout is asked for.

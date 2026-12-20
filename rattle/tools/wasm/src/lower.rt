@@ -6,15 +6,14 @@
 //! Every local and every value on the stack is canonical: a `Bool` is 0 or 1, a narrow unsigned
 //! integer is zero-extended to 32 bits and a narrow signed one is sign-extended.
 
-use crate::dump;
 use crate::program::{self, Reached};
+use crate::types::{self, Class};
 use base::ItemId;
 use codegen::Unit;
-use mir::{
-    Arm, BinaryOp, Body, Declaration, Entry, FunctionRef, IntTy, List, Mode, Operand, Rvalue,
-    Statement, Term, Ty, UnaryOp,
-};
-use std::collections::{BTreeMap, BTreeSet};
+use layout::{Environment, Types};
+use limits::CompilationConfig;
+use mir::{Arm, BinaryOp, Body, Entry, FunctionRef, IntTy, List, Mode, Operand, Rvalue, Statement, Ty, UnaryOp};
+use std::collections::BTreeMap;
 use wasm_encoder::{Code, Function, Memory, ValType, module, op};
 
 /// The memory map of section 8.3 of `SPEC-step-2.md`. Below `STACK_LIMIT` nothing lives. The stack grows down
@@ -23,60 +22,18 @@ pub const STACK_LIMIT: u64 = 65536;
 pub const STACK_TOP: u64 = 1114112;
 pub const STATICS_BASE: u64 = 1114112;
 
-/// A value that this step supports. Every integer has at most 64 bits.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Scalar {
-    Unit,
-    /// An uninhabited type, such as `!`. It has no value, so it takes no room, as a unit does.
-    Never,
-    Bool,
-    Int(IntTy),
-}
-
-impl Scalar {
-    fn val(self) -> Option<ValType> {
-        match self {
-            Scalar::Unit | Scalar::Never => None,
-            Scalar::Bool => Some(ValType::I32),
-            Scalar::Int(IntTy::U64 | IntTy::I64) => Some(ValType::I64),
-            Scalar::Int(_) => Some(ValType::I32),
-        }
-    }
-
-    fn is_signed(self) -> bool {
-        match self {
-            Scalar::Int(it) => it.is_signed(),
-            _ => false,
-        }
-    }
-
-    fn is_wide(self) -> bool {
-        self.val() == Some(ValType::I64)
-    }
-}
-
 /// The module, or every error.
-pub fn program(units: &[Unit], name: &str) -> Result<Vec<u8>, String> {
+pub fn program(units: &[Unit], limits: CompilationConfig, name: &str) -> Result<Vec<u8>, String> {
     let functions = program::index(units);
     let main = program::find_main(&functions, name)?;
     let reached = program::reach(&functions, main);
-
-    // The types that have no values: enums without variants, as `!` is.
-    let mut empty = BTreeSet::new();
-    for unit in units {
-        for it in unit.declarations() {
-            if let Declaration::Type(definition) = it.item().get() {
-                if definition.variants.len() == 0 {
-                    empty.insert(it.id());
-                }
-            }
-        }
-    }
+    let items = types::items(units, limits);
+    let mut types = Types::new(&items);
 
     let mut errors = reached.missing.clone();
     let mut lowered = Vec::new();
     for it in &reached.order {
-        match lower(&it.item().get(), &reached, &empty) {
+        match lower(&it.item().get(), &reached, &mut types) {
             Ok(function) => lowered.push(function),
             Err(what) => errors.push(format!(
                 "error: {}: unsupported MIR: {what}",
@@ -94,14 +51,10 @@ pub fn program(units: &[Unit], name: &str) -> Result<Vec<u8>, String> {
     }
 }
 
-fn int_name(it: IntTy) -> String {
-    format!("the type {}", dump::int_ty(it))
-}
-
 fn lower(
     function: &mir::Function<'_>,
     reached: &Reached<'_>,
-    empty: &BTreeSet<ItemId>,
+    types: &mut Types<'_>,
 ) -> Result<Function, String> {
     if function.generics.parameter_count != 0 {
         return Err(String::from("a generic function"));
@@ -110,30 +63,25 @@ fn lower(
         return Err(String::from("a coroutine's entry"));
     }
 
-    // Only terms that name a scalar or an empty type can be used.
-    let mut terms = Vec::new();
-    for term in function.generics.terms.clone() {
-        terms.push(match term {
-            Term::Type(ty) => Named::Type(ty),
-            Term::Named(id, _) if empty.contains(&id) => Named::Never,
-            _ => Named::Other,
-        });
-    }
+    let environment = types::environment(types, &function.generics)?;
     let mut lowering = Lowering {
-        terms,
+        table: types,
+        environment,
         types: Vec::new(),
         locals: Vec::new(),
         numbers: &reached.numbers,
         code: Code::new(),
         frames: Vec::new(),
-        result: Scalar::Unit,
+        result: Class::Unit,
     };
 
     let (mut parameters, mut locals) = (Vec::new(), Vec::new());
     let mut next = 0u32;
     for ty in function.parameters.clone() {
         // A parameter is part of the function's type, so it has to be supported.
-        lowering.scalar(ty)?;
+        if let Class::Memory(_) = lowering.class(ty)? {
+            return Err(String::from("an aggregate parameter"));
+        }
         if let Some(val) = lowering.declare(ty, &mut next) {
             parameters.push(val);
         }
@@ -143,7 +91,10 @@ fn lower(
             locals.push(val);
         }
     }
-    let result = lowering.scalar(function.result)?;
+    let result = lowering.class(function.result)?;
+    if let Class::Memory(_) = result {
+        return Err(String::from("an aggregate result"));
+    }
     lowering.result = result;
 
     lowering.body(function.body.clone())?;
@@ -156,25 +107,18 @@ fn lower(
     })
 }
 
-/// What one of a function's terms names.
-#[derive(Clone, Copy)]
-enum Named {
-    Type(Ty),
-    Never,
-    Other,
-}
-
-struct Lowering<'n> {
-    terms: Vec<Named>,
+struct Lowering<'n, 't, 'a> {
+    table: &'t mut Types<'a>,
+    environment: Environment,
     /// By MIR local. A local of a type that isn't supported may be declared, but not used.
-    types: Vec<Result<Scalar, String>>,
+    types: Vec<Result<Class, String>>,
     /// The Wasm local of each MIR local, or `None` for a unit.
     locals: Vec<Option<u32>>,
     numbers: &'n BTreeMap<ItemId, u32>,
     code: Code,
     /// One entry for each open `block`, `loop` and `if`: whether it is a MIR `Block` or `Loop`.
     frames: Vec<bool>,
-    result: Scalar,
+    result: Class,
 }
 
 /// The name of an operator, and of its mode if it has one.
@@ -199,35 +143,14 @@ fn op_name(op: BinaryOp) -> String {
     }
 }
 
-impl<'n> Lowering<'n> {
-    fn scalar(&self, ty: Ty) -> Result<Scalar, String> {
-        let mut ty = ty;
-        // A term may name another term, but not without end.
-        for _ in 0..16 {
-            return match ty {
-                Ty::Unit => Ok(Scalar::Unit),
-                Ty::Bool => Ok(Scalar::Bool),
-                Ty::Usize => Ok(Scalar::Int(IntTy::U64)),
-                Ty::Isize => Ok(Scalar::Int(IntTy::I64)),
-                Ty::Int(it) if it.width() > 64 => Err(int_name(it)),
-                Ty::Int(it) => Ok(Scalar::Int(it)),
-                Ty::Term(index) => match self.terms.get(index as usize) {
-                    Some(Named::Type(named)) => {
-                        ty = *named;
-                        continue;
-                    }
-                    Some(Named::Never) => Ok(Scalar::Never),
-                    _ => Err(format!("the type Term({index})")),
-                },
-                other => Err(format!("the type {}", dump::ty(other))),
-            };
-        }
-        Err(String::from("a term that names itself"))
+impl<'n, 't, 'a> Lowering<'n, 't, 'a> {
+    fn class(&mut self, ty: Ty) -> Result<Class, String> {
+        types::class(self.table, &self.environment, ty)
     }
 
     /// Gives the next MIR local its Wasm local, unless it is a unit.
     fn declare(&mut self, ty: Ty, next: &mut u32) -> Option<ValType> {
-        let scalar = self.scalar(ty);
+        let scalar = self.class(ty);
         let val = match &scalar {
             Ok(scalar) => scalar.val(),
             Err(_) => None,
@@ -242,7 +165,7 @@ impl<'n> Lowering<'n> {
         val
     }
 
-    fn local(&self, local: u32) -> Result<(Scalar, Option<u32>), String> {
+    fn local(&self, local: u32) -> Result<(Class, Option<u32>), String> {
         let scalar = self.types.get(local as usize).cloned();
         let index = self.locals.get(local as usize).copied();
         match (scalar, index) {
@@ -253,26 +176,29 @@ impl<'n> Lowering<'n> {
     }
 
     /// The type of an operand, without its code.
-    fn operand_type(&self, operand: Operand) -> Result<Scalar, String> {
+    fn operand_type(&mut self, operand: Operand) -> Result<Class, String> {
         match operand {
             Operand::Copy(local) => Ok(self.local(local)?.0),
-            Operand::Constant(ty, _) => self.scalar(ty),
+            Operand::Constant(ty, _) => self.class(ty),
             Operand::WideConstant(..) => Err(String::from("WideConstant")),
         }
     }
 
     /// Pushes an operand, and gives its type.
-    fn operand(&mut self, operand: Operand) -> Result<Scalar, String> {
+    fn operand(&mut self, operand: Operand) -> Result<Class, String> {
         match operand {
             Operand::Copy(local) => {
                 let (scalar, index) = self.local(local)?;
+                if let Class::Memory(_) = scalar {
+                    return Err(String::from("an aggregate operand"));
+                }
                 if let Some(index) = index {
                     self.code.local_get(index);
                 }
                 Ok(scalar)
             }
             Operand::Constant(ty, bits) => {
-                let scalar = self.scalar(ty)?;
+                let scalar = self.class(ty)?;
                 self.constant(scalar, bits as u128)?;
                 Ok(scalar)
             }
@@ -281,16 +207,21 @@ impl<'n> Lowering<'n> {
     }
 
     /// Pushes the canonical value of these bits, which are at the type's width.
-    fn constant(&mut self, scalar: Scalar, bits: u128) -> Result<(), String> {
+    fn constant(&mut self, scalar: Class, bits: u128) -> Result<(), String> {
         match scalar {
-            Scalar::Unit => Ok(()),
-            Scalar::Never => Err(String::from("a constant of an empty type")),
-            Scalar::Bool if bits < 2 => {
+            Class::Unit => Ok(()),
+            Class::Never => Err(String::from("a constant of an empty type")),
+            Class::Bool if bits < 2 => {
                 self.code.i32_const(bits as i32);
                 Ok(())
             }
-            Scalar::Bool => Err(String::from("a Bool constant that isn't 0 or 1")),
-            Scalar::Int(it) => {
+            Class::Bool => Err(String::from("a Bool constant that isn't 0 or 1")),
+            Class::Pointer => {
+                self.code.i64_const(bits as u64 as i64);
+                Ok(())
+            }
+            Class::Memory(_) => Err(String::from("a constant of an aggregate type")),
+            Class::Int(it) => {
                 let value = canonical(it, bits);
                 if scalar.is_wide() {
                     self.code.i64_const(value);
@@ -303,7 +234,7 @@ impl<'n> Lowering<'n> {
     }
 
     /// The same constant, at the Wasm type of `scalar`.
-    fn number(&mut self, scalar: Scalar, n: i64) {
+    fn number(&mut self, scalar: Class, n: i64) {
         if scalar.is_wide() {
             self.code.i64_const(n);
         } else {
@@ -311,18 +242,18 @@ impl<'n> Lowering<'n> {
         }
     }
 
-    fn normalize(&mut self, scalar: Scalar) {
+    fn normalize(&mut self, scalar: Class) {
         match scalar {
-            Scalar::Int(IntTy::U8) => {
+            Class::Int(IntTy::U8) => {
                 self.code.i32_const(255);
                 self.code.op(op::I32_AND);
             }
-            Scalar::Int(IntTy::U16) => {
+            Class::Int(IntTy::U16) => {
                 self.code.i32_const(65535);
                 self.code.op(op::I32_AND);
             }
-            Scalar::Int(IntTy::I8) => self.code.op(op::I32_EXTEND8_S),
-            Scalar::Int(IntTy::I16) => self.code.op(op::I32_EXTEND16_S),
+            Class::Int(IntTy::I8) => self.code.op(op::I32_EXTEND8_S),
+            Class::Int(IntTy::I16) => self.code.op(op::I32_EXTEND16_S),
             _ => {}
         }
     }
@@ -382,7 +313,7 @@ impl<'n> Lowering<'n> {
                 Ok(())
             }
             Statement::Cond(test, on_true, on_false) => {
-                if self.operand(test)? != Scalar::Bool {
+                if self.operand(test)? != Class::Bool {
                     return Err(String::from("a condition that isn't a Bool"));
                 }
                 self.begin(op::IF, false);
@@ -458,7 +389,7 @@ impl<'n> Lowering<'n> {
         otherwise: Body<'_>,
     ) -> Result<(), String> {
         let scalar = self.operand_type(test)?;
-        let Scalar::Int(_) = scalar else {
+        let Class::Int(_) = scalar else {
             return Err(format!("a Switch on a {scalar:?}"));
         };
         let eq = if scalar.is_wide() { op::I64_EQ } else { op::I32_EQ };
@@ -492,7 +423,7 @@ impl<'n> Lowering<'n> {
     }
 
     /// Pushes an rvalue, and gives its type.
-    fn rvalue(&mut self, rvalue: Rvalue<'_>) -> Result<Scalar, String> {
+    fn rvalue(&mut self, rvalue: Rvalue<'_>) -> Result<Class, String> {
         match rvalue {
             Rvalue::Operand(operand) => self.operand(operand),
             Rvalue::Unary(op, ty, a) => self.unary(op, ty, a),
@@ -525,7 +456,7 @@ impl<'n> Lowering<'n> {
     }
 
     /// Pushes an operand that has to have this type.
-    fn operand_of(&mut self, scalar: Scalar, operand: Operand) -> Result<(), String> {
+    fn operand_of(&mut self, scalar: Class, operand: Operand) -> Result<(), String> {
         let found = self.operand(operand)?;
         if found != scalar {
             return Err(format!("an operand of {found:?} where {scalar:?} is expected"));
@@ -533,23 +464,23 @@ impl<'n> Lowering<'n> {
         Ok(())
     }
 
-    fn unary(&mut self, op: UnaryOp, ty: Ty, a: Operand) -> Result<Scalar, String> {
-        let scalar = self.scalar(ty)?;
-        if matches!(scalar, Scalar::Unit | Scalar::Never) {
+    fn unary(&mut self, op: UnaryOp, ty: Ty, a: Operand) -> Result<Class, String> {
+        let scalar = self.class(ty)?;
+        if matches!(scalar, Class::Unit | Class::Never) {
             return Err(format!("Unary {op:?} on {scalar:?}"));
         }
         match (op, scalar) {
-            (UnaryOp::Not, Scalar::Bool) => {
+            (UnaryOp::Not, Class::Bool) => {
                 self.operand_of(scalar, a)?;
                 self.code.op(op::I32_EQZ);
             }
-            (UnaryOp::Not, Scalar::Int(_)) => {
+            (UnaryOp::Not, Class::Int(_)) => {
                 self.operand_of(scalar, a)?;
                 self.number(scalar, -1);
                 self.code.op(if scalar.is_wide() { op::I64_XOR } else { op::I32_XOR });
                 self.normalize(scalar);
             }
-            (UnaryOp::Neg, Scalar::Int(_)) => {
+            (UnaryOp::Neg, Class::Int(_)) => {
                 self.number(scalar, 0);
                 self.operand_of(scalar, a)?;
                 self.code.op(if scalar.is_wide() { op::I64_SUB } else { op::I32_SUB });
@@ -560,9 +491,14 @@ impl<'n> Lowering<'n> {
         Ok(scalar)
     }
 
-    fn binary(&mut self, op: BinaryOp, ty: Ty, a: Operand, b: Operand) -> Result<Scalar, String> {
-        let scalar = self.scalar(ty)?;
-        if matches!(scalar, Scalar::Unit | Scalar::Never) {
+    fn binary(&mut self, op: BinaryOp, ty: Ty, a: Operand, b: Operand) -> Result<Class, String> {
+        let scalar = self.class(ty)?;
+        let is_comparison = matches!(
+            op,
+            BinaryOp::Eq | BinaryOp::Ne | BinaryOp::Lt | BinaryOp::Le | BinaryOp::Gt | BinaryOp::Ge
+        );
+        let is_value = matches!(scalar, Class::Bool | Class::Int(_)) || (scalar == Class::Pointer && is_comparison);
+        if !is_value {
             return Err(format!("{} on {scalar:?}", op_name(op)));
         }
         let (wide, signed) = (scalar.is_wide(), scalar.is_signed());
@@ -574,7 +510,7 @@ impl<'n> Lowering<'n> {
             (true, true) => long_s,
             (true, false) => long_u,
         };
-        let is_int = matches!(scalar, Scalar::Int(_));
+        let is_int = matches!(scalar, Class::Int(_));
         let plain = |mode: Mode| matches!(mode, Mode::Strict | Mode::Wrapping);
 
         let (opcode, normalizes, result) = match op {
@@ -582,7 +518,7 @@ impl<'n> Lowering<'n> {
             BinaryOp::Sub(mode) if is_int && plain(mode) => (pick(op::I32_SUB, op::I64_SUB), true, scalar),
             BinaryOp::Mul(mode) if is_int && plain(mode) => (pick(op::I32_MUL, op::I64_MUL), true, scalar),
             BinaryOp::Div(Mode::Wrapping)
-                if matches!(scalar, Scalar::Int(IntTy::I32 | IntTy::I64)) =>
+                if matches!(scalar, Class::Int(IntTy::I32 | IntTy::I64)) =>
             {
                 return Err(format!("{} on {scalar:?}", op_name(op)));
             }
@@ -612,27 +548,27 @@ impl<'n> Lowering<'n> {
                 self.code.op(pick_signed(op::I32_SHR_S, op::I32_SHR_U, op::I64_SHR_S, op::I64_SHR_U));
                 return Ok(scalar);
             }
-            BinaryOp::Eq => (pick(op::I32_EQ, op::I64_EQ), false, Scalar::Bool),
-            BinaryOp::Ne => (pick(op::I32_NE, op::I64_NE), false, Scalar::Bool),
+            BinaryOp::Eq => (pick(op::I32_EQ, op::I64_EQ), false, Class::Bool),
+            BinaryOp::Ne => (pick(op::I32_NE, op::I64_NE), false, Class::Bool),
             BinaryOp::Lt => (
                 pick_signed(op::I32_LT_S, op::I32_LT_U, op::I64_LT_S, op::I64_LT_U),
                 false,
-                Scalar::Bool,
+                Class::Bool,
             ),
             BinaryOp::Le => (
                 pick_signed(op::I32_LE_S, op::I32_LE_U, op::I64_LE_S, op::I64_LE_U),
                 false,
-                Scalar::Bool,
+                Class::Bool,
             ),
             BinaryOp::Gt => (
                 pick_signed(op::I32_GT_S, op::I32_GT_U, op::I64_GT_S, op::I64_GT_U),
                 false,
-                Scalar::Bool,
+                Class::Bool,
             ),
             BinaryOp::Ge => (
                 pick_signed(op::I32_GE_S, op::I32_GE_U, op::I64_GE_S, op::I64_GE_U),
                 false,
-                Scalar::Bool,
+                Class::Bool,
             ),
             BinaryOp::ThreeWay if is_int => {
                 let gt = pick_signed(op::I32_GT_S, op::I32_GT_U, op::I64_GT_S, op::I64_GT_U);
@@ -644,7 +580,7 @@ impl<'n> Lowering<'n> {
                 self.operand_of(scalar, b)?;
                 self.code.op(lt);
                 self.code.op(op::I32_SUB);
-                return Ok(Scalar::Int(IntTy::I8));
+                return Ok(Class::Int(IntTy::I8));
             }
             _ => return Err(format!("{} on {scalar:?}", op_name(op))),
         };
@@ -658,9 +594,9 @@ impl<'n> Lowering<'n> {
     }
 
     /// Pushes a shift's amount at the Wasm type of the shifted value, reduced to its width.
-    fn shift_amount(&mut self, scalar: Scalar, amount: Operand) -> Result<(), String> {
+    fn shift_amount(&mut self, scalar: Class, amount: Operand) -> Result<(), String> {
         let found = self.operand(amount)?;
-        if !matches!(found, Scalar::Int(_)) {
+        if !matches!(found, Class::Int(_)) {
             return Err(format!("a shift by a {found:?}"));
         }
         match (found.is_wide(), scalar.is_wide()) {
@@ -669,11 +605,11 @@ impl<'n> Lowering<'n> {
             _ => {}
         }
         match scalar {
-            Scalar::Int(IntTy::U8 | IntTy::I8) => {
+            Class::Int(IntTy::U8 | IntTy::I8) => {
                 self.code.i32_const(7);
                 self.code.op(op::I32_AND);
             }
-            Scalar::Int(IntTy::U16 | IntTy::I16) => {
+            Class::Int(IntTy::U16 | IntTy::I16) => {
                 self.code.i32_const(15);
                 self.code.op(op::I32_AND);
             }
@@ -682,9 +618,9 @@ impl<'n> Lowering<'n> {
         Ok(())
     }
 
-    fn cast(&mut self, from: Ty, to: Ty, a: Operand) -> Result<Scalar, String> {
-        let (source, target) = (self.scalar(from)?, self.scalar(to)?);
-        if !matches!(source, Scalar::Bool | Scalar::Int(_)) || !matches!(target, Scalar::Int(_)) {
+    fn cast(&mut self, from: Ty, to: Ty, a: Operand) -> Result<Class, String> {
+        let (source, target) = (self.class(from)?, self.class(to)?);
+        if !matches!(source, Class::Bool | Class::Int(_)) || !matches!(target, Class::Int(_)) {
             return Err(format!("a cast from {source:?} to {target:?}"));
         }
         self.operand_of(source, a)?;
