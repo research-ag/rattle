@@ -1,0 +1,61 @@
+# Copyright 2026 Anthropic PBC
+# SPDX-License-Identifier: Apache-2.0
+
+"""Rules that turn a program's MIR into a WebAssembly module."""
+
+load("//bazel:rules.bzl", "CrateInfo")
+
+def _wasm_module_impl(ctx):
+    mir = ctx.attr.program[CrateInfo].mir.to_list()
+    out = ctx.actions.declare_file(ctx.label.name + ".wasm")
+    arguments = ctx.actions.args()
+    arguments.add("compile")
+    arguments.add(ctx.attr.program.label.name)
+    arguments.add(out)
+    arguments.add_all(mir)
+    ctx.actions.run(
+        executable = ctx.executable._tool,
+        arguments = [arguments],
+        inputs = mir,
+        outputs = [out],
+        mnemonic = "MirToWasm",
+        progress_message = "Writing the WebAssembly module of %s" % ctx.attr.program.label,
+    )
+    return [DefaultInfo(files = depset([out]))]
+
+wasm_module = rule(
+    doc = "The WebAssembly module of a program, which exports its `main` as `main`.",
+    implementation = _wasm_module_impl,
+    attrs = {
+        "program": attr.label(providers = [CrateInfo], mandatory = True),
+        "_tool": attr.label(default = "//tools/wasm:mir_to_wasm", executable = True, cfg = "exec"),
+    },
+)
+
+def _wasm_refusal_test_impl(ctx):
+    mir = ctx.attr.program[CrateInfo].mir.to_list()
+    words = [ctx.executable._tool.short_path, "compile", ctx.attr.program.label.name, "$TEST_TMPDIR/out.wasm"]
+    words += [file.short_path for file in mir]
+    text = """#!/bin/sh
+{command} 2> $TEST_TMPDIR/errors
+status=$?
+cat $TEST_TMPDIR/errors
+[ $status != 0 ] && [ ! -e $TEST_TMPDIR/out.wasm ] && grep -qF '{error}' $TEST_TMPDIR/errors
+""".format(command = " ".join(words), error = ctx.attr.error)
+    script = ctx.actions.declare_file(ctx.label.name + ".sh")
+    ctx.actions.write(script, text, is_executable = True)
+    return [DefaultInfo(executable = script, runfiles = ctx.runfiles([ctx.executable._tool] + mir))]
+
+_wasm_refusal_test = rule(
+    implementation = _wasm_refusal_test_impl,
+    attrs = {
+        "error": attr.string(doc = "Text that the tool's errors have to contain.", mandatory = True),
+        "program": attr.label(providers = [CrateInfo], mandatory = True),
+        "_tool": attr.label(default = "//tools/wasm:mir_to_wasm", executable = True, cfg = "target"),
+    },
+    test = True,
+)
+
+def wasm_refusal_test(name, program, error, **kwargs):
+    """Checks that `mir_to_wasm compile` refuses the program, writes nothing, and says `error`."""
+    _wasm_refusal_test(name = name, program = program, error = error, **dict({"size": "small"}, **kwargs))

@@ -1,0 +1,58 @@
+#!/bin/bash
+# Copyright 2026 Anthropic PBC
+# SPDX-License-Identifier: Apache-2.0
+
+# Runs each test program's WebAssembly module in wasmtime, and checks it against expected.txt.
+# Run it from `rattle/`. It runs outside Bazel's sandbox, so that it finds wasm-tools and wasmtime.
+
+set -uo pipefail
+
+bazel build //tools/wasm/tests:all || exit 1
+
+out=bazel-bin/tools/wasm/tests
+scratch=$(mktemp -d)
+trap 'rm -rf "$scratch"' EXIT
+failed=0
+
+while read -r name expected; do
+  module=$out/${name}_wasm.wasm
+  if ! wasm-tools validate "$module" 2> "$scratch/errors"; then
+    echo "FAILED $name: invalid module: $(head -n 1 "$scratch/errors")"
+    failed=1
+    continue
+  fi
+  wasmtime run --invoke main "$module" > "$scratch/output" 2> "$scratch/errors"
+  status=$?
+  if [ "$expected" = trap ]; then
+    if [ $status = 0 ]; then
+      echo "FAILED $name: returned $(cat "$scratch/output") instead of trapping"
+      failed=1
+      continue
+    fi
+  elif [ $status != 0 ]; then
+    echo "FAILED $name: exited with $status: $(grep -v -i warning "$scratch/errors" | head -n 1)"
+    failed=1
+    continue
+  elif [ "$(cat "$scratch/output")" != "$expected" ]; then
+    echo "FAILED $name: printed $(cat "$scratch/output") instead of $expected"
+    failed=1
+    continue
+  fi
+  echo "ok $name"
+done < "$out/expected.txt"
+
+# The same input gives the same bytes.
+tool=bazel-bin/tools/wasm/mir_to_wasm
+mir=$(bazel cquery --output=starlark --starlark:expr='" ".join([f.path for f in providers(target)["//bazel:rules.bzl%CrateInfo"].mir.to_list()])' //tools/wasm/tests:primes 2> /dev/null)
+if [ -z "$mir" ]; then
+  echo "FAILED determinism: can't find the MIR files of primes"
+  failed=1
+elif "$tool" compile primes "$scratch/first.wasm" $mir && "$tool" compile primes "$scratch/second.wasm" $mir \
+  && cmp -s "$scratch/first.wasm" "$scratch/second.wasm" && cmp -s "$scratch/first.wasm" "$out/primes_wasm.wasm"; then
+  echo "ok determinism"
+else
+  echo "FAILED determinism: two runs on primes gave different bytes"
+  failed=1
+fi
+
+exit $failed

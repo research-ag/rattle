@@ -1,0 +1,67 @@
+# Copyright 2026 Anthropic PBC
+# SPDX-License-Identifier: Apache-2.0
+
+load("//bazel:rules.bzl", "rattle_binary")
+load("//tests:defs.bzl", "PANICKED", "program_test")
+load("//tools/wasm:defs.bzl", "wasm_module", "wasm_refusal_test")
+
+# Each program runs natively, under the interpreter, and as Wasm in `check.sh`.
+PROGRAMS = [
+    ("const_status", 7),
+    ("unit_main", 0),
+    ("arith32", 42),
+    ("arith64", 35),
+    ("narrow", 99),
+    ("compare", 163),
+    ("gcd", 21),
+    ("collatz", 111),
+    ("fib", 112),
+    ("recursion", 41),
+    ("switch", 121),
+    ("primes", 25),
+    ("shifts", 77),
+    ("bools", 117),
+    ("division", 55),
+    ("casts", 66),
+    ("aborts", PANICKED),
+]
+
+[
+    program_test(
+        name = name,
+        srcs = ["programs/" + name + ".rt"],
+        root = "programs/" + name + ".rt",
+        status = status,
+        proved = False,
+        deps = [],
+    )
+    for name, status in PROGRAMS
+]
+
+[wasm_module(name = name + "_wasm", program = name) for name, _ in PROGRAMS]
+
+genrule(
+    name = "expected",
+    outs = ["expected.txt"],
+    cmd = "printf '%s' '" + "".join([
+        "%s %s\n" % (name, "trap" if status == PANICKED else status)
+        for name, status in PROGRAMS
+    ]) + "' > $@",
+)
+
+[
+    (
+        rattle_binary(
+            name = name,
+            srcs = ["programs/" + name + ".rt"],
+            root = "programs/" + name + ".rt",
+            proved = False,
+        ),
+        wasm_refusal_test(
+            name = name + "_test",
+            program = name,
+            error = "unsupported MIR",
+        ),
+    )
+    for name in ["refuses_float", "refuses_storage"]
+]
