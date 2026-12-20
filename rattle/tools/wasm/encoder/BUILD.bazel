@@ -1,0 +1,17 @@
+# Copyright 2026 Anthropic PBC
+# SPDX-License-Identifier: Apache-2.0
+
+load("//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+# The WebAssembly binary format. It knows nothing about MIR. Not proved.
+rattle_library(
+    name = "wasm_encoder",
+    proved = False,
+    deps = ["//library/std"],
+)
+
+rattle_test(
+    name = "wasm_encoder_test",
+    crate = ":wasm_encoder",
+    proved = False,
+)
