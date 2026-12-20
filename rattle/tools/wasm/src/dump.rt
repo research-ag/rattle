@@ -4,13 +4,25 @@
 //! The MIR of the functions that `main` reaches, as text.
 
 use crate::program;
+use base::ItemId;
 use codegen::Unit;
+use std::collections::BTreeMap;
 use mir::{Body, FunctionRef, IntTy, Operand, Rvalue, Statement, Ty};
 
 pub fn program(units: &[Unit], name: &str) -> Result<String, String> {
     let functions = program::index(units);
     let main = program::find_main(&functions, name)?;
     let reached = program::reach(&functions, main);
+
+    // A callee is shown by its number and name.
+    let mut names = BTreeMap::new();
+    for (id, it) in &functions {
+        let shown = match reached.numbers.get(id) {
+            Some(number) => format!("{number} {}", it.name().as_str()),
+            None => String::from(it.name().as_str()),
+        };
+        names.insert(*id, shown);
+    }
 
     let mut out = String::new();
     for (number, it) in reached.order.iter().enumerate() {
@@ -40,7 +52,7 @@ pub fn program(units: &[Unit], name: &str) -> Result<String, String> {
             out.push_str(&format!("  let _{local}: {}\n", self::ty(ty)));
             local += 1;
         }
-        body(&mut out, function.body, 1);
+        body(&mut out, &names, function.body, 1);
         out.push('\n');
     }
     for line in reached.missing {
@@ -99,13 +111,17 @@ fn rvalue(rv: Rvalue<'_>) -> String {
     }
 }
 
-fn function_ref(callee: FunctionRef<'_>) -> String {
+fn function_ref(names: &BTreeMap<ItemId, String>, callee: FunctionRef<'_>) -> String {
     match callee {
         FunctionRef::Function(id, arguments) => {
+            let name = match names.get(&id) {
+                Some(name) => name.clone(),
+                None => format!("{id:?} (no MIR)"),
+            };
             if arguments.len() == 0 {
-                format!("{id:?}")
+                name
             } else {
-                format!("{id:?} with {arguments:?}")
+                format!("{name} with {arguments:?}")
             }
         }
         other => format!("{other:?}"),
@@ -128,7 +144,7 @@ fn line(out: &mut String, depth: usize, text: &str) {
     out.push('\n');
 }
 
-fn body(out: &mut String, statements: Body<'_>, depth: usize) {
+fn body(out: &mut String, names: &BTreeMap<ItemId, String>, statements: Body<'_>, depth: usize) {
     if statements.is_empty() {
         line(out, depth, "(nothing)");
         return;
@@ -139,21 +155,21 @@ fn body(out: &mut String, statements: Body<'_>, depth: usize) {
             Statement::Call(local, callee, arguments) => line(
                 out,
                 depth,
-                &format!("_{local} = call {}({})", function_ref(callee), operands(arguments)),
+                &format!("_{local} = call {}({})", function_ref(names, callee), operands(arguments)),
             ),
             Statement::WithStorage(local, t, inner) => {
                 line(out, depth, &format!("WithStorage _{local}: {}", ty(t)));
-                body(out, inner, depth + 1);
+                body(out, names, inner, depth + 1);
             }
             Statement::WithWitness(table, trait_id, _, _, inner) => {
                 line(out, depth, &format!("WithWitness {} {trait_id:?}", operand(table)));
-                body(out, inner, depth + 1);
+                body(out, names, inner, depth + 1);
             }
             Statement::Cond(test, on_true, on_false) => {
                 line(out, depth, &format!("Cond {}", operand(test)));
-                body(out, on_true, depth + 1);
+                body(out, names, on_true, depth + 1);
                 line(out, depth, "else");
-                body(out, on_false, depth + 1);
+                body(out, names, on_false, depth + 1);
             }
             Statement::Switch(test, arms, otherwise) => {
                 line(out, depth, &format!("Switch {}", operand(test)));
@@ -163,18 +179,18 @@ fn body(out: &mut String, statements: Body<'_>, depth: usize) {
                         words.push(format!("{key}"));
                     }
                     line(out, depth, &format!("case {}", words.join(" | ")));
-                    body(out, inner, depth + 1);
+                    body(out, names, inner, depth + 1);
                 }
                 line(out, depth, "otherwise");
-                body(out, otherwise, depth + 1);
+                body(out, names, otherwise, depth + 1);
             }
             Statement::Block(inner) => {
                 line(out, depth, "Block");
-                body(out, inner, depth + 1);
+                body(out, names, inner, depth + 1);
             }
             Statement::Loop(inner) => {
                 line(out, depth, "Loop");
-                body(out, inner, depth + 1);
+                body(out, names, inner, depth + 1);
             }
             Statement::Exit(levels) => line(out, depth, &format!("Exit({levels})")),
             Statement::Return(op) => line(out, depth, &format!("Return {}", operand(op))),

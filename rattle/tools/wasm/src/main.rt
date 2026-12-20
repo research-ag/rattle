@@ -120,6 +120,15 @@ fn list(paths: &[String]) -> Result<(), String> {
                 dump::ty(function.result),
             ));
         }
+        for it in unit.declarations() {
+            let kind = match it.item().get() {
+                mir::Declaration::Type(_) => "type",
+                mir::Declaration::Impl(_) => "impl",
+                mir::Declaration::ThreadLocal(_) => "thread local",
+                mir::Declaration::Static(_) => "static",
+            };
+            text.push_str(&format!("  {kind} {}\n", it.name().as_str()));
+        }
         for name in foreign.names() {
             text.push_str(&format!("  foreign {}\n", name.as_str()));
         }
