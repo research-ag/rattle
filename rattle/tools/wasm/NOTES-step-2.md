@@ -111,3 +111,27 @@ static slice_index::main::string-0 at 1114112, 2 bytes: 61 62
 - `StaticPointer` and `Constant::Static` name the `id` field of `mir::Static`, as section 8.10 says.
 - `B = &A` is a `Constant::Static(A, 0)`: its 8 bytes are `A`'s address, 0x110008.
 - `COUNT` comes first because `main` reaches it first: the order is that of first sight, not of declaration.
+
+## T9. `Bulk`, pointer intrinsics, `Transmute`
+
+I tried four probes: `u32::to_le_bytes` and `from_le_bytes`, `str::as_bytes` and `len`, `u64::swap_bytes` and
+friends, and `core::alloc::write_zeros`.
+
+| Form | Result |
+|---|---|
+| `Transmute` of an aggregate to a value | lowered, tested by `transmute`: `core::slice::loading::join_u32` turns `[u8; 4]` into `u32`, and `store_u32` turns `[u8; 2]` into `u16`. A load from the slot's start. |
+| `Transmute` of a value, or into an aggregate | refused: no program reaches one |
+| `Bulk(_, FillBytes, [to, byte, size])` | lowered, tested by `fill_bytes`, through `core::alloc::write_zeros`, which is public and not generic |
+| `Bulk(_, CopyBytes or CopyNonoverlapping, ..)` | refused: every caller in `core` (`ptr::accesses`, `slice::copying`, `slice::slots`) is generic |
+| `Offset`, `Distance` | refused: `core` uses neither outside generic code |
+| `Addr`, `WithAddr` | refused: the non-generic users (`slice::loading::load_u64`) are reached only from code that is itself generic, such as slice hashing |
+| `ExposeProvenance`, `WithExposedProvenance` | refused: not found in non-generic code |
+
+The probes also met `Unary SwapBytes`, `Unary LeadingZeros` and `Binary RotateLeft` on `U64`, which step 1
+refuses, and `str::len`, which is generic. `transmute` brought the first test of the `Unaligned` projection:
+`store_u32` stores through `Place { .., projections: [Unaligned] }`.
+
+Rule R12 made me take out what I had written for a form that no test reaches: `SizeOf` and `AlignOf`, constants of
+pointer types, operators on pointers (section 8.1 allows comparisons), and `Fetch` with `BitAnd`, `BitOr` or
+`BitXor` (`core`'s `fetch_or` is a loop on `exchange`, so `atomics` never produces `Fetch(BitOr)`). They are refused
+by name.

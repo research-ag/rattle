@@ -44,6 +44,9 @@ PROGRAMS = [
     ("option_ref", 32),
     ("static_ref", 12),
     ("atomics", 31),
+    # T9: forms that only `core` produces.
+    ("transmute", 10),
+    ("fill_bytes", 9),
 ]
 
 # Programs whose statics are built by a `const fn`.
@@ -75,6 +78,9 @@ WASM = [name for name, _ in PROGRAMS[:17]] + [
     "statics",
     "static_ref",
     "atomics",
+    # T9
+    "transmute",
+    "fill_bytes",
 ]
 
 [

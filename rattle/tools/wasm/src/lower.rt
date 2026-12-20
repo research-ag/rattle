@@ -15,7 +15,7 @@ use codegen::Unit;
 use layout::{Concrete, Environment, Types};
 use limits::CompilationConfig;
 use mir::{
-    Arm, BinaryOp, Body, Entry, FunctionRef, IntTy, Intrinsic, List, Mode, Operand, Place, Projection, Rvalue,
+    Arm, BinaryOp, Body, BulkOp, Entry, FunctionRef, IntTy, Intrinsic, List, Mode, Operand, Place, Projection, Rvalue,
     Statement, Ty, UnaryOp,
 };
 use std::collections::BTreeMap;
@@ -329,10 +329,8 @@ impl<'c, 't, 'a> Lowering<'c, 't, 'a> {
                 Ok(())
             }
             Class::Bool => Err(String::from("a Bool constant that isn't 0 or 1")),
-            Class::Pointer => {
-                self.code.i64_const(bits as u64 as i64);
-                Ok(())
-            }
+            // No test program has a pointer constant (rule R12).
+            Class::Pointer => Err(String::from("a constant of a pointer type")),
             Class::Memory(_) => Err(String::from("a constant of an aggregate type")),
             Class::Int(it) => {
                 let value = canonical(it, bits);
@@ -457,7 +455,7 @@ impl<'c, 't, 'a> Lowering<'c, 't, 'a> {
                 Ok(())
             }
             Statement::Vector(..) => Err(String::from("Vector")),
-            Statement::Bulk(..) => Err(String::from("Bulk")),
+            Statement::Bulk(target, bulk, operands) => self.bulk(target, bulk, operands),
             Statement::ReadConstant(..) => Err(String::from("ReadConstant")),
             Statement::WithWitness(..) => Err(String::from("WithWitness")),
             Statement::Label(_) => Err(String::from("Label")),
@@ -568,16 +566,9 @@ impl<'c, 't, 'a> Lowering<'c, 't, 'a> {
                 self.place(place)?;
                 Ok(Class::Pointer)
             }
-            Rvalue::SizeOf(ty) => {
-                let (size, _) = frame::size_and_align(self.class(ty)?);
-                self.code.i64_const(as_i64(size)?);
-                Ok(Class::Int(IntTy::U64))
-            }
-            Rvalue::AlignOf(ty) => {
-                let (_, align) = frame::size_and_align(self.class(ty)?);
-                self.code.i64_const(as_i64(align)?);
-                Ok(Class::Int(IntTy::U64))
-            }
+            // No test program produces these, so they stay refused (rule R12).
+            Rvalue::SizeOf(_) => Err(String::from("SizeOf")),
+            Rvalue::AlignOf(_) => Err(String::from("AlignOf")),
             Rvalue::ConstValue(term) => {
                 let concrete = self
                     .environment
@@ -651,11 +642,8 @@ impl<'c, 't, 'a> Lowering<'c, 't, 'a> {
 
     fn binary(&mut self, op: BinaryOp, ty: Ty, a: Operand, b: Operand) -> Result<Class, String> {
         let scalar = self.class(ty)?;
-        let is_comparison = matches!(
-            op,
-            BinaryOp::Eq | BinaryOp::Ne | BinaryOp::Lt | BinaryOp::Le | BinaryOp::Gt | BinaryOp::Ge
-        );
-        let is_value = matches!(scalar, Class::Bool | Class::Int(_)) || (scalar == Class::Pointer && is_comparison);
+        // Section 8.1 allows comparisons of pointers, but no test program produces one (rule R12).
+        let is_value = matches!(scalar, Class::Bool | Class::Int(_));
         if !is_value {
             return Err(format!("{} on {scalar:?}", op_name(op)));
         }
@@ -1321,11 +1309,10 @@ impl<'c, 't, 'a> Lowering<'c, 't, 'a> {
                     return Err(format!("Fetch on {class:?}"));
                 };
                 let wide = class.is_wide();
+                // `core` writes `fetch_and`, `fetch_or` and `fetch_xor` as loops on `exchange`, so only the sum
+                // has a test (rule R12).
                 let opcode = match binary {
                     BinaryOp::Add(Mode::Wrapping) => if wide { op::I64_ADD } else { op::I32_ADD },
-                    BinaryOp::BitAnd => if wide { op::I64_AND } else { op::I32_AND },
-                    BinaryOp::BitOr => if wide { op::I64_OR } else { op::I32_OR },
-                    BinaryOp::BitXor => if wide { op::I64_XOR } else { op::I32_XOR },
                     other => return Err(format!("Fetch with {}", op_name(other))),
                 };
                 let [pointer, operand] = list.as_slice() else {
@@ -1344,7 +1331,54 @@ impl<'c, 't, 'a> Lowering<'c, 't, 'a> {
                 self.code.local_get(old);
                 Ok(class)
             }
+            Intrinsic::Transmute(from, to) => {
+                let (from_class, to_class) = (self.class(from)?, self.class(to)?);
+                if frame::size_and_align(from_class).0 != frame::size_and_align(to_class).0 {
+                    return Err(String::from("a Transmute between types of different sizes"));
+                }
+                let [value] = list.as_slice() else {
+                    return Err(String::from("Transmute without one operand"));
+                };
+                match from_class {
+                    // An aggregate becomes a value by a load from its start.
+                    Class::Memory(_) => {
+                        let Operand::Copy(local) = *value else {
+                            return Err(String::from("a constant of an aggregate type"));
+                        };
+                        self.local_address(local)?;
+                        self.load(to_class)?;
+                    }
+                    // No test reaches a Transmute of a value, so it stays refused (rule R12).
+                    _ => return Err(format!("a Transmute from {from_class:?} to {to_class:?}")),
+                }
+                Ok(to_class)
+            }
             other => Err(format!("the intrinsic {other:?}")),
+        }
+    }
+
+    /// `Bulk`: only `FillBytes` has a test, so only it is lowered. Its local receives a unit.
+    fn bulk(&mut self, target: u32, bulk: BulkOp, operands: List<'_, Operand>) -> Result<(), String> {
+        let (class, _) = self.local(target)?;
+        if class != Class::Unit {
+            return Err(format!("Bulk into a local of {class:?}"));
+        }
+        let mut list = Vec::new();
+        for operand in operands {
+            list.push(operand);
+        }
+        match bulk {
+            BulkOp::FillBytes => {
+                let [to, byte, size] = list.as_slice() else {
+                    return Err(String::from("Bulk FillBytes without three operands"));
+                };
+                self.operand_of(Class::Pointer, *to)?;
+                self.operand_of(Class::Int(IntTy::U8), *byte)?;
+                self.operand_of(Class::Int(IntTy::U64), *size)?;
+                self.code.memory_fill();
+                Ok(())
+            }
+            other => Err(format!("Bulk {other:?}")),
         }
     }
 
