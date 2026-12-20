@@ -1,0 +1,135 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! `mir_to_wasm` turns the MIR of a program of integers and booleans into a WebAssembly module.
+//!
+//! `README.md` says what it supports.
+
+#![targets("x86_64-linux")]
+#![dialect(Rust)]
+
+mod dump;
+mod lower;
+mod program;
+
+use base::ItemId;
+use codegen::Unit;
+use limits::CompilationConfig;
+use mir_library::Foreign;
+use std::fs;
+use std::io::{self, Write};
+use std::process::ExitCode;
+
+const USAGE: &str = "usage: mir_to_wasm list MIR...
+       mir_to_wasm dump CRATE MIR...
+       mir_to_wasm compile CRATE OUTPUT MIR...";
+
+fn main() -> ExitCode {
+    let Ok(mut arguments) = std::env::try_args() else {
+        print("error: can't read the arguments as UTF-8");
+        return ExitCode::FAILURE;
+    };
+    arguments.next();
+    let words: Vec<String> = arguments.collect();
+
+    match run(&words) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(errors) => {
+            print(&errors);
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn print(text: &str) {
+    // If this can't be written, the status still says how the run went.
+    let _ = io::stderr().write_all(format!("{text}\n").as_bytes());
+}
+
+fn run(words: &[String]) -> Result<(), String> {
+    match words {
+        [command, files @ ..] if command.as_str() == "list" && !files.is_empty() => list(files),
+        [command, name, files @ ..] if command.as_str() == "dump" && !files.is_empty() => {
+            let units = read_all(files)?;
+            let text = dump::program(&units, name)?;
+            io::stdout()
+                .write_all(text.as_bytes())
+                .map_err(|error| format!("error: can't print the dump: {error}"))
+        }
+        [command, name, output, files @ ..] if command.as_str() == "compile" && !files.is_empty() => {
+            let units = read_all(files)?;
+            let bytes = lower::program(&units, name)?;
+            fs::write(output.as_str(), &bytes)
+                .map_err(|error| format!("error: can't write {output}: {error}"))
+        }
+        _ => Err(String::from(USAGE)),
+    }
+}
+
+fn limits_and_contents(file: &[u8]) -> Option<(CompilationConfig, &[u8])> {
+    let (_, rest) = file_header::Header::split(file)?;
+    let (_, rest) = file_header::split_versions(rest)?;
+    codegen::split_limits(rest)
+}
+
+fn read(path: &str) -> Result<Vec<u8>, String> {
+    fs::read(path).map_err(|error| format!("error: can't read {path}: {error}"))
+}
+
+fn damaged(path: &str) -> String {
+    format!("error: {path} is damaged, or is the wrong kind of file")
+}
+
+fn read_one(path: &str) -> Result<(Unit, Foreign), String> {
+    let file = read(path)?;
+    let (_, rest) = limits_and_contents(&file).ok_or_else(|| damaged(path))?;
+    let (unit, foreign): (Unit, Foreign) = encoding::from_bytes(rest).map_err(|_| damaged(path))?;
+    Ok((unit, foreign))
+}
+
+fn read_all(paths: &[String]) -> Result<Vec<Unit>, String> {
+    let mut units = Vec::new();
+    for path in paths {
+        let (unit, _) = read_one(path)?;
+        units.push(unit);
+    }
+    Ok(units)
+}
+
+/// Each function of each file, and then the file's foreign names. It follows nothing.
+fn list(paths: &[String]) -> Result<(), String> {
+    let mut text = String::new();
+    for path in paths {
+        let (unit, foreign) = read_one(path)?;
+        text.push_str(&format!("{path}\n"));
+        for it in unit.functions() {
+            let function = it.item().get();
+            let generic = if function.generics.parameter_count == 0 {
+                ""
+            } else {
+                " generic"
+            };
+            let mut parameters = Vec::new();
+            for ty in function.parameters {
+                parameters.push(dump::ty(ty));
+            }
+            text.push_str(&format!(
+                "  fn {}{generic} ({}) -> {}\n",
+                it.name().as_str(),
+                parameters.join(", "),
+                dump::ty(function.result),
+            ));
+        }
+        for name in foreign.names() {
+            text.push_str(&format!("  foreign {}\n", name.as_str()));
+        }
+    }
+    io::stdout()
+        .write_all(text.as_bytes())
+        .map_err(|error| format!("error: can't print the list: {error}"))
+}
+
+/// The id of the program's `main`.
+pub fn main_id(name: &str) -> ItemId {
+    ItemId::root(name).child("main")
+}

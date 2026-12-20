@@ -1,0 +1,186 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! The MIR of the functions that `main` reaches, as text.
+
+use crate::program;
+use codegen::Unit;
+use mir::{Body, FunctionRef, IntTy, Operand, Rvalue, Statement, Ty};
+
+pub fn program(units: &[Unit], name: &str) -> Result<String, String> {
+    let functions = program::index(units);
+    let main = program::find_main(&functions, name)?;
+    let reached = program::reach(&functions, main);
+
+    let mut out = String::new();
+    for (number, it) in reached.order.iter().enumerate() {
+        let function = it.item().get();
+        let mut parameters = Vec::new();
+        let mut local = 0u32;
+        for ty in function.parameters {
+            parameters.push(format!("_{local}: {}", self::ty(ty)));
+            local += 1;
+        }
+        out.push_str(&format!(
+            "fn {number} {}({}) -> {}\n",
+            it.name().as_str(),
+            parameters.join(", "),
+            self::ty(function.result),
+        ));
+        if function.generics.parameter_count != 0 {
+            out.push_str(&format!("  generic parameters: {}\n", function.generics.parameter_count));
+        }
+        for term in function.generics.terms {
+            out.push_str(&format!("  term {term:?}\n"));
+        }
+        if !matches!(function.entry, mir::Entry::Start) {
+            out.push_str("  entry: resumes\n");
+        }
+        for ty in function.variables {
+            out.push_str(&format!("  let _{local}: {}\n", self::ty(ty)));
+            local += 1;
+        }
+        body(&mut out, function.body, 1);
+        out.push('\n');
+    }
+    for line in reached.missing {
+        out.push_str(&format!("{line}\n"));
+    }
+    Ok(out)
+}
+
+pub fn int_ty(ty: IntTy) -> &'static str {
+    match ty {
+        IntTy::U8 => "U8",
+        IntTy::U16 => "U16",
+        IntTy::U32 => "U32",
+        IntTy::U64 => "U64",
+        IntTy::U128 => "U128",
+        IntTy::I8 => "I8",
+        IntTy::I16 => "I16",
+        IntTy::I32 => "I32",
+        IntTy::I64 => "I64",
+        IntTy::I128 => "I128",
+    }
+}
+
+pub fn ty(ty: Ty) -> String {
+    match ty {
+        Ty::Unit => String::from("Unit"),
+        Ty::Bool => String::from("Bool"),
+        Ty::Usize => String::from("Usize"),
+        Ty::Isize => String::from("Isize"),
+        Ty::Int(it) => String::from(int_ty(it)),
+        Ty::Term(index) => format!("Term({index})"),
+        other => format!("{other:?}"),
+    }
+}
+
+pub fn operand(op: Operand) -> String {
+    match op {
+        Operand::Copy(local) => format!("_{local}"),
+        Operand::Constant(t, bits) => format!("const {} {bits}", ty(t)),
+        Operand::WideConstant(t, bits) => format!("wide const {} {bits}", ty(t)),
+    }
+}
+
+fn rvalue(rv: Rvalue<'_>) -> String {
+    match rv {
+        Rvalue::Operand(op) => format!("Operand({})", operand(op)),
+        Rvalue::Unary(op, t, a) => format!("Unary({op:?}, {}, {})", ty(t), operand(a)),
+        Rvalue::Binary(op, t, a, b) => {
+            format!("Binary({op:?}, {}, {}, {})", ty(t), operand(a), operand(b))
+        }
+        Rvalue::Cast(from, to, a) => format!("Cast({}, {}, {})", ty(from), ty(to), operand(a)),
+        Rvalue::TruncatingCast(from, to, a) => {
+            format!("TruncatingCast({}, {}, {})", ty(from), ty(to), operand(a))
+        }
+        other => format!("{other:?}"),
+    }
+}
+
+fn function_ref(callee: FunctionRef<'_>) -> String {
+    match callee {
+        FunctionRef::Function(id, arguments) => {
+            if arguments.len() == 0 {
+                format!("{id:?}")
+            } else {
+                format!("{id:?} with {arguments:?}")
+            }
+        }
+        other => format!("{other:?}"),
+    }
+}
+
+fn operands(list: mir::List<'_, Operand>) -> String {
+    let mut words = Vec::new();
+    for op in list {
+        words.push(operand(op));
+    }
+    words.join(", ")
+}
+
+fn line(out: &mut String, depth: usize, text: &str) {
+    for _ in 0..depth {
+        out.push_str("  ");
+    }
+    out.push_str(text);
+    out.push('\n');
+}
+
+fn body(out: &mut String, statements: Body<'_>, depth: usize) {
+    if statements.is_empty() {
+        line(out, depth, "(nothing)");
+        return;
+    }
+    for statement in statements {
+        match statement {
+            Statement::Assign(local, rv) => line(out, depth, &format!("_{local} = {}", rvalue(rv))),
+            Statement::Call(local, callee, arguments) => line(
+                out,
+                depth,
+                &format!("_{local} = call {}({})", function_ref(callee), operands(arguments)),
+            ),
+            Statement::WithStorage(local, t, inner) => {
+                line(out, depth, &format!("WithStorage _{local}: {}", ty(t)));
+                body(out, inner, depth + 1);
+            }
+            Statement::WithWitness(table, trait_id, _, _, inner) => {
+                line(out, depth, &format!("WithWitness {} {trait_id:?}", operand(table)));
+                body(out, inner, depth + 1);
+            }
+            Statement::Cond(test, on_true, on_false) => {
+                line(out, depth, &format!("Cond {}", operand(test)));
+                body(out, on_true, depth + 1);
+                line(out, depth, "else");
+                body(out, on_false, depth + 1);
+            }
+            Statement::Switch(test, arms, otherwise) => {
+                line(out, depth, &format!("Switch {}", operand(test)));
+                for arm in arms {
+                    let mut keys = Vec::new();
+                    for key in arm.keys {
+                        keys.push(format!("{key}"));
+                    }
+                    line(out, depth, &format!("case {}", keys.join(" | ")));
+                    body(out, arm.body, depth + 1);
+                }
+                line(out, depth, "otherwise");
+                body(out, otherwise, depth + 1);
+            }
+            Statement::Block(inner) => {
+                line(out, depth, "Block");
+                body(out, inner, depth + 1);
+            }
+            Statement::Loop(inner) => {
+                line(out, depth, "Loop");
+                body(out, inner, depth + 1);
+            }
+            Statement::Exit(levels) => line(out, depth, &format!("Exit({levels})")),
+            Statement::Return(op) => line(out, depth, &format!("Return {}", operand(op))),
+            Statement::Abort(kind) => line(out, depth, &format!("Abort({kind:?})")),
+            Statement::Unreachable => line(out, depth, "Unreachable"),
+            other => line(out, depth, &format!("{other:?}")),
+        }
+    }
+}

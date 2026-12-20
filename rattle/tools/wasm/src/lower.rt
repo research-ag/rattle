@@ -1,0 +1,653 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! Lowers MIR to WebAssembly, by sections 8.4 to 8.8 of `SPEC.md`.
+//!
+//! Every local and every value on the stack is canonical: a `Bool` is 0 or 1, a narrow unsigned
+//! integer is zero-extended to 32 bits and a narrow signed one is sign-extended.
+
+use crate::dump;
+use crate::program::{self, Reached};
+use base::ItemId;
+use codegen::Unit;
+use mir::{
+    Arm, BinaryOp, Body, Entry, FunctionRef, IntTy, List, Mode, Operand, Rvalue, Statement, Term,
+    Ty, UnaryOp,
+};
+use std::collections::BTreeMap;
+use wasm_encoder::{Code, Function, ValType, module, op};
+
+/// A value that this step supports. Every integer has at most 64 bits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Scalar {
+    Unit,
+    Bool,
+    Int(IntTy),
+}
+
+impl Scalar {
+    fn val(self) -> Option<ValType> {
+        match self {
+            Scalar::Unit => None,
+            Scalar::Bool => Some(ValType::I32),
+            Scalar::Int(IntTy::U64 | IntTy::I64) => Some(ValType::I64),
+            Scalar::Int(_) => Some(ValType::I32),
+        }
+    }
+
+    fn is_signed(self) -> bool {
+        match self {
+            Scalar::Int(it) => it.is_signed(),
+            _ => false,
+        }
+    }
+
+    fn is_wide(self) -> bool {
+        self.val() == Some(ValType::I64)
+    }
+}
+
+/// The module, or every error.
+pub fn program(units: &[Unit], name: &str) -> Result<Vec<u8>, String> {
+    let functions = program::index(units);
+    let main = program::find_main(&functions, name)?;
+    let reached = program::reach(&functions, main);
+
+    let mut errors = reached.missing.clone();
+    let mut lowered = Vec::new();
+    for it in &reached.order {
+        match lower(&it.item().get(), &reached) {
+            Ok(function) => lowered.push(function),
+            Err(what) => errors.push(format!(
+                "error: {}: unsupported MIR: {what}",
+                it.name().as_str()
+            )),
+        }
+    }
+    if !errors.is_empty() {
+        return Err(errors.join("\n"));
+    }
+    Ok(module(&lowered, "main"))
+}
+
+fn int_name(it: IntTy) -> String {
+    format!("the type {}", dump::int_ty(it))
+}
+
+fn lower(function: &mir::Function<'_>, reached: &Reached<'_>) -> Result<Function, String> {
+    if function.generics.parameter_count != 0 {
+        return Err(String::from("a generic function"));
+    }
+    if !matches!(function.entry, Entry::Start) {
+        return Err(String::from("a coroutine's entry"));
+    }
+
+    // Only terms that name a type can be used.
+    let mut terms = Vec::new();
+    for term in function.generics.terms.clone() {
+        terms.push(match term {
+            Term::Type(ty) => Some(ty),
+            _ => None,
+        });
+    }
+    let mut lowering = Lowering {
+        terms,
+        types: Vec::new(),
+        locals: Vec::new(),
+        numbers: &reached.numbers,
+        code: Code::new(),
+        frames: Vec::new(),
+        result: Scalar::Unit,
+    };
+
+    let (mut parameters, mut locals) = (Vec::new(), Vec::new());
+    let mut next = 0u32;
+    for ty in function.parameters.clone() {
+        if let Some(val) = lowering.declare(ty, &mut next)? {
+            parameters.push(val);
+        }
+    }
+    for ty in function.variables.clone() {
+        if let Some(val) = lowering.declare(ty, &mut next)? {
+            locals.push(val);
+        }
+    }
+    let result = lowering.scalar(function.result)?;
+    lowering.result = result;
+
+    lowering.body(function.body.clone())?;
+    lowering.code.op(op::UNREACHABLE);
+    Ok(Function {
+        parameters,
+        results: result.val().into_iter().collect(),
+        locals,
+        code: lowering.code,
+    })
+}
+
+struct Lowering<'n> {
+    terms: Vec<Option<Ty>>,
+    /// By MIR local.
+    types: Vec<Scalar>,
+    /// The Wasm local of each MIR local, or `None` for a unit.
+    locals: Vec<Option<u32>>,
+    numbers: &'n BTreeMap<ItemId, u32>,
+    code: Code,
+    /// One entry for each open `block`, `loop` and `if`: whether it is a MIR `Block` or `Loop`.
+    frames: Vec<bool>,
+    result: Scalar,
+}
+
+/// The name of an operator, and of its mode if it has one.
+fn op_name(op: BinaryOp) -> String {
+    let text = format!("{op:?}");
+    match text.split_once('(') {
+        Some((name, mode)) => format!("Binary {name} in {} mode", mode.trim_end_matches(')')),
+        None => format!("Binary {text}"),
+    }
+}
+
+impl<'n> Lowering<'n> {
+    fn scalar(&self, ty: Ty) -> Result<Scalar, String> {
+        let mut ty = ty;
+        // A term may name another term, but not without end.
+        for _ in 0..16 {
+            return match ty {
+                Ty::Unit => Ok(Scalar::Unit),
+                Ty::Bool => Ok(Scalar::Bool),
+                Ty::Usize => Ok(Scalar::Int(IntTy::U64)),
+                Ty::Isize => Ok(Scalar::Int(IntTy::I64)),
+                Ty::Int(it) if it.width() > 64 => Err(int_name(it)),
+                Ty::Int(it) => Ok(Scalar::Int(it)),
+                Ty::Term(index) => match self.terms.get(index as usize) {
+                    Some(Some(named)) => {
+                        ty = *named;
+                        continue;
+                    }
+                    _ => Err(format!("the type Term({index})")),
+                },
+                other => Err(format!("the type {}", dump::ty(other))),
+            };
+        }
+        Err(String::from("a term that names itself"))
+    }
+
+    /// Gives the next MIR local its Wasm local, unless it is a unit.
+    fn declare(&mut self, ty: Ty, next: &mut u32) -> Result<Option<ValType>, String> {
+        let scalar = self.scalar(ty)?;
+        self.types.push(scalar);
+        let val = scalar.val();
+        if val.is_some() {
+            self.locals.push(Some(*next));
+            *next += 1;
+        } else {
+            self.locals.push(None);
+        }
+        Ok(val)
+    }
+
+    fn local(&self, local: u32) -> Result<(Scalar, Option<u32>), String> {
+        let scalar = self.types.get(local as usize).copied();
+        let index = self.locals.get(local as usize).copied();
+        match (scalar, index) {
+            (Some(scalar), Some(index)) => Ok((scalar, index)),
+            _ => Err(format!("the local _{local}, which the function lacks")),
+        }
+    }
+
+    /// The type of an operand, without its code.
+    fn operand_type(&self, operand: Operand) -> Result<Scalar, String> {
+        match operand {
+            Operand::Copy(local) => Ok(self.local(local)?.0),
+            Operand::Constant(ty, _) => self.scalar(ty),
+            Operand::WideConstant(..) => Err(String::from("WideConstant")),
+        }
+    }
+
+    /// Pushes an operand, and gives its type.
+    fn operand(&mut self, operand: Operand) -> Result<Scalar, String> {
+        match operand {
+            Operand::Copy(local) => {
+                let (scalar, index) = self.local(local)?;
+                if let Some(index) = index {
+                    self.code.local_get(index);
+                }
+                Ok(scalar)
+            }
+            Operand::Constant(ty, bits) => {
+                let scalar = self.scalar(ty)?;
+                self.constant(scalar, bits as u128)?;
+                Ok(scalar)
+            }
+            Operand::WideConstant(..) => Err(String::from("WideConstant")),
+        }
+    }
+
+    /// Pushes the canonical value of these bits, which are at the type's width.
+    fn constant(&mut self, scalar: Scalar, bits: u128) -> Result<(), String> {
+        match scalar {
+            Scalar::Unit => Ok(()),
+            Scalar::Bool if bits < 2 => {
+                self.code.i32_const(bits as i32);
+                Ok(())
+            }
+            Scalar::Bool => Err(String::from("a Bool constant that isn't 0 or 1")),
+            Scalar::Int(it) => {
+                let value = canonical(it, bits);
+                if scalar.is_wide() {
+                    self.code.i64_const(value);
+                } else {
+                    self.code.i32_const(value as i32);
+                }
+                Ok(())
+            }
+        }
+    }
+
+    /// The same constant, at the Wasm type of `scalar`.
+    fn number(&mut self, scalar: Scalar, n: i64) {
+        if scalar.is_wide() {
+            self.code.i64_const(n);
+        } else {
+            self.code.i32_const(n as i32);
+        }
+    }
+
+    fn normalize(&mut self, scalar: Scalar) {
+        match scalar {
+            Scalar::Int(IntTy::U8) => {
+                self.code.i32_const(255);
+                self.code.op(op::I32_AND);
+            }
+            Scalar::Int(IntTy::U16) => {
+                self.code.i32_const(65535);
+                self.code.op(op::I32_AND);
+            }
+            Scalar::Int(IntTy::I8) => self.code.op(op::I32_EXTEND8_S),
+            Scalar::Int(IntTy::I16) => self.code.op(op::I32_EXTEND16_S),
+            _ => {}
+        }
+    }
+
+    /// Opens a `block`, `loop` or `if`.
+    fn begin(&mut self, opcode: u8, is_mir_scope: bool) {
+        self.code.begin(opcode);
+        self.frames.push(is_mir_scope);
+    }
+
+    fn end(&mut self) {
+        self.code.op(op::END);
+        self.frames.pop();
+    }
+
+    fn body(&mut self, body: Body<'_>) -> Result<(), String> {
+        for statement in body {
+            self.statement(statement)?;
+        }
+        Ok(())
+    }
+
+    fn statement(&mut self, statement: Statement<'_>) -> Result<(), String> {
+        match statement {
+            Statement::Assign(target, rvalue) => {
+                let (expected, index) = self.local(target)?;
+                let found = self.rvalue(rvalue)?;
+                if found.val() != expected.val() {
+                    return Err(format!("an assignment of a {found:?} to a {expected:?}"));
+                }
+                if let Some(index) = index {
+                    self.code.local_set(index);
+                }
+                Ok(())
+            }
+            Statement::Call(target, callee, arguments) => {
+                let (id, generic_arguments) = match callee {
+                    FunctionRef::Function(id, generic_arguments) => (id, generic_arguments),
+                    FunctionRef::Method(..) => return Err(String::from("a method call")),
+                    FunctionRef::Indirect(_) => return Err(String::from("an indirect call")),
+                    FunctionRef::IndirectC(_) => return Err(String::from("an indirect C call")),
+                };
+                if generic_arguments.len() != 0 {
+                    return Err(String::from("a generic call"));
+                }
+                let Some(number) = self.numbers.get(&id).copied() else {
+                    return Err(String::from("a call to a function that has no MIR"));
+                };
+                let (_, index) = self.local(target)?;
+                for argument in arguments {
+                    self.operand(argument)?;
+                }
+                self.code.call(number);
+                if let Some(index) = index {
+                    self.code.local_set(index);
+                }
+                Ok(())
+            }
+            Statement::Cond(test, on_true, on_false) => {
+                if self.operand(test)? != Scalar::Bool {
+                    return Err(String::from("a condition that isn't a Bool"));
+                }
+                self.begin(op::IF, false);
+                self.body(on_true)?;
+                self.code.op(op::ELSE);
+                self.body(on_false)?;
+                self.end();
+                Ok(())
+            }
+            Statement::Switch(test, arms, otherwise) => self.switch(test, arms, otherwise),
+            Statement::Block(body) => {
+                self.begin(op::BLOCK, true);
+                self.body(body)?;
+                self.end();
+                Ok(())
+            }
+            Statement::Loop(body) => {
+                self.begin(op::LOOP, true);
+                self.body(body)?;
+                // A MIR loop starts again when its body ends.
+                self.code.br(0);
+                self.end();
+                Ok(())
+            }
+            Statement::Exit(depth) => {
+                let target = self.exit_target(depth)?;
+                self.code.br(target);
+                Ok(())
+            }
+            Statement::Return(value) => {
+                let found = self.operand(value)?;
+                if found.val() != self.result.val() {
+                    return Err(format!("a return of a {found:?} from a function of {:?}", self.result));
+                }
+                self.code.op(op::RETURN);
+                Ok(())
+            }
+            Statement::Abort(_) | Statement::Unreachable => {
+                self.code.op(op::UNREACHABLE);
+                Ok(())
+            }
+            Statement::Store(..) => Err(String::from("Store")),
+            Statement::Vector(..) => Err(String::from("Vector")),
+            Statement::Bulk(..) => Err(String::from("Bulk")),
+            Statement::ReadConstant(..) => Err(String::from("ReadConstant")),
+            Statement::WithStorage(..) => Err(String::from("WithStorage")),
+            Statement::WithWitness(..) => Err(String::from("WithWitness")),
+            Statement::Label(_) => Err(String::from("Label")),
+        }
+    }
+
+    /// The `br` depth of MIR's `Exit(depth)`, which counts only blocks and loops.
+    fn exit_target(&self, depth: u32) -> Result<u32, String> {
+        let mut remaining = depth;
+        let mut above = 0u32;
+        for &is_mir_scope in self.frames.iter().rev() {
+            if is_mir_scope {
+                if remaining == 0 {
+                    return Ok(above);
+                }
+                remaining -= 1;
+            }
+            above += 1;
+        }
+        Err(format!("Exit({depth}) with too few enclosing blocks and loops"))
+    }
+
+    /// A chain of `if`s, one for each arm.
+    fn switch(
+        &mut self,
+        test: Operand,
+        arms: List<'_, Arm<'_>>,
+        otherwise: Body<'_>,
+    ) -> Result<(), String> {
+        let scalar = self.operand_type(test)?;
+        let Scalar::Int(_) = scalar else {
+            return Err(format!("a Switch on a {scalar:?}"));
+        };
+        let eq = if scalar.is_wide() { op::I64_EQ } else { op::I32_EQ };
+
+        let mut opened = 0;
+        for arm in arms {
+            let mut is_first = true;
+            for key in arm.keys {
+                self.operand(test)?;
+                self.constant(scalar, key)?;
+                self.code.op(eq);
+                if !is_first {
+                    self.code.op(op::I32_OR);
+                }
+                is_first = false;
+            }
+            if is_first {
+                // An arm with no keys is never taken.
+                self.code.i32_const(0);
+            }
+            self.begin(op::IF, false);
+            opened += 1;
+            self.body(arm.body)?;
+            self.code.op(op::ELSE);
+        }
+        self.body(otherwise)?;
+        for _ in 0..opened {
+            self.end();
+        }
+        Ok(())
+    }
+
+    /// Pushes an rvalue, and gives its type.
+    fn rvalue(&mut self, rvalue: Rvalue<'_>) -> Result<Scalar, String> {
+        match rvalue {
+            Rvalue::Operand(operand) => self.operand(operand),
+            Rvalue::Unary(op, ty, a) => self.unary(op, ty, a),
+            Rvalue::Binary(op, ty, a, b) => self.binary(op, ty, a, b),
+            Rvalue::Cast(from, to, a) | Rvalue::TruncatingCast(from, to, a) => self.cast(from, to, a),
+            Rvalue::MulAdd(..) => Err(String::from("MulAdd")),
+            Rvalue::SaturatingCast(..) => Err(String::from("SaturatingCast")),
+            Rvalue::BitCast(..) => Err(String::from("BitCast")),
+            Rvalue::RoundingCast(..) => Err(String::from("RoundingCast")),
+            Rvalue::ChooseBits(..) => Err(String::from("ChooseBits")),
+            Rvalue::Construct(..) => Err(String::from("Construct")),
+            Rvalue::Extract(..) => Err(String::from("Extract")),
+            Rvalue::VariantOf(..) => Err(String::from("VariantOf")),
+            Rvalue::Load(..) => Err(String::from("Load")),
+            Rvalue::AddressOf(..) => Err(String::from("AddressOf")),
+            Rvalue::VariantAt(..) => Err(String::from("VariantAt")),
+            Rvalue::SizeOf(..) => Err(String::from("SizeOf")),
+            Rvalue::AlignOf(..) => Err(String::from("AlignOf")),
+            Rvalue::SizeFrom(..) => Err(String::from("SizeFrom")),
+            Rvalue::AlignFrom(..) => Err(String::from("AlignFrom")),
+            Rvalue::ConstValue(..) => Err(String::from("ConstValue")),
+            Rvalue::IsSame(..) => Err(String::from("IsSame")),
+            Rvalue::FunctionPointer(..) => Err(String::from("FunctionPointer")),
+            Rvalue::CFunctionPointer(..) => Err(String::from("CFunctionPointer")),
+            Rvalue::TablePointer(..) => Err(String::from("TablePointer")),
+            Rvalue::StaticPointer(..) => Err(String::from("StaticPointer")),
+            Rvalue::ThreadLocalPointer(..) => Err(String::from("ThreadLocalPointer")),
+            Rvalue::Intrinsic(..) => Err(String::from("Intrinsic")),
+        }
+    }
+
+    /// Pushes an operand that has to have this type.
+    fn operand_of(&mut self, scalar: Scalar, operand: Operand) -> Result<(), String> {
+        let found = self.operand(operand)?;
+        if found != scalar {
+            return Err(format!("an operand of {found:?} where {scalar:?} is expected"));
+        }
+        Ok(())
+    }
+
+    fn unary(&mut self, op: UnaryOp, ty: Ty, a: Operand) -> Result<Scalar, String> {
+        let scalar = self.scalar(ty)?;
+        match (op, scalar) {
+            (UnaryOp::Not, Scalar::Bool) => {
+                self.operand_of(scalar, a)?;
+                self.code.op(op::I32_EQZ);
+            }
+            (UnaryOp::Not, Scalar::Int(_)) => {
+                self.operand_of(scalar, a)?;
+                self.number(scalar, -1);
+                self.code.op(if scalar.is_wide() { op::I64_XOR } else { op::I32_XOR });
+                self.normalize(scalar);
+            }
+            (UnaryOp::Neg, Scalar::Int(_)) => {
+                self.number(scalar, 0);
+                self.operand_of(scalar, a)?;
+                self.code.op(if scalar.is_wide() { op::I64_SUB } else { op::I32_SUB });
+                self.normalize(scalar);
+            }
+            _ => return Err(format!("Unary {op:?} on {scalar:?}")),
+        }
+        Ok(scalar)
+    }
+
+    fn binary(&mut self, op: BinaryOp, ty: Ty, a: Operand, b: Operand) -> Result<Scalar, String> {
+        let scalar = self.scalar(ty)?;
+        if scalar == Scalar::Unit {
+            return Err(format!("{} on Unit", op_name(op)));
+        }
+        let (wide, signed) = (scalar.is_wide(), scalar.is_signed());
+        // The `i32` instruction, the `i64` one, and whether to normalize after it.
+        let pick = |narrow: u8, long: u8| if wide { long } else { narrow };
+        let pick_signed = |narrow_s: u8, narrow_u: u8, long_s: u8, long_u: u8| match (wide, signed) {
+            (false, true) => narrow_s,
+            (false, false) => narrow_u,
+            (true, true) => long_s,
+            (true, false) => long_u,
+        };
+        let is_int = matches!(scalar, Scalar::Int(_));
+        let plain = |mode: Mode| matches!(mode, Mode::Strict | Mode::Wrapping);
+
+        let (opcode, normalizes, result) = match op {
+            BinaryOp::Add(mode) if is_int && plain(mode) => (pick(op::I32_ADD, op::I64_ADD), true, scalar),
+            BinaryOp::Sub(mode) if is_int && plain(mode) => (pick(op::I32_SUB, op::I64_SUB), true, scalar),
+            BinaryOp::Mul(mode) if is_int && plain(mode) => (pick(op::I32_MUL, op::I64_MUL), true, scalar),
+            BinaryOp::Div(Mode::Wrapping)
+                if matches!(scalar, Scalar::Int(IntTy::I32 | IntTy::I64)) =>
+            {
+                return Err(format!("{} on {scalar:?}", op_name(op)));
+            }
+            BinaryOp::Div(mode) if is_int && plain(mode) => (
+                pick_signed(op::I32_DIV_S, op::I32_DIV_U, op::I64_DIV_S, op::I64_DIV_U),
+                true,
+                scalar,
+            ),
+            BinaryOp::Rem(mode) if is_int && plain(mode) => (
+                pick_signed(op::I32_REM_S, op::I32_REM_U, op::I64_REM_S, op::I64_REM_U),
+                false,
+                scalar,
+            ),
+            BinaryOp::BitAnd => (pick(op::I32_AND, op::I64_AND), false, scalar),
+            BinaryOp::BitOr => (pick(op::I32_OR, op::I64_OR), false, scalar),
+            BinaryOp::BitXor => (pick(op::I32_XOR, op::I64_XOR), false, scalar),
+            BinaryOp::Shl(mode) if is_int && plain(mode) => {
+                self.operand_of(scalar, a)?;
+                self.shift_amount(scalar, b)?;
+                self.code.op(pick(op::I32_SHL, op::I64_SHL));
+                self.normalize(scalar);
+                return Ok(scalar);
+            }
+            BinaryOp::Shr(mode) if is_int && plain(mode) => {
+                self.operand_of(scalar, a)?;
+                self.shift_amount(scalar, b)?;
+                self.code.op(pick_signed(op::I32_SHR_S, op::I32_SHR_U, op::I64_SHR_S, op::I64_SHR_U));
+                return Ok(scalar);
+            }
+            BinaryOp::Eq => (pick(op::I32_EQ, op::I64_EQ), false, Scalar::Bool),
+            BinaryOp::Ne => (pick(op::I32_NE, op::I64_NE), false, Scalar::Bool),
+            BinaryOp::Lt => (
+                pick_signed(op::I32_LT_S, op::I32_LT_U, op::I64_LT_S, op::I64_LT_U),
+                false,
+                Scalar::Bool,
+            ),
+            BinaryOp::Le => (
+                pick_signed(op::I32_LE_S, op::I32_LE_U, op::I64_LE_S, op::I64_LE_U),
+                false,
+                Scalar::Bool,
+            ),
+            BinaryOp::Gt => (
+                pick_signed(op::I32_GT_S, op::I32_GT_U, op::I64_GT_S, op::I64_GT_U),
+                false,
+                Scalar::Bool,
+            ),
+            BinaryOp::Ge => (
+                pick_signed(op::I32_GE_S, op::I32_GE_U, op::I64_GE_S, op::I64_GE_U),
+                false,
+                Scalar::Bool,
+            ),
+            BinaryOp::ThreeWay if is_int => {
+                let gt = pick_signed(op::I32_GT_S, op::I32_GT_U, op::I64_GT_S, op::I64_GT_U);
+                let lt = pick_signed(op::I32_LT_S, op::I32_LT_U, op::I64_LT_S, op::I64_LT_U);
+                self.operand_of(scalar, a)?;
+                self.operand_of(scalar, b)?;
+                self.code.op(gt);
+                self.operand_of(scalar, a)?;
+                self.operand_of(scalar, b)?;
+                self.code.op(lt);
+                self.code.op(op::I32_SUB);
+                return Ok(Scalar::Int(IntTy::I8));
+            }
+            _ => return Err(format!("{} on {scalar:?}", op_name(op))),
+        };
+        self.operand_of(scalar, a)?;
+        self.operand_of(scalar, b)?;
+        self.code.op(opcode);
+        if normalizes {
+            self.normalize(scalar);
+        }
+        Ok(result)
+    }
+
+    /// Pushes a shift's amount at the Wasm type of the shifted value, reduced to its width.
+    fn shift_amount(&mut self, scalar: Scalar, amount: Operand) -> Result<(), String> {
+        let found = self.operand(amount)?;
+        if !matches!(found, Scalar::Int(_)) {
+            return Err(format!("a shift by a {found:?}"));
+        }
+        match (found.is_wide(), scalar.is_wide()) {
+            (false, true) => self.code.op(op::I64_EXTEND_I32_U),
+            (true, false) => self.code.op(op::I32_WRAP_I64),
+            _ => {}
+        }
+        match scalar {
+            Scalar::Int(IntTy::U8 | IntTy::I8) => {
+                self.code.i32_const(7);
+                self.code.op(op::I32_AND);
+            }
+            Scalar::Int(IntTy::U16 | IntTy::I16) => {
+                self.code.i32_const(15);
+                self.code.op(op::I32_AND);
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn cast(&mut self, from: Ty, to: Ty, a: Operand) -> Result<Scalar, String> {
+        let (source, target) = (self.scalar(from)?, self.scalar(to)?);
+        if !matches!(source, Scalar::Bool | Scalar::Int(_)) || !matches!(target, Scalar::Int(_)) {
+            return Err(format!("a cast from {source:?} to {target:?}"));
+        }
+        self.operand_of(source, a)?;
+        match (source.is_wide(), target.is_wide()) {
+            (false, false) => self.normalize(target),
+            (false, true) if source.is_signed() => self.code.op(op::I64_EXTEND_I32_S),
+            (false, true) => self.code.op(op::I64_EXTEND_I32_U),
+            (true, false) => {
+                self.code.op(op::I32_WRAP_I64);
+                self.normalize(target);
+            }
+            (true, true) => {}
+        }
+        Ok(target)
+    }
+}
+
+/// The canonical value of bits at a type's width: sign-extended for a signed type.
+fn canonical(it: IntTy, bits: u128) -> i64 {
+    let width = it.width();
+    let mask: u64 = if width >= 64 { u64::MAX } else { (1u64 << width) - 1 };
+    let mut value = (bits as u64) & mask;
+    if it.is_signed() && width < 64 && (value >> (width - 1)) & 1 == 1 {
+        value |= !mask;
+    }
+    value as i64
+}

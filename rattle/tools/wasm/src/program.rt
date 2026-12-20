@@ -1,0 +1,112 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! The functions that `main` reaches, and their numbers.
+
+use base::ItemId;
+use codegen::{Named, Unit};
+use mir::{Body, FunctionRef, PackedFunction, Statement};
+use std::collections::BTreeMap;
+
+pub type Functions<'u> = BTreeMap<ItemId, &'u Named<PackedFunction>>;
+
+/// Every function of every unit, by its id.
+pub fn index(units: &[Unit]) -> Functions<'_> {
+    let mut functions = BTreeMap::new();
+    for unit in units {
+        for it in unit.functions() {
+            functions.insert(it.id(), it);
+        }
+    }
+    functions
+}
+
+/// What the `interpret` step accepts as `main`.
+fn can_be_main(function: &mir::Function<'_>) -> bool {
+    function.generics.parameter_count == 0
+        && function.parameters.len() == 0
+        && matches!(function.result, mir::Ty::Int(mir::IntTy::U8))
+}
+
+/// The program's `main`, or the error that it has none.
+pub fn find_main<'u>(functions: &Functions<'u>, name: &str) -> Result<&'u Named<PackedFunction>, String> {
+    let error = || format!("error: {name}::main isn't a function that can be main");
+    let it = *functions.get(&crate::main_id(name)).ok_or_else(error)?;
+    if can_be_main(&it.item().get()) {
+        Ok(it)
+    } else {
+        Err(error())
+    }
+}
+
+/// The functions in the order of their numbers, which is the order in which they are reached.
+pub struct Reached<'u> {
+    pub order: Vec<&'u Named<PackedFunction>>,
+    pub numbers: BTreeMap<ItemId, u32>,
+    /// A function's calls to functions that have no MIR.
+    pub missing: Vec<String>,
+}
+
+/// Walks from `main`, which gets number 0. A callee gets the next number when it is first seen,
+/// with a body read in statement order and nested bodies in place.
+pub fn reach<'u>(functions: &Functions<'u>, main: &'u Named<PackedFunction>) -> Reached<'u> {
+    let mut reached = Reached {
+        order: vec![main],
+        numbers: BTreeMap::new(),
+        missing: Vec::new(),
+    };
+    reached.numbers.insert(main.id(), 0);
+
+    let mut next = 0;
+    while let Some(it) = reached.order.get(next).copied() {
+        next += 1;
+        let mut callees = Vec::new();
+        calls(it.item().get().body, &mut callees);
+
+        let mut lacks = false;
+        for id in callees {
+            if reached.numbers.contains_key(&id) {
+                continue;
+            }
+            match functions.get(&id) {
+                Some(callee) => {
+                    let number = reached.order.len() as u32;
+                    reached.numbers.insert(id, number);
+                    reached.order.push(*callee);
+                }
+                None => lacks = true,
+            }
+        }
+        if lacks {
+            reached.missing.push(format!(
+                "error: {}: calls a function that has no MIR",
+                it.name().as_str()
+            ));
+        }
+    }
+    reached
+}
+
+/// The callees of direct calls, in statement order.
+fn calls(body: Body<'_>, out: &mut Vec<ItemId>) {
+    for statement in body {
+        match statement {
+            Statement::Call(_, FunctionRef::Function(id, _), _) => out.push(id),
+            Statement::WithStorage(_, _, inner)
+            | Statement::WithWitness(_, _, _, _, inner)
+            | Statement::Block(inner)
+            | Statement::Loop(inner) => calls(inner, out),
+            Statement::Cond(_, on_true, on_false) => {
+                calls(on_true, out);
+                calls(on_false, out);
+            }
+            Statement::Switch(_, arms, otherwise) => {
+                for arm in arms {
+                    calls(arm.body, out);
+                }
+                calls(otherwise, out);
+            }
+            _ => {}
+        }
+    }
+}
