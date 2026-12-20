@@ -124,7 +124,7 @@ friends, and `core::alloc::write_zeros`.
 | `Bulk(_, FillBytes, [to, byte, size])` | lowered, tested by `fill_bytes`, through `core::alloc::write_zeros`, which is public and not generic |
 | `Bulk(_, CopyBytes or CopyNonoverlapping, ..)` | refused: every caller in `core` (`ptr::accesses`, `slice::copying`, `slice::slots`) is generic |
 | `Offset`, `Distance` | refused: `core` uses neither outside generic code |
-| `Addr`, `WithAddr` | refused: the non-generic users (`slice::loading::load_u64`) are reached only from code that is itself generic, such as slice hashing |
+| `Addr`, `WithAddr` | refused: the one non-generic user, `slice::loading::load_u64`, is called only by `hash::fold::FoldHasher::mix_bytes`, which also needs `carrying_mul_add`, a 128-bit intrinsic this step refuses. The others (`cell::Cell::swap`, `mem::swapping`, `ptr`) are generic |
 | `ExposeProvenance`, `WithExposedProvenance` | refused: not found in non-generic code |
 
 The probes also met `Unary SwapBytes`, `Unary LeadingZeros` and `Binary RotateLeft` on `U64`, which step 1
