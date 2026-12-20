@@ -157,13 +157,13 @@ fn body(out: &mut String, statements: Body<'_>, depth: usize) {
             }
             Statement::Switch(test, arms, otherwise) => {
                 line(out, depth, &format!("Switch {}", operand(test)));
-                for arm in arms {
-                    let mut keys = Vec::new();
-                    for key in arm.keys {
-                        keys.push(format!("{key}"));
+                for mir::Arm { keys, body: inner } in arms {
+                    let mut words = Vec::new();
+                    for key in keys {
+                        words.push(format!("{key}"));
                     }
-                    line(out, depth, &format!("case {}", keys.join(" | ")));
-                    body(out, arm.body, depth + 1);
+                    line(out, depth, &format!("case {}", words.join(" | ")));
+                    body(out, inner, depth + 1);
                 }
                 line(out, depth, "otherwise");
                 body(out, otherwise, depth + 1);

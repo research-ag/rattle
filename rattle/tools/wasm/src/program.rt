@@ -101,8 +101,8 @@ fn calls(body: Body<'_>, out: &mut Vec<ItemId>) {
                 calls(on_false, out);
             }
             Statement::Switch(_, arms, otherwise) => {
-                for arm in arms {
-                    calls(arm.body, out);
+                for mir::Arm { keys: _, body } in arms {
+                    calls(body, out);
                 }
                 calls(otherwise, out);
             }

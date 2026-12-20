@@ -140,10 +140,23 @@ struct Lowering<'n> {
 
 /// The name of an operator, and of its mode if it has one.
 fn op_name(op: BinaryOp) -> String {
-    let text = format!("{op:?}");
-    match text.split_once('(') {
-        Some((name, mode)) => format!("Binary {name} in {} mode", mode.trim_end_matches(')')),
-        None => format!("Binary {text}"),
+    let (name, mode) = match op {
+        BinaryOp::Add(mode) => ("Add", Some(mode)),
+        BinaryOp::Sub(mode) => ("Sub", Some(mode)),
+        BinaryOp::Mul(mode) => ("Mul", Some(mode)),
+        BinaryOp::Div(mode) => ("Div", Some(mode)),
+        BinaryOp::Rem(mode) => ("Rem", Some(mode)),
+        BinaryOp::Min(mode) => ("Min", Some(mode)),
+        BinaryOp::Max(mode) => ("Max", Some(mode)),
+        BinaryOp::Minimum(mode) => ("Minimum", Some(mode)),
+        BinaryOp::Maximum(mode) => ("Maximum", Some(mode)),
+        BinaryOp::Shl(mode) => ("Shl", Some(mode)),
+        BinaryOp::Shr(mode) => ("Shr", Some(mode)),
+        _ => ("", None),
+    };
+    match mode {
+        Some(mode) => format!("Binary {name} in {mode:?} mode"),
+        None => format!("Binary {op:?}"),
     }
 }
 
@@ -406,9 +419,9 @@ impl<'n> Lowering<'n> {
         let eq = if scalar.is_wide() { op::I64_EQ } else { op::I32_EQ };
 
         let mut opened = 0;
-        for arm in arms {
+        for Arm { keys, body } in arms {
             let mut is_first = true;
-            for key in arm.keys {
+            for key in keys {
                 self.operand(test)?;
                 self.constant(scalar, key)?;
                 self.code.op(eq);
@@ -423,7 +436,7 @@ impl<'n> Lowering<'n> {
             }
             self.begin(op::IF, false);
             opened += 1;
-            self.body(arm.body)?;
+            self.body(body)?;
             self.code.op(op::ELSE);
         }
         self.body(otherwise)?;
