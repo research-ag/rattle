@@ -1,0 +1,15 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+use core::sync::atomic::{AtomicU32, Ordering};
+
+static CELL: AtomicU32 = AtomicU32::new(5);
+
+fn main() -> u8 {
+    CELL.store(8, Ordering::SeqCst);
+    let old = CELL.swap(9, Ordering::SeqCst);
+    let _ = CELL.compare_exchange(9, 20, Ordering::SeqCst, Ordering::SeqCst);
+    let _ = CELL.compare_exchange(1, 99, Ordering::SeqCst, Ordering::SeqCst);
+    CELL.fetch_or(3, Ordering::SeqCst);
+    (old + CELL.load(Ordering::SeqCst)) as u8
+}

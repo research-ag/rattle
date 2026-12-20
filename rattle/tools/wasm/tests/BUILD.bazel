@@ -24,6 +24,34 @@ PROGRAMS = [
     ("division", 55),
     ("casts", 66),
     ("aborts", PANICKED),
+    # Step 2: memory and aggregates.
+    ("storage", 7),
+    ("struct_value", 7),
+    ("struct_ref", 13),
+    ("enum_match", 44),
+    ("array", 20),
+    ("statics", 45),
+    ("tuple", 92),
+    ("slice_index", 201),
+    ("for_range", 45),
+    ("recursion_frames", 21),
+    ("deep_frames", 200),
+    ("nested", 24),
+    ("array_of_structs", 66),
+    ("array_value", 43),
+    ("repeat", 29),
+    ("enum_in_memory", 41),
+    ("option_ref", 32),
+    ("static_ref", 12),
+    ("atomics", 31),
+]
+
+# Programs whose statics are built by a `const fn`.
+CONST_EVAL = ["statics", "static_ref", "atomics"]
+
+# The programs that `mir_to_wasm` compiles so far. It grows task by task, up to all of `PROGRAMS`.
+WASM = [name for name, _ in PROGRAMS[:17]] + [
+    "for_range",
 ]
 
 [
@@ -33,12 +61,13 @@ PROGRAMS = [
         root = "programs/" + name + ".rt",
         status = status,
         proved = False,
+        const_eval = name in CONST_EVAL,
         deps = [],
     )
     for name, status in PROGRAMS
 ]
 
-[wasm_module(name = name + "_wasm", program = name) for name, _ in PROGRAMS]
+[wasm_module(name = name + "_wasm", program = name) for name in WASM]
 
 genrule(
     name = "expected",
@@ -46,10 +75,11 @@ genrule(
     cmd = "printf '%s' '" + "".join([
         "%s %s\n" % (name, "trap" if status == PANICKED else status)
         for name, status in PROGRAMS
+        if name in WASM
     ]) + "' > $@",
 )
 
-REFUSED = ["refuses_float", "refuses_storage"]
+REFUSED = ["refuses_float", "refuses_generic_call"]
 
 [
     rattle_binary(
