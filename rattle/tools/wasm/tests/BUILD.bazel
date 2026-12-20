@@ -49,19 +49,23 @@ genrule(
     ]) + "' > $@",
 )
 
+REFUSED = ["refuses_float", "refuses_storage"]
+
 [
-    (
-        rattle_binary(
-            name = name,
-            srcs = ["programs/" + name + ".rt"],
-            root = "programs/" + name + ".rt",
-            proved = False,
-        ),
-        wasm_refusal_test(
-            name = name + "_test",
-            program = name,
-            error = "unsupported MIR",
-        ),
+    rattle_binary(
+        name = name,
+        srcs = ["programs/" + name + ".rt"],
+        root = "programs/" + name + ".rt",
+        proved = False,
     )
-    for name in ["refuses_float", "refuses_storage"]
+    for name in REFUSED
+]
+
+[
+    wasm_refusal_test(
+        name = name + "_test",
+        program = name,
+        error = "unsupported MIR",
+    )
+    for name in REFUSED
 ]
