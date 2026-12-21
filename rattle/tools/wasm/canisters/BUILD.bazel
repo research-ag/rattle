@@ -55,6 +55,16 @@ rattle_library(
     for name in ["hello", "echo", "counter", "library"]
 ]
 
+# The optimized path of `SPEC-step-5.md`: `canister-o3`.
+[
+    canister_module(
+        name = name + "_o3_wasm",
+        canister = ":" + name,
+        optimized = True,
+    )
+    for name in ["hello", "echo", "counter", "library"]
+]
+
 crate_mir(
     name = "hello_mir",
     crate = ":hello",

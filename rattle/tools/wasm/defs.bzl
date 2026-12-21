@@ -13,7 +13,7 @@ def _wasm_module_impl(ctx):
     mir = ctx.attr.program[CrateInfo].mir.to_list()
     out = ctx.actions.declare_file(ctx.label.name + ".wasm")
     arguments = ctx.actions.args()
-    arguments.add("compile")
+    arguments.add("compile-o3" if ctx.attr.optimized else "compile")
     arguments.add(_crate_name(ctx.attr.program))
     arguments.add(out)
     arguments.add_all(mir)
@@ -31,6 +31,7 @@ wasm_module = rule(
     doc = "The WebAssembly module of a program, which exports its `main` as `main`.",
     implementation = _wasm_module_impl,
     attrs = {
+        "optimized": attr.bool(doc = "Whether the tool runs the compiler's MIR optimizer first: `compile-o3`."),
         "program": attr.label(providers = [CrateInfo], mandatory = True),
         "_tool": attr.label(default = "//tools/wasm:mir_to_wasm", executable = True, cfg = "exec"),
     },
@@ -40,7 +41,7 @@ def _canister_module_impl(ctx):
     mir = ctx.attr.canister[CrateInfo].mir.to_list()
     out = ctx.actions.declare_file(ctx.label.name + ".wasm")
     arguments = ctx.actions.args()
-    arguments.add("canister")
+    arguments.add("canister-o3" if ctx.attr.optimized else "canister")
     arguments.add(out)
     arguments.add_all(mir)
     ctx.actions.run(
@@ -58,6 +59,7 @@ canister_module = rule(
     implementation = _canister_module_impl,
     attrs = {
         "canister": attr.label(providers = [CrateInfo], mandatory = True),
+        "optimized": attr.bool(doc = "Whether the tool runs the compiler's MIR optimizer first: `canister-o3`."),
         "_tool": attr.label(default = "//tools/wasm:mir_to_wasm", executable = True, cfg = "exec"),
     },
 )
@@ -95,20 +97,23 @@ def wasm_refusal_test(name, program, error, **kwargs):
 
 def _canister_refusal_test_impl(ctx):
     mir = ctx.attr.canister[CrateInfo].mir.to_list()
-    return _refusal_script(ctx, mir, ["canister", "$TEST_TMPDIR/out.wasm"])
+    command = "canister-o3" if ctx.attr.optimized else "canister"
+    return _refusal_script(ctx, mir, [command, "$TEST_TMPDIR/out.wasm"])
 
 _canister_refusal_test = rule(
     implementation = _canister_refusal_test_impl,
     attrs = {
         "canister": attr.label(providers = [CrateInfo], mandatory = True),
         "error": attr.string(doc = "Text that the tool's errors have to contain.", mandatory = True),
+        "optimized": attr.bool(doc = "Whether the command is `canister-o3`."),
         "_tool": attr.label(default = "//tools/wasm:mir_to_wasm", executable = True, cfg = "target"),
     },
     test = True,
 )
 
 def canister_refusal_test(name, canister, error, **kwargs):
-    """Checks that `mir_to_wasm canister` refuses the crate, writes nothing, and says `error` as one whole line."""
+    """Checks that `mir_to_wasm canister`, or `canister-o3` with `optimized = True`, refuses the crate, writes nothing,
+    and says `error` as one whole line."""
     _canister_refusal_test(name = name, canister = canister, error = error, **dict({"size": "small"}, **kwargs))
 
 def _crate_mir_impl(ctx):
