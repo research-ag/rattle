@@ -1,0 +1,156 @@
+# Notes on step 6: the heap
+
+What the session that implemented [`SPEC-step-6.md`](SPEC-step-6.md) found. The base is `775d8cf93`: the tip of `wasm-backend-step-5`, `3af730b70`, with the spec added. Counts of instructions say which of the four builds they are from: plain (`canister-plain`), plain after `wasm-opt`, default (`canister`) without `wasm-opt`, and the release build (`canister` and then `wasm-opt -O3 --optimize-instructions`).
+
+## 1. Result
+
+Expected numbers, worked out from the base before the final run (section 9.5):
+
+- `bazel test //tools/wasm/...`: the base has 208 tests (`bazel query 'tests(//tools/wasm/...)'` on the base's BUILD files). This step adds three for each of the 13 new programs that end (native, baseline, interpreter) and the two refusal tests of `refuses_no_allocator`: **249**.
+- `tests/check.sh`: the base prints 264 `ok` lines, four for each program in `WASM` or `TRAPS` (one for each build). This step adds 13 programs to `WASM` and `heap_abort` to `TRAPS`: 264 + 14 × 4 = **320**.
+- `canisters/check.sh`: the base prints 257 `ok` lines (56 cases × 4, 6 modules validated × 4, 6 determinism checks, 2 dumps, `same replies`). `buffer` adds 9 cases × 4, 4 validations, its determinism check and `ok dump (buffer)`: 42. `journal` adds 28 cases × 4, 4 validations and its determinism check: 117. Total **416**.
+
+The checklist of section 10:
+
+1. Only files under `rattle/tools/wasm/` differ from the base (`git diff --name-only 775d8cf93`).
+2. `bazel test //tools/wasm/...`: 249 tests pass, the number worked out.
+3. `tests/check.sh`: 320 `ok` lines, exit 0, the number worked out.
+4. `canisters/check.sh`: 416 `ok` lines, exit 0, the number worked out, with `ok same replies (release, plain)`.
+5. `canisters/measure.sh`: `ok measure`. Step 5's guard holds, and its count of record is still **186,778**.
+6. Every module (140) and every dump (138) that existed at the base is the same bytes (R18): checked after each task and at the end.
+7. The 13 programs of section 9.1 that end give their status in all four builds, natively, from the baseline and in the interpreter, `heap_align` with the change of part 2. `heap_abort` traps with `unreachable` in all four builds. `heap_abort` dies by a signal natively (`SIGTRAP`), as `overflow` does, so it has no `program_test`.
+8. The 37 cases of section 9.2 pass in all four builds.
+9. All eight forms are lowered and tested (part 3).
+10. No file of the library is changed or copied (R28).
+11. The module has one global, the stack pointer, and no memory maximum: `wasm-tools print` of `buffer` and `journal` shows `(memory (;0;) i64 18)` and one global.
+12. Two runs of `compile` and of `compile-plain` give the same bytes for `vec_box` and `pages`, and two runs of `canister` and of `canister-plain` for `buffer` and `journal`. Every module of both paths passes `wasm-tools validate` in the check scripts.
+13. One form came in under R21: unsigned saturating `Add`, on `u64` only (part 3).
+14. The trial of task T8 is in part 8. Its scratch package was deleted, and nothing of it is committed.
+15. `README.md` has a section on the heap: what a crate needs, what `bump` does not do, and `ic0::State`.
+16. This file.
+
+## 2. Deviations
+
+- **A thread local's terms.** Section 8.5 says to refuse a thread local whose terms are not empty, unless a program of this step has one. Both of them have one: `pages::COUNT` and `bump::TOP` have terms without being generic. Their environment is built from the terms as a static's is (`Generics { parameter_count: 0, terms }`), and no thread local is refused.
+- **`heap_align`** checks boxes of types aligned to 1, 2, 8 and 16 bytes, and blocks aligned to 64 and 4,096 bytes from `alloc::alloc::alloc` with a `Layout`, freed with `dealloc`. The tool refuses every type aligned to more than 16 bytes (`types.rt`, `MAX_ALIGN`: frames are aligned to 16), and `Box::new` takes its value by move, so boxes of types aligned to 64 and 4,096 bytes are refused on both paths: `an alignment of 64 bytes`. No document designs frames aligned to more (section 12). The heap's alignment is still tested to 4,096. This was option (a) of three sent to the planning session; the user chose it before an answer came.
+- **`measure.sh`, the sort row.** Section 9.3 compares `buffer`'s `sorted` with `generic`'s whole message for the same bytes. `generic` has no method that counts its whole message, and giving it one would change its module (R18). The row beside `sorted` is `library`'s `cost`, the whole message of the same sort of the same 64 descending bytes, without a heap or an argument.
+- **Counting methods.** `buffer` has `sorted_count`, `boxes_count` and `squares_count`, and `journal` has `fill_count`. Each is its method with a reply that starts with the instruction counter, as 8 bytes. They are for `measure.sh` only, as `churn` is.
+- **`ic0::argument_part`**, a helper that copies part of the argument, so that `collect` and `append` push the bytes of an argument of any length.
+- **`vec_large`** pushes `(i % 256) as u8`. `i as u8` is a lossy cast, which the interpreter faults on (`LossyCast`). The status, the last byte, is the same: 159.
+- **`refuses_no_allocator`**: both commands refuse it, so both are tested, each with its own first line (part 5).
+- `canisters/check.sh` names its canisters once, in an array.
+
+## 3. The forms
+
+| Form | Lowered in | Test | Reached on |
+|---|---|---|---|
+| Pointer constants, `i64.const bits` | `lower.rt`, `constant` | `pointer_constant` | plain: `pointer_constant`; both: every program that allocates (`vec_box`: 2 default, 5 plain) |
+| `AlignOf`, `i64.const` of the layout's alignment | `lower.rt`, `Rvalue::AlignOf` | `align_of` | plain only: `align_of` (6), and every program that allocates. The optimizer folds every one |
+| `Max` in strict mode: `if b > a {b} else {a}` | `lower.rt`, `binary` | `max_strict` | both: `max_strict` (6 default, 2 plain), and each program that grows a vector |
+| `Bulk CopyNonoverlapping`: `memory.copy`, target first | `lower.rt`, `bulk` | `copy_bulk` | both: `copy_bulk` (3 default, 1 plain), and each program that grows a vector |
+| `ThreadLocalPointer`: a static of zeros after the statics | `statics.rt`, `lay_out`; `lower.rt` | `pages` | both: `pages`, and `bump::TOP` in every program that allocates |
+| `MapPages`: `memory.grow`, the code of section 8.6 | `lower.rt`, `intrinsic` | `pages` | both: `pages` (4), and `bump`'s `refill` and `map_alone` |
+| `UnmapPages`: nothing, gives unit | `lower.rt`, `intrinsic` | `pages` | both: `pages` only |
+| `RemapPages`: `i64.const 0` | `lower.rt`, `intrinsic` | `pages` | both: `pages` only |
+
+Under R21, from `SPEC-step-3.md` section 8.9: **unsigned saturating `Add`**, only on `u64` (R12). `vec_try` reaches it on both paths, in `Vec::try_reserve` (default: `vec_try::main`; plain: `core::num::unsigned::arithmetic::impl-usize::saturating_add`), and `journal`'s `try_grow` does too. Saturating `Sub`, and the narrow widths, stay refused: no test reaches them.
+
+`dump` and `dump-plain` print a line for each thread local after the statics: `thread local bump::TOP at 1114232, 8 bytes: 00 00 00 00 00 00 00 00`. The static's line for `journal::LOG` shows `Vec::new()`'s dangling pointer, written as eight bytes, low byte first (section 8.5).
+
+## 4. What `vec_box` still refused at the start of T3
+
+**Nothing, on either path.** After T1 and T2, `compile` and `compile-plain` both write `vec_box`'s module, and it gives 14 in all four builds. The forms behind the pointer constants that step 5's notes expected were `ThreadLocalPointer` and `MapPages`, which T2 had brought in.
+
+The only form that a program of part C reached beyond the eight is saturating `Add` on `u64` (part 3), and the only refusal is `heap_align`'s alignment (part 2).
+
+## 5. The canisters
+
+| | Default: instances | Plain: instances | Default, raw | Release | Plain, raw | Plain, after `wasm-opt` |
+|---|---|---|---|---|---|---|
+| `buffer` | 24 of 24 functions | 133 of 108 | 16,486 bytes | 9,033 | 24,521 | 10,439 |
+| `journal` | 23 of 23 functions | 116 of 108 | 12,967 bytes | 7,060 | 20,872 | 10,705 |
+
+Both have the imports `ic0.trap` (import 0), `msg_arg_data_size`, `msg_arg_data_copy`, `msg_reply_data_append` and `msg_reply`, and `ic0.performance_counter` for the counting methods.
+
+The reject texts that PocketIC gave, with code 5, in all four builds:
+
+- `fill_then_trap`: "Error from Canister …: Canister called `ic0.trap` with message: 'filled, then trapped'."
+- `grow` of 2^50 bytes: "Error from Canister …: Canister trapped: unreachable." `reserve` calls `out_of_memory`, which aborts.
+
+`refuses_no_allocator`: no command writes a module.
+
+- `canister`: `error: refuses_no_allocator::push: calls a function that has no MIR` (then `alloc::vec::buffer::grow_to`).
+- `canister-plain`: `error: alloc::alloc::give_back: calls a function that has no MIR` (then `take` and `resize`).
+
+The functions without MIR are the three `extern` functions that `#[global_allocator]` would define. The optimizer inlines `alloc`'s callers of them into `push`.
+
+## 6. `State`
+
+The sketch of section 8.8 compiled as written, with `RefCell`, on both paths and in the first build. `RefCell::new` and `Vec::new` give the static's initial value: `journal::LOG` is 32 bytes, the borrow flag and then the vector's header. `UnsafeCell` was not tried: nothing stopped `RefCell`. A second `with` inside the first would panic, and the message would trap. No case does that.
+
+## 7. What the heap costs
+
+The new table of `measure.sh`. The counts are of the whole message, read by the method just before it replies:
+
+| What the heap costs | Plain, raw | Plain, after wasm-opt | Default, no wasm-opt | Release |
+|---|---|---|---|---|
+| `buffer` `sorted`, 64 descending bytes | 3,312,526 | 2,294,123 | 610,694 | 506,975 |
+| `library` `cost`, the same sort without a heap or an argument | 3,008,902 | 2,019,453 | 357,237 | 269,284 |
+| `buffer` `boxes`, n = 1 | 327,539 | 325,542 | 323,685 | 322,869 |
+| `buffer` `boxes`, n = 1,001 | 2,048,195 | 1,414,918 | 590,341 | 431,853 |
+| `buffer` `squares`, n = 1,000 | 979,494 | 827,846 | 397,078 | 385,752 |
+| `buffer` `squares`, n = 100,000 | 67,357,938 | 52,552,111 | 10,042,157 | 9,040,195 |
+| `journal` `fill`, n = 100,000 into an empty log | 15,637,521 | 8,431,690 | 9,222,993 | 6,120,986 |
+| `journal` memory after install, bytes | 1,213,286 | 1,203,119 | 1,205,381 | 1,199,474 |
+| `journal` memory after `fill` 100,000, bytes | 1,737,574 | 1,727,407 | 1,729,669 | 1,723,762 |
+| `journal` memory after 10 times `fill` 100,000 and `clear`, bytes | 1,737,574 | 1,727,407 | 1,729,669 | 1,723,762 |
+| `journal` memory before `churn` 10, bytes | 1,213,286 | 1,203,119 | 1,205,381 | 1,199,474 |
+| `journal` memory after `churn` 10, bytes | 2,524,006 | 2,513,839 | 2,516,101 | 2,510,194 |
+
+Two runs gave the same numbers.
+
+- **The first allocation.** A message that makes one box costs 322,869 instructions on the release build, and nearly the same on the plain path (327,539): it is the memory's growth and the first touch of the new pages, not the code. The sort with a heap costs 237,691 more than `library`'s `cost` on the release build. That difference is the argument's copy and pushes plus the first allocation.
+- **One `Box`** after it, with its push and its part of the sum: (431,853 − 322,869) / 1,000 = **109** on the release build, and 1,089 on the plain path after `wasm-opt`.
+- **One push** of a `u64`, with its square and its part of the sum, growth included: (9,040,195 − 385,752) / 99,000 = **87** on the release build, and 522 on the plain path after `wasm-opt`.
+- **One byte appended** to `journal`'s log, through the `RefCell` and with growth: 6,120,986 / 100,000 = **61** on the release build.
+- **Memory.** 100,000 bytes kept take 524,288 bytes of the canister's memory (8 pages of 64 KiB), 5.2 bytes for each byte kept. The vector doubles, and `bump` gives back none of the smaller blocks it leaves. A cleared log keeps its block, so 10 more `fill`s and `clear`s take no more memory. `churn` makes and drops 10 vectors of 100,000 bytes, and the memory grows by 1,310,720 bytes, 2 pages for each. Nothing that is dropped is given back.
+- The memory sizes differ from build to build by the size of the code. Each `memory` case is bounded by ten times the largest of the four: 12,132,860, 17,375,740 and 25,240,060 bytes.
+
+## 8. The library's other allocator
+
+`journal` with `deps` on `//library/heap` in place of `//library/bump` and `static HEAP: Heap = Heap;`, in a scratch package that was deleted afterwards. The tool reads the MIR of `core`, `ic0`, `global`, `alloc`, `os`, `access`, `heap` and `journal`. The trial took under half an hour of its hour.
+
+`canister`: 74 instances, **10 refused**. `canister-plain`: 366 instances of 357 functions, **6 refused**. An instance shows only its first refusal, so both are lower bounds.
+
+| Reason | Default | Plain | Kind |
+|---|---|---|---|
+| `Binary Sub` in saturating mode on `u64` | 3: `heap::local::free_page`, `heap::local::finding::search_left`, `heap::lent::hand_back` | 1: `core::…::impl-usize::saturating_sub` | form, designed in `SPEC-step-3.md` 8.9 |
+| `Unary TrailingZeros` on `u32` | 3: `heap::abandoned::reclaim_freed`, `lend_room`, `lend_free` | 1: `core::num::bits::impl-u32-2::trailing_zeros` | form, designed in 8.9 |
+| `Unary TrailingZeros` on `u64` | 1: `heap::abandoned::visits::put` | 1: `core::num::direct::impl-usize::trailing_zeros` | form, designed in 8.9 |
+| `Bulk CopyBytes` | 1: `heap::alloc::growing::grow` | 1: `heap::alloc::growing::move_up` | form, designed in 8.9 |
+| `Binary Mul` in saturating mode on `u64` | 1: `heap::alloc::kept::take_roomy` | 1: `core::…::impl-usize::saturating_mul` | form, not designed |
+| `FunctionPointer` | 1: `heap::end_with_thread` | 1: `heap::replace_ending` | threads: a destructor for the thread's end, registered through `os::thread_local::register` |
+
+**System calls**: none refused. The only `SystemCall` that `heap` reaches is `report`, in `core::panicking::report`, which the tool already lowers. Its atomics (`CompareExchange`, `Swap`, `Fetch`, `AtomicLoad`, `AtomicStore`) and `MapPages`, `UnmapPages` and `RemapPages` are lowered. So `heap` needs four forms that step 3 designed, one that no document designs (saturating `Mul`), and an answer for thread-end destructors, which in a canister would never run.
+
+## 9. What stops real canisters now
+
+- **Memory is never given back.** `bump` keeps every block, so a canister that makes and drops values grows with every message that changes its state, until the memory is full. `library/heap` gives memory back but needs the forms of part 8.
+- **Upgrades.** There is no stable memory and no `canister_pre_upgrade` or `canister_post_upgrade` in the table of entry points, so the heap and every `State` are lost when the code changes.
+- **Inter-canister calls**: no `ic0.call_*` in the system API's table.
+- **Candid**: arguments and replies are raw bytes.
+- **Types aligned to more than 16 bytes**, function pointers, `dyn`, floats and 128-bit integers are refused.
+- **The first allocation** of a message that grows the memory costs about 320,000 instructions.
+
+## 10. Open problems
+
+- Frames aligned to more than 16 bytes are not designed, so a value of such a type can't be in a frame (part 2).
+- No test reaches `AlignOf` on the default path: the optimizer folds every one.
+- `UnmapPages` does nothing. That is right for `bump`, which never calls it. An allocator that unmaps and maps again would get new pages each time, and the memory would still not shrink.
+- `RemapPages` always gives null, and its caller has to copy. Only `pages` reaches it.
+- Thread locals are one static each, which is right for one thread, as a canister has.
+- What costs most in the first allocation, the growth or the touch of the new pages, was not taken apart.
+
+## 11. Time
+
+The commits of tasks T1 to T7 are minutes apart. Their times are those of the commits, not of the work. T2 took longest, finding what a thread local's terms hold. The trial of T8 took under half an hour.

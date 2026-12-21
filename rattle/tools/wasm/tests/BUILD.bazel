@@ -92,6 +92,7 @@ PROGRAMS = [
     ("vec_large", 159),
     ("vec_zeroed", 36),
     ("vec_try", 37),
+    ("heap_align", 38),
     ("vec_of_boxes", 39),
 ]
 
@@ -104,6 +105,7 @@ HEAP = [
     "vec_large",
     "vec_zeroed",
     "vec_try",
+    "heap_align",
     "vec_of_boxes",
     "heap_abort",
 ]
@@ -183,6 +185,7 @@ WASM = [name for name, _ in PROGRAMS[:17]] + [
     "vec_large",
     "vec_zeroed",
     "vec_try",
+    "heap_align",
     "vec_of_boxes",
 ]
 
