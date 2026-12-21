@@ -51,6 +51,10 @@ fn main() -> u8 {
     let a16 = Box::new(A16(16));
     status += aligned(&a1, 1) + aligned(&a2, 2) + aligned(&a8, 8);
     status += aligned(&a16, 16) + block(100, 64) + block(5000, 4096);
+    // Sizes on both sides of 16,384, so that both `refill` and `map_alone` cut the block, and alignments of the
+    // chunk's size, 65,536, and beyond it.
+    status += block(100, 65_536) + block(20_000, 64) + block(20_000, 4096) + block(20_000, 65_536);
+    status += block(100, 131_072) + block(200_000, 131_072);
     if *a1 != 1 || a2.0 != 2 || *a8 != 8 || a16.0 != 16 {
         status += 10;
     }

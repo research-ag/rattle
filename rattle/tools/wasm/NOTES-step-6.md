@@ -32,7 +32,14 @@ The checklist of section 10:
 ## 2. Deviations
 
 - **A thread local's terms.** Section 8.5 says to refuse a thread local whose terms are not empty, unless a program of this step has one. Both of them have one: `pages::COUNT` and `bump::TOP` have terms without being generic. Their environment is built from the terms as a static's is (`Generics { parameter_count: 0, terms }`), and no thread local is refused.
-- **`heap_align`** checks boxes of types aligned to 1, 2, 8 and 16 bytes, and blocks aligned to 64 and 4,096 bytes from `alloc::alloc::alloc` with a `Layout`, freed with `dealloc`. The tool refuses every type aligned to more than 16 bytes (`types.rt`, `MAX_ALIGN`: frames are aligned to 16), and `Box::new` takes its value by move, so boxes of types aligned to 64 and 4,096 bytes are refused on both paths: `an alignment of 64 bytes`. No document designs frames aligned to more (section 12). The heap's alignment is still tested to 4,096. This was option (a) of three sent to the planning session; the user chose it before an answer came.
+- **`heap_align`** checks boxes of types aligned to 1, 2, 8 and 16 bytes, and blocks aligned to 64 and 4,096 bytes from `alloc::alloc::alloc` with a `Layout`, freed with `dealloc`. The tool refuses every type aligned to more than 16 bytes (`types.rt`, `MAX_ALIGN`: frames are aligned to 16), and `Box::new` takes its value by move, so boxes of types aligned to 64 and 4,096 bytes are refused on both paths, the default path in the caller's frame and the plain path in `Box::new`'s parameter:
+
+  ```
+  compile:       error: heap_align::main: unsupported MIR: an alignment of 64 bytes (Term(10))
+  compile-plain: error: alloc::boxed::impl-Box-T::new with [heap_align::A64]: unsupported MIR: an alignment of 64 bytes (Term(0))
+  ```
+
+  No document designs frames aligned to more (section 12), and `MAX_ALIGN` stays. The heap's alignment beyond a frame's is still tested: blocks aligned to 64, 4,096, 65,536 (a chunk's size) and 131,072, of sizes on both sides of 16,384, so that `bump`'s `refill` and `map_alone` both cut them, each freed with `dealloc`. The status stays 38, and no exact address is checked (R30). This was option (a) of three sent to the planning session; the user chose it before an answer came, and the planning session's answer, which came after the push of T9, chose (a) too and asked for the blocks of 65,536 and 131,072 and of more than 16,384 bytes, added afterwards.
 - **`measure.sh`, the sort row.** Section 9.3 compares `buffer`'s `sorted` with `generic`'s whole message for the same bytes. `generic` has no method that counts its whole message, and giving it one would change its module (R18). The row beside `sorted` is `library`'s `cost`, the whole message of the same sort of the same 64 descending bytes, without a heap or an argument.
 - **Counting methods.** `buffer` has `sorted_count`, `boxes_count` and `squares_count`, and `journal` has `fill_count`. Each is its method with a reply that starts with the instruction counter, as 8 bytes. They are for `measure.sh` only, as `churn` is.
 - **`ic0::argument_part`**, a helper that copies part of the argument, so that `collect` and `append` push the bytes of an argument of any length.
@@ -139,7 +146,8 @@ Two runs gave the same numbers.
 - **Upgrades.** There is no stable memory and no `canister_pre_upgrade` or `canister_post_upgrade` in the table of entry points, so the heap and every `State` are lost when the code changes.
 - **Inter-canister calls**: no `ic0.call_*` in the system API's table.
 - **Candid**: arguments and replies are raw bytes.
-- **Types aligned to more than 16 bytes**, function pointers, `dyn`, floats and 128-bit integers are refused.
+- **Types aligned to more than 16 bytes** are refused on both paths, as a value in a frame and as a parameter (part 2), since frames are aligned to 16. Nothing in the library has one: no `repr(align)` above 16 in `library/`. Real code that would need one: padding to a cache line (64 or 128 bytes), as concurrent code does against false sharing, and page-aligned buffers declared as types; a canister has one thread, so the first matters little. The heap gives blocks of any alignment through `Layout`.
+- Indirect calls (since T10 a function pointer can be stored, but not called), `dyn`, floats and 128-bit integers are refused.
 - **The first allocation** of a message that grows the memory costs about 320,000 instructions.
 
 ## 10. Open problems
