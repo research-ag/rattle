@@ -1,0 +1,181 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! `runner CASES DIRECTORY`: plays the cases of a file against PocketIC, one line of output for each.
+//!
+//! A case is one of
+//!
+//! ```text
+//! install ID MODULE ARGUMENT
+//! query ID METHOD ARGUMENT reply BYTES
+//! update ID METHOD ARGUMENT reply BYTES
+//! query ID METHOD ARGUMENT reject CODE TEXT
+//! update ID METHOD ARGUMENT reject CODE TEXT
+//! ```
+//!
+//! `ARGUMENT` and `BYTES` are lower-case hexadecimal, or `-` for no bytes; `BYTES` may be `*`, any reply.
+//! `TEXT` is the rest of the line, which the reject message has to contain; `*` alone is any message.
+
+use candid::Principal;
+use pocket_ic::{PocketIc, RejectResponse};
+use std::collections::BTreeMap;
+use std::panic::{self, AssertUnwindSafe};
+use std::process::ExitCode;
+
+/// The cycles that each canister gets.
+const CYCLES: u128 = 2_000_000_000_000;
+
+fn main() -> ExitCode {
+    let arguments: Vec<String> = std::env::args().collect();
+    let [_, cases, directory] = arguments.as_slice() else {
+        eprintln!("usage: runner CASES DIRECTORY");
+        return ExitCode::from(2);
+    };
+    let text = match std::fs::read_to_string(cases) {
+        Ok(text) => text,
+        Err(error) => {
+            eprintln!("error: can't read {cases}: {error}");
+            return ExitCode::from(2);
+        }
+    };
+
+    // The server would print its log to our standard output, between the cases' lines.
+    if std::env::var_os("POCKET_IC_MUTE_SERVER").is_none() {
+        // SAFETY: no other thread runs yet.
+        unsafe { std::env::set_var("POCKET_IC_MUTE_SERVER", "1") };
+    }
+    let pic = PocketIc::new();
+    let mut canisters: BTreeMap<String, Option<Principal>> = BTreeMap::new();
+    let mut failed = false;
+    for (index, line) in text.lines().enumerate() {
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let number = index + 1;
+        match run(&pic, &mut canisters, directory, line) {
+            Ok(None) => println!("ok {number}: {line}"),
+            Ok(Some(printed)) => println!("ok {number}: {line} got {printed}"),
+            Err(got) => {
+                failed = true;
+                println!("FAILED {number}: {line} got {got}");
+            }
+        }
+    }
+    if failed { ExitCode::FAILURE } else { ExitCode::SUCCESS }
+}
+
+/// Runs one case. `Ok(Some(..))` is a reply that `*` let pass, to be printed; `Err` says what came back.
+fn run(
+    pic: &PocketIc,
+    canisters: &mut BTreeMap<String, Option<Principal>>,
+    directory: &str,
+    line: &str,
+) -> Result<Option<String>, String> {
+    let words: Vec<&str> = line.split(' ').collect();
+    match words.as_slice() {
+        ["install", id, module, argument] => {
+            let argument = bytes(argument)?;
+            let path = format!("{directory}/{module}.wasm");
+            let wasm = std::fs::read(&path).map_err(|error| format!("can't read {path}: {error}"))?;
+            let canister = pic.create_canister();
+            pic.add_cycles(canister, CYCLES);
+            // `install_canister` panics when PocketIC refuses the module: that is a failed case.
+            let hook = panic::take_hook();
+            panic::set_hook(Box::new(|_| {}));
+            let installed =
+                panic::catch_unwind(AssertUnwindSafe(|| pic.install_canister(canister, wasm, argument, None)));
+            panic::set_hook(hook);
+            match installed {
+                Ok(()) => {
+                    canisters.insert(id.to_string(), Some(canister));
+                    Ok(None)
+                }
+                Err(payload) => {
+                    canisters.insert(id.to_string(), None);
+                    Err(format!("not installed: {}", message(&payload)))
+                }
+            }
+        }
+        [kind @ ("query" | "update"), id, method, argument, expected @ ..] => {
+            let canister = match canisters.get(*id) {
+                Some(Some(canister)) => *canister,
+                Some(None) => return Err(format!("the canister {id} was not installed")),
+                None => return Err(format!("no canister {id}")),
+            };
+            let argument = bytes(argument)?;
+            let sender = Principal::anonymous();
+            let outcome = if *kind == "query" {
+                pic.query_call(canister, sender, method, argument)
+            } else {
+                pic.update_call(canister, sender, method, argument)
+            };
+            judge(outcome, expected, line)
+        }
+        _ => Err(String::from("a line that is no case")),
+    }
+}
+
+/// Compares what came back with the case's expectation, the words after the argument.
+fn judge(outcome: Result<Vec<u8>, RejectResponse>, expected: &[&str], line: &str) -> Result<Option<String>, String> {
+    let got = |outcome: &Result<Vec<u8>, RejectResponse>| match outcome {
+        Ok(reply) => format!("reply {}", hex(reply)),
+        Err(reject) => format!("reject {} {}", reject.reject_code as u64, reject.reject_message),
+    };
+    match expected {
+        ["reply", "*"] => match &outcome {
+            Ok(reply) => Ok(Some(hex(reply))),
+            Err(_) => Err(got(&outcome)),
+        },
+        ["reply", wanted] => match &outcome {
+            Ok(reply) if *reply == bytes(wanted)? => Ok(None),
+            _ => Err(got(&outcome)),
+        },
+        ["reject", code, ..] => {
+            // The text is the rest of the line after the code, spaces and all.
+            let start = line.find(" reject ").map(|at| at + " reject ".len() + code.len() + 1);
+            let text = start.and_then(|at| line.get(at..)).unwrap_or("");
+            let code: u64 = code.parse().map_err(|_| String::from("a reject code that is no number"))?;
+            match &outcome {
+                Err(reject)
+                    if reject.reject_code as u64 == code
+                        && (text == "*" || reject.reject_message.contains(text)) =>
+                {
+                    Ok(None)
+                }
+                _ => Err(got(&outcome)),
+            }
+        }
+        _ => Err(String::from("a line that is no case")),
+    }
+}
+
+fn bytes(text: &str) -> Result<Vec<u8>, String> {
+    if text == "-" {
+        return Ok(Vec::new());
+    }
+    let malformed = || format!("{text} is not lower-case hexadecimal");
+    if text.len() % 2 != 0 || !text.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)) {
+        return Err(malformed());
+    }
+    (0..text.len())
+        .step_by(2)
+        .map(|at| u8::from_str_radix(&text[at..at + 2], 16).map_err(|_| malformed()))
+        .collect()
+}
+
+fn hex(bytes: &[u8]) -> String {
+    if bytes.is_empty() {
+        return String::from("-");
+    }
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn message(payload: &Box<dyn std::any::Any + Send>) -> String {
+    if let Some(text) = payload.downcast_ref::<String>() {
+        text.clone()
+    } else if let Some(text) = payload.downcast_ref::<&str>() {
+        text.to_string()
+    } else {
+        String::from("a panic without a message")
+    }
+}
