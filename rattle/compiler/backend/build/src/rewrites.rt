@@ -94,6 +94,26 @@ fn whole_program(
     rewrites
 }
 
+/// SPIKE: one run over all the crates as one, from `roots`, such as the entry points of a canister. None of the
+/// passes over the whole program run, since they assume one `main`.
+pub(crate) fn entries(
+    source: &[Unit],
+    roots: Vec<ItemId>,
+    limits: CompilationConfig,
+    budget: Budget,
+    pool: &Pool,
+) -> Rewrite
+    ensures { IsRewrite result }
+{
+    let hints = Library::of_functions(&[], limits);
+    let (functions, declarations) = as_one(source, &hints, pool).into_items();
+    let own = [Bodies::new(functions, declarations, roots)];
+    let library = Library::new(&own, limits);
+    let (profile, outgrown) = (Profile::none(), Outgrown::none());
+    let (id, lent) = (ItemId::root("the entry points"), library.lend());
+    mir_optimizer::rewrite_by(id, &own[0], lent, lent, budget, &profile, &outgrown, pool)
+}
+
 /// The specializer inlines or copies the library's other functions.
 fn library_alone(
     source: &[Unit],

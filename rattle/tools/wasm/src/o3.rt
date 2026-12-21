@@ -28,7 +28,12 @@ fn imports(units: &[Unit], limits: CompilationConfig, symbol: &str) -> Result<Im
     if !found.entries().iter().any(|(_, _, it)| *it == symbol) {
         return Err(format!("error: no function is exported as {symbol}"));
     }
-    let mut imports = canister::check_imports(&found, &functions, &mut table);
+    let imports = canister::check_imports(&found, &functions, &mut table);
+    Ok(with_adapters(imports, &functions))
+}
+
+/// The same imports, and each one's adapter, the function without MIR that its body calls, with the same row.
+pub fn with_adapters(mut imports: Imports, functions: &Functions<'_>) -> Imports {
     let mut adapters = Vec::new();
     for (id, fits) in &imports {
         let Some(function) = functions.get(id) else {
@@ -45,7 +50,7 @@ fn imports(units: &[Unit], limits: CompilationConfig, symbol: &str) -> Result<Im
     for (adapter, fits) in adapters {
         imports.insert(adapter, fits);
     }
-    Ok(imports)
+    imports
 }
 
 struct Built<'u> {

@@ -178,6 +178,24 @@ where
     }
 }
 
+/// SPIKE: the crates after one run of the MIR optimizer of `-O3` from `roots`, such as the entry points of a canister,
+/// and none of the passes that assume one `main`: no pruning, and no folding of statics. Nothing is removed, so a
+/// backend walks from its roots. `sees_all_calls` says that no function has a caller outside the crates. No
+/// theorem; the copies that a descriptor may lead to are dropped.
+pub fn optimized_entries(
+    program: Program<'_>,
+    roots: Vec<ItemId>,
+    sees_all_calls: bool,
+    pool: &Pool,
+) -> Result<Vec<Unit>, BuildError> {
+    let budget = mir_optimizer::Budget {
+        sees_all_calls,
+        ..mir_optimizer::Budget::large()
+    };
+    let run = rewrites::entries(program.crates, roots, program.limits, budget, pool);
+    optimize::apply(program.crates, &[run], program.limits)
+}
+
 /// A dev build of the program, once the MIR optimizer has rewritten the library.
 fn over_library<level l>(
     units: Units<'_>,

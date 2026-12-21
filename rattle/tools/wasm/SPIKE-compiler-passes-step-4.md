@@ -175,7 +175,81 @@ The optimized module's loop has no call and no frame. It loads both bytes, compa
 
 Measured per swap, the two are 964 and 86, about 3 and 1.4 times their text. I did not trace that difference. The likely cause, unverified, is that the replica charges more than one instruction for a call or a `memory.copy`.
 
+## Part 5: one module with every entry point
+
+`canister-o3` keeps one method. `canister-o3-all OUTPUT MIR...` and its twin `dump-canister-o3-all MIR...` build the whole canister from optimized MIR, with no wrapper and no `main`.
+
+**The recipe.** The compiler gets one function, `backend::optimized_entries(program, roots, sees_all_calls, pool)`, in `compiler/backend/build/src/lib.rt`. It uses `rewrites::entries`, new in `rewrites.rt`. Together they add 38 lines, beside PR 5's `optimized_mir`. They do this:
+1. Turn the units into one `Bodies`, as `rewrites::as_one` does, with the entry points as its roots.
+2. Make one run of `mir_optimizer::rewrite_by` on it, with the budget of `-O3` (`Budget::large()`), no profile and a pool of one thread.
+3. Apply the run with `optimize::apply`.
+4. Stop there. Nothing runs of the passes over the whole program (`Prune`, `PruneMethods`, `FoldStatics`, `EmptyStatics`), nor `recur`, `fold_loads`, `hollow` or `prune`.
+
+The tool then works in this order:
+1. It runs `canister::plan` on the units as given, so the refusals are today's, and adds each import's adapter with its row, as `canister-o3` does.
+2. It calls `optimized_entries` with the entry points' ids.
+3. It finds each entry point again by its id, and runs the walk, the linking and the exports of `canister` on the optimized units. `ic0.trap` is still import 0, and the exports keep their names.
+
+What the source showed:
+- The roots of `Bodies` don't steer the optimizer. It keeps every function that has no caller, and the exported functions have none.
+- The optimizer folds a static's loads only if nothing can write it (`scalar_in` in `passes/statics`), so it leaves `counter`'s `COUNT` alone.
+- `sees_all_calls` changed nothing: with `true`, the modules of `generic`, `counter` and `library` were the same bytes. The tool passes `false`, as the compiler's build of a library does.
+- The copies that a descriptor may lead to are dropped, as in `optimized_mir`. No canister here needed one.
+
+**`counter`.** The dump has 14 instances where `canister` has 43, and the same 8 exports. Every method still reaches `COUNT` through `StaticPointer`:
+- `init` stores it;
+- `inc` and `peek` add to it;
+- `reply_count` loads it.
+
+**Tests.** `canisters/check-o3-all.sh` checks the new path as `check.sh` checks `canister`:
+- every module is valid, raw and after wasm-opt;
+- two builds of each canister give the same bytes;
+- all 50 cases of `cases.txt` pass, raw and after wasm-opt;
+- the replies that the cases print, which can be anything, are the same as today's, except `cost`'s count;
+- each of the 7 refusal crates is refused with today's lines.
+
+Module sizes in bytes:
+
+| Canister | Today, raw | Today, opt | All, raw | All, opt |
+|---|---|---|---|---|
+| `hello` | 219 | 146 | 187 | 146 |
+| `echo` | 2,415 | 1,409 | 992 | 688 |
+| `counter` | 10,065 | 5,827 | 5,072 | 3,167 |
+| `library` | 14,019 | 7,379 | 6,589 | 3,968 |
+| `bench` | 2,476 | 1,332 | 2,051 | 1,187 |
+| `sha256` | 39,835 | 13,009 | 39,643 | 13,306 |
+| `generic` | 14,249 | 7,494 | 6,116 | 3,730 |
+
+**`generic`, one module of three methods.** These are the numbers of `bench/o3-generic.sh`, with every result checked. "All" is `canister-o3-all`; "o3" is `canister-o3`, one module for each method.
+
+| Method | Input | Today, opt | o3, opt | All, raw | All, opt | All / today | All per swap |
+|---|---|---|---|---|---|---|---|
+| `sort` | descending | 1,943,026 | 172,920 | 273,918 | 186,778 | 0.10 | 92.6 |
+| `sort` | random | 1,083,819 | 97,954 | 155,486 | 105,512 | 0.10 | 94.5 |
+| `sort` | ascending | 9,619 | 3,198 | 5,034 | 2,944 | 0.31 | - |
+| `sort` | random16 | 71,662 | 7,176 | 10,950 | 7,426 | 0.10 | 103.1 |
+| `sum` | random | 31,004 | 2,358 | 2,993 | 2,099 | 0.07 | - |
+| `max` | random | 23,963 | 4,654 | 6,634 | 4,654 | 0.19 | - |
+| `max` | empty | 1,125 | 223 | 235 | 223 | 0.20 | - |
+
+The gain survives in a canister with all its methods. The sort costs 8 % more than in the module of one method. Its loop after wasm-opt is the same, but it checks both indices of the swap where that module checks one. The module has 6 functions after wasm-opt, 18 today.
+
+**`bench` and `sha256`.** `o3.sh` has two more columns, the counts of `canister-o3-all` after wasm-opt and raw, and every checksum and digest is right:
+- `empty`, `mix`, `gcd`, `fib` and `xorshift`: today's count after wasm-opt.
+- `primes`: 8,614,359, as `canister-o3`.
+- `sha256` and `sha256_loops`: the counts of `canister-o3` on all four messages.
+- `cost`: 268,417.
+- `collatz`: 19,446,914, 5 % more than today. I did not trace why.
+
+**Not covered.**
+- A canister that calls through a pointer, or whose methods share a generic function with a descriptor: the dropped copies would matter there.
+- Atomics are left as they are. `-O3` makes them plain, which a canister of one thread could also do.
+- No theorem is stated for `optimized_entries`.
+- `collatz`'s 5 %.
+
 ## What a real canister of several methods still needs
+
+Part 5 builds one by leaving out the pruning and `fold_loads`, rather than by giving them roots. The rest of this section was written before it.
 
 Every entry point has to be a root of the optimizer, beside or instead of `main`, and the methods' statics must not be folded. The pruning pass already takes extra roots (`prune_from(crates, main, roots)` in `compiler/backend/build/src/optimize.rt`, used for the descriptors' copies). But `optimized_mir` gives it only those copies, and `fold_loads` folds the loads of statics as if `main` were the only code that runs.
 

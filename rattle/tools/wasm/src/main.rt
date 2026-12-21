@@ -8,6 +8,7 @@
 #![targets("x86_64-linux")]
 #![dialect(Rust)]
 
+mod all;
 mod canister;
 mod crossings;
 mod dump;
@@ -35,7 +36,9 @@ const USAGE: &str = "usage: mir_to_wasm list MIR...
        mir_to_wasm dump-o3 CRATE MIR...
        mir_to_wasm compile-o3 CRATE OUTPUT MIR...
        mir_to_wasm dump-canister-o3 SYMBOL CRATE MIR...
-       mir_to_wasm canister-o3 SYMBOL CRATE OUTPUT MIR...";
+       mir_to_wasm canister-o3 SYMBOL CRATE OUTPUT MIR...
+       mir_to_wasm dump-canister-o3-all MIR...
+       mir_to_wasm canister-o3-all OUTPUT MIR...";
 
 fn main() -> ExitCode {
     let Ok(mut arguments) = std::env::try_args() else {
@@ -112,6 +115,18 @@ fn run(words: &[String]) -> Result<(), String> {
         [command, symbol, name, output, files @ ..] if command.as_str() == "canister-o3" && !files.is_empty() => {
             let (units, limits) = read_all(files)?;
             let bytes = o3::module(units, limits, name, symbol)?;
+            fs::write(output.as_str(), &bytes)
+                .map_err(|error| format!("error: can't write {output}: {error}"))
+        }
+        // SPIKE: a canister with all its entry points, from the MIR after one run of the compiler's MIR optimizer
+        // from those entry points.
+        [command, files @ ..] if command.as_str() == "dump-canister-o3-all" && !files.is_empty() => {
+            let (units, limits) = read_all(files)?;
+            show(all::dump(units, limits)?)
+        }
+        [command, output, files @ ..] if command.as_str() == "canister-o3-all" && !files.is_empty() => {
+            let (units, limits) = read_all(files)?;
+            let bytes = all::module(units, limits)?;
             fs::write(output.as_str(), &bytes)
                 .map_err(|error| format!("error: can't write {output}: {error}"))
         }

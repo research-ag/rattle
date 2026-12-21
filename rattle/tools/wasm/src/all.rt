@@ -1,0 +1,101 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! SPIKE: a canister module with all its entry points, from the MIR that the compiler's optimizer writes when it
+//! starts from those entry points. The passes of the compiler that assume one `main` don't run: nothing is pruned
+//! and no static is folded, so a static that one method writes and another reads stays in memory. The walk from
+//! the entry points drops what they don't reach, as for `canister`.
+
+use crate::canister::{self, Plan};
+use crate::o3;
+use crate::program::{self, Imports};
+use crate::types;
+use base::ItemId;
+use codegen::Unit;
+use layout::Types;
+use limits::CompilationConfig;
+
+/// No function has a caller outside the canister, but an entry point may be called by its other code too.
+const SEES_ALL_CALLS: bool = false;
+
+/// The entry points of the units as given, with their export names, and the imports with their adapters: or the
+/// errors of `canister`.
+fn entries(units: &[Unit], limits: CompilationConfig) -> Result<(Vec<(ItemId, String)>, Imports), String> {
+    let functions = program::index(units);
+    let items = types::items(units, limits);
+    let mut table = Types::new(&items);
+    let plan = canister::plan(units, &functions, &mut table)?;
+    let mut entries = Vec::new();
+    for (root, export) in plan.roots.iter().zip(plan.exports.iter()) {
+        entries.push((root.id(), export.clone()));
+    }
+    Ok((entries, o3::with_adapters(plan.imports, &functions)))
+}
+
+fn optimized(units: Vec<Unit>, limits: CompilationConfig, entries: &[(ItemId, String)]) -> Result<Vec<Unit>, String> {
+    let program = backend::Program {
+        crates: &units,
+        hints: &[],
+        assembly: &[],
+        main: crate::main_id("canister"),
+        limits,
+        runtime: codegen::runtime_config(),
+    };
+    let roots = entries.iter().map(|it| it.0).collect();
+    let pool = pool::Pool::new(1);
+    backend::optimized_entries(program, roots, SEES_ALL_CALLS, &pool)
+        .map_err(|error| format!("error: the MIR optimizer failed on this canister: {error:?}"))
+}
+
+/// The plan of `canister`, on the optimized units.
+fn plan<'u>(functions: &program::Functions<'u>, entries: Vec<(ItemId, String)>, imports: Imports) -> Result<Plan<'u>, String> {
+    let mut roots = Vec::new();
+    let mut exports = Vec::new();
+    for (id, export) in entries {
+        let Some(root) = functions.get(&id).copied() else {
+            return Err(format!("error: the optimizer dropped the entry point {export}"));
+        };
+        roots.push(root);
+        exports.push(export);
+    }
+    Ok(Plan { roots, exports, imports })
+}
+
+/// `canister-o3-all`.
+pub fn module(units: Vec<Unit>, limits: CompilationConfig) -> Result<Vec<u8>, String> {
+    let (entries, imports) = entries(&units, limits)?;
+    let units = optimized(units, limits, &entries)?;
+    let functions = program::index(&units);
+    let items = types::items(&units, limits);
+    let mut table = Types::new(&items);
+    let names = crate::dump::declared_names(&units);
+    let plan = plan(&functions, entries, imports)?;
+    let reached = program::walk(&functions, &plan.roots, &plan.imports, &mut table, &names);
+    let linking = canister::linking(&plan, &reached);
+    let exports = canister::exports(&plan, &linking);
+    crate::lower::module_of(&units, &mut table, &reached, &linking, &exports)
+}
+
+/// `dump-canister-o3-all`: what `canister-o3-all` would build, as `dump-canister` shows it.
+pub fn dump(units: Vec<Unit>, limits: CompilationConfig) -> Result<(String, Vec<String>), String> {
+    let (entries, imports) = entries(&units, limits)?;
+    let units = optimized(units, limits, &entries)?;
+    let functions = program::index(&units);
+    let items = types::items(&units, limits);
+    let mut table = Types::new(&items);
+    let names = crate::dump::declared_names(&units);
+    let plan = plan(&functions, entries, imports)?;
+    let reached = program::walk(&functions, &plan.roots, &plan.imports, &mut table, &names);
+    let linking = canister::linking(&plan, &reached);
+    let exports = canister::exports(&plan, &linking);
+    let mut lines = Vec::new();
+    lines.push(format!("imports: {}", linking.imports.len()));
+    for (index, it) in linking.imports.iter().enumerate() {
+        lines.push(format!("  import {index} {}.{}", it.module, it.name));
+    }
+    lines.push(format!("exports: {}", exports.len()));
+    for (number, (it, root)) in exports.iter().zip(plan.roots.iter()).enumerate() {
+        lines.push(format!("  export {} = fn {number} {}", it.name, root.name().as_str()));
+    }
+    Ok(crate::dump::render(&units, &mut table, &functions, &names, &reached, &linking, &lines))
+}
