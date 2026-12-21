@@ -50,8 +50,30 @@ fn number() -> u64 {
     ic0::from_le_bytes(&bytes)
 }
 
+/// Replies with `bytes`. If `counted`, the reply starts with the number of instructions that the message has run
+/// so far, as 8 bytes, for `measure.sh`.
+fn answer(bytes: &[u8], counted: bool) {
+    if !counted {
+        ic0::reply(bytes);
+        return;
+    }
+    let count = ic0::le_bytes(ic0::performance_counter(0));
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < 8 {
+        out.push(count[i]);
+        i += 1;
+    }
+    let mut k = 0;
+    while k < bytes.len() {
+        out.push(bytes[k]);
+        k += 1;
+    }
+    ic0::reply(out.as_slice());
+}
+
 /// Replies with the length of `bytes`, then the bytes.
-fn reply_with_length(bytes: &Vec<u8>) {
+fn reply_with_length(bytes: &Vec<u8>, counted: bool) {
     let mut out = Vec::new();
     let length = ic0::le_bytes(bytes.len() as u64);
     let mut i = 0;
@@ -64,12 +86,12 @@ fn reply_with_length(bytes: &Vec<u8>) {
         out.push(bytes[k]);
         k += 1;
     }
-    ic0::reply(out.as_slice());
+    answer(out.as_slice(), counted);
 }
 
 #[unsafe(export_name = "canister_query_collect")]
 pub extern "C" fn collect() {
-    reply_with_length(&collected());
+    reply_with_length(&collected(), false);
 }
 
 #[unsafe(export_name = "canister_query_reversed")]
@@ -81,18 +103,21 @@ pub extern "C" fn reversed() {
         i -= 1;
         out.push(bytes[i]);
     }
-    reply_with_length(&out);
+    reply_with_length(&out, false);
+}
+
+fn sort_collected(counted: bool) {
+    let mut bytes = collected();
+    sort(bytes.as_mut_slice());
+    reply_with_length(&bytes, counted);
 }
 
 #[unsafe(export_name = "canister_query_sorted")]
 pub extern "C" fn sorted() {
-    let mut bytes = collected();
-    sort(bytes.as_mut_slice());
-    reply_with_length(&bytes);
+    sort_collected(false);
 }
 
-#[unsafe(export_name = "canister_query_squares")]
-pub extern "C" fn squares() {
+fn sum_squares(counted: bool) {
     let n = number();
     let mut values: Vec<u64> = Vec::new();
     let mut i = 0;
@@ -106,11 +131,15 @@ pub extern "C" fn squares() {
         sum += values[k];
         k += 1;
     }
-    ic0::reply(&ic0::le_bytes(sum));
+    answer(&ic0::le_bytes(sum), counted);
 }
 
-#[unsafe(export_name = "canister_query_boxes")]
-pub extern "C" fn boxes() {
+#[unsafe(export_name = "canister_query_squares")]
+pub extern "C" fn squares() {
+    sum_squares(false);
+}
+
+fn sum_boxes(counted: bool) {
     let n = number();
     let mut values: Vec<Box<u64>> = Vec::new();
     let mut i = 0;
@@ -124,7 +153,12 @@ pub extern "C" fn boxes() {
         sum += *values[k];
         k += 1;
     }
-    ic0::reply(&ic0::le_bytes(sum));
+    answer(&ic0::le_bytes(sum), counted);
+}
+
+#[unsafe(export_name = "canister_query_boxes")]
+pub extern "C" fn boxes() {
+    sum_boxes(false);
 }
 
 #[unsafe(export_name = "canister_query_zeros")]
@@ -138,4 +172,21 @@ pub extern "C" fn zeros() {
         k += 1;
     }
     ic0::reply(&ic0::le_bytes(sum));
+}
+
+// For `measure.sh` only: the same queries, whose replies start with the instructions of the whole message.
+
+#[unsafe(export_name = "canister_query_sorted_count")]
+pub extern "C" fn sorted_count() {
+    sort_collected(true);
+}
+
+#[unsafe(export_name = "canister_query_squares_count")]
+pub extern "C" fn squares_count() {
+    sum_squares(true);
+}
+
+#[unsafe(export_name = "canister_query_boxes_count")]
+pub extern "C" fn boxes_count() {
+    sum_boxes(true);
 }

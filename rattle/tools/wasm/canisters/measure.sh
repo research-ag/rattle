@@ -8,6 +8,9 @@
 # `measure-cases.txt` on each build of `generic` and `cost` on each build of `library`, checks every result of `generic`
 # against what it computes from the argument, and prints a table. It fails on a wrong result, and unless the release
 # build's sort of the descending and of the shuffled 64 bytes takes at most a fifth of the plain count after `wasm-opt`.
+# Then the rows of section 9.3 of `SPEC-step-6.md`, what the heap costs: the canisters `buffer` and `journal` in the
+# same four builds, with instruction counts from inside the message and memory sizes from `memory` cases. They have
+# no guard; each `memory` case is bounded by ten times what was measured.
 # Run it from `rattle/`, with `POCKET_IC_BIN` naming the PocketIC server and wasm-tools, wasm-opt and Cargo on the
 # `PATH`.
 
@@ -32,7 +35,7 @@ KINDS="plain plain-opt default release"
 for kind in $KINDS; do mkdir "$scratch/$kind"; done
 failed=0
 
-for name in generic library; do
+for name in generic library buffer journal; do
   cp "bazel-bin/$here/${name}_plain_wasm.wasm" "$scratch/plain/$name.wasm" || failed=1
   cp "bazel-bin/$here/${name}_wasm.wasm" "$scratch/default/$name.wasm" || failed=1
   chmod u+w "$scratch/plain/$name.wasm" "$scratch/default/$name.wasm"
@@ -43,7 +46,7 @@ for name in generic library; do
 done
 # Each of the eight modules is there and valid.
 for kind in $KINDS; do
-  for name in generic library; do
+  for name in generic library buffer journal; do
     if [ ! -f "$scratch/$kind/$name.wasm" ]; then
       echo "FAILED: the $kind module of $name is not there"
       failed=1
@@ -132,6 +135,107 @@ for name in sorted(MOST_SWAPS):
         print(f"FAILED measure: the release build's sort of the {name} bytes takes {show(release)} instructions, "
               f"more than a fifth of {show(plain)}")
         bad = True
+sys.exit(1 if bad else 0)
+PY
+
+# Section 9.3 of `SPEC-step-6.md`: what the heap costs. The bounds of the `memory` cases, in bytes: ten times the
+# largest size that any of the four builds had when this step measured them.
+MEMORY_INSTALLED=12132860
+MEMORY_FILLED=17375740
+MEMORY_CHURNED=25240060
+descending=$(grep '^sort descending ' "$here/measure-cases.txt" | cut -d' ' -f3)
+for kind in $KINDS; do
+  cases="$scratch/$kind.heap"
+  {
+    echo "install b buffer -"
+    echo "query b sorted_count $descending reply *"
+    echo "query b boxes_count 0100000000000000 reply *"
+    echo "query b boxes_count e903000000000000 reply *"
+    echo "query b squares_count e803000000000000 reply *"
+    echo "query b squares_count a086010000000000 reply *"
+    echo "install j journal -"
+    echo "memory j max $MEMORY_INSTALLED"
+    echo "update j fill_count a086010000000000 reply *"
+    echo "memory j max $MEMORY_FILLED"
+    echo "update j clear - reply *"
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+      echo "update j fill a086010000000000 reply *"
+      echo "update j clear - reply *"
+    done
+    echo "memory j max $MEMORY_FILLED"
+    echo "install c journal -"
+    echo "memory c max $MEMORY_INSTALLED"
+    echo "update c churn 0a00000000000000 reply *"
+    echo "memory c max $MEMORY_CHURNED"
+  } > "$cases"
+  "$CARGO_TARGET_DIR/release/runner" "$cases" "$scratch/$kind" > "$scratch/$kind.heap.txt" || failed=1
+done
+
+python3 -I - "$scratch" << 'PY' || failed=1
+import sys
+
+scratch = sys.argv[1]
+KINDS = ["plain", "plain-opt", "default", "release"]
+# The rows: a label, the case's line number in the heap cases, and the result that the reply has after its count.
+le = lambda n: n.to_bytes(8, "little")
+ROWS = [
+    ("`buffer` `sorted`, 64 descending bytes", 2, le(64) + bytes(range(1, 65))),
+    ("`buffer` `boxes`, n = 1", 3, le(0)),
+    ("`buffer` `boxes`, n = 1,001", 4, le(500_500)),
+    ("`buffer` `squares`, n = 1,000", 5, le(332_833_500)),
+    ("`buffer` `squares`, n = 100,000", 6, le(333_328_333_350_000)),
+    ("`journal` `fill`, n = 100,000 into an empty log", 9, le(100_000)),
+]
+MEMORY = [
+    ("`journal` memory after install", 8),
+    ("`journal` memory after `fill` 100,000", 10),
+    ("`journal` memory after 10 times `fill` 100,000 and `clear`", 32),
+    ("`journal` memory before `churn` 10", 34),
+    ("`journal` memory after `churn` 10", 36),
+]
+bad = False
+counts, sizes, cost = {}, {}, {}
+for kind in KINDS:
+    lines = {}
+    for line in open(f"{scratch}/{kind}.heap.txt"):
+        words = line.split()
+        if not words or words[0] != "ok":
+            print(f"FAILED heap ({kind}): {line.strip()}")
+            bad = True
+            continue
+        lines[int(words[1].rstrip(":"))] = words
+    for label, number, want in ROWS:
+        words = lines.get(number)
+        raw = bytes.fromhex(words[-1]) if words and words[-2] == "got" else b""
+        if len(raw) < 8 or raw[8:] != want:
+            print(f"FAILED result ({kind}): {label}: {raw[8:].hex()} instead of {want.hex()}")
+            bad = True
+            continue
+        counts[kind, label] = int.from_bytes(raw[:8], "little")
+    churn = lines.get(35)
+    if not churn or churn[-1] != le(10 * (99_999 % 251)).hex():
+        print(f"FAILED result ({kind}): churn")
+        bad = True
+    for label, number in MEMORY:
+        words = lines.get(number)
+        if words and words[-2] == "got":
+            sizes[kind, label] = int(words[-1])
+    for line in open(f"{scratch}/{kind}.txt"):
+        words = line.split()
+        if len(words) > 4 and words[4] == "cost" and words[-2] == "got":
+            cost[kind] = int.from_bytes(bytes.fromhex(words[-1])[:8], "little")
+
+show = lambda n: f"{n:,}" if n is not None else "-"
+print()
+print("| What the heap costs | Plain, raw | Plain, after wasm-opt | Default, no wasm-opt | Release |")
+print("|---|---|---|---|---|")
+for label, _, _ in ROWS:
+    print(f"| {label} | " + " | ".join(show(counts.get((kind, label))) for kind in KINDS) + " |")
+    if label.startswith("`buffer` `sorted`"):
+        print("| `library` `cost`, the same sort without a heap or an argument | "
+              + " | ".join(show(cost.get(kind)) for kind in KINDS) + " |")
+for label, _ in MEMORY:
+    print(f"| {label}, bytes | " + " | ".join(show(sizes.get((kind, label))) for kind in KINDS) + " |")
 sys.exit(1 if bad else 0)
 PY
 

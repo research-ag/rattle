@@ -120,6 +120,23 @@ pub extern "C" fn clear() {
     reply_number(length);
 }
 
+/// For `measure.sh` only: `fill`, whose reply starts with the instructions of the whole message, as 8 bytes.
+#[unsafe(export_name = "canister_update_fill_count")]
+pub extern "C" fn fill_count() {
+    let length = fill_log(number());
+    let count = ic0::performance_counter(0);
+    let mut out = [0u8; 16];
+    let a = ic0::le_bytes(count);
+    let b = ic0::le_bytes(length);
+    let mut i = 0;
+    while i < 8 {
+        out[i] = a[i];
+        out[8 + i] = b[i];
+        i += 1;
+    }
+    ic0::reply(&out);
+}
+
 /// For `measure.sh` only: makes and drops a `Vec<u8>` of 100,000 bytes `n` times. Replies with the sum of their
 /// last bytes.
 #[unsafe(export_name = "canister_update_churn")]
