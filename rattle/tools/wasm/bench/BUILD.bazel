@@ -32,3 +32,16 @@ canister_module(
     name = "sha256_wasm",
     canister = ":sha256",
 )
+
+rattle_library(
+    name = "generic",
+    srcs = ["generic.rt"],
+    proved = False,
+    root = "generic.rt",
+    deps = ["//tools/wasm/canisters:ic0"],
+)
+
+canister_module(
+    name = "generic_wasm",
+    canister = ":generic",
+)

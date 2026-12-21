@@ -18,6 +18,9 @@ WRAPPERS = [
     ("sha256_sha256", ["//tools/wasm/bench:sha256"]),
     ("sha256_sha256_loops_query", ["//tools/wasm/bench:sha256"]),
     ("library_cost", ["//tools/wasm/canisters:library"]),
+    ("generic_sort_bytes", ["//tools/wasm/bench:generic"]),
+    ("generic_sum", ["//tools/wasm/bench:generic"]),
+    ("generic_max", ["//tools/wasm/bench:generic"]),
 ]
 
 [

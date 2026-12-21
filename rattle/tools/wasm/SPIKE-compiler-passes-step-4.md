@@ -130,6 +130,51 @@ What the numbers say:
 - **Data in memory gains some.** The loop version of SHA-256 saves 12-13 % and the written-out one 2-6 %.
 - **`cost` gains eightfold.** Its sort still runs: the dump of the optimized `cost` has 12 loops. What goes is the calls and the copies of slices and arrays between frames, which wasm-opt can't see through. The count is of the whole message, so it includes about 80,000 instructions of PocketIC's page charge both times.
 
+## Part 4: the sort, verified
+
+`cost` was not verified: its input is known when the module is built, and nothing checks its reply. `bench/generic.rt` measures the same code on input it gets at run time. It copies `sort` and `largest` from `canisters/library.rt` as they are, and has three queries: `sort`, `sum` and `max`. Each one:
+1. copies the argument into a buffer of 64 bytes;
+2. reads the counter;
+3. runs its kernel;
+4. reads the counter again;
+5. replies with the difference as 8 bytes, least significant first, and then the result.
+
+`bench/o3-generic.sh` builds the four modules of `o3.sh`, through the wrappers `generic_sort_bytes`, `generic_sum` and `generic_max`. It plays the queries of `bench/generic-cases.txt` and checks every result against what Python computes from the argument: the sorted bytes, the sum, the largest byte. A wrong result fails the run; a copy of the script that expects the bytes in reverse order fails on all 16 sorts.
+
+The inputs:
+- the bytes 64 down to 1, the data of `cost`;
+- a permutation of 0..63 drawn once with a fixed seed and written down in the cases file;
+- the bytes 0..63 in order;
+- the first 16 bytes of the permutation.
+
+`sum` and `max` get the permutation, and `max` also gets no bytes. Every result is right in all four builds, and two more runs gave the same counts. Swaps are the inversions of the input, counted by the script.
+
+| Method | Input | Swaps | Today, raw | Today, opt | o3, raw | o3, opt | o3 / today, opt | Today per swap, opt | o3 per swap, opt |
+|---|---|---|---|---|---|---|---|---|---|
+| `sort` | descending | 2,016 | 2,925,377 | 1,943,026 | 264,154 | 172,920 | 0.09 | 963.8 | 85.8 |
+| `sort` | random | 1,116 | 1,650,113 | 1,083,819 | 150,222 | 97,954 | 0.09 | 971.2 | 87.8 |
+| `sort` | ascending | 0 | 33,929 | 9,619 | 5,350 | 3,198 | 0.33 | - | - |
+| `sort` | random16 | 72 | 111,377 | 71,662 | 10,906 | 7,176 | 0.10 | 995.3 | 99.7 |
+| `sum` | random | - | 52,456 | 31,004 | 3,207 | 2,358 | 0.08 | - | - |
+| `max` | random | - | 62,867 | 23,963 | 6,634 | 4,654 | 0.19 | - | - |
+| `max` | empty | - | 1,574 | 1,125 | 235 | 223 | 0.20 | - | - |
+
+Per swap is the whole count over the swaps, so it includes the comparisons that end each inner loop: 63 of them cost 9,619 today and 3,198 optimized, on the sorted input.
+
+**Against `cost`.** The verified sort of the descending bytes costs 1,943,026 today and 172,920 optimized. `cost` minus PocketIC's page charge of about 80,000 gave about 1.94M and 174k. So `cost` did measure the sort, and its input was not folded away. Without the page charge, the gain is elevenfold (0.09), not eightfold, and it holds on input the module can't know.
+
+**Functions.** `canister` makes one module for the crate's three methods: 55 functions, 18 after wasm-opt. `canister-o3` makes one module for `sort`: 4 functions, 1 after wasm-opt, the export itself with everything inlined.
+
+**The inner loop.** In today's module after wasm-opt, the inner loop is in the export, but per swap it calls two functions:
+- a function that compares two bytes and writes the `Ordering` to a frame in memory (`u8`'s `cmp`; 69 instructions);
+- twice, a function that copies the 16-byte slice into a new frame to read its length (`len`; 23 instructions).
+
+The swap itself is inlined. Around it, the loop opens two frames of 128 and 16 bytes on the shadow stack, and copies slices between them with five `memory.copy` of 16 bytes. That is about 320 instructions in the text per swap.
+
+The optimized module's loop has no call and no frame. It loads both bytes, compares them in locals, checks one bound, and swaps with two loads and two stores: about 60 instructions in the text, with a panic path that is only taken out of bounds.
+
+Measured per swap, the two are 964 and 86, about 3 and 1.4 times their text. I did not trace that difference. The likely cause, unverified, is that the replica charges more than one instruction for a call or a `memory.copy`.
+
 ## What a real canister of several methods still needs
 
 Every entry point has to be a root of the optimizer, beside or instead of `main`, and the methods' statics must not be folded. The pruning pass already takes extra roots (`prune_from(crates, main, roots)` in `compiler/backend/build/src/optimize.rt`, used for the descriptors' copies). But `optimized_mir` gives it only those copies, and `fold_loads` folds the loads of statics as if `main` were the only code that runs.
