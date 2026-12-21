@@ -142,6 +142,15 @@ pub fn plan<'u>(units: &[Unit], functions: &Functions<'u>, types: &mut Types<'_>
             Some(row) => {
                 let found = functions.get(&id).copied().map(|it| it.item().get()).ok_or(()).and_then(|function| {
                     let environment = owned::instantiate(types, &function.generics, &[]).map_err(|_| ())?;
+                    // An aggregate, such as a slice, would cross as the address of its words: it fits no row. Nor
+                    // does an aggregate result, which would be a hidden first parameter.
+                    let mut crossing = vec![function.result];
+                    crossing.extend(function.parameters.clone());
+                    for ty in crossing {
+                        if let types::Class::Memory(_) = types::class(types, &environment, ty).map_err(|_| ())? {
+                            return Err(());
+                        }
+                    }
                     lower::signature(types, &environment, &function).map_err(|_| ())
                 });
                 match (found, rows.get(row)) {

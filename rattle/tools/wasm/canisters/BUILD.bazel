@@ -76,6 +76,14 @@ REFUSED = [
         "refuses_signature",
         "error: refuses_signature::msg_reply: the import ic0_msg_reply has another signature than the table's",
     ),
+    (
+        "refuses_aggregate",
+        "error: refuses_aggregate::append: the import ic0_msg_reply_data_append has another signature than the table's",
+    ),
+    (
+        "refuses_aggregate_result",
+        "error: refuses_aggregate_result::size: the import ic0_msg_arg_data_size has another signature than the table's",
+    ),
 ]
 
 [
