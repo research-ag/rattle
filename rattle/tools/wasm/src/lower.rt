@@ -577,7 +577,8 @@ impl<'c, 't, 'a> Lowering<'c, 't, 'a> {
                 let Some(n) = types::constant(self.table, concrete) else {
                     return Err(format!("ConstValue of Term({term}), which isn't a constant"));
                 };
-                self.code.i64_const(as_i64(n)?);
+                // A usize constant of 2^63 or more is legal: its bits are the value.
+                self.code.i64_const(n as i64);
                 Ok(Class::Int(IntTy::U64))
             }
             Rvalue::StaticPointer(id) => {

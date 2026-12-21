@@ -51,6 +51,8 @@ PROGRAMS = [
     ("zero_sized", 9),
     # A static of a repeated constant (review of pull request 3).
     ("static_repeat", 70),
+    # A ConstValue of 2^63 (review of pull request 3).
+    ("big_length", 8),
 ]
 
 # Programs whose statics are built by a `const fn`.
@@ -88,6 +90,7 @@ WASM = [name for name, _ in PROGRAMS[:17]] + [
     # Section 8.4, zero-sized storage
     "zero_sized",
     "static_repeat",
+    "big_length",
 ]
 
 [
