@@ -53,10 +53,30 @@ PROGRAMS = [
     ("static_repeat", 70),
     # A ConstValue of 2^63 (review of pull request 3).
     ("big_length", 8),
+    # Step 3, part A: generic code.
+    ("gen_fn", 46),
+    ("gen_size", 25),
+    ("gen_shapes", 36),
+    ("gen_struct", 50),
+    ("gen_recursion", 42),
+    ("trait_static", 38),
+    ("trait_super", 140),
+    ("closure", 16),
+    ("drop_glue", 7),
+    ("mem_swap", 56),
+    ("swap_large", 66),
+    ("ptr_ops", 5),
+    ("cmp", 13),
+    ("slice_iter", 9),
+    ("slice_len", 201),
+    # Step 3, part B: library programs.
+    ("option_tools", 31),
+    ("insertion_sort", 154),
+    ("iter_tools", 87),
 ]
 
 # Programs whose statics are built by a `const fn`.
-CONST_EVAL = ["statics", "static_ref", "atomics", "static_repeat", "refuses_four_gib"]
+CONST_EVAL = ["statics", "static_ref", "atomics", "static_repeat", "refuses_four_gib", "drop_glue"]
 
 # The programs that `mir_to_wasm` compiles so far. It grows task by task, up to all of `PROGRAMS`.
 WASM = [name for name, _ in PROGRAMS[:17]] + [
