@@ -54,7 +54,7 @@ So the number of record stays 186,778, the release build's sort of the 64 descen
 
 ## On the default path
 
-Since section 0 of `SPEC-step-5.md`, the optimized path is the default, and the counts of record here are the release build's, `canister` and then `wasm-opt -O3`. The change was moved onto `wasm-backend-step-5` (b2f4340bc) without a conflict, and its programs follow the new names: `NAME_wasm` is the default path and `NAME_plain_wasm` the plain one.
+Since section 0 of `SPEC-step-5.md`, the optimized path is the default, and the counts of record here are the release build's, `canister` and then `wasm-opt -O3 --optimize-instructions` (the flags of step 5 since 3af730b70). The change was moved onto `wasm-backend-step-5` (b2f4340bc) without a conflict, and its programs follow the new names: `NAME_wasm` is the default path and `NAME_plain_wasm` the plain one.
 
 - All 142 modules are the same bytes as at 5f57128c3: each plain module as `NAME_plain_wasm`, and each `NAME_o3_wasm` as `NAME_wasm`.
 - `bazel test //tools/wasm/...`: 214 tests, the 208 of step 5 and three for each new program.
@@ -63,3 +63,5 @@ Since section 0 of `SPEC-step-5.md`, the optimized path is the default, and the 
 - `canisters/measure.sh`: `ok measure`, with the counts of the table above.
 
 `cost` in the release build: 268,417 instructions on this branch, against 269,284 on step 5.
+
+The branch was moved a third time, onto `wasm-backend-step-5` at 3af730b70, without a conflict. With the release build's new flags the counts above are the same: `cost` is 268,417 on the release build, and the number of record stays 186,778. `bazel test` has 214 tests, `tests/check.sh` prints 272 `ok` lines and `canisters/check.sh` 257: step 5's 208, 264 and 257, with three tests and eight lines for `rotates` and `repeat_fill`.
