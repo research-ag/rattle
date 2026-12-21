@@ -843,6 +843,20 @@ impl<'c, 't, 'a> Lowering<'c, 't, 'a> {
                 self.code.op(op::SELECT);
                 return Ok(scalar);
             }
+            // Section 8.9 of `SPEC-step-3.md`, under rule R21 of `SPEC-step-6.md`: unsigned saturating Add, only on
+            // `U64`, which `Vec::try_reserve` reaches (rule R12). s = a + b; if s < a then all ones.
+            BinaryOp::Add(Mode::Saturating) if matches!(scalar, Class::Int(IntTy::U64)) => {
+                self.code.i64_const(-1);
+                self.operand_of(scalar, a)?;
+                self.operand_of(scalar, b)?;
+                self.code.op(op::I64_ADD);
+                self.code.local_tee(self.t64);
+                self.code.local_get(self.t64);
+                self.operand_of(scalar, a)?;
+                self.code.op(op::I64_LT_U);
+                self.code.op(op::SELECT);
+                return Ok(scalar);
+            }
             // Section 8.3 of `SPEC-step-6.md`: Max is `if b > a { b } else { a }`.
             BinaryOp::Max(Mode::Strict) if is_int => {
                 let gt = pick_signed(op::I32_GT_S, op::I32_GT_U, op::I64_GT_S, op::I64_GT_U);

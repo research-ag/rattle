@@ -85,9 +85,29 @@ PROGRAMS = [
     ("copy_bulk", 34),
     # Step 6, part B: thread locals and pages
     ("pages", 35),
+    # Step 6, part C: programs that allocate, with the heap of `bump` (rule R29)
+    ("boxed", 5),
+    ("vec_box", 14),
+    ("vec_grow", 10),
+    ("vec_large", 159),
+    ("vec_zeroed", 36),
+    ("vec_try", 37),
+    ("vec_of_boxes", 39),
 ]
 
 # Programs whose statics are built by a `const fn`.
+# The programs that allocate: they name `bump::PerThread` as their allocator (rule R29).
+HEAP = [
+    "boxed",
+    "vec_box",
+    "vec_grow",
+    "vec_large",
+    "vec_zeroed",
+    "vec_try",
+    "vec_of_boxes",
+    "heap_abort",
+]
+
 CONST_EVAL = ["statics", "static_ref", "atomics", "static_repeat", "refuses_four_gib", "drop_glue", "max_strict"]
 
 # The programs that `mir_to_wasm` compiles so far. It grows task by task, up to all of `PROGRAMS`.
@@ -156,6 +176,14 @@ WASM = [name for name, _ in PROGRAMS[:17]] + [
     "copy_bulk",
     # Step 6, T2: thread locals and pages
     "pages",
+    # Step 6, T3: programs that allocate
+    "boxed",
+    "vec_box",
+    "vec_grow",
+    "vec_large",
+    "vec_zeroed",
+    "vec_try",
+    "vec_of_boxes",
 ]
 
 [
@@ -166,7 +194,7 @@ WASM = [name for name, _ in PROGRAMS[:17]] + [
         status = status,
         proved = False,
         const_eval = name in CONST_EVAL,
-        deps = [],
+        deps = ["//library/alloc", "//library/bump"] if name in HEAP else [],
     )
     for name, status in PROGRAMS
 ]
@@ -210,7 +238,11 @@ genrule(
 
 # Each must trap in `wasmtime`, with this text in its error output. Natively it dies by a signal, so it has
 # no `program_test`.
-TRAPS = [("overflow", "unreachable")]
+TRAPS = [
+    ("overflow", "unreachable"),
+    # Step 6, part C: the heap cannot give 2^50 bytes
+    ("heap_abort", "unreachable"),
+]
 
 [
     rattle_binary(
@@ -218,6 +250,7 @@ TRAPS = [("overflow", "unreachable")]
         srcs = ["programs/" + name + ".rt"],
         root = "programs/" + name + ".rt",
         proved = False,
+        deps = ["//library/alloc", "//library/bump"] if name in HEAP else [],
     )
     for name, _ in TRAPS
 ]
