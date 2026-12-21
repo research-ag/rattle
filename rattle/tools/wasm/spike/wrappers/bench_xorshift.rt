@@ -1,0 +1,4 @@
+// SPIKE: a program whose `main` calls one entry point, so that the compiler's optimizer has it as its root.
+pub fn main() {
+    bench::xorshift();
+}

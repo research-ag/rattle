@@ -8,6 +8,16 @@ WRAPPERS = [
     ("hello_greet", ["//tools/wasm/canisters:hello"]),
     ("echo_echo", ["//tools/wasm/canisters:echo"]),
     ("echo_size", ["//tools/wasm/canisters:echo"]),
+    ("bench_empty", ["//tools/wasm/bench:bench"]),
+    ("bench_mix", ["//tools/wasm/bench:bench"]),
+    ("bench_gcd_sum", ["//tools/wasm/bench:bench"]),
+    ("bench_primes", ["//tools/wasm/bench:bench"]),
+    ("bench_collatz", ["//tools/wasm/bench:bench"]),
+    ("bench_fib24", ["//tools/wasm/bench:bench"]),
+    ("bench_xorshift", ["//tools/wasm/bench:bench"]),
+    ("sha256_sha256", ["//tools/wasm/bench:sha256"]),
+    ("sha256_sha256_loops_query", ["//tools/wasm/bench:sha256"]),
+    ("library_cost", ["//tools/wasm/canisters:library"]),
 ]
 
 [
