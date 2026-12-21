@@ -132,9 +132,7 @@ fn judge(outcome: Result<Vec<u8>, RejectResponse>, expected: &[&str], line: &str
             _ => Err(got(&outcome)),
         },
         ["reject", code, ..] => {
-            // The text is the rest of the line after the code, spaces and all.
-            let start = line.find(" reject ").map(|at| at + " reject ".len() + code.len() + 1);
-            let text = start.and_then(|at| line.get(at..)).unwrap_or("");
+            let text = reject_text(line);
             let code: u64 = code.parse().map_err(|_| String::from("a reject code that is no number"))?;
             match &outcome {
                 Err(reject)
@@ -148,6 +146,13 @@ fn judge(outcome: Result<Vec<u8>, RejectResponse>, expected: &[&str], line: &str
         }
         _ => Err(String::from("a line that is no case")),
     }
+}
+
+/// The text of a `reject` case: the rest of the line after its first six fields, which are the kind, the id, the
+/// method, the argument, `reject` and the code. `run` splits a line at single spaces, so spaces in the text stay.
+/// Empty when no text follows.
+fn reject_text(line: &str) -> &str {
+    line.splitn(7, ' ').nth(6).unwrap_or("")
 }
 
 fn bytes(text: &str) -> Result<Vec<u8>, String> {
@@ -178,5 +183,18 @@ fn message(payload: &Box<dyn std::any::Any + Send>) -> String {
         text.to_string()
     } else {
         String::from("a panic without a message")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::reject_text;
+
+    #[test]
+    fn reject_text_is_taken_by_position() {
+        assert_eq!(reject_text("update c greet - reject 5 the canister trapped"), "the canister trapped");
+        assert_eq!(reject_text("query c reject - reject 4 no method reject"), "no method reject");
+        assert_eq!(reject_text("query reject greet 00 reject 5 *"), "*");
+        assert_eq!(reject_text("query c greet - reject 5"), "");
     }
 }

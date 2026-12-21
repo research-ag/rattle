@@ -25,6 +25,8 @@ here=tools/wasm/canisters
 export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$HOME/.cache/rattle-wasm-runner}
 bazel build //tools/wasm:mir_to_wasm //tools/wasm/canisters:all || exit 1
 cargo build --quiet --release --manifest-path "$here/runner/Cargo.toml" || exit 1
+# The runner's own unit tests, in the profile just built, so that its dependencies are built once.
+cargo test --quiet --release --manifest-path "$here/runner/Cargo.toml" > /dev/null || exit 1
 
 out=bazel-bin/$here
 tool=bazel-bin/tools/wasm/mir_to_wasm
