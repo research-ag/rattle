@@ -29,7 +29,7 @@ From Bazel, `wasm_module(name, program)` in [`defs.bzl`](defs.bzl) gives the mod
 - **Functions**: Not generic, and not coroutines. Every function that `main` reaches through direct calls becomes a Wasm function, numbered in the order in which they are reached, with `main` as 0.
 - **Types**: `()`, `bool`, and integers of up to 64 bits, with `usize` and `isize` as 64 bits. A `bool` or an integer of up to 32 bits is an `i32`, and a wider one an `i64`. Narrow integers are kept zero- or sign-extended, so a value on the stack is always in that form.
 - **Statements**: Assignments, direct calls without generic arguments, `Cond`, `Switch`, `Block`, `Loop`, `Exit`, `Return`, `Abort` and `Unreachable`. An abort is Wasm's `unreachable`, so it traps.
-- **Values**: Copies of locals, constants, `Neg`, `Not`, the arithmetic, bitwise, shift and comparison operators in strict or wrapping mode, `ThreeWay`, and casts between `bool` and integers.
+- **Values**: Copies of locals, constants, `Neg`, `Not`, the arithmetic, bitwise, shift and comparison operators in strict or wrapping mode, `ThreeWay`, and casts from `bool` to integers and between integers.
 
 Everything else is refused: memory, references, structs, enums, generic code, closures, floats, 128-bit integers, SIMD, and `Div` in wrapping mode on `i32` and `i64`. Faults that MIR leaves undefined, such as a division by zero, get no check.
 
