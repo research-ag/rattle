@@ -2,13 +2,19 @@
 # Copyright 2026 Anthropic PBC
 # SPDX-License-Identifier: Apache-2.0
 
-# Builds the Rattle and the Motoko SHA-256 canister, runs `wasm-opt -O3` on both, plays sha256-cases.txt in PocketIC
-# with the step-4 runner on the raw and on the optimised modules, checks every digest against Python's `hashlib`, and
-# prints the table of README.md. Rattle's counts of record are the release build's: `mir_to_wasm canister`, then
-# `wasm-opt -O3`. The plain path's module (`canister-plain`) after `wasm-opt` gives the two `plain` columns. Run it from `rattle/`, as `run.sh`, with the same tools and `mops` on the `PATH` as
-# well: it installs the package `sha2` 0.4.0 that mops.toml and mops.lock name into a scratch copy of this directory.
+# Builds the Rattle and the Motoko SHA-256 canister, runs `wasm-opt -O3 --optimize-instructions` on both, plays
+# sha256-cases.txt in PocketIC with the step-4 runner on the raw and on the optimised modules, checks every digest
+# against Python's `hashlib`, and prints the table of README.md. Rattle's counts of record are the release build's:
+# `mir_to_wasm canister`, then the same `wasm-opt`. The plain path's module (`canister-plain`) after `wasm-opt` gives
+# the two `plain` columns. Run it from `rattle/`, as `run.sh`, with the same tools and `mops` on the `PATH` as well: it
+# installs the package `sha2` 0.4.0 that mops.toml and mops.lock name into a scratch copy of this directory.
 
 set -uo pipefail
+
+# The flags of step 5's release build (`canisters/measure.sh`): `-O3`, then `optimize-instructions` once more, which
+# folds the negated comparison that `-O3` can leave (see collatz in README.md), and the features that the Rattle
+# module uses. The Motoko module gets the same flags, and names its own features in its `target_features` section.
+WASM_OPT_FLAGS=(-O3 --optimize-instructions --enable-memory64 --enable-bulk-memory)
 
 for tool in moc mops wasm-opt wasm-tools cargo; do
   if ! command -v $tool > /dev/null; then
@@ -38,13 +44,13 @@ cp "bazel-bin/$here/sha256_plain_wasm.wasm" "$scratch/plain/rattle.wasm"
 ) || exit 1
 failed=0
 for name in rattle motoko; do
-  wasm-opt -O3 --enable-memory64 --enable-bulk-memory "$scratch/raw/$name.wasm" -o "$scratch/opt/$name.wasm" || exit 1
+  wasm-opt "${WASM_OPT_FLAGS[@]}" "$scratch/raw/$name.wasm" -o "$scratch/opt/$name.wasm" || exit 1
   for kind in raw opt; do
     wasm-tools validate "$scratch/$kind/$name.wasm" || failed=1
   done
 done
 # The plain path: its Rattle module after `wasm-opt`, beside the same Motoko module.
-wasm-opt -O3 --enable-memory64 --enable-bulk-memory "$scratch/plain/rattle.wasm" -o "$scratch/plain-opt/rattle.wasm" \
+wasm-opt "${WASM_OPT_FLAGS[@]}" "$scratch/plain/rattle.wasm" -o "$scratch/plain-opt/rattle.wasm" \
   || exit 1
 wasm-tools validate "$scratch/plain-opt/rattle.wasm" || failed=1
 cp "$scratch/opt/motoko.wasm" "$scratch/plain-opt/motoko.wasm"

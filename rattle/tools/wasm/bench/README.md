@@ -34,13 +34,13 @@ The tasks, with the same loops, helper functions and integer widths on both side
 
 Every variant replies with exactly its checksum.
 
-The number of record is the count on the module after `wasm-opt -O3`, for both languages. For Rattle that is the release build: `mir_to_wasm canister`, the default path, then `wasm-opt`. The count on the module as its compiler wrote it (*raw*) is given beside it for comparison. Rattle's plain path, `mir_to_wasm canister-plain` without the compiler's optimizer, is also measured after `wasm-opt`, as the column *Rattle plain*: it was the number of record before the optimized path became the default. The command lines:
+The number of record is the count on the module after `wasm-opt -O3 --optimize-instructions`, the flags of step 5's release build, for both languages. For Rattle that is the release build: `mir_to_wasm canister`, the default path, then `wasm-opt`. The count on the module as its compiler wrote it (*raw*) is given beside it for comparison. Rattle's plain path, `mir_to_wasm canister-plain` without the compiler's optimizer, is also measured after `wasm-opt`, as the column *Rattle plain*: it was the number of record before the optimized path became the default. The command lines:
 
 ```sh
 mir_to_wasm canister rattle.wasm MIR...
 mir_to_wasm canister-plain rattle-plain.wasm MIR...
 moc --release bench.mo -o motoko.wasm
-wasm-opt -O3 --enable-memory64 --enable-bulk-memory IN -o OUT
+wasm-opt -O3 --optimize-instructions --enable-memory64 --enable-bulk-memory IN -o OUT
 ```
 
 The Rattle module needs the two feature flags. The Motoko module names its features in its `target_features` section, which `wasm-opt` reads, and gives the same bytes with or without them.
@@ -62,24 +62,24 @@ Instructions between the two counter reads, on PocketIC 16.1.0. The last column 
 | `mix` | 21,000,218 | 32,000,225 | 21,000,218 | 21,000,224 | 21,000,227 | 39,000,224 | 39,000,227 | 0 | 1.00 |
 | `gcd` | 10,783,819 | 14,145,088 | 10,783,819 | 13,294,334 | 14,444,757 | 17,260,934 | 18,231,057 | 0 | 0.81 |
 | `primes` | 8,614,359 | 11,497,137 | 8,856,237 | 9,523,310 | 10,023,971 | 19,518,851 | 22,212,953 | 0 | 0.90 |
-| `collatz` | 19,446,914 | 39,614,083 | 18,587,248 | 18,607,254 | 31,383,047 | 43,952,012 | 56,727,805 | 0 | 1.05 |
+| `collatz` | 18,587,248 | 39,614,083 | 18,587,248 | 18,607,254 | 31,383,047 | 43,952,012 | 56,727,805 | 0 | 1.00 |
 | `fib` | 2,400,975 | 3,601,364 | 2,400,975 | 3,526,337 | 3,751,409 | 8,477,921 | 8,477,921 | 0 | 0.68 |
 | `xorshift` | 27,000,218 | 44,000,225 | 27,000,218 | 27,000,224 | 27,000,227 | 49,000,224 | 48,000,227 | 0 | 1.00 |
 
 Module sizes, in bytes:
 
-| Module | Raw | After `wasm-opt -O3` |
+| Module | Raw | After `wasm-opt` |
 |---|---|---|
-| Rattle | 2,051 | 1,187 |
+| Rattle | 2,051 | 1,186 |
 | Rattle plain | 2,476 | 1,332 |
-| Motoko | 263,414 | 162,873 |
+| Motoko | 263,414 | 162,923 |
 
 What the numbers say:
 
-- After `wasm-opt`, Rattle takes as many instructions as Motoko `_wrapping`, or fewer, on every task but `collatz`: the same on `mix` and `xorshift`, fewer on `gcd`, `primes` and `fib`. Neither side checks its arithmetic there. On `collatz` the release build takes 5 % more than Motoko `_wrapping`, 19,446,914 against 18,607,254. The plain path took 18,587,248 there, level with Motoko. The section below says why.
-- The compiler's optimizer changes two counts after `wasm-opt`: `primes` falls from 8,856,237 on the plain path to 8,614,359, and `collatz` rises from 18,587,248 to 19,446,914. The other five are the same on both paths.
+- After `wasm-opt`, Rattle takes as many instructions as Motoko `_wrapping`, or fewer, on every task: the same on `mix`, `xorshift` and `collatz` (18,587,248 against 18,607,254), fewer on `gcd`, `primes` and `fib`. Neither side checks its arithmetic there. With `-O3` alone, the release build took 5 % more on `collatz`, 19,446,914; the section below says why, and why `--optimize-instructions` fixes it.
+- The compiler's optimizer changes one count after `wasm-opt`: `primes` falls from 8,856,237 on the plain path to 8,614,359. The other six are the same on both paths.
 - Motoko `_checked` shows what Motoko pays for its run-time checks: 1.3 to 2.4 times its own `_wrapping` count on tasks 2 to 5, and 1.9 and 1.8 times on `mix` and `xorshift`, where only the loop counter is checked. A proved Rattle program gets the same safety from its proofs, without instructions. That is a statement about the language's design, not something this benchmark measured: no benchmark crate is proved.
-- Before `wasm-opt`, Rattle's module is the slower one on `mix`, `collatz`, `primes` and `xorshift`, and the faster one on `gcd` and `fib`. The tool's lowering doesn't optimise (rule R17): only the compiler's MIR optimizer runs before it. So `wasm-opt` matters more to Rattle than to Motoko. On `collatz` it cuts Rattle's count by half, and on `mix` and `xorshift` by a third or more. The MIR optimizer made the raw module of `xorshift` slower (44,000,225 against 40,000,235 on the plain path) and those of `mix`, `gcd` and `primes` faster, but `wasm-opt` levels all but `primes` and `collatz`.
+- Before `wasm-opt`, Rattle's module is the slower one on `mix`, `collatz`, `primes` and `xorshift`, and the faster one on `gcd` and `fib`. The tool's lowering doesn't optimise (rule R17): only the compiler's MIR optimizer runs before it. So `wasm-opt` matters more to Rattle than to Motoko. On `collatz` it cuts Rattle's count by half, and on `mix` and `xorshift` by a third or more. The MIR optimizer made the raw module of `xorshift` slower (44,000,225 against 40,000,235 on the plain path) and those of `mix`, `gcd` and `primes` faster, but `wasm-opt` levels all but `primes`.
 - `wasm-opt` changes little in Motoko's counts. On `xorshift_checked` the optimised Motoko module takes 1,000,000 instructions more than the raw one, one more for each step of the loop. `fib_checked` takes the same count before and after.
 - On `mix` and `xorshift`, Motoko `_checked` takes about 39 and 49 instructions for each step of the loop, against 21 and 27 for Rattle and for Motoko `_wrapping`. The trace below shows `mix_checked`, from the module before `mix_wrapping` was added; the helper's number may differ in today's module. The inner loops of the two optimised modules are the same instruction for instruction, except the counter's `i += 1`; Rattle's loop is the same on both of its paths. Rattle adds in place. Motoko's checked `+=` on a `Nat64` calls a helper (function 74). The helper's fast path tests that both operands are below 2^62 before it adds, and takes a slower path otherwise. That call is the whole difference of 18 instructions a step. `mix_wrapping`, which counts with `+%=`, takes Rattle's count, 21 instructions a step, so its loop is not shown.
 
@@ -140,7 +140,9 @@ What the numbers say:
   ```
 - The two counter reads cost 200 instructions on both sides, so they are under 0.01 % of any kernel.
 
-### Why `collatz` is slower on the release build
+### Why `collatz` was slower on the release build
+
+The release build has the fix now: since 3af730b70, step 5 runs `wasm-opt -O3 --optimize-instructions`, and `collatz` takes 18,587,248 on it, as on the plain path. What follows is how the gap was found, with `-O3` alone.
 
 The gap is 859,666 instructions: the 849,666 Collatz steps of the checksum plus the 10,000 starting numbers. That is the number of times the inner loop tests `x != 1`, so the release build pays exactly one instruction more for each test. After `wasm-opt` the two functions are the same, but for the head of the inner loop:
 
@@ -164,8 +166,8 @@ Workarounds, each measured on all the tasks, on SHA-256, and on `measure.sh`'s c
 
 | `wasm-opt` | `collatz` | Other changes |
 |---|---|---|
-| `-O3`, as in the tables | 19,446,914 | |
-| `-O3 --optimize-instructions` | 18,587,248 | none |
+| `-O3` alone, the release build before 3af730b70 | 19,446,914 | |
+| `-O3 --optimize-instructions`, the release build now | 18,587,248 | none |
 | `-O3 --converge` | 18,587,248 | `fib` 2,400,975 → 2,250,927 (also on the plain path); SHA-256 warm 45 less; `measure.sh`'s sort of record 186,778 → 180,730, `cost` 268,417 → 254,305 |
 | `-O4` | 19,456,915 | `mix`, `gcd` and `xorshift` worse |
 
@@ -173,7 +175,7 @@ Workarounds, each measured on all the tasks, on SHA-256, and on `measure.sh`'s c
 - Rewriting the loop in Rattle as `loop { if x == 1 { break; } ... }` doesn't help: the optimizer writes the same guard, and `collatz` still takes 19,446,914.
 - In the tool, the fix would be to lower a `Cond` whose first arm is empty and whose second only exits as the opposite comparison and a `br_if`, so that `wasm-opt` never sees an empty arm. That hasn't been tried.
 
-The counts of record above stay on `-O3` alone, the release build as defined.
+Step 5 took the second row: its release build is `-O3 --optimize-instructions`, and the tables above use it. The rows below it were measured against `-O3` alone.
 
 ## SHA-256
 
@@ -200,7 +202,7 @@ Rattle's columns are the release build, but for the two *plain* columns: the pla
 | 0..31, raw | 12,316 | 12,316 | 21,717 | - | - | 17,653 | 9,476 | 109,238 | 361,439 | 1,632 | 0.70 |
 | 100..154, raw | 12,983 | 12,983 | 22,384 | - | - | 20,407 |  | 110,595 | 366,993 | 1,632 | 0.64 |
 
-Module sizes in bytes, with both versions: Rattle 39,643 raw and 13,306 optimised, and on the plain path 39,835 and 13,009. Motoko 350,893 and 222,357.
+Module sizes in bytes, with both versions: Rattle 39,643 raw and 13,306 optimised, and on the plain path 39,835 and 13,009. Motoko 350,893 and 222,407.
 
 - **Written out the same way, and optimised, Rattle takes 0.46 to 0.68 times the instructions of `fromBlob`.** On 32 bytes it takes 1.03 times those of `Hasher` (7,088 against 6,856). The compiler's optimizer saves 141 to 471 instructions here: the plain path took 6,493 to 8,088.
   - `Hasher` reads its 32 bytes straight from the blob and keeps its state in its own array. It reads the digest out after the counter stops.
