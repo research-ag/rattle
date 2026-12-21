@@ -2,6 +2,38 @@
 
 This document is the task description for the fifth step of a compiler backend that turns Rattle MIR into WebAssembly. It is written for the session that implements the step. It builds on the documents in the same folder: `SPEC.md` (step 1), `SPEC-step-2.md`, `SPEC-step-3.md`, `SPEC-step-4.md`, `README.md`, and the notes `NOTES.md` to `NOTES-step-4.md`. Read section 2 of this document before you open them again.
 
+## 0. Amendment: the optimized path is the default
+
+This section was added on 2026-12-21, after the step was built as sections 1 to 13 describe and its checks had passed. It reverses one decision of the step, and it holds for every later step as well.
+
+**The decision.** The optimized path is the tool's default. `wasm-opt -O3` stays as the last stage of every build. Every test, every measurement and every benchmark runs on the build with both optimizations on, the release build. That holds from this step on.
+
+**What it reverses.** Decision 2 of section 2.5 gave the optimized path new commands and left the old commands their meaning. Now the commands without a suffix run the optimizer, and the path without it has the suffix. Sections 1 to 13 are kept as the record of how the step was built. Read them with this table.
+
+| In sections 1 to 13 | Now |
+|---|---|
+| `canister-o3 OUTPUT MIR...` | `canister OUTPUT MIR...` |
+| `dump-canister-o3 MIR...` | `dump-canister MIR...` |
+| `compile-o3 CRATE OUTPUT MIR...` | `compile CRATE OUTPUT MIR...` |
+| `dump-o3 CRATE MIR...` | `dump CRATE MIR...` |
+| `canister`, `dump-canister`, `compile` and `dump`, the plain path | `canister-plain`, `dump-canister-plain`, `compile-plain` and `dump-plain` |
+| The rules' attribute `optimized`, `False` unless set | `True` unless set |
+| The module `NAME_o3_wasm` | `NAME_wasm` |
+| The module `NAME_wasm` of the plain path | `NAME_plain_wasm` |
+| The refusal test `NAME_o3` | `NAME_test` |
+| The refusal test `NAME_test` of the plain path | `NAME_plain` |
+| In a check script, a line without a mark: the plain module as the tool wrote it | The release build |
+
+**What stays.**
+
+- The release build is the optimizer, then the tool, then `wasm-opt -O3`, and the count of record is taken on it (R25). Only the name of its command changed.
+- The amendment changes names and defaults, and no module. `canister` and `compile` write the bytes that `canister-o3` and `compile-o3` wrote before it, and `canister-plain` and `compile-plain` write the bytes that `canister` and `compile` wrote. This replaces R18.
+- The plain path stays, and the tests still run on it (R24), for two reasons. No theorem covers the optimized path, so it rests on giving the plain path's results. And the optimizer folds most of the small test programs into `main` (73 instances for the 62 programs, against 419), so only the plain path makes the tool instantiate their generic code, lower their calls and pass their values.
+- A test that pins what the tool itself instantiates, such as the instance counts of `SPEC-step-3.md` section 9.3, stays on the plain path and says so.
+- A program that the plain path refuses is tried on the default path too. Where the default path refuses it with the same line, the test runs on both. Where the optimizer removes the reason, the test stays on the plain path, and the notes say what the default path does with the program.
+
+**Later steps.** A new feature has to work on the release build, and it is tested and measured there. Whether it also has to work on the plain path is decided in that step's spec.
+
 ## 1. Goal
 
 After step 4 the tool `mir_to_wasm` compiles a canister from MIR as the front end writes it. That MIR is not optimized. Generic library code keeps every call and every copy, and `wasm-opt` cannot undo that. A sort of 64 bytes costs 1.9 million instructions after `wasm-opt -O3`, about 960 for each swap.
