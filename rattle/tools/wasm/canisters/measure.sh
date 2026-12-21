@@ -75,7 +75,7 @@ def argument(hexed):
 def expected(method, data):
     if method == "sort":
         return bytes(sorted(data))
-    if method == "sum":
+    if method in ("sum", "sum_loop"):
         return sum(data).to_bytes(8, "little")
     return bytes([max(data)]) if data else b""
 

@@ -173,3 +173,21 @@ So the three are tested on both commands (`NAME_test` and `NAME_plain`), and `re
 3. `canisters/check.sh`: 257 `ok` lines, exit 0. Two more than 255: the hand-written module is validated in all four builds, not two. The release build comes first, without a mark. The replies of the release build are those of the plain path, but for `cost`'s count (`ok same replies (release, plain)`).
 4. `canisters/measure.sh` prints `ok measure` and the same numbers as in part 6, with the columns renamed: the sort of 64 descending bytes takes 186,778 instructions in the release build.
 
+## 13. Two styles of the same kernels
+
+The guide for writing Rattle (`skills/rattle/SKILL.md`) says that iterator chains and match guards are hard to prove things about, and to use `for` loops and plain arms. A canister that is to be proved will be written that way. So `generic` has two more methods beside the ones of record, which stay as they were: `sum_loop`, a `for` loop that adds each byte into a `u64`, beside `sum`'s `bytes.iter().map(..).sum()`; and `max_plain`, whose `largest_plain` compares inside the `Some(best)` arm, beside `max`, whose `largest` has the guard `Some(best) if best >= *x`. Each pair is measured on the same input, by `measure.sh`, which checks every result.
+
+| Method | Input | Plain, raw | Plain, after wasm-opt | Default, no wasm-opt | Release |
+|---|---|---|---|---|---|
+| `sum` | random | 52,456 | 31,004 | 2,993 | 2,099 |
+| `sum_loop` | random | 24,784 | 14,656 | 2,287 | 1,587 |
+| `max` | random | 62,867 | 23,963 | 6,634 | 4,654 |
+| `max_plain` | random | 64,690 | 25,457 | 7,507 | 4,541 |
+| `max` | empty | 1,574 | 1,125 | 235 | 223 |
+| `max_plain` | empty | 1,742 | 1,392 | 230 | 220 |
+
+- **In the release build the optimizer does not make the two styles equal, but the proof style is never dearer:** `sum_loop` takes a quarter fewer instructions than the iterator chain (1,587 against 2,099), and `max_plain` about 2 % fewer than the guard (4,541 against 4,654).
+- **On the plain path the `for` loop takes half the instructions of the iterator chain** (14,656 against 31,004 after `wasm-opt`), and plain arms take about 6 % more than the guard (25,457 against 23,963).
+
+No row of record moved: the other kernels and their counts are those of part 6, 186,778 included. Of all the modules, only `generic_wasm` and `generic_plain_wasm` changed, and two runs give the same bytes for each. The check scripts' counts are unchanged, 264 and 257, since `generic` is only in `measure.sh`.
+
