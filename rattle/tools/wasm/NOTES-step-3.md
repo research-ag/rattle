@@ -18,7 +18,14 @@ Work in progress. The final sections follow `SPEC-step-3.md` section 11.
 - `MAX_INSTANCES` is the tool's own constant, 50000; `limits::MAX_INSTANCES` is 2^22 and is not used.
 - Check: `gen_fn` 3, `gen_size` 7, `ptr_ops` 3 and `mem_swap` 5 instances, with the names of section 9.3. The 43 modules of the baseline at `6d76a468` (41 programs, `overflow`, `gcd.baseline`) are byte-identical. `bazel test //tools/wasm/...`: 181 tests pass.
 
+### T3
+
+- `refuses_generic_call` and its program left `REFUSED` in this task, not in T8: T3 removes its refusal, so its test could no longer pass. Its body lives on as `slice_len`.
+- The entry check (`check_entry` in `lower.rt`) runs before the test for a coroutine's entry, so an instance without a layout is refused for that first.
+- Check: `gen_fn` 46, `gen_shapes` 36, `gen_struct` 50 and `gen_recursion` 42 in `wasmtime`; none of their reached instances has a `Method` call. The 43 baseline modules are byte-identical. `bazel test //tools/wasm/...`: 180 tests pass; `check.sh`: 49 `ok` lines, nothing else.
+
 ## 9. Time
 
 - T1: about an hour, most of it in the probes done before the hand-off.
 - T2: about an hour.
+- T3: about half an hour.

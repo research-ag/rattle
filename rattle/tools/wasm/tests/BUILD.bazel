@@ -111,6 +111,11 @@ WASM = [name for name, _ in PROGRAMS[:17]] + [
     "zero_sized",
     "static_repeat",
     "big_length",
+    # Step 3, T3: direct generic calls
+    "gen_fn",
+    "gen_shapes",
+    "gen_struct",
+    "gen_recursion",
 ]
 
 [
@@ -163,7 +168,7 @@ genrule(
     cmd = "printf '%s' '" + "".join(["%s %s\n" % (name, text) for name, text in TRAPS]) + "' > $@",
 )
 
-REFUSED = ["refuses_float", "refuses_generic_call", "refuses_four_gib"]
+REFUSED = ["refuses_float", "refuses_four_gib"]
 
 [
     rattle_binary(
@@ -184,7 +189,6 @@ REFUSED = ["refuses_float", "refuses_generic_call", "refuses_four_gib"]
     )
     for name, error in [
         ("refuses_float", "refuses_float::main: unsupported MIR: the type Float(Binary64)"),
-        ("refuses_generic_call", "refuses_generic_call::sum: unsupported MIR: a generic call"),
         ("refuses_four_gib", "error: the statics: unsupported MIR: statics of 4 GiB or more"),
     ]
 ]

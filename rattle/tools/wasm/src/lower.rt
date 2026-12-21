@@ -7,6 +7,7 @@
 //! integer is zero-extended to 32 bits and a narrow signed one is sign-extended.
 
 use crate::frame;
+use crate::owned;
 use crate::program;
 use crate::statics;
 use crate::types::{self, Aggregate, Class};
@@ -56,7 +57,9 @@ pub fn program(units: &[Unit], limits: CompilationConfig, name: &str) -> Result<
     // Every signature first, so that a call can be checked against its callee's.
     let mut signatures = Vec::new();
     for it in &reached.order {
-        match signature(&mut types, &it.function.item().get()) {
+        let found = program::environment(&mut types, it)
+            .and_then(|environment| signature(&mut types, &environment, &it.function.item().get()));
+        match found {
             Ok(found) => signatures.push(Some(found)),
             Err(what) => {
                 errors.push(format!("error: {}: unsupported MIR: {what}", it.name));
@@ -71,7 +74,7 @@ pub fn program(units: &[Unit], limits: CompilationConfig, name: &str) -> Result<
             continue;
         }
         let context = Context { numbers: &reached.numbers, signatures: &signatures, statics: &statics.addresses };
-        match lower(&it.function.item().get(), &context, &mut types) {
+        match lower(it, &context, &mut types) {
             Ok(function) => lowered.push(function),
             Err(what) => errors.push(format!("error: {}: unsupported MIR: {what}", it.name)),
         }
@@ -97,11 +100,12 @@ struct Context<'c> {
 
 /// The Wasm type of a function, by section 8.5: an aggregate result is written through a hidden first
 /// parameter, and an aggregate parameter is passed by its address.
-pub fn signature(table: &mut Types<'_>, function: &mir::Function<'_>) -> Result<Signature, String> {
-    if function.generics.parameter_count != 0 {
-        return Err(String::from("a generic function"));
-    }
-    let environment = types::environment(table, &function.generics)?;
+pub fn signature(
+    table: &mut Types<'_>,
+    environment: &Environment,
+    function: &mir::Function<'_>,
+) -> Result<Signature, String> {
+    let environment = environment;
     let result = types::class(table, &environment, function.result)?;
     let mut parameters = Vec::new();
     if let Class::Memory(_) = result {
@@ -116,16 +120,41 @@ pub fn signature(table: &mut Types<'_>, function: &mir::Function<'_>) -> Result<
     Ok(Signature { parameters, results: result.val().into_iter().collect() })
 }
 
-fn lower(function: &mir::Function<'_>, context: &Context<'_>, table: &mut Types<'_>) -> Result<Function, String> {
-    if function.generics.parameter_count != 0 {
-        return Err(String::from("a generic function"));
+/// The check that the interpreter makes as a function starts: every term has a value, and the result,
+/// each parameter and each variable has a layout, even in a branch that doesn't run.
+fn check_entry(table: &mut Types<'_>, environment: &Environment, function: &mir::Function<'_>) -> Result<(), String> {
+    if !environment.all_have_values() {
+        for index in 0..environment.len() {
+            if let Err(error) = environment.lookup(index) {
+                return Err(format!("the term {index} has no value: {error:?}"));
+            }
+        }
     }
+    let has_layout = |table: &mut Types<'_>, ty: Ty| -> Result<(), layout::Error> {
+        let concrete = environment.resolve(ty)?;
+        owned::layout(table, concrete)?;
+        Ok(())
+    };
+    if let Err(error) = has_layout(table, function.result) {
+        return Err(format!("the result has no layout: {error:?}"));
+    }
+    for (local, ty) in function.parameters.clone().chain(function.variables.clone()).enumerate() {
+        if let Err(error) = has_layout(table, ty) {
+            return Err(format!("the local _{local} has no layout: {error:?}"));
+        }
+    }
+    Ok(())
+}
+
+fn lower(it: &program::Instance<'_>, context: &Context<'_>, table: &mut Types<'_>) -> Result<Function, String> {
+    let function = &it.function.item().get();
+    let environment = program::environment(table, it)?;
+    check_entry(table, &environment, function)?;
     if !matches!(function.entry, Entry::Start) {
         return Err(String::from("a coroutine's entry"));
     }
-    let signature = signature(table, function)?;
+    let signature = signature(table, &environment, function)?;
 
-    let environment = types::environment(table, &function.generics)?;
     let mut classes = Vec::new();
     for ty in function.parameters.clone() {
         // A parameter is part of the function's type, so it has to be supported.
@@ -1155,16 +1184,11 @@ impl<'c, 't, 'a> Lowering<'c, 't, 'a> {
     // ---- Calls and returns (section 8.5)
 
     fn call(&mut self, target: u32, callee: FunctionRef<'_>, arguments: List<'_, Operand>) -> Result<(), String> {
-        let (id, generic_arguments) = match callee {
-            FunctionRef::Function(id, generic_arguments) => (id, generic_arguments),
-            FunctionRef::Method(..) => return Err(String::from("a method call")),
-            FunctionRef::Indirect(_) => return Err(String::from("an indirect call")),
-            FunctionRef::IndirectC(_) => return Err(String::from("an indirect C call")),
-        };
-        if generic_arguments.len() != 0 {
-            return Err(String::from("a generic call"));
+        // A method call is T4's.
+        if let FunctionRef::Method(..) = callee {
+            return Err(String::from("a method call"));
         }
-        let key = program::Key { id, arguments: Vec::new() };
+        let key = program::callee(self.table, &self.environment, callee)?;
         let Some(number) = self.context.numbers.get(&key).copied() else {
             return Err(String::from("a call to a function that has no MIR"));
         };
