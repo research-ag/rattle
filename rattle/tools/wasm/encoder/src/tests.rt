@@ -1,7 +1,7 @@
 // Copyright 2026 Anthropic PBC
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::{Code, Function, Memory, ValType, module, op, signed, unsigned};
+use crate::{Code, Function, Memory, ValType, length, module, op, signed, unsigned};
 
 fn constant32(n: i32) -> Vec<u8> {
     let mut code = Code::new();
@@ -185,4 +185,14 @@ fn counting_loop() {
         0x20, 0x00, 0x0f, 0x00,
     ];
     assert!(code.bytes().to_vec() == expected);
+}
+
+#[test]
+fn lengths_fit_32_bits() {
+    let mut out = Vec::new();
+    assert!(length(&mut out, u32::MAX as usize).is_some());
+    assert_eq!(out, vec![0xff, 0xff, 0xff, 0xff, 0x0f]);
+    let mut out = Vec::new();
+    assert!(length(&mut out, u32::MAX as usize + 1).is_none());
+    assert!(out.is_empty());
 }

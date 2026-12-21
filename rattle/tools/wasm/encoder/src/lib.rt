@@ -85,10 +85,21 @@ fn count(out: &mut Vec<u8>, n: usize) {
     unsigned(out, n as u64);
 }
 
-fn section(out: &mut Vec<u8>, id: u8, contents: &[u8]) {
+/// Writes a length that Wasm reads as a u32: a section's, a function body's or a data segment's. None if it
+/// doesn't fit.
+fn length(out: &mut Vec<u8>, n: usize) -> Option<()> {
+    if n as u64 > u32::MAX as u64 {
+        return None;
+    }
+    count(out, n);
+    Some(())
+}
+
+fn section(out: &mut Vec<u8>, id: u8, contents: &[u8]) -> Option<()> {
     out.push(id);
-    count(out, contents.len());
+    length(out, contents.len())?;
     out.extend_from_slice(contents);
+    Some(())
 }
 
 fn value_types(out: &mut Vec<u8>, types: &[ValType]) {
@@ -245,7 +256,8 @@ impl Function {
 }
 
 /// A module of these functions, which exports function 0 under the name `export`, and its memory as `memory`.
-/// `None` if the memory is too large to describe.
+/// `None` if the memory is too large to describe, or a section, a function body or the data segment is longer than
+/// Wasm's 32-bit lengths allow.
 pub fn module(functions: &[Function], export: &str, memory: &Memory) -> Option<Vec<u8>> {
     let mut out = Vec::new();
     out.extend_from_slice(&HEADER);
@@ -257,20 +269,20 @@ pub fn module(functions: &[Function], export: &str, memory: &Memory) -> Option<V
         value_types(&mut types, &function.parameters);
         value_types(&mut types, &function.results);
     }
-    section(&mut out, TYPE_SECTION, &types);
+    section(&mut out, TYPE_SECTION, &types)?;
 
     let mut indices = Vec::new();
     count(&mut indices, functions.len());
     for i in 0..functions.len() {
         count(&mut indices, i);
     }
-    section(&mut out, FUNCTION_SECTION, &indices);
+    section(&mut out, FUNCTION_SECTION, &indices)?;
 
     let mut memories = Vec::new();
     count(&mut memories, 1);
     memories.push(MEMORY64_NO_MAXIMUM);
     unsigned(&mut memories, memory.pages()?);
-    section(&mut out, MEMORY_SECTION, &memories);
+    section(&mut out, MEMORY_SECTION, &memories)?;
 
     let mut globals = Vec::new();
     count(&mut globals, 1);
@@ -279,7 +291,7 @@ pub fn module(functions: &[Function], export: &str, memory: &Memory) -> Option<V
     globals.push(op::I64_CONST);
     signed(&mut globals, memory.stack_top);
     globals.push(op::END);
-    section(&mut out, GLOBAL_SECTION, &globals);
+    section(&mut out, GLOBAL_SECTION, &globals)?;
 
     let mut exports = Vec::new();
     count(&mut exports, 2);
@@ -292,16 +304,16 @@ pub fn module(functions: &[Function], export: &str, memory: &Memory) -> Option<V
     exports.extend_from_slice(name.as_bytes());
     exports.push(MEMORY_EXPORT);
     count(&mut exports, 0);
-    section(&mut out, EXPORT_SECTION, &exports);
+    section(&mut out, EXPORT_SECTION, &exports)?;
 
     let mut code = Vec::new();
     count(&mut code, functions.len());
     for function in functions {
         let body = function.body();
-        count(&mut code, body.len());
+        length(&mut code, body.len())?;
         code.extend_from_slice(&body);
     }
-    section(&mut out, CODE_SECTION, &code);
+    section(&mut out, CODE_SECTION, &code)?;
 
     if !memory.data.is_empty() {
         if memory.data_base > i64::MAX as u64 {
@@ -314,9 +326,9 @@ pub fn module(functions: &[Function], export: &str, memory: &Memory) -> Option<V
         data.push(op::I64_CONST);
         signed(&mut data, base);
         data.push(op::END);
-        count(&mut data, memory.data.len());
+        length(&mut data, memory.data.len())?;
         data.extend_from_slice(&memory.data);
-        section(&mut out, DATA_SECTION, &data);
+        section(&mut out, DATA_SECTION, &data)?;
     }
     Some(out)
 }

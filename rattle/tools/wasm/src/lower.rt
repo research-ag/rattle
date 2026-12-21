@@ -84,7 +84,7 @@ pub fn program(units: &[Unit], limits: CompilationConfig, name: &str) -> Result<
     let memory = Memory { stack_top: STACK_TOP as i64, data_base: STATICS_BASE, data: statics.data };
     match module(&lowered, "main", &memory) {
         Some(bytes) => Ok(bytes),
-        None => Err(String::from("error: the memory is too large")),
+        None => Err(String::from("error: the module is too large")),
     }
 }
 
