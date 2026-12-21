@@ -9,7 +9,9 @@ use codegen::Unit;
 use std::collections::BTreeMap;
 use mir::{Body, FunctionRef, IntTy, Operand, Rvalue, Statement, Ty};
 
-pub fn program(units: &[Unit], name: &str) -> Result<String, String> {
+/// The dump, and its error lines: those of functions that call a function with no MIR. The error lines are
+/// also part of the dump.
+pub fn program(units: &[Unit], name: &str) -> Result<(String, Vec<String>), String> {
     let functions = program::index(units);
     let main = program::find_main(&functions, name)?;
     let reached = program::reach(&functions, main);
@@ -55,10 +57,12 @@ pub fn program(units: &[Unit], name: &str) -> Result<String, String> {
         body(&mut out, &names, function.body, 1);
         out.push('\n');
     }
+    let mut errors = Vec::new();
     for line in reached.missing {
         out.push_str(&format!("{line}\n"));
+        errors.push(line);
     }
-    Ok(out)
+    Ok((out, errors))
 }
 
 pub fn int_ty(ty: IntTy) -> &'static str {

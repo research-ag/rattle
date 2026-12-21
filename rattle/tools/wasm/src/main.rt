@@ -51,10 +51,16 @@ fn run(words: &[String]) -> Result<(), String> {
         [command, files @ ..] if command.as_str() == "list" && !files.is_empty() => list(files),
         [command, name, files @ ..] if command.as_str() == "dump" && !files.is_empty() => {
             let units = read_all(files)?;
-            let text = dump::program(&units, name)?;
+            let (text, errors) = dump::program(&units, name)?;
             io::stdout()
                 .write_all(text.as_bytes())
-                .map_err(|error| format!("error: can't print the dump: {error}"))
+                .map_err(|error| format!("error: can't print the dump: {error}"))?;
+            // The dump shows its errors in place; they also go to standard error, and the status says so.
+            if errors.is_empty() {
+                Ok(())
+            } else {
+                Err(errors.join("\n"))
+            }
         }
         [command, name, output, files @ ..] if command.as_str() == "compile" && !files.is_empty() => {
             let units = read_all(files)?;
