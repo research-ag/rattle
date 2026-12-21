@@ -28,6 +28,10 @@ while read -r name expected; do
       echo "FAILED $name: returned $(cat "$scratch/output") instead of trapping"
       failed=1
       continue
+    elif ! grep -q -F unreachable "$scratch/errors"; then
+      echo "FAILED $name: failed without the unreachable trap: $(grep -v -i warning "$scratch/errors" | head -n 1)"
+      failed=1
+      continue
     fi
   elif [ $status != 0 ]; then
     echo "FAILED $name: exited with $status: $(grep -v -i warning "$scratch/errors" | head -n 1)"
