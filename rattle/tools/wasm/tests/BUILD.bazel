@@ -40,6 +40,9 @@ PROGRAMS = [
 
 [wasm_module(name = name + "_wasm", program = name) for name, _ in PROGRAMS]
 
+# A helper target of a crate: its crate is `gcd`, so its module must be the same bytes as `gcd_wasm`.
+wasm_module(name = "gcd_baseline_wasm", program = "gcd.baseline")
+
 genrule(
     name = "expected",
     outs = ["expected.txt"],

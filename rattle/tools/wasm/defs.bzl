@@ -5,12 +5,16 @@
 
 load("//bazel:rules.bzl", "CrateInfo")
 
+def _crate_name(program):
+    """The crate of a program target: a crate's helper targets, such as `gcd.baseline`, add a dot and a suffix."""
+    return program.label.name.partition(".")[0]
+
 def _wasm_module_impl(ctx):
     mir = ctx.attr.program[CrateInfo].mir.to_list()
     out = ctx.actions.declare_file(ctx.label.name + ".wasm")
     arguments = ctx.actions.args()
     arguments.add("compile")
-    arguments.add(ctx.attr.program.label.name)
+    arguments.add(_crate_name(ctx.attr.program))
     arguments.add(out)
     arguments.add_all(mir)
     ctx.actions.run(
@@ -34,7 +38,7 @@ wasm_module = rule(
 
 def _wasm_refusal_test_impl(ctx):
     mir = ctx.attr.program[CrateInfo].mir.to_list()
-    words = [ctx.executable._tool.short_path, "compile", ctx.attr.program.label.name, "$TEST_TMPDIR/out.wasm"]
+    words = [ctx.executable._tool.short_path, "compile", _crate_name(ctx.attr.program), "$TEST_TMPDIR/out.wasm"]
     words += [file.short_path for file in mir]
     text = """#!/bin/sh
 {command} 2> $TEST_TMPDIR/errors
