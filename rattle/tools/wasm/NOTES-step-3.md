@@ -40,6 +40,15 @@ Work in progress. The final sections follow `SPEC-step-3.md` section 11.
 - Still refused, as no program reaches them: `AlignOf`, pointer constants, comparisons of pointers, `Max`, `Offset`, `Distance`.
 - Check: `gen_size` 25, `ptr_ops` 5, `mem_swap` 56, `swap_large` 66, `cmp` 13, `slice_iter` 9 and `slice_len` 201 in `wasmtime`, so all 15 programs of part A pass. The 43 baseline modules are byte-identical. `bazel test //tools/wasm/...`: 183 tests pass; `check.sh`: 62 `ok` lines, nothing else.
 
+### T6
+
+- `option_tools` (31) passes in `wasmtime`; it needed nothing beyond T4.
+- **Dropped: `insertion_sort` and `iter_tools`.** Each has exactly one refused instance: `core::panicking::report: unsupported MIR: the intrinsic SystemCall(report)`. A `SystemCall` is out of scope (section 3). They reach it only on a path that a run never takes:
+  - `insertion_sort` (39 instances, 29 functions): `MutSlice::swap with [U8]` and `with [U64]`, the bounds check of `xs.swap`, call `core::panicking::abort`, which calls `abort_at`, which calls `report`.
+  - `iter_tools` (46 instances, 43 functions): `impl-Add-for-u32::add`, the overflow check of `+`, calls the same chain.
+  Both keep their native and interpreter tests; neither is in the `WASM` list. Every other instance of both programs lowers without an error, so a `report` that traps would be enough to compile them (section 8 of these notes).
+- Time: a few minutes; no form of sections 8.5 to 8.9 was missing.
+
 ## 9. Time
 
 - T1: about an hour, most of it in the probes done before the hand-off.
@@ -47,3 +56,4 @@ Work in progress. The final sections follow `SPEC-step-3.md` section 11.
 - T3: about half an hour.
 - T4: a few minutes.
 - T5: about an hour.
+- T6: a few minutes.
