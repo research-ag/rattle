@@ -74,6 +74,27 @@ rattle_library(
     for name in ["hello", "echo", "counter", "library", "chain"]
 ]
 
+# The canister of `measure.sh`, which counts the instructions of `library`'s generic code on both paths. It isn't
+# in `check.sh`: `measure.sh` checks its results.
+rattle_library(
+    name = "generic",
+    srcs = ["generic.rt"],
+    proved = False,
+    root = "generic.rt",
+    deps = [":ic0"],
+)
+
+canister_module(
+    name = "generic_wasm",
+    canister = ":generic",
+)
+
+canister_module(
+    name = "generic_o3_wasm",
+    canister = ":generic",
+    optimized = True,
+)
+
 crate_mir(
     name = "hello_mir",
     crate = ":hello",
