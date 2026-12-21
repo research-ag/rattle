@@ -56,7 +56,7 @@ PROGRAMS = [
 ]
 
 # Programs whose statics are built by a `const fn`.
-CONST_EVAL = ["statics", "static_ref", "atomics", "static_repeat"]
+CONST_EVAL = ["statics", "static_ref", "atomics", "static_repeat", "refuses_four_gib"]
 
 # The programs that `mir_to_wasm` compiles so far. It grows task by task, up to all of `PROGRAMS`.
 WASM = [name for name, _ in PROGRAMS[:17]] + [
@@ -143,13 +143,14 @@ genrule(
     cmd = "printf '%s' '" + "".join(["%s %s\n" % (name, text) for name, text in TRAPS]) + "' > $@",
 )
 
-REFUSED = ["refuses_float", "refuses_generic_call"]
+REFUSED = ["refuses_float", "refuses_generic_call", "refuses_four_gib"]
 
 [
     rattle_binary(
         name = name,
         srcs = ["programs/" + name + ".rt"],
         root = "programs/" + name + ".rt",
+        const_eval = name in CONST_EVAL,
         proved = False,
     )
     for name in REFUSED
@@ -164,5 +165,6 @@ REFUSED = ["refuses_float", "refuses_generic_call"]
     for name, error in [
         ("refuses_float", "refuses_float::main: unsupported MIR: the type Float(Binary64)"),
         ("refuses_generic_call", "refuses_generic_call::sum: unsupported MIR: a generic call"),
+        ("refuses_four_gib", "error: the statics: unsupported MIR: statics of 4 GiB or more"),
     ]
 ]

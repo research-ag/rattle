@@ -103,8 +103,9 @@ pub fn lay_out(units: &[Unit], reached: &Reached<'_>, table: &mut Types<'_>) -> 
 
     // Bytes, once every address is known.
     let length = end - STATICS_BASE;
-    if length > (1u64 << 32) {
-        return Err(vec![String::from("error: the statics: unsupported MIR: statics of more than 4 GiB")]);
+    // A data segment's length is a u32 in Wasm, so 4 GiB is already too much; refused before it is allocated.
+    if length > u32::MAX as u64 {
+        return Err(vec![String::from("error: the statics: unsupported MIR: statics of 4 GiB or more")]);
     }
     let mut data = vec![0u8; length as usize];
     for (index, (name, id)) in statics.order.iter().enumerate() {
