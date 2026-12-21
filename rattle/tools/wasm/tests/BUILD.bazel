@@ -78,6 +78,9 @@ PROGRAMS = [
     # Step 4, T6: the panic path, run
     ("panic_swap", PANICKED),
     ("panic_unwrap", PANICKED),
+    # Rotations and repeats that become one memory.fill
+    ("rotates", 88),
+    ("repeat_fill", 66),
 ]
 
 # Programs whose statics are built by a `const fn`.
@@ -142,6 +145,9 @@ WASM = [name for name, _ in PROGRAMS[:17]] + [
     "iter_tools",
     "panic_swap",
     "panic_unwrap",
+    # Rotations, and repeats as memory.fill
+    "rotates",
+    "repeat_fill",
 ]
 
 [

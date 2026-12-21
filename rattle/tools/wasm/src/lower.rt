@@ -323,6 +323,29 @@ struct Lowering<'c, 't, 'a> {
     result: Class,
 }
 
+/// The byte that every byte of this constant is, for a `Bool` or an integer whose stride is its width.
+fn uniform_byte(class: Class, stride: u64, value: Operand) -> Option<u8> {
+    let Operand::Constant(_, bits) = value else {
+        return None;
+    };
+    if !matches!(class, Class::Bool | Class::Int(_)) || stride == 0 || stride > 8 {
+        return None;
+    }
+    let bits = bits as u128;
+    let byte = (bits & 0xff) as u8;
+    let mut at = 1;
+    while at < stride {
+        if ((bits >> (8 * at)) & 0xff) as u8 != byte {
+            return None;
+        }
+        at += 1;
+    }
+    if stride < 16 && (bits >> (8 * stride)) != 0 {
+        return None;
+    }
+    Some(byte)
+}
+
 /// The name of an operator, and of its mode if it has one.
 fn op_name(op: BinaryOp) -> String {
     let (name, mode) = match op {
@@ -776,6 +799,18 @@ impl<'c, 't, 'a> Lowering<'c, 't, 'a> {
                 self.operand_of(scalar, a)?;
                 self.shift_amount(scalar, b)?;
                 self.code.op(pick_signed(op::I32_SHR_S, op::I32_SHR_U, op::I64_SHR_S, op::I64_SHR_U));
+                return Ok(scalar);
+            }
+            // Wasm rotates only 32 and 64 bits; both take the amount modulo the width, as `rotate_right` does.
+            BinaryOp::RotateLeft | BinaryOp::RotateRight
+                if matches!(scalar, Class::Int(IntTy::U32 | IntTy::I32 | IntTy::U64 | IntTy::I64)) =>
+            {
+                self.operand_of(scalar, a)?;
+                self.shift_amount(scalar, b)?;
+                self.code.op(match op {
+                    BinaryOp::RotateLeft => pick(op::I32_ROTL, op::I64_ROTL),
+                    _ => pick(op::I32_ROTR, op::I64_ROTR),
+                });
                 return Ok(scalar);
             }
             BinaryOp::Eq => (pick(op::I32_EQ, op::I64_EQ), false, Class::Bool),
@@ -1364,6 +1399,16 @@ impl<'c, 't, 'a> Lowering<'c, 't, 'a> {
             // Nothing to write, and an operand has no effect: a loop would only count, maybe for a very long time.
             // The operand is still checked as `write_operand` would check it.
             return self.check_operand(class, *value);
+        }
+
+        if let Some(byte) = uniform_byte(class, stride, *value) {
+            // A constant whose bytes are all the same, such as a zero: one `memory.fill`.
+            self.check_operand(class, *value)?;
+            self.local_address(target)?;
+            self.code.i32_const(byte as i32);
+            self.code.i64_const(as_i64(count.checked_mul(stride).ok_or(String::from("a Repeat of too many bytes"))?)?);
+            self.code.memory_fill();
+            return Ok(());
         }
 
         self.code.i64_const(as_i64(count)?);
