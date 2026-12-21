@@ -210,7 +210,7 @@ usage: mir_to_wasm list MIR...
 | `dump` | Prints the MIR of every function that `CRATE::main` reaches. |
 | `compile` | Writes a WebAssembly module to `OUTPUT` that exports `CRATE::main` under the name `main`. |
 
-`CRATE` is the program's crate name, which is its Bazel target name. `MIR...` are the `.rtm` files of the program and of every crate below it, in any order. Exit status 0 means success. On any error the tool prints lines that start with `error: ` to standard error and exits with status 1. `dump` is no exception: when a reached function calls a function without MIR, it still prints the functions it reached to standard output, with the error lines in place, and the same lines go to standard error.
+`CRATE` is the program's crate name. For a program's own target that is the Bazel target name. A helper target such as `gcd.baseline` has its crate's name up to the first dot, here `gcd`. `MIR...` are the `.rtm` files of the program and of every crate below it, in any order. Exit status 0 means success. On any error the tool prints lines that start with `error: ` to standard error and exits with status 1. `dump` is no exception: when a reached function calls a function without MIR, it still prints the functions it reached to standard output, with the error lines in place, and the same lines go to standard error.
 
 ### 8.2 Reading MIR files
 
@@ -598,12 +598,16 @@ Create `rattle/tools/wasm/defs.bzl` with two rules. Model them on `rattle/tools/
 ```python
 load("//bazel:rules.bzl", "CrateInfo")
 
+def _crate_name(program):
+    # A crate's helper targets, such as `gcd.baseline`, add a dot and a suffix to its name.
+    return program.label.name.partition(".")[0]
+
 def _wasm_module_impl(ctx):
     mir = ctx.attr.program[CrateInfo].mir.to_list()
     out = ctx.actions.declare_file(ctx.label.name + ".wasm")
     arguments = ctx.actions.args()
     arguments.add("compile")
-    arguments.add(ctx.attr.program.label.name)
+    arguments.add(_crate_name(ctx.attr.program))
     arguments.add(out)
     arguments.add_all(mir)
     ctx.actions.run(
@@ -624,7 +628,7 @@ wasm_module = rule(
 )
 ```
 
-`wasm_refusal_test(name, program, error)` is a test rule. Its script runs the tool's `compile` on the program's MIR files, expects a status other than 0, and greps standard error for `error`. `stack_test` in the template does the same with its `error` attribute.
+`wasm_refusal_test(name, program, error)` is a test rule. It passes `_crate_name(ctx.attr.program)` as `CRATE` too. Its script runs the tool's `compile` on the program's MIR files, expects a status other than 0, and greps standard error for `error`. `stack_test` in the template does the same with its `error` attribute.
 
 ### 9.4 The test package
 
@@ -660,6 +664,8 @@ PROGRAMS = [
 
 The two refusal programs are `rattle_binary` targets with `proved = False` and a `wasm_refusal_test` each. They are not in `PROGRAMS`.
 
+One more `wasm_module` checks the crate name: `wasm_module(name = "gcd_baseline_wasm", program = "gcd.baseline")`. `gcd.baseline` is the helper target that `program_test` makes for `gcd`, so its module has to be the same bytes as that of `gcd`.
+
 ### 9.5 The check script
 
 `rattle/tools/wasm/tests/check.sh` runs outside Bazel's sandbox, so that it finds `wasm-tools` and `wasmtime` on the `PATH`. Run from `rattle/`, it:
@@ -669,7 +675,8 @@ The two refusal programs are `rattle_binary` targets with `proved = False` and a
 3. for each line, runs `wasm-tools validate` on `bazel-bin/tools/wasm/tests/NAME_wasm.wasm`, which has to succeed;
 4. runs `wasmtime run --invoke main` on that file. For a status, standard output has to be exactly that number, and the exit status 0. For `trap`, the exit status has to be other than 0 and the error text has to contain `unreachable`, so that a module that could not be invoked does not pass as a trap;
 5. compiles one program twice with the tool and compares the two files with `cmp` (rule R6);
-6. prints one line for each program (`ok NAME` or `FAILED NAME: ...`) and exits with status 1 if any failed.
+6. compares `gcd_baseline_wasm.wasm` with `gcd_wasm.wasm` (section 9.4);
+7. prints one line for each check (`ok NAME` or `FAILED NAME: ...`) and exits with status 1 if any failed.
 
 `wasmtime run --invoke` prints a warning on standard error that the flag is experimental. Ignore it. Check the exact flags against `wasmtime run --help` for the version you installed.
 
@@ -732,4 +739,4 @@ For orientation only. Do not start any of it.
 
 **Not checked, because the compiler was not built:** the MIR that the compiler writes for the test programs; whether the tool builds with exactly the template's dependencies; the Bazel sketch of section 9.3; the Rattle syntax of the test programs; all build times.
 
-**Changed after a review of the implementation (pull request 1):** the table of section 8.4 says which casts are supported, as section 8.8 always did; section 8.1 says what `dump` does when it has an error to report; and section 9.5 asks for the `unreachable` trap, where it asked only for a failing exit status.
+**Changed after a review of the implementation (pull request 1):** the table of section 8.4 says which casts are supported, as section 8.8 always did; section 8.1 says what `dump` does when it has an error to report; and section 9.5 asks for the `unreachable` trap, where it asked only for a failing exit status. A second review found that the Bazel rules passed a helper target's whole name as the crate name: sections 8.1, 9.3, 9.4 and 9.5 now give the crate name up to the first dot, with a check on `gcd.baseline`.
