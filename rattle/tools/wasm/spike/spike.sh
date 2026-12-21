@@ -35,6 +35,15 @@ run() { # mode name expected mir... -> result bytes fuel
     echo "refused:$(head -n 1 "$work/$name.$mode.err" | cut -c1-90 | tr '\t' ' ')	-	-"; return
   fi
   if ! wasm-tools validate "$module" 2> "$work/err"; then echo "INVALID:$(head -n1 "$work/err" | cut -c1-80)	-	-"; return; fi
+  # Step 4's expected.txt says `trap` for a program that panics: it passes when wasmtime fails with `unreachable`.
+  if [ "$expected" = trap ]; then
+    local res="WRONG(no trap)"
+    if ! wasmtime run --invoke main "$module" > /dev/null 2> "$work/trap"; then
+      grep -q unreachable "$work/trap" && res="ok" || res="WRONG(other failure)"
+    fi
+    echo "$res	$(stat -c %s "$module")	-"
+    return
+  fi
   local got; got=$(wasmtime run --invoke main "$module" 2>/dev/null)
   local res="ok"; [ "$got" = "$expected" ] || res="WRONG($got)"
   echo "$res	$(stat -c %s "$module")	$(fuel "$module")"
