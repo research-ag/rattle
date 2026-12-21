@@ -77,7 +77,7 @@ Proof, against the cases of `canisters/cases.txt`, in PocketIC: `hello`'s `greet
     static hello::HELLO at 1114112, 5 bytes: 68 65 6c 6c 6f
 
 The change to the tool:
-- `src/o3.rt`: 115 lines.
+- `src/o3.rt`: 112 lines.
 - `src/main.rt`: two commands, and the optimizer's error now carries the `BuildError`.
 - `src/canister.rt`: `check_imports` split out.
 - `src/lower.rt`: `module_with_extra`.
