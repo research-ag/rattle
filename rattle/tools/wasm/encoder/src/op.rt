@@ -55,6 +55,8 @@ pub const I32_XOR: u8 = 0x73;
 pub const I32_SHL: u8 = 0x74;
 pub const I32_SHR_S: u8 = 0x75;
 pub const I32_SHR_U: u8 = 0x76;
+pub const I32_ROTL: u8 = 0x77;
+pub const I32_ROTR: u8 = 0x78;
 
 pub const I64_ADD: u8 = 0x7c;
 pub const I64_SUB: u8 = 0x7d;
@@ -69,6 +71,8 @@ pub const I64_XOR: u8 = 0x85;
 pub const I64_SHL: u8 = 0x86;
 pub const I64_SHR_S: u8 = 0x87;
 pub const I64_SHR_U: u8 = 0x88;
+pub const I64_ROTL: u8 = 0x89;
+pub const I64_ROTR: u8 = 0x8a;
 
 pub const I32_WRAP_I64: u8 = 0xa7;
 pub const I64_EXTEND_I32_S: u8 = 0xac;
