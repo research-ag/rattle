@@ -976,6 +976,46 @@ impl<'c, 't, 'a> Lowering<'c, 't, 'a> {
         }
     }
 
+    /// Makes the refusals of `write_operand` for this class and operand, and emits no code.
+    fn check_operand(&mut self, class: Class, operand: Operand) -> Result<(), String> {
+        let found = self.operand_type(operand)?;
+        match class {
+            Class::Memory(aggregate) => {
+                let Operand::Copy(source) = operand else {
+                    return Err(String::from("a constant of an aggregate type"));
+                };
+                let from = self.memory_local(source)?;
+                if self.slots.get(source as usize).copied().flatten().is_none() {
+                    return Err(format!("internal error: the local _{source} has no slot"));
+                }
+                if from.size != aggregate.size {
+                    return Err(format!("a copy of {} bytes into {}", from.size, aggregate.size));
+                }
+                Ok(())
+            }
+            _ => {
+                if found != class {
+                    return Err(format!("a store of a {found:?} into a {class:?}"));
+                }
+                match operand {
+                    Operand::Copy(local) => {
+                        if let Class::Memory(_) = self.local(local)?.0 {
+                            return Err(String::from("an aggregate operand"));
+                        }
+                        Ok(())
+                    }
+                    Operand::Constant(..) => match class {
+                        Class::Never => Err(String::from("a constant of an empty type")),
+                        Class::Pointer => Err(String::from("a constant of a pointer type")),
+                        Class::Memory(_) => Err(String::from("a constant of an aggregate type")),
+                        _ => Ok(()),
+                    },
+                    Operand::WideConstant(..) => Err(String::from("WideConstant")),
+                }
+            }
+        }
+    }
+
     fn store(&mut self, place: Place<'_>, operand: Operand) -> Result<(), String> {
         let ty = self.place(place)?;
         let class = types::class_of(self.table, ty)?;
@@ -1220,7 +1260,8 @@ impl<'c, 't, 'a> Lowering<'c, 't, 'a> {
         let (stride, _) = frame::size_and_align(class);
         if stride == 0 {
             // Nothing to write, and an operand has no effect: a loop would only count, maybe for a very long time.
-            return Ok(());
+            // The operand is still checked as `write_operand` would check it.
+            return self.check_operand(class, *value);
         }
 
         self.code.i64_const(as_i64(count)?);
