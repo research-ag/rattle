@@ -217,7 +217,7 @@ Section 8.9: tags in `Construct`, `VariantOf`, `VariantAt`.
 
 Sections 8.10 and 8.11.
 
-**Check.** `statics`, `static_ref`, `atomics` and `slice_index` are `ok`. `dump` prints each static of `statics` with its address and bytes.
+**Check.** `statics`, `atomics` and `slice_index` are `ok`, and so is `static_ref` unless it was dropped as section 9.1 allows. `dump` prints each static of `statics` with its address and bytes.
 
 ### T9. Try: `Bulk`, pointer intrinsics, `Transmute`
 
@@ -744,7 +744,7 @@ Each program's `main` returns a `u8`, the status. `as u8` is a checked cast in R
 
 That is 20 programs. With step 1's 17 that makes 37.
 
-Reviews after the step added two more programs, `static_repeat` (status 70) and `big_length` (status 8). So `PROGRAMS` has 39 entries, and more if task T9 adds any. `big_length` sees `[(); 1 << 63]` as a slice and indexes it at 2^63 - 1, so the slice's length is a `ConstValue` of 2^63. `static_repeat` has a static `[(u16, u32); 3000]` of a repeated constant, read at its first, middle and last element, and a static of `[(); 1 << 40]`. `zero_sized` also passes a `[(); 1 << 40]` by value, which reaches the `Repeat` of a zero-sized element.
+Reviews after the step added two more programs, `static_repeat` (status 70) and `big_length` (status 8). So `PROGRAMS` has 39 entries: one fewer if `static_ref` was dropped as the end of this section allows, and more if task T9 adds any. `big_length` sees `[(); 1 << 63]` as a slice and indexes it at 2^63 - 1, so the slice's length is a `ConstValue` of 2^63. `static_repeat` has a static `[(u16, u32); 3000]` of a repeated constant, read at its first, middle and last element, and a static of `[(); 1 << 40]`. `zero_sized` also passes a `[(); 1 << 40]` by value, which reaches the `Repeat` of a zero-sized element.
 
 Sketches of P2 to P9 (P1 is the program step 1 has):
 
@@ -848,7 +848,7 @@ fn main() -> u8 { (*B + 1) as u8 }
 // Status: every result plus the value loaded at the end: 8 + 9 + 20 + 20 + 23 = 80.
 ```
 
-For `atomics` use the public methods that `core::sync::atomic` really has (`plain.rt`). If one of the five is missing or generic, leave that operation out, work out the new status by hand, and note it. If the language refuses `static_ref` as written, try another form of a static that holds the address of another static. If none exists, drop the program and note it.
+For `atomics` use the public methods that `core::sync::atomic` really has (`plain.rt`). If one of the five is missing or generic, leave that operation out, work out the new status by hand, and note it. If the language refuses `static_ref` as written, try another form of a static that holds the address of another static. If none exists, drop the program and note it. `PROGRAMS` then has one entry fewer, and sections 9.4 and 9.5 count without it.
 
 A program whose static is built by a `const fn`, such as `AtomicU32::new(5)`, needs `const_eval = True`, as the probe's BUILD file had. `program_test` forwards it to `rattle_binary`.
 
@@ -883,7 +883,7 @@ Checked by hand in `wasmtime`: with frames of 4096 bytes, 256 nested calls retur
 
 ### 9.4 Changes to the test package
 
-- `PROGRAMS` gets the 20 programs of the table in 9.1 and the two that the reviews added, `static_repeat` and `big_length`, with their statuses. Each gets a `wasm_module`. `static_repeat` and `refuses_four_gib` need `const_eval = True`.
+- `PROGRAMS` gets the 20 programs of the table in 9.1 and the two that the reviews added, `static_repeat` and `big_length`, with their statuses. Leave out `static_ref` if it was dropped (section 9.1). Each gets a `wasm_module`. `static_repeat` and `refuses_four_gib` need `const_eval = True`.
 - `REFUSED` changes as in 9.2.
 - A new list `TRAPS = ["overflow"]`: a `rattle_binary` and a `wasm_module` each, and a line `overflow unreachable` in a second generated file, `traps.txt`, that `check.sh` reads.
 - `check.sh`: the loop for `traps.txt` (9.3). Nothing else changes: the determinism check on `primes` stays, and add the same check on `statics`.
@@ -896,7 +896,7 @@ bazel test //tools/wasm/...
 tools/wasm/tests/check.sh
 ```
 
-Both must pass. `check.sh` must print `ok` for each of the 39 programs and for each that task T9 added, `ok overflow`, `ok determinism` twice, and the line `ok crate name (gcd.baseline)` that comes with step 1's script.
+Both must pass. `check.sh` must print `ok` for each entry of `PROGRAMS`: the 39 programs, without `static_ref` if it was dropped (section 9.1), and each that task T9 added. It must also print `ok overflow`, `ok determinism` twice, and the line `ok crate name (gcd.baseline)` that comes with step 1's script.
 
 ## 10. Acceptance checklist
 
@@ -957,7 +957,7 @@ Do not stop for: a sketch that needs other syntax; a new program whose hand-comp
 - The step-1 session confirmed that its `wasm-tools` 1.264.0 and `wasmtime` 51.0.2 accept a 64-bit memory without flags.
 
 - The rule that a zero-sized slot still gets a frame was added after a review of this document found that such storage could get the address 0. It is covered by the test program `zero_sized`.
-- After a review of the implementation (pull request 3) this document changed in four places: a repeated constant is written once and copied, and lengths have to fit 32 bits (both in section 8.10); a `Repeat` of a zero-sized element emits no code (section 8.11); and `atomics` checks what each operation returns, with the status 80 where it was 31 (section 9.1). A second review changed three more: `ConstValue` emits the bits of a constant of 2^63 or more (section 8.8), statics of 4 GiB or more are refused before they are allocated (section 8.10), and a `Repeat` of a zero-sized element still checks its operand (section 8.11). Reviews of this document then changed three passages: a trap does not end the instance, so the host must not reuse one (section 8.4); the limit of 4 GiB is on all statics together (section 8.10); and the two added programs are counted in sections 9.1, 9.4 and 9.5.
+- After a review of the implementation (pull request 3) this document changed in four places: a repeated constant is written once and copied, and lengths have to fit 32 bits (both in section 8.10); a `Repeat` of a zero-sized element emits no code (section 8.11); and `atomics` checks what each operation returns, with the status 80 where it was 31 (section 9.1). A second review changed three more: `ConstValue` emits the bits of a constant of 2^63 or more (section 8.8), statics of 4 GiB or more are refused before they are allocated (section 8.10), and a `Repeat` of a zero-sized element still checks its operand (section 8.11). Reviews of this document then changed three passages: a trap does not end the instance, so the host must not reuse one (section 8.4); the limit of 4 GiB is on all statics together (section 8.10); and the two added programs are counted in sections 9.1, 9.4 and 9.5. One more review made those counts allow for the drop of `static_ref` (section 9.1).
 
 **Not checked**
 
