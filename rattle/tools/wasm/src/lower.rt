@@ -44,6 +44,10 @@ pub fn program(units: &[Unit], limits: CompilationConfig, name: &str) -> Result<
     let names = crate::dump::declared_names(units);
     let reached = program::instances(&functions, main, &mut types, &names);
 
+    // Section 8.13 of `SPEC-step-3.md`: past the limit, that is the only error.
+    if reached.too_many {
+        return Err(reached.errors.join("\n"));
+    }
     let mut errors = reached.errors.clone();
     let laid_out = statics::lay_out(units, &reached.functions(), &mut types);
     let statics = match laid_out {

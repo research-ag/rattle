@@ -186,7 +186,7 @@ genrule(
     cmd = "printf '%s' '" + "".join(["%s %s\n" % (name, text) for name, text in TRAPS]) + "' > $@",
 )
 
-REFUSED = ["refuses_float", "refuses_four_gib"]
+REFUSED = ["refuses_float", "refuses_four_gib", "refuses_dyn", "refuses_endless"]
 
 [
     rattle_binary(
@@ -206,7 +206,9 @@ REFUSED = ["refuses_float", "refuses_four_gib"]
         error = error,
     )
     for name, error in [
-        ("refuses_float", "refuses_float::main: unsupported MIR: the type Float(Binary64)"),
+        ("refuses_float", "error: refuses_float::main: unsupported MIR: the type Float(Binary64)"),
         ("refuses_four_gib", "error: the statics: unsupported MIR: statics of 4 GiB or more"),
+        ("refuses_dyn", "error: refuses_dyn::get: unsupported MIR: a method call through a table"),
+        ("refuses_endless", "error: more than 50000 instances"),
     ]
 ]

@@ -66,6 +66,8 @@ pub struct Instances<'u> {
     /// For lookups only. Never iterate it.
     pub numbers: HashMap<Key, u32>,
     pub errors: Vec<String>,
+    /// Whether the walk stopped at `MAX_INSTANCES`. Then its error is the program's only one.
+    pub too_many: bool,
 }
 
 impl<'u> Instances<'u> {
@@ -135,7 +137,7 @@ pub fn instances<'u>(
     names: &BTreeMap<ItemId, String>,
 ) -> Instances<'u> {
     let key = Key { id: main.id(), arguments: Vec::new() };
-    let mut found = Instances { order: Vec::new(), numbers: HashMap::new(), errors: Vec::new() };
+    let mut found = Instances { order: Vec::new(), numbers: HashMap::new(), errors: Vec::new(), too_many: false };
     found.numbers.insert(key.clone(), 0);
     found.order.push(Instance { key, function: main, name: String::from(main.name().as_str()) });
 
@@ -171,7 +173,8 @@ pub fn instances<'u>(
                 continue;
             };
             if found.order.len() >= MAX_INSTANCES {
-                found.errors.push(format!("error: more than {MAX_INSTANCES} instances"));
+                found.errors = vec![format!("error: more than {MAX_INSTANCES} instances")];
+                found.too_many = true;
                 return found;
             }
             let name = instance_name(types, names, callee, &key.arguments);

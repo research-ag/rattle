@@ -49,6 +49,14 @@ Work in progress. The final sections follow `SPEC-step-3.md` section 11.
   Both keep their native and interpreter tests; neither is in the `WASM` list. Every other instance of both programs lowers without an error, so a `report` that traps would be enough to compile them (section 8 of these notes).
 - Time: a few minutes; no form of sections 8.5 to 8.9 was missing.
 
+### T8
+
+- `refuses_dyn` is probe G4 (native status 19). `compile` reports two lines: `error: refuses_dyn::main: unsupported MIR: TablePointer` and `error: refuses_dyn::get: unsupported MIR: a method call through a table`. The test checks the second, as section 9.2 says.
+- **`refuses_endless`: the walk reaches 50,000 instances.** The compiler accepts the program (native status 3). The layout crate does not stop the walk: every `Wrap<Wrap<..>>` has a handle, so `callee` succeeds at every depth. From some depth on, the instances have no layout (`TooDeep`), which the entry check and the signatures would report, 49,871 lines in all. Section 8.13 asks for the single line `error: more than 50000 instances`, so the walk now records only that line and `lower::program` stops after the walk when it is set (`Instances::too_many`). `compile` ends in under a second (two seconds before, with the other lines). `dump` still prints the 50,000 instances it walked, and the line.
+- The refusal tests matched a part of a line (`grep -qF`). T8's check asks for one exact line, so `defs.bzl` now uses `grep -qxF`, and `refuses_float` checks its whole line, with `error: ` in front.
+- Check: four refusal tests pass, each with one exact line and no output file. `bazel test //tools/wasm/...`: 185 tests pass. The 43 baseline modules are byte-identical; `check.sh` prints 62 `ok` lines, nothing else.
+- T7 was skipped, at the user's word.
+
 ## 9. Time
 
 - T1: about an hour, most of it in the probes done before the hand-off.
@@ -57,3 +65,5 @@ Work in progress. The final sections follow `SPEC-step-3.md` section 11.
 - T4: a few minutes.
 - T5: about an hour.
 - T6: a few minutes.
+- T7: skipped.
+- T8: about half an hour.
