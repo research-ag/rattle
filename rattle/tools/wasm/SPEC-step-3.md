@@ -195,7 +195,7 @@ Do them in order. Each ends with a check. Do not start a task before the check o
 
 Add the programs of section 9.1, parts A and B, to the test package as `program_test`s with `proved = False`, without a `wasm_module` yet. Build and run them natively and under the interpreter. Where a sketch does not compile, change its syntax and keep its meaning. Then run the existing `dump` on each and keep the outputs in your scratchpad. `dump` exits with status 1 when its output has error lines. The output is complete all the same.
 
-**Check:** every program of parts A and B passes its `program_test` both ways with the status of the table. Where a hand-computed status was wrong, the native program and the interpreter agree with each other, and you have corrected the table in the notes. A program of part B that cannot be written in Rattle is dropped and named in the notes. A program of part A is never dropped, because the goal and task T5 need all 15: if its sketch cannot be written, write another program that reaches the same forms, compute its status by hand, and name the change in the notes. If no program can take its place, stop (section 12).
+**Check:** every program of parts A and B passes its `program_test` both ways with the status of the table. Where a hand-computed status was wrong, the native program and the interpreter agree with each other, and you have corrected the table in the notes. A program of part B that cannot be written in Rattle is dropped and named in the notes. A program of part A is never dropped, because the goal and task T5 need all 15: if its sketch cannot be written, write another program that reaches the same forms, give it the name of the program it replaces, compute its status by hand, and name the change in the notes. For one of the four programs of section 9.3, also write its new row of instances as that section says. If no program can take its place, stop (section 12).
 
 ### T2. Instances: the key, the resolver, the walk, and `dump`
 
@@ -203,7 +203,7 @@ Write section 8.2: `Key`, `callee`, the new `reach`, the limit, and the names of
 
 **Check:**
 
-- `dump` prints `instances: 3` for `gen_fn`, `7` for `gen_size`, `3` for `ptr_ops` and `5` for `mem_swap`, and the instances have the names of section 9.3.
+- `dump` prints `instances: 3` for `gen_fn`, `7` for `gen_size`, `3` for `ptr_ops` and `5` for `mem_swap`, and the instances have the names of section 9.3. For a program that task T1 replaced, the count and the names are those of its new row (section 9.3).
 - For each of the 41 programs of steps 1 and 2, `compile` gives the same bytes as before this task. Keep the old modules and compare with `cmp`.
 
 ### T3. Lowering an instance, and direct generic calls
@@ -826,6 +826,8 @@ Four programs have a count that follows from their dumps:
 | `mem_swap` | 5 | `main`, `swap with [U32]`, `replace with [U32]`, `swap_values with [U32]`, `swap_bytes` |
 
 Names are shortened here: yours start with the crate and the module.
+
+If task T1 replaced one of the four, its row no longer holds. Write a new row by hand before task T2, from the replacement's dump of task T1: `main`, then each function it reaches, once for each distinct key, in the order of section 8.2. Do not take the row from the new `dump`, because the check would then compare the tool with itself. Put the new row into the notes. The check of task T2 and the program's line in `instances.txt` use it.
 
 `check.sh` checks them: a third generated file `instances.txt` has a line `name count` for each of the four, and for each the first line of `mir_to_wasm dump` must be `instances: count of ...`.
 
