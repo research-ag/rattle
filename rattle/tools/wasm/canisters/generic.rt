@@ -30,6 +30,25 @@ fn largest<T: Ord + Copy>(xs: &[T]) -> Option<T> {
     found
 }
 
+/// `largest` as a canister to be proved would write it: a `for` loop over the slice and plain arms, with the
+/// comparison inside the `Some` arm instead of in a guard.
+fn largest_plain<T: Ord + Copy>(xs: &[T]) -> Option<T> {
+    let mut found = None;
+    for &x in xs {
+        found = match found {
+            Some(best) => {
+                if best >= x {
+                    Some(best)
+                } else {
+                    Some(x)
+                }
+            }
+            None => Some(x),
+        };
+    }
+    found
+}
+
 /// Replies with `after - before` and then `result`, which has at most 64 bytes.
 fn report(before: u64, after: u64, result: &[u8]) {
     let mut out = [0u8; 72];
@@ -77,6 +96,36 @@ pub extern "C" fn max() {
     let (bytes, _) = buffer.split_at(size);
     let before = ic0::performance_counter(0);
     let found = largest(bytes);
+    let after = ic0::performance_counter(0);
+    match found {
+        Some(byte) => report(before, after, &[byte]),
+        None => report(before, after, &[]),
+    }
+}
+
+/// `sum` as a canister to be proved would write it: a `for` loop that adds each byte, without an iterator chain.
+#[unsafe(export_name = "canister_query_sum_loop")]
+pub extern "C" fn sum_loop() {
+    let mut buffer = [0u8; 64];
+    let size = ic0::argument(&mut buffer);
+    let (bytes, _) = buffer.split_at(size);
+    let before = ic0::performance_counter(0);
+    let mut total: u64 = 0;
+    for &x in bytes {
+        total += x as u64;
+    }
+    let after = ic0::performance_counter(0);
+    report(before, after, &ic0::le_bytes(total));
+}
+
+/// `max` with `largest_plain`.
+#[unsafe(export_name = "canister_query_max_plain")]
+pub extern "C" fn max_plain() {
+    let mut buffer = [0u8; 64];
+    let size = ic0::argument(&mut buffer);
+    let (bytes, _) = buffer.split_at(size);
+    let before = ic0::performance_counter(0);
+    let found = largest_plain(bytes);
     let after = ic0::performance_counter(0);
     match found {
         Some(byte) => report(before, after, &[byte]),
