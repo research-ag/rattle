@@ -576,7 +576,7 @@ Find a static's declaration by the `id` field of `mir::Static`, which is what `S
 |---|---|
 | `Scalar(ty, bits)` | The low bytes of `bits`, little-endian, in the size of the class: `Bool` 1; `Int` 1, 2, 4 or 8; `Pointer` 8; `Unit` 0. Refuse other classes. |
 | `Aggregate(ty, variant, fields)` | For field `i` of `fields`: write it at `shape.field(variant, i)`'s offset. Then, if `tag_of_variant(variant)` is `Some(n)`: write `n` at the tag's offset in the tag's size. |
-| `Repeat(ty, count, element)` | `ty` is the array type. Write `element.get()` at `i * size(element type)` for each `i` below `count`. |
+| `Repeat(ty, count, element)` | `ty` is the array type. The bytes of `element.get()` stand at `i * size(element type)` for each `i` below `count`. Write the first element once and copy its bytes to the others. The count can be very large: do not write each element with a call of its own, and copy nothing when the element's size is 0. |
 | `Static(id, offset)` | 8 bytes: the address of that static plus `offset`. |
 | `Function(..)`, `Table(..)` | Refuse. |
 
@@ -584,7 +584,7 @@ Find a static's declaration by the `id` field of `mir::Static`, which is what `S
 
 Addresses must all be known before any bytes are written, because of `Static(id, offset)`. So: collect, then assign addresses, then write bytes.
 
-**The data segment.** If the buffer is not empty, the module has one active data segment at `i64.const STATICS_BASE` with the whole buffer.
+**The data segment.** If the buffer is not empty, the module has one active data segment at `i64.const STATICS_BASE` with the whole buffer. Its length has to fit Wasm's 32-bit length, like every section's and every function body's: otherwise the encoder's `module` gives `None`, and the tool reports `error: the module is too large`.
 
 ### 8.11 Intrinsics
 
@@ -610,7 +610,7 @@ Checked by hand in `wasmtime`: two `fetch_add` on a static `u64`, and a successf
 |---|---|
 | `Select(ty)(condition, a, b)` | For a value: `[a] [b] [condition] select`. For `Memory`: `[target slot] [a's slot] [b's slot] [condition] select; i64.const SIZE; memory.copy`. |
 | `BlackBox(ty)(value)` | The value itself. For `Memory`, a copy. |
-| `Repeat(ty)(value)` | The target is an array. As far as `fn repeat` in the interpreter's `intrinsics.rt` was read, `ty` is the array type and the count comes from it. Confirm with your dump (rule R11). Store the value at every element with the loop below. |
+| `Repeat(ty)(value)` | The target is an array. As far as `fn repeat` in the interpreter's `intrinsics.rt` was read, `ty` is the array type and the count comes from it. Confirm with your dump (rule R11). Store the value at every element with the loop below. If the element's size is 0, emit no code: the loop would only count, and the count can be very large. |
 
 The loop for `Repeat`, with the count in `T64` running down:
 
@@ -740,9 +740,11 @@ Each program's `main` returns a `u8`, the status. `as u8` is a checked cast in R
 | `option_ref` | new | 32 | an `Option` of a reference (a niche, if the compiler uses one) |
 | `zero_sized` | new | 9 | storage of size 0 has a real address |
 | `static_ref` | new | 12 | a static that holds the address of another |
-| `atomics` | new | 31 | `store`, `swap`, compare-exchange, `fetch_or` |
+| `atomics` | new | 80 | `store`, `swap`, compare-exchange, `fetch_or`, and what each of them returns |
 
 That is 20 programs. With step 1's 17, `PROGRAMS` has 37 entries.
+
+A review after the step added one more program, which the numbers of this document do not count: `static_repeat` (status 70). It has a static `[(u16, u32); 3000]` of a repeated constant, read at its first, middle and last element, and a static of `[(); 1 << 40]`. `zero_sized` also passes a `[(); 1 << 40]` by value, which reaches the `Repeat` of a zero-sized element.
 
 Sketches of P2 to P9 (P1 is the program step 1 has):
 
@@ -841,8 +843,9 @@ static B: &u32 = &A;
 fn main() -> u8 { (*B + 1) as u8 }
 
 // atomics: one static AtomicU32 that starts at 5.
-// store 8; swap in 9 (the old value is 8); compare-exchange 9 to 20 (succeeds); compare-exchange 1 to 99 (fails);
-// fetch_or 3 (20 | 3 = 23). Status: the old value of the swap plus the value loaded at the end: 8 + 23 = 31.
+// store 8; swap in 9 (gives the old value 8); compare-exchange 9 to 20 (succeeds, gives Ok(9));
+// compare-exchange 1 to 99 (fails, gives Err(20)); fetch_or 3 (gives the old value 20, leaves 23).
+// Status: every result plus the value loaded at the end: 8 + 9 + 20 + 20 + 23 = 80.
 ```
 
 For `atomics` use the public methods that `core::sync::atomic` really has (`plain.rt`). If one of the five is missing or generic, leave that operation out, work out the new status by hand, and note it. If the language refuses `static_ref` as written, try another form of a static that holds the address of another static. If none exists, drop the program and note it.
@@ -952,6 +955,7 @@ Do not stop for: a sketch that needs other syntax; a new program whose hand-comp
 - The step-1 session confirmed that its `wasm-tools` 1.264.0 and `wasmtime` 51.0.2 accept a 64-bit memory without flags.
 
 - The rule that a zero-sized slot still gets a frame was added after a review of this document found that such storage could get the address 0. It is covered by the test program `zero_sized`.
+- After a review of the implementation (pull request 3) this document changed in four places: a repeated constant is written once and copied, and lengths have to fit 32 bits (both in section 8.10); a `Repeat` of a zero-sized element emits no code (section 8.11); and `atomics` checks what each operation returns, with the status 80 where it was 31 (section 9.1).
 
 **Not checked**
 
