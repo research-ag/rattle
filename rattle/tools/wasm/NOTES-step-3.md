@@ -29,9 +29,21 @@ Work in progress. The final sections follow `SPEC-step-3.md` section 11.
 - Check: `trait_static` 38, `trait_super` 140, `closure` 16 and `drop_glue` 7 in `wasmtime`. `slice_iter` (9), `slice_len` (201) and `option_tools` (31, part B) need no form of sections 8.5 to 8.8 and pass now too, so they joined the `WASM` list in this task. The 43 baseline modules are byte-identical. `bazel test //tools/wasm/...`: 180 tests pass; `check.sh`: 56 `ok` lines, nothing else.
 - Refused after T4, for T5: `gen_size` and `mem_swap` (`SizeOf`), `ptr_ops` (`Addr`), `swap_large` (`SizeOf`), `cmp` (`Addr`, `SizeOf`, `Min`, and a `Bulk` into a local of `Int(I8)`). Part B: `insertion_sort` and `iter_tools` also reach `core::panicking::report` (`SystemCall(report)`).
 
+### T5
+
+- Brought in, each with the programs that reach it (rule R12):
+  - `SizeOf`: `gen_size`, `ptr_ops`, `mem_swap`, `swap_large`, `cmp`.
+  - `Intrinsic(Addr)` and `Intrinsic(WithAddr)`: `ptr_ops`, `mem_swap`, `swap_large`, `cmp`.
+  - `Min` in `Strict` mode: `cmp` (`core::cmp::impl-usize::min`).
+  - `MaybeUninit` types (class of the inner type; layout of the handle for `Memory`): `mem_swap`, `swap_large`. No `MaybeUninit` constant, and no projection into one, is reached; both stay refused.
+- **`Bulk CompareBytes` is a form of section 8.9 (T7) that a part A program needs.** `cmp`'s `[u8; 4] == [u8; 4]` reaches `core::slice::comparing::compare_starts`, so T5's check could not pass without it. It is a loop over the bytes, each pair giving `(a > b) - (a < b)` as an `I8`, up to the first that differs. `cmp` only compares equal arrays, so a new program `compare_bytes` (status 63) compares unequal ones with `<`, `>`, `<=` and `!=`, including a byte above 127. It passes natively, under the interpreter and in `wasmtime`.
+- Still refused, as no program reaches them: `AlignOf`, pointer constants, comparisons of pointers, `Max`, `Offset`, `Distance`.
+- Check: `gen_size` 25, `ptr_ops` 5, `mem_swap` 56, `swap_large` 66, `cmp` 13, `slice_iter` 9 and `slice_len` 201 in `wasmtime`, so all 15 programs of part A pass. The 43 baseline modules are byte-identical. `bazel test //tools/wasm/...`: 183 tests pass; `check.sh`: 62 `ok` lines, nothing else.
+
 ## 9. Time
 
 - T1: about an hour, most of it in the probes done before the hand-off.
 - T2: about an hour.
 - T3: about half an hour.
 - T4: a few minutes.
+- T5: about an hour.

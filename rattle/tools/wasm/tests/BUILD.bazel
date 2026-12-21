@@ -73,6 +73,8 @@ PROGRAMS = [
     ("option_tools", 31),
     ("insertion_sort", 154),
     ("iter_tools", 87),
+    # Step 3: Bulk CompareBytes on unequal bytes
+    ("compare_bytes", 63),
 ]
 
 # Programs whose statics are built by a `const fn`.
@@ -125,6 +127,13 @@ WASM = [name for name, _ in PROGRAMS[:17]] + [
     "slice_iter",
     "slice_len",
     "option_tools",
+    # Step 3, T5
+    "gen_size",
+    "ptr_ops",
+    "mem_swap",
+    "swap_large",
+    "cmp",
+    "compare_bytes",
 ]
 
 [

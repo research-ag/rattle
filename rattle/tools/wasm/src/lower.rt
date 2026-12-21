@@ -305,6 +305,12 @@ impl<'c, 't, 'a> Lowering<'c, 't, 'a> {
         types::class(self.table, &self.environment, ty)
     }
 
+    /// The layout of a MIR type under the instance's environment.
+    fn layout(&mut self, ty: Ty) -> Result<layout::Layout, String> {
+        let concrete = types::resolve(self.table, &self.environment, ty)?;
+        owned::layout(self.table, concrete).map_err(|error| format!("the layout of {}: {error:?}", crate::dump::ty(ty)))
+    }
+
     fn local(&self, local: u32) -> Result<(Class, Option<u32>), String> {
         let scalar = self.types.get(local as usize).cloned();
         let index = self.locals.get(local as usize).copied();
@@ -593,8 +599,13 @@ impl<'c, 't, 'a> Lowering<'c, 't, 'a> {
                 self.place(place)?;
                 Ok(Class::Pointer)
             }
-            // No test program produces these, so they stay refused (rule R12).
-            Rvalue::SizeOf(_) => Err(String::from("SizeOf")),
+            // Section 8.6 of `SPEC-step-3.md`: under an instance these are constants.
+            Rvalue::SizeOf(ty) => {
+                let layout = self.layout(ty)?;
+                self.code.i64_const(as_i64(layout.size())?);
+                Ok(Class::Int(IntTy::U64))
+            }
+            // No test program reaches it, so it stays refused (rule R12).
             Rvalue::AlignOf(_) => Err(String::from("AlignOf")),
             Rvalue::ConstValue(term) => {
                 let concrete = self
@@ -670,7 +681,7 @@ impl<'c, 't, 'a> Lowering<'c, 't, 'a> {
 
     fn binary(&mut self, op: BinaryOp, ty: Ty, a: Operand, b: Operand) -> Result<Class, String> {
         let scalar = self.class(ty)?;
-        // Section 8.1 allows comparisons of pointers, but no test program produces one (rule R12).
+        // Section 8.6 of `SPEC-step-3.md` allows comparisons of pointers, but no test program reaches one (rule R12).
         let is_value = matches!(scalar, Class::Bool | Class::Int(_));
         if !is_value {
             return Err(format!("{} on {scalar:?}", op_name(op)));
@@ -744,6 +755,18 @@ impl<'c, 't, 'a> Lowering<'c, 't, 'a> {
                 false,
                 Class::Bool,
             ),
+            // Section 8.8 of `SPEC-step-3.md`: Min is `if b < a { b } else { a }`. No test program reaches
+            // `Max`, so it stays refused (rule R12).
+            BinaryOp::Min(Mode::Strict) if is_int => {
+                let lt = pick_signed(op::I32_LT_S, op::I32_LT_U, op::I64_LT_S, op::I64_LT_U);
+                self.operand_of(scalar, b)?;
+                self.operand_of(scalar, a)?;
+                self.operand_of(scalar, b)?;
+                self.operand_of(scalar, a)?;
+                self.code.op(lt);
+                self.code.op(op::SELECT);
+                return Ok(scalar);
+            }
             BinaryOp::ThreeWay if is_int => {
                 let gt = pick_signed(op::I32_GT_S, op::I32_GT_U, op::I64_GT_S, op::I64_GT_U);
                 let lt = pick_signed(op::I32_LT_S, op::I32_LT_U, op::I64_LT_S, op::I64_LT_U);
@@ -1313,6 +1336,21 @@ impl<'c, 't, 'a> Lowering<'c, 't, 'a> {
             list.push(operand);
         }
         match intrinsic {
+            // Section 8.7 of `SPEC-step-3.md`: a pointer is its address.
+            Intrinsic::Addr => {
+                let [pointer] = list.as_slice() else {
+                    return Err(String::from("Addr without one operand"));
+                };
+                self.operand_of(Class::Pointer, *pointer)?;
+                Ok(Class::Int(IntTy::U64))
+            }
+            Intrinsic::WithAddr => {
+                let [_, address] = list.as_slice() else {
+                    return Err(String::from("WithAddr without two operands"));
+                };
+                self.operand_of(Class::Int(IntTy::U64), *address)?;
+                Ok(Class::Pointer)
+            }
             Intrinsic::AtomicLoad(_, ty) => {
                 let class = self.atomic_class(ty)?;
                 let [pointer] = list.as_slice() else {
@@ -1422,15 +1460,66 @@ impl<'c, 't, 'a> Lowering<'c, 't, 'a> {
         }
     }
 
+    /// `Bulk CompareBytes` of section 8.9 of `SPEC-step-3.md`, which the program `cmp` reaches: the first
+    /// byte that differs, compared unsigned, gives -1 or 1 as an `I8`; equal ranges give 0.
+    fn compare_bytes(&mut self, class: Class, index: Option<u32>, list: &[Operand]) -> Result<(), String> {
+        let [left, right, size] = list else {
+            return Err(String::from("Bulk CompareBytes without three operands"));
+        };
+        if class != Class::Int(IntTy::I8) {
+            return Err(format!("Bulk CompareBytes into a local of {class:?}"));
+        }
+        let (t32, t64) = (self.t32, self.t64);
+        self.code.i64_const(0);
+        self.code.local_set(t64);
+        self.code.i32_const(0);
+        self.code.local_set(t32);
+        self.code.begin(op::BLOCK);
+        self.code.begin(op::LOOP);
+        // At the end of the ranges the result is 0.
+        self.code.local_get(t64);
+        self.operand_of(Class::Int(IntTy::U64), *size)?;
+        self.code.op(op::I64_GE_U);
+        self.code.br_if(1);
+        // (a > b) - (a < b), with a and b the bytes at the index.
+        for opcode in [op::I32_GT_U, op::I32_LT_U] {
+            for side in [*left, *right] {
+                self.operand_of(Class::Pointer, side)?;
+                self.code.local_get(t64);
+                self.code.op(op::I64_ADD);
+                self.load(Class::Int(IntTy::U8))?;
+            }
+            self.code.op(opcode);
+        }
+        self.code.op(op::I32_SUB);
+        self.code.local_tee(t32);
+        self.code.br_if(1);
+        self.code.local_get(t64);
+        self.code.i64_const(1);
+        self.code.op(op::I64_ADD);
+        self.code.local_set(t64);
+        self.code.br(0);
+        self.code.op(op::END);
+        self.code.op(op::END);
+        if let Some(index) = index {
+            self.code.local_get(t32);
+            self.code.local_set(index);
+        }
+        Ok(())
+    }
+
     /// `Bulk`: only `FillBytes` has a test, so only it is lowered. Its local receives a unit.
     fn bulk(&mut self, target: u32, bulk: BulkOp, operands: List<'_, Operand>) -> Result<(), String> {
-        let (class, _) = self.local(target)?;
-        if class != Class::Unit {
-            return Err(format!("Bulk into a local of {class:?}"));
-        }
+        let (class, index) = self.local(target)?;
         let mut list = Vec::new();
         for operand in operands {
             list.push(operand);
+        }
+        if let BulkOp::CompareBytes = bulk {
+            return self.compare_bytes(class, index, &list);
+        }
+        if class != Class::Unit {
+            return Err(format!("Bulk into a local of {class:?}"));
         }
         match bulk {
             BulkOp::FillBytes => {
