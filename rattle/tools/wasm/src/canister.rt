@@ -1,0 +1,205 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! A canister's module, by sections 8.3 to 8.6 of `SPEC-step-4.md`: its entry points, which are the roots of
+//! the walk and its exports, and its imports, from the table of the system API.
+
+use crate::crossings;
+use crate::lower::{self, Linking, Signature};
+use crate::owned;
+use crate::program::{self, Functions, Imports, Instances};
+use crate::types;
+use base::ItemId;
+use codegen::{Named, Unit};
+use layout::Types;
+use limits::CompilationConfig;
+use mir::PackedFunction;
+use std::collections::BTreeMap;
+use wasm_encoder::{Export, Import, ValType};
+
+/// One row of the table of the system API.
+pub struct Row {
+    pub symbol: &'static str,
+    pub signature: Signature,
+}
+
+/// The table of section 8.4. Its order is the order of the import section.
+pub fn table() -> Vec<Row> {
+    let row = |symbol: &'static str, parameters: Vec<ValType>, results: Vec<ValType>| Row {
+        symbol,
+        signature: Signature { parameters, results },
+    };
+    vec![
+        row("ic0_trap", vec![ValType::I64, ValType::I64], vec![]),
+        row("ic0_msg_arg_data_size", vec![], vec![ValType::I64]),
+        row("ic0_msg_arg_data_copy", vec![ValType::I64, ValType::I64, ValType::I64], vec![]),
+        row("ic0_msg_reply_data_append", vec![ValType::I64, ValType::I64], vec![]),
+        row("ic0_msg_reply", vec![], vec![]),
+        row("ic0_msg_reject", vec![ValType::I64, ValType::I64], vec![]),
+        row("ic0_debug_print", vec![ValType::I64, ValType::I64], vec![]),
+    ]
+}
+
+/// The name of a row's import in the module `ic0`: its symbol without `ic0_`.
+fn import_name(symbol: &str) -> &str {
+    symbol.strip_prefix("ic0_").unwrap_or(symbol)
+}
+
+/// The export name of a symbol that starts with `canister_`, by section 8.3, or `None` if the tool doesn't know it.
+fn export_name(symbol: &str) -> Option<String> {
+    if symbol == "canister_init" {
+        return Some(String::from(symbol));
+    }
+    for kind in ["canister_update", "canister_query"] {
+        if let Some(rest) = symbol.strip_prefix(kind) {
+            if let Some(method) = rest.strip_prefix("_") {
+                if !method.is_empty() {
+                    return Some(format!("{kind} {method}"));
+                }
+            }
+        }
+    }
+    None
+}
+
+/// What the walk starts from, found before it.
+pub struct Plan<'u> {
+    /// The entry points, sorted by their export names: entry point `j` gets number `j`.
+    pub roots: Vec<&'u Named<PackedFunction>>,
+    /// Their export names, in the same order.
+    pub exports: Vec<String>,
+    pub imports: Imports,
+}
+
+/// The entry points and the import functions of the units, or every error of section 8.10 that is found before
+/// the walk.
+pub fn plan<'u>(units: &[Unit], functions: &Functions<'u>, types: &mut Types<'_>) -> Result<Plan<'u>, String> {
+    let crossings = crossings::read(units, types);
+
+    // The errors of each kind, as `(the name to sort by, the line)`.
+    let mut unknown = Vec::new();
+    let mut shapes = Vec::new();
+    let mut points = Vec::new();
+    for (id, name, symbol) in crossings.entries() {
+        if !symbol.starts_with("canister_") {
+            continue;
+        }
+        let Some(export) = export_name(symbol) else {
+            unknown.push((String::from(name), format!(
+                "error: {name}: the export {symbol} is not an entry point that this tool knows"
+            )));
+            continue;
+        };
+        let Some(it) = functions.get(&id).copied() else {
+            continue;
+        };
+        let function = it.item().get();
+        let fits = function.generics.parameter_count == 0
+            && function.parameters.len() == 0
+            && matches!(function.result, mir::Ty::Unit);
+        if !fits {
+            shapes.push((String::from(name), format!(
+                "error: {name}: an entry point takes no parameters and returns nothing"
+            )));
+            continue;
+        }
+        points.push((export, it));
+    }
+    let no_method = points.is_empty() && unknown.is_empty() && shapes.is_empty();
+    points.sort_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));
+    let mut twice = Vec::new();
+    for pair in points.windows(2) {
+        if let [a, b] = pair {
+            if a.0 == b.0 && twice.last() != Some(&a.0) {
+                twice.push(a.0.clone());
+            }
+        }
+    }
+
+    let mut errors = Vec::new();
+    if no_method {
+        errors.push(String::from("error: no canister method is exported"));
+    }
+    for mut group in [unknown, shapes] {
+        group.sort_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));
+        for (_, line) in group {
+            errors.push(line);
+        }
+    }
+    for export in twice {
+        errors.push(format!("error: two functions are exported as {export}"));
+    }
+    if !errors.is_empty() {
+        return Err(errors.join("\n"));
+    }
+
+    let rows = table();
+    let mut imports = BTreeMap::new();
+    for (id, name, symbol) in crossings.imports() {
+        let fits = match rows.iter().position(|row| row.symbol == symbol) {
+            None => Err(format!("error: {name}: the import {symbol} is not in the table of the system API")),
+            Some(row) => {
+                let found = functions.get(&id).copied().map(|it| it.item().get()).ok_or(()).and_then(|function| {
+                    let environment = owned::instantiate(types, &function.generics, &[]).map_err(|_| ())?;
+                    lower::signature(types, &environment, &function).map_err(|_| ())
+                });
+                match (found, rows.get(row)) {
+                    (Ok(signature), Some(it)) if signature == it.signature => Ok(row as u32),
+                    _ => Err(format!("error: {name}: the import {symbol} has another signature than the table's")),
+                }
+            }
+        };
+        imports.insert(id, fits);
+    }
+
+    let mut roots = Vec::new();
+    let mut exports = Vec::new();
+    for (export, it) in points {
+        exports.push(export);
+        roots.push(it);
+    }
+    Ok(Plan { roots, exports, imports })
+}
+
+/// The module's imports: row 0, then each row that the walk reached, in the order of the table.
+pub fn linking(plan: &Plan<'_>, reached: &Instances<'_>) -> Linking {
+    let mut linking = Linking { functions: plan.imports.clone(), imports: Vec::new(), rows: BTreeMap::new(), canister: true };
+    let mut index = 0u32;
+    for (place, row) in table().into_iter().enumerate() {
+        let place = place as u32;
+        if place != 0 && !reached.rows.contains(&place) {
+            continue;
+        }
+        linking.imports.push(Import {
+            module: String::from("ic0"),
+            name: String::from(import_name(row.symbol)),
+            parameters: row.signature.parameters.clone(),
+            results: row.signature.results.clone(),
+        });
+        linking.rows.insert(place, (index, row.signature));
+        index += 1;
+    }
+    linking
+}
+
+/// The exports: entry point `j` is function `K + j`.
+pub fn exports(plan: &Plan<'_>, linking: &Linking) -> Vec<Export> {
+    let mut out = Vec::new();
+    for (number, name) in plan.exports.iter().enumerate() {
+        out.push(Export { name: name.clone(), function: linking.offset() + number as u32 });
+    }
+    out
+}
+
+/// The canister's module, or every error.
+pub fn module(units: &[Unit], limits: CompilationConfig) -> Result<Vec<u8>, String> {
+    let functions = program::index(units);
+    let items = types::items(units, limits);
+    let mut table = Types::new(&items);
+    let names = crate::dump::declared_names(units);
+    let plan = plan(units, &functions, &mut table)?;
+    let reached = program::walk(&functions, &plan.roots, &plan.imports, &mut table, &names);
+    let linking = linking(&plan, &reached);
+    let exports = exports(&plan, &linking);
+    lower::module_of(units, &mut table, &reached, &linking, &exports)
+}

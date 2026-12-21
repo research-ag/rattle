@@ -12,3 +12,9 @@ update h inc_then_trap - reject 5 hello
 query h get - reply 0b00000000000000
 update h stop - reject 5 unreachable
 update h silent - reject 5 *
+
+# hello
+install hello hello -
+query hello greet - reply 68656c6c6f
+query hello greet 0102 reply 68656c6c6f
+update hello greet - reply 68656c6c6f

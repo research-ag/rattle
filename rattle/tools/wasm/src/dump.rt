@@ -1,10 +1,11 @@
 // Copyright 2026 Anthropic PBC
 // SPDX-License-Identifier: Apache-2.0
 
-//! The MIR of the functions that `main` reaches, as text.
+//! The MIR of the functions that `main` reaches, or that a canister's entry points reach, as text.
 
+use crate::canister;
 use crate::frame;
-use crate::lower::STATICS_BASE;
+use crate::lower::{Linking, STATICS_BASE};
 use crate::program;
 use crate::statics;
 use crate::types::{self, Class};
@@ -25,9 +26,48 @@ pub fn program(units: &[Unit], limits: CompilationConfig, name: &str) -> Result<
     // A declared type, impl or function is shown by its name.
     let type_names = declared_names(units);
     let reached = program::instances(&functions, main, &mut table, &type_names);
+    Ok(render(units, &mut table, &functions, &type_names, &reached, &Linking::program(), &[]))
+}
+
+/// The dump of a canister, by section 8.9 of `SPEC-step-4.md`, or the errors found before the walk.
+pub fn canister(units: &[Unit], limits: CompilationConfig) -> Result<(String, Vec<String>), String> {
+    let functions = program::index(units);
+    let items = types::items(units, limits);
+    let mut table = Types::new(&items);
+    let type_names = declared_names(units);
+    let plan = canister::plan(units, &functions, &mut table)?;
+    let reached = program::walk(&functions, &plan.roots, &plan.imports, &mut table, &type_names);
+    let linking = canister::linking(&plan, &reached);
+    let exports = canister::exports(&plan, &linking);
+    let mut lines = Vec::new();
+    lines.push(format!("imports: {}", linking.imports.len()));
+    for (index, it) in linking.imports.iter().enumerate() {
+        lines.push(format!("  import {index} {}.{}", it.module, it.name));
+    }
+    lines.push(format!("exports: {}", exports.len()));
+    for (number, (it, root)) in exports.iter().zip(plan.roots.iter()).enumerate() {
+        lines.push(format!("  export {} = fn {number} {}", it.name, root.name().as_str()));
+    }
+    Ok(render(units, &mut table, &functions, &type_names, &reached, &linking, &lines))
+}
+
+/// The dump of the instances: after the first line, `header`, then each instance, the walk's errors and the
+/// statics.
+fn render(
+    units: &[Unit],
+    table: &mut Types<'_>,
+    functions: &program::Functions<'_>,
+    type_names: &BTreeMap<ItemId, String>,
+    reached: &program::Instances<'_>,
+    linking: &Linking,
+    header: &[String],
+) -> (String, Vec<String>) {
     let distinct = reached.functions();
 
     let mut out = format!("instances: {} of {} functions\n", reached.order.len(), distinct.len());
+    for line in header {
+        out.push_str(&format!("{line}\n"));
+    }
     for (number, it) in reached.order.iter().enumerate() {
         let function = it.function.item().get();
         let mut parameters = Vec::new();
@@ -45,16 +85,16 @@ pub fn program(units: &[Unit], limits: CompilationConfig, name: &str) -> Result<
         if !it.key.arguments.is_empty() {
             let mut words = Vec::new();
             for (index, argument) in it.key.arguments.iter().enumerate() {
-                words.push(format!("{index} = {}", concrete_name(&table, &type_names, *argument, 0)));
+                words.push(format!("{index} = {}", concrete_name(table, type_names, *argument, 0)));
             }
             out.push_str(&format!("  generic arguments: {}\n", words.join(", ")));
         }
         for term in function.generics.terms.clone() {
             out.push_str(&format!("  term {term:?}\n"));
         }
-        let environment = match program::environment(&mut table, it) {
+        let environment = match program::environment(table, it) {
             Ok(environment) => {
-                layouts(&mut out, &mut table, &environment, &type_names);
+                layouts(&mut out, table, &environment, type_names);
                 Some(environment)
             }
             Err(what) => {
@@ -71,9 +111,10 @@ pub fn program(units: &[Unit], limits: CompilationConfig, name: &str) -> Result<
         }
         let mut shown = Vec::new();
         if let Some(environment) = &environment {
-            frame_lines(&mut out, &mut table, environment, &function);
+            frame_lines(&mut out, table, environment, &function);
         }
-        call_texts(&mut table, environment.as_ref(), &reached, &functions, function.body.clone(), &mut shown);
+        let context = Calls { reached, functions, linking };
+        call_texts(table, environment.as_ref(), &context, function.body.clone(), &mut shown);
         let mut next = 0;
         body(&mut out, &shown, &mut next, function.body, 1);
         out.push('\n');
@@ -84,7 +125,7 @@ pub fn program(units: &[Unit], limits: CompilationConfig, name: &str) -> Result<
         errors.push(line.clone());
     }
     // The reached statics, in address order.
-    match statics::lay_out(units, &distinct, &mut table) {
+    match statics::lay_out(units, &distinct, table) {
         Ok(laid_out) => {
             for (name, id) in &laid_out.order {
                 let Some(&(address, size)) = laid_out.addresses.get(id) else {
@@ -107,7 +148,7 @@ pub fn program(units: &[Unit], limits: CompilationConfig, name: &str) -> Result<
             }
         }
     }
-    Ok((out, errors))
+    (out, errors)
 }
 
 /// The name of every declaration of every unit.
@@ -121,13 +162,19 @@ pub fn declared_names(units: &[Unit]) -> BTreeMap<ItemId, String> {
     names
 }
 
-/// The text of each call's target, in the order in which `body` prints the calls: the instance that
-/// `callee` gives, or the call as it is and the error.
+/// What a call's text is looked up in.
+struct Calls<'c, 'u> {
+    reached: &'c program::Instances<'u>,
+    functions: &'c program::Functions<'u>,
+    linking: &'c Linking,
+}
+
+/// The text of each call's target, in the order in which `body` prints the calls: the instance or the import
+/// that `resolve` gives, or the call as it is and the error.
 fn call_texts(
     table: &mut Types<'_>,
     environment: Option<&Environment>,
-    reached: &program::Instances<'_>,
-    functions: &program::Functions<'_>,
+    context: &Calls<'_, '_>,
     statements: Body<'_>,
     out: &mut Vec<String>,
 ) {
@@ -142,18 +189,31 @@ fn call_texts(
                     _ => format!(" by {as_is}"),
                 };
                 let found = match environment {
-                    Some(environment) => program::callee(table, environment, target),
+                    Some(environment) => program::resolve(table, environment, &context.linking.functions, target),
                     None => Err(String::from("the caller has no environment")),
                 };
+                let name_of = |id: ItemId| match context.functions.get(&id) {
+                    Some(it) => String::from(it.name().as_str()),
+                    None => format!("{id:?} (no MIR)"),
+                };
                 let text = match found {
-                    Ok(key) => {
-                        let name = match functions.get(&key.id) {
-                            Some(it) => String::from(it.name().as_str()),
-                            None => format!("{:?} (no MIR)", key.id),
-                        };
-                        match reached.numbers.get(&key) {
+                    Ok(program::Target::Instance(key)) => {
+                        let name = name_of(key.id);
+                        match context.reached.numbers.get(&key) {
                             Some(number) => format!("{number} {name}{after}"),
                             None => format!("{name}{after}"),
+                        }
+                    }
+                    Ok(program::Target::Import(id)) => {
+                        let import = match context.linking.functions.get(&id) {
+                            Some(Ok(row)) => context.linking.rows.get(row).and_then(|(index, _)| {
+                                context.linking.imports.get(*index as usize).map(|it| (*index, it))
+                            }),
+                            _ => None,
+                        };
+                        match import {
+                            Some((index, it)) => format!("import {index} {}.{}", it.module, it.name),
+                            None => format!("{} (an import that fits no row)", name_of(id)),
                         }
                     }
                     Err(what) => format!("{as_is}, error: {what},"),
@@ -163,16 +223,16 @@ fn call_texts(
             Statement::WithStorage(_, _, inner)
             | Statement::WithWitness(_, _, _, _, inner)
             | Statement::Block(inner)
-            | Statement::Loop(inner) => call_texts(table, environment, reached, functions, inner, out),
+            | Statement::Loop(inner) => call_texts(table, environment, context, inner, out),
             Statement::Cond(_, on_true, on_false) => {
-                call_texts(table, environment, reached, functions, on_true, out);
-                call_texts(table, environment, reached, functions, on_false, out);
+                call_texts(table, environment, context, on_true, out);
+                call_texts(table, environment, context, on_false, out);
             }
             Statement::Switch(_, arms, otherwise) => {
                 for mir::Arm { keys: _, body: inner } in arms {
-                    call_texts(table, environment, reached, functions, inner, out);
+                    call_texts(table, environment, context, inner, out);
                 }
-                call_texts(table, environment, reached, functions, otherwise, out);
+                call_texts(table, environment, context, otherwise, out);
             }
             _ => {}
         }

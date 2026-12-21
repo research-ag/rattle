@@ -1,7 +1,7 @@
 # Copyright 2026 Anthropic PBC
 # SPDX-License-Identifier: Apache-2.0
 
-"""Rules that turn a program's MIR into a WebAssembly module."""
+"""Rules that turn a program's or a canister's MIR into a WebAssembly module."""
 
 load("//bazel:rules.bzl", "CrateInfo")
 
@@ -32,6 +32,32 @@ wasm_module = rule(
     implementation = _wasm_module_impl,
     attrs = {
         "program": attr.label(providers = [CrateInfo], mandatory = True),
+        "_tool": attr.label(default = "//tools/wasm:mir_to_wasm", executable = True, cfg = "exec"),
+    },
+)
+
+def _canister_module_impl(ctx):
+    mir = ctx.attr.canister[CrateInfo].mir.to_list()
+    out = ctx.actions.declare_file(ctx.label.name + ".wasm")
+    arguments = ctx.actions.args()
+    arguments.add("canister")
+    arguments.add(out)
+    arguments.add_all(mir)
+    ctx.actions.run(
+        executable = ctx.executable._tool,
+        arguments = [arguments],
+        inputs = mir,
+        outputs = [out],
+        mnemonic = "MirToWasm",
+        progress_message = "Writing the WebAssembly module of the canister %s" % ctx.attr.canister.label,
+    )
+    return [DefaultInfo(files = depset([out]))]
+
+canister_module = rule(
+    doc = "The WebAssembly module of a canister: a library crate whose `extern \"C\"` exports are its methods.",
+    implementation = _canister_module_impl,
+    attrs = {
+        "canister": attr.label(providers = [CrateInfo], mandatory = True),
         "_tool": attr.label(default = "//tools/wasm:mir_to_wasm", executable = True, cfg = "exec"),
     },
 )

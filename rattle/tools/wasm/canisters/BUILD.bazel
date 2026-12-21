@@ -4,7 +4,7 @@
 # Canisters for the Internet Computer, compiled by `mir_to_wasm canister` and played against PocketIC by `check.sh`.
 
 load("//bazel:rules.bzl", "rattle_library")
-load("//tools/wasm:defs.bzl", "crate_mir")
+load("//tools/wasm:defs.bzl", "canister_module", "crate_mir")
 
 rattle_library(
     name = "hello",
@@ -12,6 +12,11 @@ rattle_library(
     proved = False,
     root = "hello.rt",
     rust_deps = [],
+)
+
+canister_module(
+    name = "hello_wasm",
+    canister = ":hello",
 )
 
 crate_mir(

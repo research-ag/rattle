@@ -32,6 +32,11 @@ impl Crossings {
         self.with_role(Role::Entry)
     }
 
+    /// The functions with the role `Import` and a symbol: `(function, its name, the symbol)`.
+    pub fn imports(&self) -> Vec<(ItemId, &str, &str)> {
+        self.with_role(Role::Import)
+    }
+
     /// The symbol of an import function: one whose crossing has the role `Import` and a symbol.
     pub fn import_symbol(&self, function: ItemId) -> Option<&str> {
         self.all.iter().find_map(|it| match (&it.symbol, it.role == Role::Import && it.function == function) {
