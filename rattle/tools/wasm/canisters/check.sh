@@ -39,8 +39,13 @@ failed=0
 
 mkdir "$scratch/default" "$scratch/plain"
 for name in hello echo counter library chain; do
-  cp "$out/${name}_wasm.wasm" "$scratch/default/$name.wasm"
-  cp "$out/${name}_plain_wasm.wasm" "$scratch/plain/$name.wasm"
+  for suffix in _wasm _plain_wasm; do
+    dir=$([ $suffix = _wasm ] && echo default || echo plain)
+    if ! cp "$out/${name}${suffix}.wasm" "$scratch/$dir/$name.wasm" 2> "$scratch/errors"; then
+      echo "FAILED: can't stage ${name}${suffix}.wasm: $(head -n 1 "$scratch/errors")"
+      failed=1
+    fi
+  done
 done
 if wasm-tools parse "$here/handmade.wat" -o "$scratch/handmade.wasm"; then
   cp "$scratch/handmade.wasm" "$scratch/default/handmade.wasm"
@@ -60,6 +65,9 @@ optimise() {
       2> "$scratch/errors"; then
       echo "FAILED valid ($name$mark): wasm-opt refused it: $(head -n 1 "$scratch/errors")"
       failed=1
+    elif [ ! -f "$to/$name.wasm" ]; then
+      echo "FAILED valid ($name$mark): wasm-opt wrote no module"
+      failed=1
     fi
   done
 }
@@ -72,7 +80,8 @@ run_build() {
   local dir=$1 mark=$2 cases=$3
   for name in handmade hello echo counter library chain; do
     if [ ! -f "$dir/$name.wasm" ]; then
-      continue
+      echo "FAILED valid ($name${mark:+, $mark}): the module $name.wasm is not there"
+      failed=1
     elif wasm-tools validate "$dir/$name.wasm" 2> "$scratch/errors"; then
       echo "ok valid ($name${mark:+, $mark})"
     else

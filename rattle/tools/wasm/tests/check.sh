@@ -79,24 +79,40 @@ check_trap() {
   fi
 }
 
-# run_pass DIR MARK: each module DIR/NAME.wasm, with the label NAME followed by MARK.
+# staged NAME LABEL MODULE: the module is there; if it isn't, the build lost it, and that fails.
+staged() {
+  if [ -f "$3" ]; then
+    return 0
+  fi
+  echo "FAILED $2: the module $1.wasm is not there"
+  failed=1
+  return 1
+}
+
+# run_pass DIR MARK: each module DIR/NAME.wasm, with the label NAME followed by MARK. Every name of expected.txt and
+# traps.txt is tested, or fails.
 run_pass() {
   local dir=$1 mark=$2
   while read -r name expected; do
-    [ -f "$dir/$name.wasm" ] && check_result "$name$mark" "$name$mark" "$dir/$name.wasm" "$expected"
+    staged "$name" "$name$mark" "$dir/$name.wasm" \
+      && check_result "$name$mark" "$name$mark" "$dir/$name.wasm" "$expected"
   done < "$out/expected.txt"
   while read -r name text; do
-    [ -f "$dir/$name.wasm" ] && check_trap "$name$mark" "$name$mark" "$dir/$name.wasm" "$text"
+    staged "$name" "$name$mark" "$dir/$name.wasm" && check_trap "$name$mark" "$name$mark" "$dir/$name.wasm" "$text"
   done < "$out/traps.txt"
 }
 
-# collect SUFFIX DIR: copies each built module `NAME${SUFFIX}.wasm` to DIR/NAME.wasm.
+# collect SUFFIX DIR: copies each built module `NAME${SUFFIX}.wasm` to DIR/NAME.wasm. The loop runs in this shell, so
+# that a copy that fails sets `failed`.
 collect() {
-  local suffix=$1 dir=$2
+  local suffix=$1 dir=$2 name
   mkdir -p "$dir"
-  cat "$out/expected.txt" "$out/traps.txt" | while read -r name _; do
-    cp "$out/${name}${suffix}.wasm" "$dir/$name.wasm"
-  done
+  while read -r name _; do
+    if ! cp "$out/${name}${suffix}.wasm" "$dir/$name.wasm" 2> "$scratch/errors"; then
+      echo "FAILED $name: can't stage ${name}${suffix}.wasm: $(head -n 1 "$scratch/errors")"
+      failed=1
+    fi
+  done < <(cat "$out/expected.txt" "$out/traps.txt")
 }
 
 # optimise FROM TO MARK: each module of FROM after `wasm-opt -O3`, in TO. A module that wasm-opt refuses fails.
@@ -108,6 +124,9 @@ optimise() {
     name=$(basename "$module" .wasm)
     if ! wasm-opt "${WASM_OPT_FLAGS[@]}" "$module" -o "$to/$name.wasm" 2> "$scratch/errors"; then
       echo "FAILED $name$mark: wasm-opt refused it: $(head -n 1 "$scratch/errors")"
+      failed=1
+    elif [ ! -f "$to/$name.wasm" ]; then
+      echo "FAILED $name$mark: wasm-opt wrote no module"
       failed=1
     fi
   done

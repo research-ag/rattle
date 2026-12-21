@@ -28,24 +28,32 @@ for kind in $KINDS; do mkdir "$scratch/$kind"; done
 failed=0
 
 for name in generic library; do
-  cp "bazel-bin/$here/${name}_plain_wasm.wasm" "$scratch/plain/$name.wasm"
-  cp "bazel-bin/$here/${name}_wasm.wasm" "$scratch/default/$name.wasm"
+  cp "bazel-bin/$here/${name}_plain_wasm.wasm" "$scratch/plain/$name.wasm" || failed=1
+  cp "bazel-bin/$here/${name}_wasm.wasm" "$scratch/default/$name.wasm" || failed=1
   chmod u+w "$scratch/plain/$name.wasm" "$scratch/default/$name.wasm"
   wasm-opt -O3 --enable-memory64 --enable-bulk-memory "$scratch/plain/$name.wasm" -o "$scratch/plain-opt/$name.wasm" \
     || failed=1
   wasm-opt -O3 --enable-memory64 --enable-bulk-memory "$scratch/default/$name.wasm" -o "$scratch/release/$name.wasm" \
     || failed=1
 done
-for file in "$scratch"/*/*.wasm; do
-  wasm-tools validate "$file" || failed=1
+# Each of the eight modules is there and valid.
+for kind in $KINDS; do
+  for name in generic library; do
+    if [ ! -f "$scratch/$kind/$name.wasm" ]; then
+      echo "FAILED: the $kind module of $name is not there"
+      failed=1
+    else
+      wasm-tools validate "$scratch/$kind/$name.wasm" || failed=1
+    fi
+  done
 done
 
 for kind in $KINDS; do
   cases="$scratch/$kind.cases"
   printf 'install generic generic -\ninstall library library -\n' > "$cases"
-  grep -v '^#' "$here/measure-cases.txt" | while read -r method name argument; do
+  while read -r method name argument; do
     echo "query generic $method $argument reply *" >> "$cases"
-  done
+  done < <(grep -v '^#' "$here/measure-cases.txt")
   echo "query library cost - reply *" >> "$cases"
   "$CARGO_TARGET_DIR/release/runner" "$cases" "$scratch/$kind" > "$scratch/$kind.txt" || failed=1
 done
