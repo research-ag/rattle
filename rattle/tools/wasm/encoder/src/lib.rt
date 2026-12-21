@@ -1,11 +1,12 @@
 // Copyright 2026 Anthropic PBC
 // SPDX-License-Identifier: Apache-2.0
 
-//! Writes WebAssembly modules: a type, a function, a memory, a global, an export, a code and a data section, and
-//! nothing else.
+//! Writes WebAssembly modules: a type, an import, a function, a memory, a global, an export, a code and a data
+//! section, and nothing else.
 //!
-//! The module has no imports, so function `i` has index `i`, and it has type `i`. It has one memory with 64-bit
-//! addresses, exported as `memory`, and one global, the stack pointer.
+//! The imports are functions, and come first: with K of them, import `i` has index and type `i`, and function `j`
+//! has index and type `K + j`. A program's module has none. The module has one memory with 64-bit addresses,
+//! exported as `memory`, and one global, the stack pointer.
 
 #![targets("x86_64-linux")]
 #![dialect(Rust)]
@@ -19,6 +20,7 @@ mod tests;
 const HEADER: [u8; 8] = [0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00];
 
 const TYPE_SECTION: u8 = 1;
+const IMPORT_SECTION: u8 = 2;
 const FUNCTION_SECTION: u8 = 3;
 const MEMORY_SECTION: u8 = 5;
 const GLOBAL_SECTION: u8 = 6;
@@ -28,6 +30,7 @@ const DATA_SECTION: u8 = 11;
 
 const FUNCTION_TYPE: u8 = 0x60;
 const FUNCTION_EXPORT: u8 = 0x00;
+const FUNCTION_IMPORT: u8 = 0x00;
 const MEMORY_EXPORT: u8 = 0x02;
 /// The limits of a memory with 64-bit addresses and no maximum.
 const MEMORY64_NO_MAXIMUM: u8 = 0x04;
@@ -255,15 +258,45 @@ impl Function {
     }
 }
 
+/// A function that the module imports.
+#[derive(Clone, Debug)]
+pub struct Import {
+    pub module: String,
+    pub name: String,
+    pub parameters: Vec<ValType>,
+    pub results: Vec<ValType>,
+}
+
+/// A function that the module exports.
+#[derive(Clone, Debug)]
+pub struct Export {
+    pub name: String,
+    /// The function's index in the module, imports included.
+    pub function: u32,
+}
+
 /// A module of these functions, which exports function 0 under the name `export`, and its memory as `memory`.
 /// `None` if the memory is too large to describe, or a section, a function body or the data segment is longer than
 /// Wasm's 32-bit lengths allow.
 pub fn module(functions: &[Function], export: &str, memory: &Memory) -> Option<Vec<u8>> {
+    let export = Export { name: String::from(export), function: 0 };
+    module_with(&[], functions, &[export], memory)
+}
+
+/// A module that imports `imports`, which are functions 0 to K - 1, and defines `functions`, which are K and up.
+/// It exports `exports` in this order, and then its memory as `memory`. Import `i` has type `i`, and function `j`
+/// has type `K + j`: equal types are not merged. `None` as for [`module`].
+pub fn module_with(imports: &[Import], functions: &[Function], exports: &[Export], memory: &Memory) -> Option<Vec<u8>> {
     let mut out = Vec::new();
     out.extend_from_slice(&HEADER);
 
     let mut types = Vec::new();
-    count(&mut types, functions.len());
+    count(&mut types, imports.len() + functions.len());
+    for import in imports {
+        types.push(FUNCTION_TYPE);
+        value_types(&mut types, &import.parameters);
+        value_types(&mut types, &import.results);
+    }
     for function in functions {
         types.push(FUNCTION_TYPE);
         value_types(&mut types, &function.parameters);
@@ -271,10 +304,24 @@ pub fn module(functions: &[Function], export: &str, memory: &Memory) -> Option<V
     }
     section(&mut out, TYPE_SECTION, &types)?;
 
+    if !imports.is_empty() {
+        let mut entries = Vec::new();
+        count(&mut entries, imports.len());
+        for (i, import) in imports.iter().enumerate() {
+            length(&mut entries, import.module.len())?;
+            entries.extend_from_slice(import.module.as_bytes());
+            length(&mut entries, import.name.len())?;
+            entries.extend_from_slice(import.name.as_bytes());
+            entries.push(FUNCTION_IMPORT);
+            count(&mut entries, i);
+        }
+        section(&mut out, IMPORT_SECTION, &entries)?;
+    }
+
     let mut indices = Vec::new();
     count(&mut indices, functions.len());
-    for i in 0..functions.len() {
-        count(&mut indices, i);
+    for j in 0..functions.len() {
+        count(&mut indices, imports.len() + j);
     }
     section(&mut out, FUNCTION_SECTION, &indices)?;
 
@@ -293,18 +340,20 @@ pub fn module(functions: &[Function], export: &str, memory: &Memory) -> Option<V
     globals.push(op::END);
     section(&mut out, GLOBAL_SECTION, &globals)?;
 
-    let mut exports = Vec::new();
-    count(&mut exports, 2);
-    count(&mut exports, export.len());
-    exports.extend_from_slice(export.as_bytes());
-    exports.push(FUNCTION_EXPORT);
-    count(&mut exports, 0);
+    let mut entries = Vec::new();
+    count(&mut entries, exports.len() + 1);
+    for export in exports {
+        length(&mut entries, export.name.len())?;
+        entries.extend_from_slice(export.name.as_bytes());
+        entries.push(FUNCTION_EXPORT);
+        unsigned(&mut entries, export.function as u64);
+    }
     let name = "memory";
-    count(&mut exports, name.len());
-    exports.extend_from_slice(name.as_bytes());
-    exports.push(MEMORY_EXPORT);
-    count(&mut exports, 0);
-    section(&mut out, EXPORT_SECTION, &exports)?;
+    count(&mut entries, name.len());
+    entries.extend_from_slice(name.as_bytes());
+    entries.push(MEMORY_EXPORT);
+    count(&mut entries, 0);
+    section(&mut out, EXPORT_SECTION, &entries)?;
 
     let mut code = Vec::new();
     count(&mut code, functions.len());
