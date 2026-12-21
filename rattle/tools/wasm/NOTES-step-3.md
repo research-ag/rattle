@@ -24,8 +24,14 @@ Work in progress. The final sections follow `SPEC-step-3.md` section 11.
 - The entry check (`check_entry` in `lower.rt`) runs before the test for a coroutine's entry, so an instance without a layout is refused for that first.
 - Check: `gen_fn` 46, `gen_shapes` 36, `gen_struct` 50 and `gen_recursion` 42 in `wasmtime`; none of their reached instances has a `Method` call. The 43 baseline modules are byte-identical. `bazel test //tools/wasm/...`: 180 tests pass; `check.sh`: 49 `ok` lines, nothing else.
 
+### T4
+
+- Check: `trait_static` 38, `trait_super` 140, `closure` 16 and `drop_glue` 7 in `wasmtime`. `slice_iter` (9), `slice_len` (201) and `option_tools` (31, part B) need no form of sections 8.5 to 8.8 and pass now too, so they joined the `WASM` list in this task. The 43 baseline modules are byte-identical. `bazel test //tools/wasm/...`: 180 tests pass; `check.sh`: 56 `ok` lines, nothing else.
+- Refused after T4, for T5: `gen_size` and `mem_swap` (`SizeOf`), `ptr_ops` (`Addr`), `swap_large` (`SizeOf`), `cmp` (`Addr`, `SizeOf`, `Min`, and a `Bulk` into a local of `Int(I8)`). Part B: `insertion_sort` and `iter_tools` also reach `core::panicking::report` (`SystemCall(report)`).
+
 ## 9. Time
 
 - T1: about an hour, most of it in the probes done before the hand-off.
 - T2: about an hour.
 - T3: about half an hour.
+- T4: a few minutes.

@@ -116,6 +116,15 @@ WASM = [name for name, _ in PROGRAMS[:17]] + [
     "gen_shapes",
     "gen_struct",
     "gen_recursion",
+    # Step 3, T4: method calls through a known witness
+    "trait_static",
+    "trait_super",
+    "closure",
+    "drop_glue",
+    # Step 3: these need no form of sections 8.5 to 8.8
+    "slice_iter",
+    "slice_len",
+    "option_tools",
 ]
 
 [

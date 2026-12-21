@@ -1184,10 +1184,6 @@ impl<'c, 't, 'a> Lowering<'c, 't, 'a> {
     // ---- Calls and returns (section 8.5)
 
     fn call(&mut self, target: u32, callee: FunctionRef<'_>, arguments: List<'_, Operand>) -> Result<(), String> {
-        // A method call is T4's.
-        if let FunctionRef::Method(..) = callee {
-            return Err(String::from("a method call"));
-        }
         let key = program::callee(self.table, &self.environment, callee)?;
         let Some(number) = self.context.numbers.get(&key).copied() else {
             return Err(String::from("a call to a function that has no MIR"));
