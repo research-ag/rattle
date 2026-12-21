@@ -154,3 +154,42 @@ Two runs gave the same numbers.
 ## 11. Time
 
 The commits of tasks T1 to T7 are minutes apart. Their times are those of the commits, not of the work. T2 took longest, finding what a thread local's terms hold. The trial of T8 took under half an hour.
+
+## 12. Task T10: the allocator that reuses memory
+
+`bump` never gives memory back (part 9), so the user asked for `library/heap` to work as task T10, in three commits: the forms (T10a), function pointers (T10b), and the canisters, checks and these notes (T10c). The library is used as it is (R28).
+
+**The forms.** The four that part 8 found designed in `SPEC-step-3.md` section 8.9, and saturating `Mul`, which no document designs:
+
+| Form | Lowered in | Test | Code |
+|---|---|---|---|
+| `Bulk CopyBytes` | `lower.rt`, `bulk` | `copy_overlap` | `memory.copy`, as `CopyNonoverlapping`: Wasm's `memory.copy` handles overlap |
+| saturating `Sub` on `u64` | `lower.rt`, `binary` | `saturating` | `select(0, a - b, a < b)` |
+| saturating `Mul` on `u64` | `lower.rt`, `binary` | `saturating` | `select(MAX, a * b, a > MAX / b)`, with `b` replaced by 1 when it is 0 (`b + (b == 0)`), so the division never traps and a factor of 0 never saturates |
+| `TrailingZeros` on `u32` and `u64` | `lower.rt`, `unary` | `trailing_zeros` | `i32.ctz` and `i64.ctz` (`encoder/src/op.rt`: `0x68`, `0x7a`) |
+| `FunctionPointer` | `program.rt`, the walk; `lower.rt`; `encoder/src/lib.rt` | `fn_pointer` | `i64.const` of the function's table index |
+
+`saturating` checks `u64::MAX` and the products on both sides of overflow, since `wasmtime run --invoke` can't pass `u64::MAX` as an argument. The narrow widths stay refused: nothing reaches them (R12).
+
+**Function pointers.** The walk (`program::reached`) collects the targets of calls and of `FunctionPointer` in statement order; a pointer's target becomes an instance as a call's does, and the next entry of `Instances::table`. The module gets a table section, `funcref`, of the table's length + 1 and no maximum, and an active element segment at `i32.const 1`. Entry 0 is null so that no pointer is 0: `Option<fn(T) -> T>` is a nullable pointer, and the first try of `fn_pointer`, with entries from 0, read `Some(double)` as `None`. A module without function pointers has no table, so no module of the base changes (R18). A pointer to an import is refused. Indirect calls stay refused: `heap` only stores its pointer, for `os::thread_local::register`, and the thread's end never comes in a canister. `fn_pointer` passes `Option<fn>` to an `#[inline(never)]` function and asks `is_some`; comparing addresses or casting a pointer to an integer is either refused by the compiler or host-dependent in the interpreter (R30). The default path folds `fn_pointer`'s pointers away; `journal_heap` keeps one on both paths: `table entry 1 = fn 43 os::thread_local::destroy with [heap::Ending, heap::impl-Drop-for-Ending]` (plain: fn 197).
+
+**The canisters.** `buffer_heap.rt` and `journal_heap.rt` are copies of `buffer.rt` and `journal.rt` with `heap::Heap` in place of `bump::PerThread` (a deviation from R29, which names `bump`), since the originals' modules and dumps have to stay (R18). They run the cases of `buffer` and `journal` (9 and 28, ids `bh1`, `jh1`, `jh2`), with the same replies, in all four builds. `cases.txt` has 130 cases.
+
+**Reuse**, from `measure.sh`'s third table, release build (the other builds have the same sizes within 170 KB, and the same flatness):
+
+| `journal_heap` | Bytes |
+|---|---|
+| Memory after install | 1,292,085 |
+| after `fill` 100,000 and `clear`, rounds 1, 2 and 3 | 27,309,877 each |
+| after `churn` 10, rounds 1, 2 and 3 | 29,407,029 each |
+
+`heap` maps a large region at its first allocation, so it starts bigger than `bump` (1.7 MB after one fill), and then stays flat, where `journal` with `bump` grows by 1.3 MB with each `churn` 10. `fill` 100,000 into an empty log costs 7,929,686 instructions the first time and 5,341,623 after a `clear` (the vector keeps its block), against 6,120,986 with `bump`. `measure.sh` fails unless the third round of each is the first's size; its `memory` cases are bounded by ten times the largest size measured.
+
+**Expected numbers**, from the end of T9:
+
+- `bazel test //tools/wasm/...`: 249 + 3 for each of the 4 new programs = **261**.
+- `tests/check.sh`: 320 + 4 × 4 = **336**.
+- `canisters/check.sh`: 416 + `buffer_heap` (9 × 4 + 4 + 1 = 41) + `journal_heap` (28 × 4 + 4 + 1 = 117) = **574**.
+- R18: every module and dump of the base is the same bytes.
+
+Part 9's first point is answered for canisters that use `heap`; `bump` still keeps every block.

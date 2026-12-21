@@ -10,7 +10,10 @@
 # build's sort of the descending and of the shuffled 64 bytes takes at most a fifth of the plain count after `wasm-opt`.
 # Then the rows of section 9.3 of `SPEC-step-6.md`, what the heap costs: the canisters `buffer` and `journal` in the
 # same four builds, with instruction counts from inside the message and memory sizes from `memory` cases. They have
-# no guard; each `memory` case is bounded by ten times what was measured.
+# no guard; each `memory` case is bounded by ten times what was measured. Last, task T10 of step 6: `journal_heap`,
+# `journal` with the allocator that reuses memory, in the same four builds. It fails unless the memory after the
+# third `fill` 100,000 and `clear` is the memory after the first, and the memory after the third `churn` 10 is the
+# memory after the first.
 # Run it from `rattle/`, with `POCKET_IC_BIN` naming the PocketIC server and wasm-tools, wasm-opt and Cargo on the
 # `PATH`.
 
@@ -35,7 +38,7 @@ KINDS="plain plain-opt default release"
 for kind in $KINDS; do mkdir "$scratch/$kind"; done
 failed=0
 
-for name in generic library buffer journal; do
+for name in generic library buffer journal journal_heap; do
   cp "bazel-bin/$here/${name}_plain_wasm.wasm" "$scratch/plain/$name.wasm" || failed=1
   cp "bazel-bin/$here/${name}_wasm.wasm" "$scratch/default/$name.wasm" || failed=1
   chmod u+w "$scratch/plain/$name.wasm" "$scratch/default/$name.wasm"
@@ -44,9 +47,9 @@ for name in generic library buffer journal; do
   wasm-opt "${WASM_OPT_FLAGS[@]}" "$scratch/default/$name.wasm" -o "$scratch/release/$name.wasm" \
     || failed=1
 done
-# Each of the eight modules is there and valid.
+# Each of the twenty modules is there and valid.
 for kind in $KINDS; do
-  for name in generic library buffer journal; do
+  for name in generic library buffer journal journal_heap; do
     if [ ! -f "$scratch/$kind/$name.wasm" ]; then
       echo "FAILED: the $kind module of $name is not there"
       failed=1
@@ -236,6 +239,84 @@ for label, _, _ in ROWS:
               + " | ".join(show(cost.get(kind)) for kind in KINDS) + " |")
 for label, _ in MEMORY:
     print(f"| {label}, bytes | " + " | ".join(show(sizes.get((kind, label))) for kind in KINDS) + " |")
+sys.exit(1 if bad else 0)
+PY
+
+# Task T10 of step 6: `journal_heap` reuses memory. The bound of its `memory` cases, in bytes: ten times the largest
+# size that any of the four builds had when this task measured them.
+MEMORY_REUSED=295666930
+for kind in $KINDS; do
+  cases="$scratch/$kind.reuse"
+  {
+    echo "install h journal_heap -"
+    echo "memory h max $MEMORY_REUSED"
+    for round in 1 2 3; do
+      echo "update h fill_count a086010000000000 reply *"
+      echo "update h clear - reply *"
+      echo "memory h max $MEMORY_REUSED"
+    done
+    for round in 1 2 3; do
+      echo "update h churn 0a00000000000000 reply *"
+      echo "memory h max $MEMORY_REUSED"
+    done
+  } > "$cases"
+  "$CARGO_TARGET_DIR/release/runner" "$cases" "$scratch/$kind" > "$scratch/$kind.reuse.txt" || failed=1
+done
+
+python3 -I - "$scratch" << 'PY' || failed=1
+import sys
+
+scratch = sys.argv[1]
+KINDS = ["plain", "plain-opt", "default", "release"]
+le = lambda n: n.to_bytes(8, "little")
+# The line numbers of the `fill_count` cases, of the `memory` cases after each `fill` and `clear`, of the `churn`
+# cases and of the `memory` cases after each `churn`.
+FILLS, FILLED, CHURNS, CHURNED = [3, 6, 9], [5, 8, 11], [12, 14, 16], [13, 15, 17]
+bad = False
+counts, sizes = {}, {}
+for kind in KINDS:
+    lines = {}
+    for line in open(f"{scratch}/{kind}.reuse.txt"):
+        words = line.split()
+        if not words or words[0] != "ok":
+            print(f"FAILED reuse ({kind}): {line.strip()}")
+            bad = True
+            continue
+        lines[int(words[1].rstrip(":"))] = words
+    for round, number in enumerate(FILLS, 1):
+        words = lines.get(number)
+        raw = bytes.fromhex(words[-1]) if words and words[-2] == "got" else b""
+        if len(raw) < 8 or raw[8:] != le(100_000):
+            print(f"FAILED result ({kind}): `journal_heap` `fill` {round}: {raw[8:].hex()}")
+            bad = True
+            continue
+        counts[kind, round] = int.from_bytes(raw[:8], "little")
+    for number in CHURNS:
+        words = lines.get(number)
+        if not words or words[-1] != le(10 * (99_999 % 251)).hex():
+            print(f"FAILED result ({kind}): `journal_heap` `churn`")
+            bad = True
+    for number in [2] + FILLED + CHURNED:
+        words = lines.get(number)
+        if words and words[-2] == "got":
+            sizes[kind, number] = int(words[-1])
+    for what, (first, _, third) in [("`fill` and `clear`", FILLED), ("`churn`", CHURNED)]:
+        if sizes.get((kind, first)) is None or sizes.get((kind, first)) != sizes.get((kind, third)):
+            print(f"FAILED reuse ({kind}): the memory after the third {what} is {sizes.get((kind, third))}, "
+                  f"after the first {sizes.get((kind, first))}")
+            bad = True
+
+show = lambda n: f"{n:,}" if n is not None else "-"
+print()
+print("| `journal_heap`, with `heap::Heap` | Plain, raw | Plain, after wasm-opt | Default, no wasm-opt | Release |")
+print("|---|---|---|---|---|")
+for round in (1, 2, 3):
+    print(f"| `fill` 100,000 into an empty log, round {round} | "
+          + " | ".join(show(counts.get((kind, round))) for kind in KINDS) + " |")
+for label, number in [("after install", 2)] \
+        + [(f"after `fill` 100,000 and `clear`, round {r}", n) for r, n in enumerate(FILLED, 1)] \
+        + [(f"after `churn` 10, round {r}", n) for r, n in enumerate(CHURNED, 1)]:
+    print(f"| Memory {label}, bytes | " + " | ".join(show(sizes.get((kind, number))) for kind in KINDS) + " |")
 sys.exit(1 if bad else 0)
 PY
 

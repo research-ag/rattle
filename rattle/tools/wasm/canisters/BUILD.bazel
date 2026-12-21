@@ -95,7 +95,24 @@ rattle_library(
     ],
 )
 
-CANISTERS = ["hello", "echo", "counter", "library", "chain", "buffer", "journal"]
+# Task T10 of step 6: the same two with `library/heap`, the library's allocator that reuses memory.
+[
+    rattle_library(
+        name = name + "_heap",
+        srcs = [name + "_heap.rt"],
+        const_eval = name == "journal",
+        proved = False,
+        root = name + "_heap.rt",
+        deps = [
+            ":ic0",
+            "//library/alloc",
+            "//library/heap",
+        ],
+    )
+    for name in ["buffer", "journal"]
+]
+
+CANISTERS = ["hello", "echo", "counter", "library", "chain", "buffer", "journal", "buffer_heap", "journal_heap"]
 
 [
     canister_module(
