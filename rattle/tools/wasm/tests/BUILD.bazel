@@ -64,9 +64,9 @@ PROGRAMS = [
     ("closure", 16),
     ("drop_glue", 7),
     ("mem_swap", 56),
-    ("swap_large", 66),
+    ("swap_large", 107),
     ("ptr_ops", 5),
-    ("cmp", 13),
+    ("cmp", 94),
     ("slice_iter", 9),
     ("slice_len", 201),
     # Step 3, part B: library programs.

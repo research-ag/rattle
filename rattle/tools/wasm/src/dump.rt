@@ -54,8 +54,7 @@ pub fn program(units: &[Unit], limits: CompilationConfig, name: &str) -> Result<
         }
         let environment = match program::environment(&mut table, it) {
             Ok(environment) => {
-                let count = function.generics.terms.len() as u32;
-                layouts(&mut out, &mut table, &environment, count, &type_names);
+                layouts(&mut out, &mut table, &environment, &type_names);
                 Some(environment)
             }
             Err(what) => {
@@ -205,17 +204,16 @@ fn frame_lines(out: &mut String, table: &mut Types<'_>, environment: &Environmen
     }
 }
 
-/// For each term that names a type: its class, and the layout and shape of an aggregate.
+/// For each generic parameter and term that names a type: its class, and the layout and shape of an aggregate.
 fn layouts(
     out: &mut String,
     table: &mut Types<'_>,
     environment: &Environment,
-    count: u32,
     names: &BTreeMap<ItemId, String>,
 ) {
-    let first = environment.len().saturating_sub(count);
-    for index in 0..count {
-        let Ok(concrete) = environment.lookup(first + index) else {
+    // `index` is the MIR's own: the generic parameters first, then the terms of `generics.terms`.
+    for index in 0..environment.len() {
+        let Ok(concrete) = environment.lookup(index) else {
             out.push_str(&format!("  term {index}: no value\n"));
             continue;
         };

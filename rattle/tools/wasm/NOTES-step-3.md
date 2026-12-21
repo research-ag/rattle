@@ -9,7 +9,7 @@ The checklist of section 10:
 1. **Only `rattle/tools/wasm/` differs** from the tip of `wasm-backend-step-2`: `git diff --name-only origin/wasm-backend-step-2` lists no other file.
 2. **`bazel test //tools/wasm/...` passes: 185 tests.**
 3. **`tools/wasm/tests/check.sh` prints only `ok` lines and exits with 0: 67 lines.** They are `ok` for each of the 58 programs of the `WASM` list (step 1 and 2's 41, and 17 new), `ok overflow`, `ok instances` four times, `ok determinism` three times (`primes`, `statics`, `closure`) and `ok crate name (gcd.baseline)`. Before the `ok` lines it prints Bazel's own build lines, as in step 2.
-4. **Part A: all 15 programs give their status three ways** (natively, under the interpreter, in `wasmtime`): `gen_fn` 46, `gen_size` 25, `gen_shapes` 36, `gen_struct` 50, `gen_recursion` 42, `trait_static` 38, `trait_super` 140, `closure` 16, `drop_glue` 7, `mem_swap` 56, `swap_large` 66, `ptr_ops` 5, `cmp` 13, `slice_iter` 9, `slice_len` 201. No status changed from the table. `slice_len` has 201, measured (the table left it to be measured).
+4. **Part A: all 15 programs give their status three ways** (natively, under the interpreter, in `wasmtime`): `gen_fn` 46, `gen_size` 25, `gen_shapes` 36, `gen_struct` 50, `gen_recursion` 42, `trait_static` 38, `trait_super` 140, `closure` 16, `drop_glue` 7, `mem_swap` 56, `swap_large` 107, `ptr_ops` 5, `cmp` 94, `slice_iter` 9, `slice_len` 201. No status changed from the table, except `cmp` and `swap_large`, which changed after the review (section 10). `slice_len` has 201, measured (the table left it to be measured).
 5. **Part B: `option_tools` (31) passes three ways. `insertion_sort` and `iter_tools` are dropped**, with their refusals in section 2 (T6); both still pass natively and under the interpreter.
 6. **The 41 programs of steps 1 and 2 still pass, and compile to the same bytes** as at `6d76a468`, the start of this step. The comparison covers 43 modules, with `overflow` and `gcd.baseline`; it was run after each task.
 7. **The refusal tests pass: four** (`refuses_float`, `refuses_four_gib`, `refuses_dyn`, `refuses_endless`). Each checks a nonzero status, that no output file exists, and one whole line of the errors (`grep -qxF`).
@@ -56,7 +56,7 @@ The checklist of section 10:
   - `MaybeUninit` types (class of the inner type; layout of the handle for `Memory`): `mem_swap`, `swap_large`. No `MaybeUninit` constant, and no projection into one, is reached; both stay refused.
 - **`Bulk CompareBytes` is a form of section 8.9 (T7) that a part A program needs.** `cmp`'s `[u8; 4] == [u8; 4]` reaches `core::slice::comparing::compare_starts`, so T5's check could not pass without it. It is a loop over the bytes, each pair giving `(a > b) - (a < b)` as an `I8`, up to the first that differs. `cmp` only compares equal arrays, so a new program `compare_bytes` (status 63) compares unequal ones with `<`, `>`, `<=` and `!=`, including a byte above 127. It passes natively, under the interpreter and in `wasmtime`.
 - Still refused, as no program reaches them: `AlignOf`, pointer constants, comparisons of pointers, `Max`, `Offset`, `Distance`.
-- Check: `gen_size` 25, `ptr_ops` 5, `mem_swap` 56, `swap_large` 66, `cmp` 13, `slice_iter` 9 and `slice_len` 201 in `wasmtime`, so all 15 programs of part A pass. The 43 baseline modules are byte-identical. `bazel test //tools/wasm/...`: 183 tests pass; `check.sh`: 62 `ok` lines, nothing else.
+- Check: `gen_size` 25, `ptr_ops` 5, `mem_swap` 56, `swap_large` 66 (107 after the review), `cmp` 13 (94 after the review), `slice_iter` 9 and `slice_len` 201 in `wasmtime`, so all 15 programs of part A pass. The 43 baseline modules are byte-identical. `bazel test //tools/wasm/...`: 183 tests pass; `check.sh`: 62 `ok` lines, nothing else.
 
 ### T6
 
@@ -91,9 +91,9 @@ For each program of the `WASM` list that has generic code or calls into `core`'s
 | `closure` | 6 | 7 | 925 |
 | `drop_glue` | 5 | 5 | 764 |
 | `mem_swap` | 5 | 5 | 1127 |
-| `swap_large` | 4 | 4 | 1371 |
+| `swap_large` | 4 | 4 | 1456 |
 | `ptr_ops` | 3 | 3 | 421 |
-| `cmp` | 26 | 26 | 6806 |
+| `cmp` | 26 | 26 | 6815 |
 | `slice_iter` | 6 | 6 | 977 |
 | `slice_len` | 3 | 3 | 583 |
 | `option_tools` | 13 | 18 | 2577 |
@@ -263,3 +263,13 @@ The times below are estimates; they were not measured.
 - T8: about half an hour.
 - T9: skipped.
 - T10: about an hour.
+
+## 10. After the review
+
+Three changes after the review of the pull request, at its comments:
+
+- **`cmp` now tells `Max` and `Min` apart.** Its status added `max(3, 9)` and `min(3, 9)`, which give the same sum if the lowering mixes the two up. It now takes `max` times 10: the status is 94 (40 with the two swapped), and was 13.
+- **`swap_large` now reads bytes that only the block of 8 moves.** The values are 141 bytes, so `swap_bytes` moves bytes 0 to 127 in two blocks of 64, bytes 128 to 135 in one block of 8, and the last five one by one. The status read no byte of that block; it now adds `a.xs[130]` times 20 and `b.xs[133]`, so it would be 88 if the block of 8 moved nothing. The status is 107, and was 66.
+- **`dump` prints the MIR's own term index, and the generic parameters.** The layout lines of an instance counted from the first term of `generics.terms`, while the MIR counts the generic parameters first; a generic instance now prints a line for each parameter that names a type, and the other lines under the MIR's index. Instances without generic arguments print the same lines as before.
+
+All other modules are byte-identical to `eb72e910`: 58 of the 60, with only `cmp` (6815 bytes, was 6806) and `swap_large` (1456, was 1371) changed. `bazel test //tools/wasm/...`: 185 tests pass; `check.sh`: 67 `ok` lines, nothing else.
