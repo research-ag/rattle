@@ -16,7 +16,7 @@ After step 3 the tool compiles programs that use **generic code whose callee is 
 
 The method is the one the feasibility study chose: **one WebAssembly function for each instance** of a generic function. An instance is a function together with its generic arguments.
 
-The step is done when the 15 programs of section 9.1 part A and the 39 programs of steps 1 and 2 give the same status natively, under the interpreter and as WebAssembly in `wasmtime`, each program of part B either passes or is dropped with a recorded reason, and the checklist of section 10 holds.
+The step is done when the 15 programs of section 9.1 part A and the 40 programs of steps 1 and 2 give the same status natively, under the interpreter and as WebAssembly in `wasmtime`, each program of part B either passes or is dropped with a recorded reason, and the checklist of section 10 holds.
 
 The step does **not** bring `dyn` values, function pointers, or the Internet Computer's interface. Those are later steps (section 13). An allocator is not required either. Task T9 tries the first program that allocates, and the step is complete without it.
 
@@ -24,13 +24,14 @@ The step does **not** bring `dyn` values, function pointers, or the Internet Com
 
 ### 2.1 What step 2 left
 
-Step 2 is on the branch `wasm-backend-step-2` (pull request 3 of `research-ag/rattle`, which is stacked on pull request 1). Its tip was `46a20148` when this document was written. The branch `wasm-backend-step-3` starts at that tip plus this document.
+Step 2 is on the branch `wasm-backend-step-2` (pull request 3 of `research-ag/rattle`, which is stacked on pull request 1). Its tip was `b3a631c4` when this document was last updated, after the review fixes that section 2.2 describes. The branch `wasm-backend-step-3` holds that tip and this document.
 
 | Fact | Value |
 |---|---|
-| Bazel tests under `//tools/wasm/...` | 120 of 120 pass |
-| `tests/check.sh` | 42 `ok` lines: 39 programs, `overflow`, determinism of `primes` and of `statics` |
-| Programs | 17 of step 1, 20 of step 2's section 9.1, `transmute`, `fill_bytes` |
+| Bazel tests under `//tools/wasm/...` | 123 of 123 pass |
+| `tests/check.sh` | 43 `ok` lines: 40 programs, `overflow`, determinism of `primes` and of `statics` |
+| Modules that validate | 41: the 40 programs and `overflow` |
+| Programs | 17 of step 1, 20 of step 2's section 9.1, `transmute`, `fill_bytes`, `static_repeat` |
 | Refusal tests | `refuses_float`, `refuses_generic_call` |
 | Files changed outside `rattle/tools/wasm/` | none |
 | Time the step took | about 25 minutes of work, most of it building |
@@ -67,6 +68,14 @@ Three places in this code say that generic code is refused. They are where this 
 5. Under rule R12 these stayed refused, because no program reached them: `SizeOf`, `AlignOf`, constants of pointer types, operators on pointers, `Fetch` other than `Add(Wrapping)`, `Transmute` of a value or into an aggregate, `Bulk` other than `FillBytes`, and the pointer intrinsics. Several of them come into scope now (section 3).
 
 One point about frames is settled here, because a review asked: two zero-sized slots may get the same frame offset, and a zero-sized slot may share its address with the slot after it. That is correct. The interpreter places a zero-sized block at any aligned address that is not null, also inside a live block (`Range::overlaps` in `rattle/compiler/interpreter/src/language/bytes.rt`: "An empty range overlaps nothing"). So a program cannot rely on two zero-sized locals having different addresses. Do not write a test that does.
+
+After step 2 was done, reviews of pull requests 1 and 3 led to eight small fixes. `NOTES-step-2.md` lists the five of step 2 under "Review fixes". What they change for this step:
+
+- `dump` prints the whole dump as before. When the dump holds a line that starts with `error: `, the tool also prints those lines to standard error and exits with status 1. So a status of 1 does not mean that there is no dump.
+- A `Repeat` of a zero-sized element emits no code. A repeated constant in a static is written once and then copied.
+- The encoder's `module` gives `None` when a section, a function body or the data segment is longer than a 32-bit length allows. The tool then says `error: the module is too large`.
+- `check.sh` passes `aborts` only when `wasmtime` reports the `unreachable` trap.
+- There is one more program, `static_repeat` (status 70), and `atomics` has the status 80.
 
 ### 2.3 What generic MIR looks like
 
@@ -181,7 +190,7 @@ Do them in order. Each ends with a check. Do not start a task before the check o
 
 ### T1. Programs and dumps
 
-Add the programs of section 9.1, parts A and B, to the test package as `program_test`s with `proved = False`, without a `wasm_module` yet. Build and run them natively and under the interpreter. Where a sketch does not compile, change its syntax and keep its meaning. Then run the existing `dump` on each and keep the outputs in your scratchpad.
+Add the programs of section 9.1, parts A and B, to the test package as `program_test`s with `proved = False`, without a `wasm_module` yet. Build and run them natively and under the interpreter. Where a sketch does not compile, change its syntax and keep its meaning. Then run the existing `dump` on each and keep the outputs in your scratchpad. `dump` exits with status 1 when its output has error lines. The output is complete all the same.
 
 **Check:** every program of parts A and B passes its `program_test` both ways with the status of the table. Where a hand-computed status was wrong, the native program and the interpreter agree with each other, and you have corrected the table in the notes. A program that cannot be written in Rattle is dropped and named in the notes.
 
@@ -192,13 +201,13 @@ Write section 8.2: `Key`, `callee`, the new `reach`, the limit, and the names of
 **Check:**
 
 - `dump` prints `instances: 3` for `gen_fn`, `7` for `gen_size`, `3` for `ptr_ops` and `5` for `mem_swap`, and the instances have the names of section 9.3.
-- For each of the 39 programs of steps 1 and 2, `compile` gives the same bytes as before this task. Keep the old modules and compare with `cmp`.
+- For each of the 40 programs of steps 1 and 2, `compile` gives the same bytes as before this task. Keep the old modules and compare with `cmp`.
 
 ### T3. Lowering an instance, and direct generic calls
 
 Write section 8.3: the environment of an instance, the check at entry, the signature, the body, and `Call` with `FunctionRef::Function`. Remove the two refusals `a generic function` and `a generic call`. Work through section 8.4.
 
-**Check:** `gen_fn` gives its status in `wasmtime`. So do `gen_shapes`, `gen_struct` and `gen_recursion`, unless the dump of one shows a `Method` call (a drop in generic code is one): that program is checked after T4. The 39 old programs still give the same bytes.
+**Check:** `gen_fn` gives its status in `wasmtime`. So do `gen_shapes`, `gen_struct` and `gen_recursion`, unless the dump of one shows a `Method` call (a drop in generic code is one): that program is checked after T4. The 40 old programs still give the same bytes.
 
 ### T4. Method calls through a known witness
 
@@ -377,7 +386,7 @@ An instance is lowered exactly as step 2 lowers a function, with three changes.
 
 This is a check on layouts, not on classes. A local of a type that has a layout and that the tool does not support, such as a float, is still accepted as long as no statement uses it (step 1's rule).
 
-The 39 old programs run under the interpreter, so each of their functions passes the interpreter's check. If the tool's check refuses one of them, the tool's check is wrong: read `frame.rt` again, and record what differed.
+The 40 old programs run under the interpreter, so each of their functions passes the interpreter's check. If the tool's check refuses one of them, the tool's check is wrong: read `frame.rt` again, and record what differed.
 
 **3. Calls.** `Context.numbers` becomes the map from `Key` to number. `Lowering::call` asks `callee(types, &self.environment, &target)` and looks the key up:
 
@@ -569,9 +578,11 @@ The sections of the module do not change. A module has more functions, and the t
 
 The same function is printed once for each of its instances. That is intended: the layouts differ.
 
+`dump` keeps step 2's rule for errors: the walk's error lines are printed in place, and also to standard error, with status 1.
+
 ### 8.13 Errors
 
-Every line is `error: <instance name>: unsupported MIR: <reason>`, except the two that belong to no instance.
+Every line is `error: <instance name>: unsupported MIR: <reason>`, except the lines that belong to no instance.
 
 | Case | Reason |
 |---|---|
@@ -583,6 +594,7 @@ Every line is `error: <instance name>: unsupported MIR: <reason>`, except the tw
 | `TablePointer`, `WithWitness`, `FunctionPointer`, `CFunctionPointer`, indirect calls | as in step 2 |
 | The callee has no MIR | `a call to a function that has no MIR`, and the walk's own line |
 | More than 50,000 instances | the single line `error: more than 50000 instances` |
+| A section, a function body or the data segment is too long for a 32-bit length | the single line `error: the module is too large`, as in step 2 |
 
 `<error>` is the `Debug` form of the layout crate's `Error`: `Malformed`, `TooDeep`, `TooLarge`, `BadRepr`, `TooComplex`, `Open` or `Missing(..)`.
 
@@ -836,7 +848,7 @@ Both must pass. `check.sh` must print `ok` for each program, `ok overflow`, `ok 
 3. `tools/wasm/tests/check.sh` prints only `ok` lines and exits with 0.
 4. Every program of section 9.1 part A gives its table status three ways: natively, under the interpreter, in `wasmtime`. A changed status is named in the notes with the reason.
 5. Every program of part B gives its status three ways, or is dropped with its refusals in the notes.
-6. The 39 programs of steps 1 and 2 still pass, and each compiles to the same bytes as at the start of this step.
+6. The 40 programs of steps 1 and 2 still pass, and each compiles to the same bytes as at the start of this step.
 7. The three refusal tests pass, and no output file is written for them.
 8. Every module passes `wasm-tools validate` without flags.
 9. Two runs on `closure` give the same bytes.
@@ -869,7 +881,7 @@ Stop, write down what you found, and ask the person you work for when:
 - the layout crate cannot be used as section 8.1 describes (a missing public function, a `requires` you cannot satisfy by a test);
 - the interpreter and this document disagree on what a call's callee is, or on what an instance's environment is;
 - a call names a function with a number of generic arguments that is not the function's `parameter_count`, or an argument that is not `Known`, in a program of part A;
-- one of the 39 old programs no longer compiles to the same bytes, and the reason is not a change this document asks for;
+- one of the 40 old programs no longer compiles to the same bytes, and the reason is not a change this document asks for;
 - a probe program (G1 to G11) no longer gives its measured status natively;
 - a program is `ok` natively and under the interpreter but wrong in `wasmtime`, and two hours of looking have not found why;
 - the compiler would have to be bootstrapped again.
@@ -894,11 +906,13 @@ Do not stop for: a sketch that needs other syntax; a new program whose hand-comp
 - The meaning of `Addr`, `WithAddr`, `Offset`, `Distance`, `MapPages`, `Min`, `Max`, saturating results and the bit counts was read in the interpreter.
 - The byte sequences of sections 8.8, 8.9 and 8.10 were assembled and run in `wasmtime`, with the results quoted there. The opcodes of section 8.11 are from the validated modules.
 - A zero-sized block may share its address: read in the interpreter's `memory.rt` and `bytes.rt`.
+- The review fixes of section 2.2 were read as diffs on GitHub.
 
 **Not checked**
 
 - No Rattle was compiled for this document. The five new programs of part A and the three of part B are sketches, and their statuses are hand-computed. The status of `slice_len` is not known.
-- The check at entry (section 8.3) was not tried on the 39 old programs.
+- The check at entry (section 8.3) was not tried on the 40 old programs.
+- The numbers of section 2.1 are the step-2 session's own report after the review fixes. They were not run again for this document.
 - No code that calls `Types::method` or `instantiate` with arguments was built for this document. `tools/stack-depth` is the evidence that unproved code can call them this way.
 - The instance counts of section 9.3 are derived from the dumps by hand.
 - Whether the compiler accepts `refuses_endless`, and what stops the tool on it, is not known.
