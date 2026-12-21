@@ -78,10 +78,15 @@ PROGRAMS = [
     # Step 4, T6: the panic path, run
     ("panic_swap", PANICKED),
     ("panic_unwrap", PANICKED),
+    # Step 6, part A: forms that need no host
+    ("pointer_constant", 31),
+    ("align_of", 32),
+    ("max_strict", 33),
+    ("copy_bulk", 34),
 ]
 
 # Programs whose statics are built by a `const fn`.
-CONST_EVAL = ["statics", "static_ref", "atomics", "static_repeat", "refuses_four_gib", "drop_glue"]
+CONST_EVAL = ["statics", "static_ref", "atomics", "static_repeat", "refuses_four_gib", "drop_glue", "max_strict"]
 
 # The programs that `mir_to_wasm` compiles so far. It grows task by task, up to all of `PROGRAMS`.
 WASM = [name for name, _ in PROGRAMS[:17]] + [
@@ -142,6 +147,11 @@ WASM = [name for name, _ in PROGRAMS[:17]] + [
     "iter_tools",
     "panic_swap",
     "panic_unwrap",
+    # Step 6, T1: forms that need no host
+    "pointer_constant",
+    "align_of",
+    "max_strict",
+    "copy_bulk",
 ]
 
 [

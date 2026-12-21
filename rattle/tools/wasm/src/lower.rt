@@ -415,8 +415,11 @@ impl<'c, 't, 'a> Lowering<'c, 't, 'a> {
                 Ok(())
             }
             Class::Bool => Err(String::from("a Bool constant that isn't 0 or 1")),
-            // No test program has a pointer constant (rule R12).
-            Class::Pointer => Err(String::from("a constant of a pointer type")),
+            // Section 8.1 of `SPEC-step-6.md`: a pointer constant is its bits. WebAssembly has no provenance.
+            Class::Pointer => {
+                self.code.i64_const(bits as u64 as i64);
+                Ok(())
+            }
             Class::Memory(_) => Err(String::from("a constant of an aggregate type")),
             Class::Int(it) => {
                 let value = canonical(it, bits);
@@ -658,8 +661,12 @@ impl<'c, 't, 'a> Lowering<'c, 't, 'a> {
                 self.code.i64_const(as_i64(layout.size())?);
                 Ok(Class::Int(IntTy::U64))
             }
-            // No test program reaches it, so it stays refused (rule R12).
-            Rvalue::AlignOf(_) => Err(String::from("AlignOf")),
+            // Section 8.2 of `SPEC-step-6.md`: the layout's alignment, as `SizeOf` gives the size.
+            Rvalue::AlignOf(ty) => {
+                let layout = self.layout(ty)?;
+                self.code.i64_const(as_i64(layout.align())?);
+                Ok(Class::Int(IntTy::U64))
+            }
             Rvalue::ConstValue(term) => {
                 let concrete = self
                     .environment
@@ -808,8 +815,7 @@ impl<'c, 't, 'a> Lowering<'c, 't, 'a> {
                 false,
                 Class::Bool,
             ),
-            // Section 8.8 of `SPEC-step-3.md`: Min is `if b < a { b } else { a }`. No test program reaches
-            // `Max`, so it stays refused (rule R12).
+            // Section 8.8 of `SPEC-step-3.md`: Min is `if b < a { b } else { a }`.
             BinaryOp::Min(Mode::Strict) if is_int => {
                 let lt = pick_signed(op::I32_LT_S, op::I32_LT_U, op::I64_LT_S, op::I64_LT_U);
                 self.operand_of(scalar, b)?;
@@ -817,6 +823,17 @@ impl<'c, 't, 'a> Lowering<'c, 't, 'a> {
                 self.operand_of(scalar, b)?;
                 self.operand_of(scalar, a)?;
                 self.code.op(lt);
+                self.code.op(op::SELECT);
+                return Ok(scalar);
+            }
+            // Section 8.3 of `SPEC-step-6.md`: Max is `if b > a { b } else { a }`.
+            BinaryOp::Max(Mode::Strict) if is_int => {
+                let gt = pick_signed(op::I32_GT_S, op::I32_GT_U, op::I64_GT_S, op::I64_GT_U);
+                self.operand_of(scalar, b)?;
+                self.operand_of(scalar, a)?;
+                self.operand_of(scalar, b)?;
+                self.operand_of(scalar, a)?;
+                self.code.op(gt);
                 self.code.op(op::SELECT);
                 return Ok(scalar);
             }
@@ -1110,7 +1127,6 @@ impl<'c, 't, 'a> Lowering<'c, 't, 'a> {
                     }
                     Operand::Constant(..) => match class {
                         Class::Never => Err(String::from("a constant of an empty type")),
-                        Class::Pointer => Err(String::from("a constant of a pointer type")),
                         Class::Memory(_) => Err(String::from("a constant of an aggregate type")),
                         _ => Ok(()),
                     },
@@ -1592,7 +1608,8 @@ impl<'c, 't, 'a> Lowering<'c, 't, 'a> {
         Ok(())
     }
 
-    /// `Bulk`: only `FillBytes` has a test, so only it is lowered. Its local receives a unit.
+    /// `Bulk`: `FillBytes`, `CopyNonoverlapping` and `CompareBytes` have tests, so only they are lowered. The
+    /// local of the first two receives a unit.
     fn bulk(&mut self, target: u32, bulk: BulkOp, operands: List<'_, Operand>) -> Result<(), String> {
         let (class, index) = self.local(target)?;
         let mut list = Vec::new();
@@ -1614,6 +1631,18 @@ impl<'c, 't, 'a> Lowering<'c, 't, 'a> {
                 self.operand_of(Class::Int(IntTy::U8), *byte)?;
                 self.operand_of(Class::Int(IntTy::U64), *size)?;
                 self.code.memory_fill();
+                Ok(())
+            }
+            // Section 8.4 of `SPEC-step-6.md`: the target first, then the source and the size in bytes, as the
+            // interpreter has them. `memory.copy` also allows ranges that overlap.
+            BulkOp::CopyNonoverlapping => {
+                let [to, from, size] = list.as_slice() else {
+                    return Err(String::from("Bulk CopyNonoverlapping without three operands"));
+                };
+                self.operand_of(Class::Pointer, *to)?;
+                self.operand_of(Class::Pointer, *from)?;
+                self.operand_of(Class::Int(IntTy::U64), *size)?;
+                self.code.memory_copy();
                 Ok(())
             }
             other => Err(format!("Bulk {other:?}")),
