@@ -69,7 +69,20 @@ rattle_library(
     ],
 )
 
-CANISTERS = ["hello", "echo", "counter", "library", "chain", "buffer"]
+rattle_library(
+    name = "journal",
+    srcs = ["journal.rt"],
+    const_eval = True,
+    proved = False,
+    root = "journal.rt",
+    deps = [
+        ":ic0",
+        "//library/alloc",
+        "//library/bump",
+    ],
+)
+
+CANISTERS = ["hello", "echo", "counter", "library", "chain", "buffer", "journal"]
 
 [
     canister_module(

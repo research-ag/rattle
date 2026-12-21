@@ -5,6 +5,8 @@
 //! `SPEC-step-4.md`, and safe helpers on them. It is test support for the canisters of this package, and holds only
 //! what they use.
 
+use core::cell::RefCell;
+
 unsafe extern "C" {
     #[link_name = "ic0_trap"]
     fn ic0_trap(start: *const u8, size: usize);
@@ -108,4 +110,21 @@ pub fn from_le_bytes(bytes: &[u8; 8]) -> u64 {
         value = (value << 8) | bytes[i] as u64;
     }
     value
+}
+
+/// A value that a canister keeps from one message to the next. A canister runs one message at a time, on one
+/// thread, so sharing it needs no lock. The `RefCell` still counts the borrows: a second `with` inside the first
+/// panics, and the message traps.
+pub struct State<T>(RefCell<T>);
+
+unsafe impl<T> Sync for State<T> {}
+
+impl<T> State<T> {
+    pub const fn new(value: T) -> State<T> {
+        State(RefCell::new(value))
+    }
+
+    pub fn with<R>(&self, work: impl FnOnce(&mut T) -> R) -> R {
+        work(&mut *self.0.borrow_mut())
+    }
 }

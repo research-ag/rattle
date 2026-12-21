@@ -79,3 +79,33 @@ query b1 squares 0000000000000000 reply 0000000000000000
 update b1 boxes 6400000000000000 reply 5613000000000000
 query b1 zeros 400d030000000000 reply 0000000000000000
 query b1 sorted 0504030201 reply 05000000000000000102030405
+
+# journal: a heap that lives as long as the canister, in an ic0::State (section 9.2 of SPEC-step-6.md)
+install j1 journal -
+query j1 len - reply 0000000000000000
+update j1 append 010203 reply 0300000000000000
+query j1 read - reply 010203
+update j1 fill 0a00000000000000 reply 0d00000000000000
+query j1 read - reply 010203030405060708090a0b0c
+query j1 fill_in_query 0500000000000000 reply 1200000000000000
+query j1 len - reply 0d00000000000000
+update j1 fill_then_trap 0500000000000000 reject 5 *
+query j1 len - reply 0d00000000000000
+update j1 fill a086010000000000 reply ad86010000000000
+query j1 sum - reply f0a3be0000000000
+update j1 try_grow 0000000000000400 reply 00
+update j1 try_grow 0010000000000000 reply 01
+update j1 grow 0000000000000400 reject 5 *
+query j1 len - reply ad86010000000000
+query j1 sum - reply f0a3be0000000000
+update j1 append ff reply ae86010000000000
+query j1 sum - reply efa4be0000000000
+install j2 journal -
+query j2 len - reply 0000000000000000
+update j2 append 07 reply 0100000000000000
+query j1 len - reply ae86010000000000
+update j1 clear - reply 0000000000000000
+query j1 len - reply 0000000000000000
+update j1 fill 0300000000000000 reply 0300000000000000
+query j1 read - reply 000102
+query j2 read - reply 07
