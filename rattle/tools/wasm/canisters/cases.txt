@@ -60,3 +60,11 @@ query l sort - reply -
 query l max 0503010402 reply 05
 query l max - reply -
 query l cost - reply *
+
+# chain
+install n chain -
+query n get - reply 0000000000000000
+update n bump - reply 0100000000000000
+update n bump_twice - reply 0300000000000000
+query n get - reply 0300000000000000
+update n bump - reply 0400000000000000

@@ -40,6 +40,15 @@ rattle_library(
 )
 
 rattle_library(
+    name = "chain",
+    srcs = ["chain.rt"],
+    const_eval = True,
+    proved = False,
+    root = "chain.rt",
+    deps = [":ic0"],
+)
+
+rattle_library(
     name = "library",
     srcs = ["library.rt"],
     proved = False,
@@ -52,7 +61,7 @@ rattle_library(
         name = name + "_wasm",
         canister = ":" + name,
     )
-    for name in ["hello", "echo", "counter", "library"]
+    for name in ["hello", "echo", "counter", "library", "chain"]
 ]
 
 # The optimized path of `SPEC-step-5.md`: `canister-o3`.
@@ -62,7 +71,7 @@ rattle_library(
         canister = ":" + name,
         optimized = True,
     )
-    for name in ["hello", "echo", "counter", "library"]
+    for name in ["hello", "echo", "counter", "library", "chain"]
 ]
 
 crate_mir(
