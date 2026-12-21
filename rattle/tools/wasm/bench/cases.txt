@@ -1,0 +1,28 @@
+# Copyright 2026 Anthropic PBC
+# SPDX-License-Identifier: Apache-2.0
+
+# The benchmark's calls, for the runner of `canisters/runner`. Each reply is the checksum, the instruction count of
+# the kernel and the bytes allocated, as `run.sh` reads them. A Motoko reply starts with the Candid header of three
+# `nat64`, and a Motoko call takes the empty Candid argument.
+install r rattle -
+install m motoko 4449444c0000
+query r empty - reply *
+query r mix - reply *
+query r gcd - reply *
+query r primes - reply *
+query r collatz - reply *
+query r fib - reply *
+query r xorshift - reply *
+query m empty 4449444c0000 reply *
+query m mix_checked 4449444c0000 reply *
+query m mix_wrapping 4449444c0000 reply *
+query m gcd_checked 4449444c0000 reply *
+query m gcd_wrapping 4449444c0000 reply *
+query m primes_checked 4449444c0000 reply *
+query m primes_wrapping 4449444c0000 reply *
+query m collatz_checked 4449444c0000 reply *
+query m collatz_wrapping 4449444c0000 reply *
+query m fib_checked 4449444c0000 reply *
+query m fib_wrapping 4449444c0000 reply *
+query m xorshift_checked 4449444c0000 reply *
+query m xorshift_wrapping 4449444c0000 reply *
