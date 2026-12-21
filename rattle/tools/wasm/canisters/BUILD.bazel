@@ -1,0 +1,20 @@
+# Copyright 2026 Anthropic PBC
+# SPDX-License-Identifier: Apache-2.0
+
+# Canisters for the Internet Computer, compiled by `mir_to_wasm canister` and played against PocketIC by `check.sh`.
+
+load("//bazel:rules.bzl", "rattle_library")
+load("//tools/wasm:defs.bzl", "crate_mir")
+
+rattle_library(
+    name = "hello",
+    srcs = ["hello.rt"],
+    proved = False,
+    root = "hello.rt",
+    rust_deps = [],
+)
+
+crate_mir(
+    name = "hello_mir",
+    crate = ":hello",
+)

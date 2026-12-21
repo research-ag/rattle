@@ -8,6 +8,7 @@
 #![targets("x86_64-linux")]
 #![dialect(Rust)]
 
+mod crossings;
 mod dump;
 mod frame;
 mod lower;
@@ -111,11 +112,11 @@ fn read_all(paths: &[String]) -> Result<(Vec<Unit>, CompilationConfig), String> 
     Ok((units, limits))
 }
 
-/// Each function of each file, and then the file's foreign names. It follows nothing.
+/// Each function of each file, then the file's foreign names, then its crossings. It follows nothing.
 fn list(paths: &[String]) -> Result<(), String> {
     let mut text = String::new();
     for path in paths {
-        let (unit, foreign, _) = read_one(path)?;
+        let (unit, foreign, limits) = read_one(path)?;
         text.push_str(&format!("{path}\n"));
         for it in unit.functions() {
             let function = it.item().get();
@@ -146,6 +147,12 @@ fn list(paths: &[String]) -> Result<(), String> {
         }
         for name in foreign.names() {
             text.push_str(&format!("  foreign {}\n", name.as_str()));
+        }
+        let units = std::slice::from_ref(&unit);
+        let items = types::items(units, limits);
+        let mut table = layout::Types::new(&items);
+        for it in &crossings::read(units, &mut table).all {
+            text.push_str(&crossings::line(it));
         }
     }
     io::stdout()

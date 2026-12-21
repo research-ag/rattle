@@ -10,6 +10,7 @@ rattle_binary(
     const_eval = True,
     logic = "//compiler:backend_logic",
     deps = [
+        "//compiler/backend/abi/ffi/foreign",
         "//compiler/backend/abi/layout",
         "//compiler/backend/bodies:mir_library",
         "//compiler/backend/codegen",

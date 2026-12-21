@@ -63,3 +63,12 @@ _wasm_refusal_test = rule(
 def wasm_refusal_test(name, program, error, **kwargs):
     """Checks that `mir_to_wasm compile` refuses the program, writes nothing, and says `error` as one whole line."""
     _wasm_refusal_test(name = name, program = program, error = error, **dict({"size": "small"}, **kwargs))
+
+def _crate_mir_impl(ctx):
+    return [DefaultInfo(files = ctx.attr.crate[CrateInfo].mir)]
+
+crate_mir = rule(
+    doc = "The MIR files of a crate and of the crates below it, for running the tool by hand or from a script.",
+    implementation = _crate_mir_impl,
+    attrs = {"crate": attr.label(providers = [CrateInfo], mandatory = True)},
+)
