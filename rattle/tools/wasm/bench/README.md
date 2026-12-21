@@ -1,6 +1,6 @@
 # Benchmark: Rattle against Motoko, without a heap
 
-Instruction counts of six small tasks, each written the same way as a Rattle canister ([`bench.rt`](bench.rt), compiled by `mir_to_wasm canister`) and as a Motoko actor ([`bench.mo`](bench.mo)). No task uses a heap on either side. This is a measurement, not a step of the backend: the tool did not change for it.
+Instruction counts of six small tasks, each written the same way as a Rattle canister ([`bench.rt`](bench.rt), compiled by `mir_to_wasm canister`, which runs the compiler's MIR optimizer first) and as a Motoko actor ([`bench.mo`](bench.mo)). No task uses a heap on either side. This is a measurement, not a step of the backend: the tool did not change for it.
 
 ## Method
 
@@ -34,10 +34,11 @@ The tasks, with the same loops, helper functions and integer widths on both side
 
 Every variant replies with exactly its checksum.
 
-The number of record is the count on the module after `wasm-opt -O3`, for both languages. The count on the module as its compiler wrote it (*raw*) is given beside it for comparison. The command lines:
+The number of record is the count on the module after `wasm-opt -O3`, for both languages. For Rattle that is the release build: `mir_to_wasm canister`, the default path, then `wasm-opt`. The count on the module as its compiler wrote it (*raw*) is given beside it for comparison. Rattle's plain path, `mir_to_wasm canister-plain` without the compiler's optimizer, is also measured after `wasm-opt`, as the column *Rattle plain*: it was the number of record before the optimized path became the default. The command lines:
 
 ```sh
 mir_to_wasm canister rattle.wasm MIR...
+mir_to_wasm canister-plain rattle-plain.wasm MIR...
 moc --release bench.mo -o motoko.wasm
 wasm-opt -O3 --enable-memory64 --enable-bulk-memory IN -o OUT
 ```
@@ -55,30 +56,32 @@ The Rattle module needs the two feature flags. The Motoko module names its featu
 
 Instructions between the two counter reads, on PocketIC 16.1.0. The last column is the ratio of the two numbers of record.
 
-| Task | Rattle | Rattle, raw | Motoko `_wrapping` | Motoko `_wrapping`, raw | Motoko `_checked` | Motoko `_checked`, raw | Motoko allocated | Rattle / Motoko `_wrapping` |
-|---|---|---|---|---|---|---|---|---|
-| `empty` | 200 | 210 | 200 | 200 | | | 0 | 1.00 |
-| `mix` | 21,000,218 | 54,000,235 | 21,000,224 | 21,000,227 | 39,000,224 | 39,000,227 | 0 | 1.00 |
-| `gcd` | 10,783,819 | 16,194,918 | 13,294,334 | 14,444,757 | 17,260,934 | 18,231,057 | 0 | 0.81 |
-| `primes` | 8,856,237 | 11,550,355 | 9,523,310 | 10,023,971 | 19,518,851 | 22,212,953 | 0 | 0.93 |
-| `collatz` | 18,587,248 | 39,614,093 | 18,607,254 | 31,383,047 | 43,952,012 | 56,727,805 | 0 | 1.00 |
-| `fib` | 2,400,975 | 3,601,374 | 3,526,337 | 3,751,409 | 8,477,921 | 8,477,921 | 0 | 0.68 |
-| `xorshift` | 27,000,218 | 40,000,235 | 27,000,224 | 27,000,227 | 49,000,224 | 48,000,227 | 0 | 1.00 |
+| Task | Rattle | Rattle, raw | Rattle plain | Motoko `_wrapping` | Motoko `_wrapping`, raw | Motoko `_checked` | Motoko `_checked`, raw | Motoko allocated | Rattle / Motoko `_wrapping` |
+|---|---|---|---|---|---|---|---|---|---|
+| `empty` | 200 | 200 | 200 | 200 | 200 | | | 0 | 1.00 |
+| `mix` | 21,000,218 | 32,000,225 | 21,000,218 | 21,000,224 | 21,000,227 | 39,000,224 | 39,000,227 | 0 | 1.00 |
+| `gcd` | 10,783,819 | 14,145,088 | 10,783,819 | 13,294,334 | 14,444,757 | 17,260,934 | 18,231,057 | 0 | 0.81 |
+| `primes` | 8,614,359 | 11,497,137 | 8,856,237 | 9,523,310 | 10,023,971 | 19,518,851 | 22,212,953 | 0 | 0.90 |
+| `collatz` | 19,446,914 | 39,614,083 | 18,587,248 | 18,607,254 | 31,383,047 | 43,952,012 | 56,727,805 | 0 | 1.05 |
+| `fib` | 2,400,975 | 3,601,364 | 2,400,975 | 3,526,337 | 3,751,409 | 8,477,921 | 8,477,921 | 0 | 0.68 |
+| `xorshift` | 27,000,218 | 44,000,225 | 27,000,218 | 27,000,224 | 27,000,227 | 49,000,224 | 48,000,227 | 0 | 1.00 |
 
 Module sizes, in bytes:
 
 | Module | Raw | After `wasm-opt -O3` |
 |---|---|---|
-| Rattle | 2,528 | 1,387 |
+| Rattle | 2,051 | 1,187 |
+| Rattle plain | 2,476 | 1,332 |
 | Motoko | 263,414 | 162,873 |
 
 What the numbers say:
 
-- After `wasm-opt`, Rattle takes as many instructions as Motoko `_wrapping`, or fewer, on every task: the same on `mix`, `collatz` and `xorshift`, fewer on `gcd`, `primes` and `fib`. Neither side checks its arithmetic there.
+- After `wasm-opt`, Rattle takes as many instructions as Motoko `_wrapping`, or fewer, on every task but `collatz`: the same on `mix` and `xorshift`, fewer on `gcd`, `primes` and `fib`. Neither side checks its arithmetic there. On `collatz` the release build takes 5 % more than Motoko `_wrapping`, 19,446,914 against 18,607,254. The plain path took 18,587,248 there, level with Motoko. Why the optimizer costs `collatz` about 860,000 instructions hasn't been traced yet.
+- The compiler's optimizer changes two counts after `wasm-opt`: `primes` falls from 8,856,237 on the plain path to 8,614,359, and `collatz` rises from 18,587,248 to 19,446,914. The other five are the same on both paths.
 - Motoko `_checked` shows what Motoko pays for its run-time checks: 1.3 to 2.4 times its own `_wrapping` count on tasks 2 to 5, and 1.9 and 1.8 times on `mix` and `xorshift`, where only the loop counter is checked. A proved Rattle program gets the same safety from its proofs, without instructions. That is a statement about the language's design, not something this benchmark measured: no benchmark crate is proved.
-- Before `wasm-opt`, the tool's own module is the slower one on `mix`, `collatz`, `gcd`, `primes` and `xorshift`. The tool does not optimise (rule R17), so `wasm-opt` matters more to Rattle than to Motoko. On `mix` and `collatz` it cuts Rattle's count by half or more.
+- Before `wasm-opt`, Rattle's module is the slower one on `mix`, `collatz`, `primes` and `xorshift`, and the faster one on `gcd` and `fib`. The tool's lowering doesn't optimise (rule R17): only the compiler's MIR optimizer runs before it. So `wasm-opt` matters more to Rattle than to Motoko. On `collatz` it cuts Rattle's count by half, and on `mix` and `xorshift` by a third or more. The MIR optimizer made the raw module of `xorshift` slower (44,000,225 against 40,000,235 on the plain path) and those of `mix`, `gcd` and `primes` faster, but `wasm-opt` levels all but `primes` and `collatz`.
 - `wasm-opt` changes little in Motoko's counts. On `xorshift_checked` the optimised Motoko module takes 1,000,000 instructions more than the raw one, one more for each step of the loop. `fib_checked` takes the same count before and after.
-- On `mix` and `xorshift`, Motoko `_checked` takes about 39 and 49 instructions for each step of the loop, against 21 and 27 for Rattle and for Motoko `_wrapping`. The trace below shows `mix_checked`, from the module before `mix_wrapping` was added; the helper's number may differ in today's module. The inner loops of the two optimised modules are the same instruction for instruction, except the counter's `i += 1`. Rattle adds in place. Motoko's checked `+=` on a `Nat64` calls a helper (function 74). The helper's fast path tests that both operands are below 2^62 before it adds, and takes a slower path otherwise. That call is the whole difference of 18 instructions a step. `mix_wrapping`, which counts with `+%=`, takes Rattle's count, 21 instructions a step, so its loop is not shown.
+- On `mix` and `xorshift`, Motoko `_checked` takes about 39 and 49 instructions for each step of the loop, against 21 and 27 for Rattle and for Motoko `_wrapping`. The trace below shows `mix_checked`, from the module before `mix_wrapping` was added; the helper's number may differ in today's module. The inner loops of the two optimised modules are the same instruction for instruction, except the counter's `i += 1`; Rattle's loop is the same on both of its paths. Rattle adds in place. Motoko's checked `+=` on a `Nat64` calls a helper (function 74). The helper's fast path tests that both operands are below 2^62 before it adds, and takes a slower path otherwise. That call is the whole difference of 18 instructions a step. `mix_wrapping`, which counts with `+%=`, takes Rattle's count, 21 instructions a step, so its loop is not shown.
 
   Rattle, after `wasm-opt`:
 
@@ -149,38 +152,40 @@ Each query hashes its argument twice, and replies with the digest, the counts of
 
 The messages are empty, `abc`, the bytes 0 to 31 and the bytes 100 to 154. Counts are instructions. "Cold" is the first run of a message, "warm" the second. Motoko's two runs give the same count, so its table shows one. "Message" is the counter at the end of the message, before the reply. The cold, warm and message columns are for `sha256_unrolled`.
 
-| Message | Rattle cold | Rattle warm | Rattle loops, warm | Motoko `fromBlob` | Motoko `Hasher` | Rattle message | Motoko message | Motoko allocated | Rattle warm / `fromBlob` |
-|---|---|---|---|---|---|---|---|---|---|
-| empty, opt | 6,493 | 6,493 | 13,893 | 9,329 |  | 98,569 | 344,267 | 1,632 | 0.70 |
-| abc, opt | 6,580 | 6,580 | 13,980 | 12,109 |  | 98,746 | 349,833 | 1,632 | 0.54 |
-| 0..31, opt | 7,421 | 7,421 | 14,821 | 14,384 | 6,856 | 100,457 | 354,441 | 1,632 | 0.52 |
-| 100..154, opt | 8,088 | 8,088 | 15,488 | 16,721 |  | 101,814 | 359,161 | 1,632 | 0.48 |
-| empty, raw | 24,807 | 24,807 | 45,424 | 11,408 |  | 137,630 | 348,885 | 1,632 | 2.17 |
-| abc, raw | 24,960 | 24,960 | 45,577 | 14,917 |  | 137,939 | 355,909 | 1,632 | 1.67 |
-| 0..31, raw | 26,439 | 26,439 | 47,056 | 17,653 | 9,476 | 140,926 | 361,439 | 1,632 | 1.50 |
-| 100..154, raw | 27,612 | 27,612 | 48,229 | 20,407 |  | 143,295 | 366,993 | 1,632 | 1.35 |
+Rattle's columns are the release build, but for the two *plain* columns: the plain path after `wasm-opt`, which were the numbers of record before the optimized path became the default.
 
-Module sizes in bytes: Rattle 39,835 raw and 13,009 optimised, with both versions. Motoko 350,893 and 222,357.
+| Message | Rattle cold | Rattle warm | Rattle loops, warm | Rattle plain warm | Rattle plain loops, warm | Motoko `fromBlob` | Motoko `Hasher` | Rattle message | Motoko message | Motoko allocated | Rattle warm / `fromBlob` |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| empty, opt | 6,352 | 6,352 | 12,254 | 6,493 | 13,893 | 9,329 |  | 96,733 | 344,267 | 1,632 | 0.68 |
+| abc, opt | 6,421 | 6,421 | 12,323 | 6,580 | 13,980 | 12,109 |  | 96,874 | 349,833 | 1,632 | 0.53 |
+| 0..31, opt | 7,088 | 7,088 | 12,990 | 7,421 | 14,821 | 14,384 | 6,856 | 98,237 | 354,441 | 1,632 | 0.49 |
+| 100..154, opt | 7,617 | 7,617 | 13,519 | 8,088 | 15,488 | 16,721 |  | 99,318 | 359,161 | 1,632 | 0.46 |
+| empty, raw | 11,388 | 11,388 | 20,789 | - | - | 11,408 |  | 107,350 | 348,885 | 1,632 | 1.00 |
+| abc, raw | 11,475 | 11,475 | 20,876 | - | - | 14,917 |  | 107,527 | 355,909 | 1,632 | 0.77 |
+| 0..31, raw | 12,316 | 12,316 | 21,717 | - | - | 17,653 | 9,476 | 109,238 | 361,439 | 1,632 | 0.70 |
+| 100..154, raw | 12,983 | 12,983 | 22,384 | - | - | 20,407 |  | 110,595 | 366,993 | 1,632 | 0.64 |
 
-- **Written out the same way, and optimised, Rattle takes 0.48 to 0.70 times the instructions of `fromBlob`.** On 32 bytes it takes 1.08 times those of `Hasher` (7,421 against 6,856).
+Module sizes in bytes, with both versions: Rattle 39,643 raw and 13,306 optimised, and on the plain path 39,835 and 13,009. Motoko 350,893 and 222,357.
+
+- **Written out the same way, and optimised, Rattle takes 0.46 to 0.68 times the instructions of `fromBlob`.** On 32 bytes it takes 1.03 times those of `Hasher` (7,088 against 6,856). The compiler's optimizer saves 141 to 471 instructions here: the plain path took 6,493 to 8,088.
   - `Hasher` reads its 32 bytes straight from the blob and keeps its state in its own array. It reads the digest out after the counter stops.
   - Rattle builds the padded block, and returns the digest as an array.
-- **Without wasm-opt, Rattle takes 1.35 to 2.17 times `fromBlob`.**
-- **Writing the code out halves Rattle's count.** It is 6,493 against 13,893 for `sha256_loops`, optimised, on the empty message. The sections below show where the loops' instructions go.
+- **Without wasm-opt, Rattle takes 0.64 to 1.00 times `fromBlob`.** The compiler's optimizer more than halves the raw count: the plain path's raw module took 24,807 to 27,612, 1.35 to 2.17 times `fromBlob`.
+- **Writing the code out halves Rattle's count.** It is 6,352 against 12,254 for `sha256_loops`, optimised, on the empty message (6,493 against 13,893 on the plain path). The sections below show where the loops' instructions go.
 - **The unrolled version's cold run is its warm run.** It reads no static, so it never touches the page that PocketIC charges about 80,000 instructions for. That charge is a PocketIC bug on Linux, not a cost of Rattle:
   - It isn't made on a message's first page access. In `sha256_loops` it fell on the first access to the page of the statics, where the data segment wrote `K` at install. The cold run of `sha256_loops` cost 93,925 on the empty message.
-  - `statics` reads `K[5]`, then `K[6]`: 80,200 and 200 instructions optimised (80,210 and 210 raw), in each of two queries.
+  - `statics` reads `K[5]`, then `K[6]`: 80,200 and 200 instructions, raw and optimised, in each of two queries. On the plain path's raw module they were 80,210 and 210.
   - `order` first makes a 64 KiB array on the stack, which touches pages that the message hasn't used yet. Then it reads `K[5]`, which still costs 80,200.
-  - Which accesses PocketIC charges is the bug's business, and this benchmark doesn't pin it down. The array itself is one `memory.fill` of 65,536 bytes, which costs 371,272. At the 2 instructions a byte measured below, that leaves about 240,000, three times the 80,000. That looks like the same charge on some of the array's fresh pages.
-  - Outside the two hash runs, the "Rattle message" count has about 85,000 instructions. That looks like the same charge, falling elsewhere in the message, but it hasn't been traced.
+  - Which accesses PocketIC charges is the bug's business, and this benchmark doesn't pin it down. The array itself is one `memory.fill` of 65,536 bytes, which costs 371,272 on the plain path. On the release build it costs 451,272, exactly 80,000 more, raw and optimised; that hasn't been traced either. At the 2 instructions a byte measured below, the plain path's count leaves about 240,000, three times the 80,000, and the release build's about 320,000, four times. That looks like the same charge on some of the array's fresh pages.
+  - Outside the two hash runs, the "Rattle message" count has about 84,000 instructions. That looks like the same charge, falling elsewhere in the message, but it hasn't been traced.
   - Motoko pays it too, before its counter starts, in the runtime and in Candid decoding, so its counts show nothing of it. The real IC is not expected to charge this.
-- **Rattle grows less with the message than `fromBlob` does.** From empty to 55 bytes, Rattle warm grows by 1,595 instructions and `fromBlob` by 7,392. Each still hashes one block. Most of the difference is in reading the bytes in.
-- **The whole message is cheaper in Rattle: 98,500 to 102,000 against 344,000 to 359,000, optimised.** These counts include both runs. Motoko's extra is its runtime and Candid.
+- **Rattle grows less with the message than `fromBlob` does.** From empty to 55 bytes, Rattle warm grows by 1,265 instructions (1,595 on the plain path) and `fromBlob` by 7,392. Each still hashes one block. Most of the difference is in reading the bytes in.
+- **The whole message is cheaper in Rattle: 96,700 to 99,400 against 344,000 to 359,000, optimised.** These counts include both runs. Motoko's extra is its runtime and Candid.
 - `fromBlob` allocates 816 bytes per call. `Hasher` allocates nothing, because the query makes the hasher before the counter starts.
 
 ### Where the loop version's instructions go
 
-This analysis is of `sha256_loops`, then called `sha256_short`, before the backend lowered rotates and `memory.fill`: `rotr` was built from shifts, and the warm run on the empty message cost 18,461. These numbers come from a throwaway copy of `sha256.rt`. That copy read the counter between the phases of a warm run, and had two rewritten versions of `compress`. They are counts after wasm-opt, for the empty message. Each counter read costs about 100 instructions, which is in the phase counts. The IC charges about one instruction per Wasm instruction here, so the counts follow the code.
+This analysis is of `sha256_loops`, then called `sha256_short`, on the plain path, before the backend lowered rotates and `memory.fill`: `rotr` was built from shifts, and the warm run on the empty message cost 18,461. These numbers come from a throwaway copy of `sha256.rt`. That copy read the counter between the phases of a warm run, and had two rewritten versions of `compress`. They are counts after wasm-opt, for the empty message. Each counter read costs about 100 instructions, which is in the phase counts. The IC charges about one instruction per Wasm instruction here, so the counts follow the code.
 
 | Phase of the 18,461 | Instructions | What the code does |
 |---|---|---|
@@ -210,7 +215,7 @@ This analysis is of `sha256_loops`, then called `sha256_short`, before the backe
 
 ### After the rotate and `memory.fill` lowering
 
-The backend now lowers MIR's `RotateLeft` and `RotateRight` on 32- and 64-bit integers to Wasm's `rotl` and `rotr`, and `sha256.rt` calls `rotate_right`. A repeat of a constant whose bytes are all the same, such as `[0u8; 64]` or `[0u32; 64]`, is now one `memory.fill` instead of a loop of element stores. Each change was measured on its own, by building the tool with the other turned off. These are warm counts on the empty message:
+The backend now lowers MIR's `RotateLeft` and `RotateRight` on 32- and 64-bit integers to Wasm's `rotl` and `rotr`, and `sha256.rt` calls `rotate_right`. A repeat of a constant whose bytes are all the same, such as `[0u8; 64]` or `[0u32; 64]`, is now one `memory.fill` instead of a loop of element stores. Each change was measured on its own, by building the tool with the other turned off. These are warm counts on the empty message, on the plain path:
 
 | `sha256_short`, warm | Optimised | Raw |
 |---|---|---|
@@ -234,7 +239,7 @@ The backend now lowers MIR's `RotateLeft` and `RotateRight` on 32- and 64-bit in
   - Without the 80,000, a fill costs about 2 instructions a byte and a byte loop about 18.
   - At 32 KiB both pay about 80,000 more, which looks like the page charge again.
   - For a `u64` element the loop's 18 instructions cover 8 bytes, so a fill saves little there. It costs no more, though.
-- **Neither change alters a module that has no rotate and no such repeat.** Ten modules of `tests` and `canisters` changed, those that zero an array (see `NOTES-rotate-fill.md`). All of them still pass in wasmtime and PocketIC. The `cost` case of the canister `library` falls from 3,008,902 to 3,007,975 raw, and from 2,019,453 to 2,018,586 optimised.
+- **Neither change alters a module that has no rotate and no such repeat.** Ten modules of `tests` and `canisters` changed, those that zero an array (see `NOTES-rotate-fill.md`). All of them still pass in wasmtime and PocketIC. The `cost` case of the canister `library` falls on the plain path from 3,008,902 to 3,007,975 raw, and from 2,019,453 to 2,018,586 optimised; in the release build from 269,284 to 268,417.
 
 What still separated `sha256_loops` from `Hasher` was the rest of this section's first table: the loops over `w` in memory, and the copies of the block and the result. `sha256_unrolled` removes the loops.
 
@@ -252,4 +257,4 @@ From `rattle/`, with `moc`, `wasm-opt`, `wasm-tools` and Cargo on the `PATH`:
 POCKET_IC_BIN=/path/to/pocket-ic tools/wasm/bench/run.sh
 ```
 
-It builds both canisters, optimises them, and plays [`cases.txt`](cases.txt) on the raw and on the optimised modules. It checks every checksum, and prints the versions, the sizes and the table above. It exits with 1 if a checksum is wrong or a case fails. A Motoko count with a nonzero allocation is printed with a mark.
+It builds both canisters, and Rattle's on both paths, optimises them, and plays [`cases.txt`](cases.txt) on the raw and on the optimised modules, and on the plain path's optimised module. It checks every checksum, and prints the versions, the sizes and the table above. It exits with 1 if a checksum is wrong or a case fails. A Motoko count with a nonzero allocation is printed with a mark.

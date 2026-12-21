@@ -15,9 +15,16 @@ rattle_library(
     deps = ["//tools/wasm/canisters:ic0"],
 )
 
+# The release build's module comes from the default path; the plain path's is a comparison.
 canister_module(
     name = "bench_wasm",
     canister = ":bench",
+)
+
+canister_module(
+    name = "bench_plain_wasm",
+    canister = ":bench",
+    optimized = False,
 )
 
 rattle_library(
@@ -31,4 +38,10 @@ rattle_library(
 canister_module(
     name = "sha256_wasm",
     canister = ":sha256",
+)
+
+canister_module(
+    name = "sha256_plain_wasm",
+    canister = ":sha256",
+    optimized = False,
 )

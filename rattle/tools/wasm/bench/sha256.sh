@@ -4,7 +4,8 @@
 
 # Builds the Rattle and the Motoko SHA-256 canister, runs `wasm-opt -O3` on both, plays sha256-cases.txt in PocketIC
 # with the step-4 runner on the raw and on the optimised modules, checks every digest against Python's `hashlib`, and
-# prints the table of README.md. Run it from `rattle/`, as `run.sh`, with the same tools and `mops` on the `PATH` as
+# prints the table of README.md. Rattle's counts of record are the release build's: `mir_to_wasm canister`, then
+# `wasm-opt -O3`. The plain path's module (`canister-plain`) after `wasm-opt` gives the two `plain` columns. Run it from `rattle/`, as `run.sh`, with the same tools and `mops` on the `PATH` as
 # well: it installs the package `sha2` 0.4.0 that mops.toml and mops.lock name into a scratch copy of this directory.
 
 set -uo pipefail
@@ -22,14 +23,16 @@ fi
 
 here=tools/wasm/bench
 export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$HOME/.cache/rattle-wasm-runner}
-bazel build --ui_event_filters=-info,-stdout,-stderr --noshow_progress //tools/wasm/bench:sha256_wasm || exit 1
+bazel build --ui_event_filters=-info,-stdout,-stderr --noshow_progress //tools/wasm/bench:sha256_wasm \
+  //tools/wasm/bench:sha256_plain_wasm || exit 1
 cargo build --quiet --release --manifest-path tools/wasm/canisters/runner/Cargo.toml || exit 1
 
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
-mkdir "$scratch/raw" "$scratch/opt" "$scratch/motoko"
+mkdir "$scratch/raw" "$scratch/opt" "$scratch/plain" "$scratch/plain-opt" "$scratch/motoko"
 cp "$here/sha256.mo" "$here/mops.toml" "$here/mops.lock" "$scratch/motoko/"
 cp "bazel-bin/$here/sha256_wasm.wasm" "$scratch/raw/rattle.wasm"
+cp "bazel-bin/$here/sha256_plain_wasm.wasm" "$scratch/plain/rattle.wasm"
 (
   cd "$scratch/motoko" && mops install > /dev/null && moc --release $(mops sources) sha256.mo -o ../raw/motoko.wasm
 ) || exit 1
@@ -40,15 +43,20 @@ for name in rattle motoko; do
     wasm-tools validate "$scratch/$kind/$name.wasm" || failed=1
   done
 done
+# The plain path: its Rattle module after `wasm-opt`, beside the same Motoko module.
+wasm-opt -O3 --enable-memory64 --enable-bulk-memory "$scratch/plain/rattle.wasm" -o "$scratch/plain-opt/rattle.wasm" \
+  || exit 1
+wasm-tools validate "$scratch/plain-opt/rattle.wasm" || failed=1
+cp "$scratch/opt/motoko.wasm" "$scratch/plain-opt/motoko.wasm"
 
-for kind in raw opt; do
+for kind in raw opt plain-opt; do
   "$CARGO_TARGET_DIR/release/runner" "$here/sha256-cases.txt" "$scratch/$kind" > "$scratch/$kind.txt" || failed=1
 done
 
 echo "$(moc --version | head -n 1); sha2 0.4.0; $(wasm-opt --version); $("$POCKET_IC_BIN" --version)"
-echo "bytes: rattle $(stat -c %s "$scratch/raw/rattle.wasm") -> $(stat -c %s "$scratch/opt/rattle.wasm"), motoko $(stat -c %s "$scratch/raw/motoko.wasm") -> $(stat -c %s "$scratch/opt/motoko.wasm")"
+echo "bytes: rattle $(stat -c %s "$scratch/raw/rattle.wasm") -> $(stat -c %s "$scratch/opt/rattle.wasm"), plain $(stat -c %s "$scratch/plain/rattle.wasm") -> $(stat -c %s "$scratch/plain-opt/rattle.wasm"), motoko $(stat -c %s "$scratch/raw/motoko.wasm") -> $(stat -c %s "$scratch/opt/motoko.wasm")"
 
-python3 -I - "$scratch/raw.txt" "$scratch/opt.txt" << 'PY' || failed=1
+python3 -I - "$scratch/raw.txt" "$scratch/opt.txt" "$scratch/plain-opt.txt" << 'PY' || failed=1
 import hashlib
 import sys
 
@@ -100,6 +108,7 @@ def read(path):
 
 
 (raw, raw_statics), (opt, opt_statics) = read(sys.argv[1]), read(sys.argv[2])
+plain, plain_statics = read(sys.argv[3])
 
 
 def cell(table, key, index):
@@ -107,19 +116,20 @@ def cell(table, key, index):
     return f"{got[index]:,}" if got else "-"
 
 
-print("| Message | Rattle cold | Rattle warm | Rattle loops, warm | Motoko `fromBlob` | Motoko `Hasher` | Rattle message "
+print("| Message | Rattle cold | Rattle warm | Rattle loops, warm | Rattle plain warm | Rattle plain loops, warm | Motoko `fromBlob` | Motoko `Hasher` | Rattle message "
       "| Motoko message | Motoko allocated | Rattle warm / `fromBlob` |")
-print("|---|---|---|---|---|---|---|---|---|---|")
+print("|---|---|---|---|---|---|---|---|---|---|---|---|")
 for kind, table in (("opt", opt), ("raw", raw)):
     for name in NAMES.values():
         r, m, h = table.get(("r", "sha256", name)), table.get(("m", "sha256", name)), table.get(("m", "hasher32", name))
         ratio = f"{r[1] / m[1]:.2f}" if r and m else "-"
         hasher = f"{h[1]:,}" if h else ""
         print(f"| {name}, {kind} | {cell(table, ('r', 'sha256', name), 0)} | {cell(table, ('r', 'sha256', name), 1)} "
-              f"| {cell(table, ('r', 'sha256_loops', name), 1)} | {cell(table, ('m', 'sha256', name), 1)} | {hasher} | {cell(table, ('r', 'sha256', name), 2)} "
+              f"| {cell(table, ('r', 'sha256_loops', name), 1)} | {cell(plain if kind == 'opt' else {}, ('r', 'sha256', name), 1)} "
+              f"| {cell(plain if kind == 'opt' else {}, ('r', 'sha256_loops', name), 1)} | {cell(table, ('m', 'sha256', name), 1)} | {hasher} | {cell(table, ('r', 'sha256', name), 2)} "
               f"| {cell(table, ('m', 'sha256', name), 2)} | {cell(table, ('m', 'sha256', name), 3)} | {ratio} |")
 print()
-print(f"statics (K[5], K[6]) twice, then order (64 KiB array, K[5]): raw {raw_statics}, opt {opt_statics}")
+print(f"statics (K[5], K[6]) twice, then order (64 KiB array, K[5]): raw {raw_statics}, opt {opt_statics}, plain opt {plain_statics}")
 sys.exit(1 if bad else 0)
 PY
 

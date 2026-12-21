@@ -4,7 +4,8 @@
 
 # Builds the Rattle and the Motoko canister of the benchmark, runs `wasm-opt -O3` on both, plays cases.txt in PocketIC
 # with the step-4 runner on the raw and on the optimised modules, checks every checksum, and prints the table of
-# README.md. Run it from `rattle/`, outside Bazel's sandbox, with `POCKET_IC_BIN` naming the PocketIC server and with
+# README.md. Rattle's count of record is the release build: `mir_to_wasm canister`, then `wasm-opt -O3`. The plain
+# path's module (`canister-plain`) after `wasm-opt` is measured too, as a comparison column. Run it from `rattle/`, outside Bazel's sandbox, with `POCKET_IC_BIN` naming the PocketIC server and with
 # `moc`, `wasm-opt`, `wasm-tools` and Cargo on the `PATH`. Cargo's output goes to `CARGO_TARGET_DIR`, outside the
 # repository: `~/.cache/rattle-wasm-runner` if it isn't set.
 
@@ -28,8 +29,9 @@ cargo build --quiet --release --manifest-path tools/wasm/canisters/runner/Cargo.
 
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
-mkdir "$scratch/raw" "$scratch/opt"
+mkdir "$scratch/raw" "$scratch/opt" "$scratch/plain" "$scratch/plain-opt"
 cp "bazel-bin/$here/bench_wasm.wasm" "$scratch/raw/rattle.wasm"
+cp "bazel-bin/$here/bench_plain_wasm.wasm" "$scratch/plain/rattle.wasm"
 moc --release "$here/bench.mo" -o "$scratch/raw/motoko.wasm" || exit 1
 failed=0
 for name in rattle motoko; do
@@ -40,15 +42,20 @@ for name in rattle motoko; do
     wasm-tools validate "$scratch/$kind/$name.wasm" || failed=1
   done
 done
+# The plain path: its Rattle module after `wasm-opt`, beside the same Motoko module.
+wasm-opt -O3 --enable-memory64 --enable-bulk-memory "$scratch/plain/rattle.wasm" -o "$scratch/plain-opt/rattle.wasm" \
+  || exit 1
+wasm-tools validate "$scratch/plain-opt/rattle.wasm" || failed=1
+cp "$scratch/opt/motoko.wasm" "$scratch/plain-opt/motoko.wasm"
 
-for kind in raw opt; do
+for kind in raw opt plain-opt; do
   "$CARGO_TARGET_DIR/release/runner" "$here/cases.txt" "$scratch/$kind" > "$scratch/$kind.txt" || failed=1
 done
 
 echo "$(moc --version | head -n 1); $(wasm-opt --version); $("$POCKET_IC_BIN" --version)"
-echo "bytes: rattle $(stat -c %s "$scratch/raw/rattle.wasm") -> $(stat -c %s "$scratch/opt/rattle.wasm"), motoko $(stat -c %s "$scratch/raw/motoko.wasm") -> $(stat -c %s "$scratch/opt/motoko.wasm")"
+echo "bytes: rattle $(stat -c %s "$scratch/raw/rattle.wasm") -> $(stat -c %s "$scratch/opt/rattle.wasm"), plain $(stat -c %s "$scratch/plain/rattle.wasm") -> $(stat -c %s "$scratch/plain-opt/rattle.wasm"), motoko $(stat -c %s "$scratch/raw/motoko.wasm") -> $(stat -c %s "$scratch/opt/motoko.wasm")"
 
-python3 -I - "$scratch/raw.txt" "$scratch/opt.txt" << 'EOF' || failed=1
+python3 -I - "$scratch/raw.txt" "$scratch/opt.txt" "$scratch/plain-opt.txt" << 'EOF' || failed=1
 import sys
 
 # The checksum of each task.
@@ -81,8 +88,8 @@ def read(path):
     return found
 
 
-raw, opt = read(sys.argv[1]), read(sys.argv[2])
-bad = None in raw or None in opt
+raw, opt, plain = read(sys.argv[1]), read(sys.argv[2]), read(sys.argv[3])
+bad = None in raw or None in opt or None in plain
 
 
 def count(table, canister, method, task):
@@ -99,21 +106,25 @@ def count(table, canister, method, task):
     return f"{instructions:,}{mark}", instructions
 
 
-print("| Task | Rattle | Rattle, raw | Motoko wrapping | Motoko wrapping, raw | Motoko checked | Motoko checked, raw "
+print("| Task | Rattle | Rattle, raw | Rattle plain | Motoko wrapping | Motoko wrapping, raw | Motoko checked | Motoko checked, raw "
       "| Motoko allocated | Rattle / Motoko wrapping |")
-print("|---|---|---|---|---|---|---|---|---|")
+print("|---|---|---|---|---|---|---|---|---|---|")
 for task in EXPECTED:
     two = task != "empty"
     wrapping, checked = (task + "_wrapping", task + "_checked") if two else (task, None)
     r_opt, r = count(opt, "r", task, task)
     r_raw, _ = count(raw, "r", task, task)
+    r_plain, _ = count(plain, "r", task, task)
+    count(plain, "m", wrapping, task)
+    if checked:
+        count(plain, "m", checked, task)
     w_opt, w = count(opt, "m", wrapping, task)
     w_raw, _ = count(raw, "m", wrapping, task)
     c_opt, _ = count(opt, "m", checked, task) if checked else ("", None)
     c_raw, _ = count(raw, "m", checked, task) if checked else ("", None)
     allocated = sorted({t[(k, m)][2] for t in (raw, opt) for (k, m) in t if k == "m" and m in (wrapping, checked)})
     ratio = f"{r / w:.2f}" if r and w else "-"
-    print(f"| `{task}` | {r_opt} | {r_raw} | {w_opt} | {w_raw} | {c_opt} | {c_raw} | "
+    print(f"| `{task}` | {r_opt} | {r_raw} | {r_plain} | {w_opt} | {w_raw} | {c_opt} | {c_raw} | "
           f"{', '.join(str(a) for a in allocated)} | {ratio} |")
 sys.exit(1 if bad else 0)
 EOF
