@@ -37,6 +37,7 @@ pub fn table() -> Vec<Row> {
         row("ic0_msg_reply", vec![], vec![]),
         row("ic0_msg_reject", vec![ValType::I64, ValType::I64], vec![]),
         row("ic0_debug_print", vec![ValType::I64, ValType::I64], vec![]),
+        row("ic0_performance_counter", vec![ValType::I32], vec![ValType::I64]),
     ]
 }
 

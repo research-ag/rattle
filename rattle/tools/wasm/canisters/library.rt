@@ -56,3 +56,16 @@ pub extern "C" fn max() {
         None => ic0::reply(&[]),
     }
 }
+
+/// Sorts a fixed array of 64 bytes, and replies with the number of instructions that the message has run.
+#[unsafe(export_name = "canister_query_cost")]
+pub extern "C" fn cost() {
+    let mut bytes = [0u8; 64];
+    let mut i = 0;
+    while i < 64 {
+        bytes[i] = (64 - i) as u8;
+        i += 1;
+    }
+    sort(&mut bytes);
+    ic0::reply(&ic0::le_bytes(ic0::performance_counter(0)));
+}

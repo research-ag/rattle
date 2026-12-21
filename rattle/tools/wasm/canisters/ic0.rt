@@ -20,6 +20,8 @@ unsafe extern "C" {
     fn ic0_msg_reject(start: *const u8, size: usize);
     #[link_name = "ic0_debug_print"]
     fn ic0_debug_print(start: *const u8, size: usize);
+    #[link_name = "ic0_performance_counter"]
+    fn ic0_performance_counter(kind: u32) -> u64;
 }
 
 /// The size of the message's argument.
@@ -60,6 +62,11 @@ pub fn print(text: &[u8]) {
     unsafe {
         ic0_debug_print(text.as_ptr(), text.len());
     }
+}
+
+/// A performance counter: kind 0 counts the instructions that the message has run so far.
+pub fn performance_counter(kind: u32) -> u64 {
+    unsafe { ic0_performance_counter(kind) }
 }
 
 /// Ends the message with this text as its error. Every change that the message made is undone.

@@ -59,3 +59,4 @@ query l sort 0503010402 reply 0102030405
 query l sort - reply -
 query l max 0503010402 reply 05
 query l max - reply -
+query l cost - reply *
