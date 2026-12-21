@@ -26,3 +26,28 @@ A change on top of step 4, outside its spec, for performance. The benchmark in `
 - `memory.fill` costs about 2 instructions a byte on PocketIC, where the loop costs about 18 a byte for `u8`. For a `u64` element the loop writes 8 bytes a step, so a fill saves little there, but it costs no more.
 - The `cost` case of `library`: 3,008,902 → 3,007,975 raw, and 2,019,453 → 2,018,586 after wasm-opt.
 - SHA-256 of the benchmark, written with loops, a warm run on the empty message, optimised: 18,461 before, 16,221 with only `memory.fill`, 16,157 with only the rotate, and 13,925 with both.
+
+## On step 5
+
+The change was moved onto `wasm-backend-step-5` (642b659d8) without a conflict. Its two programs are in `WASM`, so they also get `NAME_o3_wasm` modules.
+
+- `bazel test //tools/wasm/...`: 211 tests, the 205 of step 5 and three for each new program.
+- `tests/check.sh`: 269 `ok`, the 261 of step 5 and 8 lines for `rotates` and `repeat_fill` on the four builds.
+- `canisters/check.sh`: 255 `ok`, as on step 5.
+- `canisters/measure.sh`: `ok measure`.
+- The plain path's modules are the same bytes as before the move, for all 70.
+
+On the optimized path, 9 modules differ from step 5's:
+- the canisters `echo`, `counter`, `library` and `generic`;
+- the programs `array_value`, `transmute`, `swap_large`, `panic_swap` and `panic_unwrap`.
+
+`insertion_sort` and `iter_tools` differ on the plain path but not on the optimized one: their optimized MIR has no `Repeat` left that a fill could take.
+
+`measure.sh` on this branch and on step 5 gives the same counts for all seven queries of `generic`, since its kernels make no array between the counter's reads. Only `cost` moves, since it counts the whole message, which zeroes its buffer:
+
+| `cost` | Plain, raw | Plain, after wasm-opt | Optimized, raw | Release |
+|---|---|---|---|---|
+| step 5 | 3,008,902 | 2,019,453 | 357,237 | 269,284 |
+| this branch | 3,007,975 | 2,018,586 | 356,310 | 268,417 |
+
+So the number of record stays 186,778, the release build's sort of the 64 descending bytes.
