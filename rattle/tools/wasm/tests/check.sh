@@ -82,4 +82,12 @@ for program in primes statics; do
   fi
 done
 
+# A helper target of a crate names the same crate: `gcd.baseline` has the module of `gcd`.
+if cmp -s "$out/gcd_baseline_wasm.wasm" "$out/gcd_wasm.wasm"; then
+  echo "ok crate name (gcd.baseline)"
+else
+  echo "FAILED crate name: the module of gcd.baseline differs from that of gcd"
+  failed=1
+fi
+
 exit $failed

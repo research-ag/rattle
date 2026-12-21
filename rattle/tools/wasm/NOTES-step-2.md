@@ -336,3 +336,24 @@ Five findings of a CodeRabbit review of pull request 3, each fixed in its own co
 After them: 40 programs, `bazel test //tools/wasm/...` 123 of 123, `check.sh` 43 `ok` lines, 41 modules that
 validate. Against the tool at `f93f8e76`, every module and every dump is byte-identical except those of `atomics`
 and `zero_sized`, whose sources changed.
+
+A second review of pull requests 1 and 3 gave four more findings:
+
+6. The Bazel rules passed a program's target name as its crate name, so a helper target such as `gcd.baseline`
+   asked for `gcd.baseline::main` (fixed on the step-1 branch and merged). `gcd_baseline_wasm` failed to build
+   before; now `check.sh` checks that it has the same bytes as `gcd_wasm` (`ok crate name (gcd.baseline)`).
+7. A `Repeat` of a zero-sized element returned before it looked at its operand. `check_operand` now makes the
+   refusals of `write_operand` without emitting code. Only ill-typed MIR reaches them, and no source program
+   produces it, so there is no program test (rule R12). Every module and dump stayed the same bytes.
+8. `ConstValue` refused numbers above `i64::MAX` as "too large for an address", though a `usize` of 2^63 or more
+   is legal; it now emits the bits. The new program `big_length` indexes `[(); 1 << 63]` as a slice at
+   2^63 - 1, which passes the bounds check only if the length, `ConstValue(Const(9223372036854775808))` in the
+   dump, is right. The tool refused it before; now it gives 8 three ways.
+9. Statics of exactly 2^32 bytes passed the guard: the tool allocated and filled 4 GiB, which took 12.7 seconds
+   and 4.1 GiB of memory, before the encoder refused the module. They are now refused before the allocation, in
+   0.1 seconds, as "statics of 4 GiB or more". The compiler writes the MIR of `[u8; 1 << 32]` in seconds, so the
+   refusal test `refuses_four_gib` checks it.
+
+After them: 41 programs and 3 refusal tests, `bazel test //tools/wasm/...` 127 of 127, `check.sh` 45 `ok` lines,
+43 modules that validate (the 41 programs, `overflow` and `gcd.baseline`). Every module and dump of the 40
+programs from before is byte-identical to those at `09c91dcc`.

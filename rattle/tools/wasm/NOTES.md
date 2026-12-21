@@ -261,3 +261,20 @@ I read the MIR file by running the crate's `RattleMir` action by hand, with the 
 - **`wasmtime run --invoke`** warns that it is experimental. A later step that needs a stable way to run modules may want a small embedding or PocketIC instead.
 - **Bazel doesn't expose a library's `.rtm`** as an output group, so reading one needs a rule that asks for `CrateInfo.mir`, as `wasm_module` does.
 - **The rebuild time of 0.45 s** makes a separate tool very cheap to iterate on. The decision of section 2 holds.
+
+## 7. Review fixes
+
+Findings of CodeRabbit reviews of pull request 1:
+
+1. `README.md` said "casts between `bool` and integers"; the tool casts from `bool` to integers and between
+   integers.
+2. `dump` exited with 0 when it printed an error line. It now also writes the error lines to standard error and
+   exits with 1; its standard output is the same bytes as before.
+3. `check.sh` passed `aborts` on any failure of `wasmtime`. It now requires `unreachable` in the error text.
+4. The Bazel rules passed a program's target name as its crate name, so a crate's helper target such as
+   `gcd.baseline` asked for `gcd.baseline::main` and failed to build. They now pass the part before the first dot.
+   `tests/BUILD.bazel` builds `gcd_baseline_wasm`, which failed before the fix, and `check.sh` compares it with
+   `gcd_wasm`: the same bytes (`ok crate name (gcd.baseline)`).
+
+After them: `bazel test //tools/wasm/...` 54 of 54, `check.sh` 19 `ok` lines. The modules and dumps of the 17
+programs are byte-identical to those before.

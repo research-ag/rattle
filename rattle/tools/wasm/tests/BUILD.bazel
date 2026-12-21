@@ -51,10 +51,12 @@ PROGRAMS = [
     ("zero_sized", 9),
     # A static of a repeated constant (review of pull request 3).
     ("static_repeat", 70),
+    # A ConstValue of 2^63 (review of pull request 3).
+    ("big_length", 8),
 ]
 
 # Programs whose statics are built by a `const fn`.
-CONST_EVAL = ["statics", "static_ref", "atomics", "static_repeat"]
+CONST_EVAL = ["statics", "static_ref", "atomics", "static_repeat", "refuses_four_gib"]
 
 # The programs that `mir_to_wasm` compiles so far. It grows task by task, up to all of `PROGRAMS`.
 WASM = [name for name, _ in PROGRAMS[:17]] + [
@@ -88,6 +90,7 @@ WASM = [name for name, _ in PROGRAMS[:17]] + [
     # Section 8.4, zero-sized storage
     "zero_sized",
     "static_repeat",
+    "big_length",
 ]
 
 [
@@ -104,6 +107,9 @@ WASM = [name for name, _ in PROGRAMS[:17]] + [
 ]
 
 [wasm_module(name = name + "_wasm", program = name) for name in WASM]
+
+# A helper target of a crate: its crate is `gcd`, so its module must be the same bytes as `gcd_wasm`.
+wasm_module(name = "gcd_baseline_wasm", program = "gcd.baseline")
 
 genrule(
     name = "expected",
@@ -137,13 +143,14 @@ genrule(
     cmd = "printf '%s' '" + "".join(["%s %s\n" % (name, text) for name, text in TRAPS]) + "' > $@",
 )
 
-REFUSED = ["refuses_float", "refuses_generic_call"]
+REFUSED = ["refuses_float", "refuses_generic_call", "refuses_four_gib"]
 
 [
     rattle_binary(
         name = name,
         srcs = ["programs/" + name + ".rt"],
         root = "programs/" + name + ".rt",
+        const_eval = name in CONST_EVAL,
         proved = False,
     )
     for name in REFUSED
@@ -158,5 +165,6 @@ REFUSED = ["refuses_float", "refuses_generic_call"]
     for name, error in [
         ("refuses_float", "refuses_float::main: unsupported MIR: the type Float(Binary64)"),
         ("refuses_generic_call", "refuses_generic_call::sum: unsupported MIR: a generic call"),
+        ("refuses_four_gib", "error: the statics: unsupported MIR: statics of 4 GiB or more"),
     ]
 ]
