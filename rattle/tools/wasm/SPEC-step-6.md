@@ -2,7 +2,7 @@
 
 This document is the task description for the sixth step of a compiler backend that turns Rattle MIR into WebAssembly. It is written for the session that implements the step. It builds on the documents in the same folder: `SPEC.md` (step 1), `SPEC-step-2.md` to `SPEC-step-5.md`, `README.md`, and the notes `NOTES.md` to `NOTES-step-5.md`. Read section 2 of this document before you open them again.
 
-All names in this document are those of `SPEC-step-5.md` section 0: `canister` and `compile` run the compiler's MIR optimizer, `canister-plain` and `compile-plain` do not, and the release build is the default command and then `wasm-opt -O3`.
+All names in this document are those of `SPEC-step-5.md` section 0: `canister` and `compile` run the compiler's MIR optimizer, `canister-plain` and `compile-plain` do not, and the release build is the default command and then `wasm-opt` with the flags that the check scripts keep in `WASM_OPT_FLAGS`: `-O3 --optimize-instructions --enable-memory64 --enable-bulk-memory` (`NOTES-step-5.md` part 14).
 
 ## 1. Goal
 
@@ -25,12 +25,13 @@ The step does **not** bring an allocator that gives memory back. The bump alloca
 
 ### 2.1 What step 5 left
 
-At commit `b2f4340bc` on `wasm-backend-step-5`, as the step-5 session reported:
+At commit `3af730b70` on `wasm-backend-step-5`, as the step-5 session reported:
 
 - `bazel test //tools/wasm/...` runs 208 tests. `tools/wasm/tests/check.sh` prints 264 `ok` lines, and `tools/wasm/canisters/check.sh` prints 257.
 - Both scripts run four builds: the release build first, without a mark, then ` (no wasm-opt)`, ` (plain)` and ` (plain, wasm-opt)`.
 - 62 programs give their status in all four builds, and `overflow` traps in each. The canisters and a hand-written module pass 56 cases in PocketIC.
-- `canisters/measure.sh` prints `ok measure`. The count of record is 186,778 instructions for the release build's sort of 64 descending bytes.
+- `canisters/measure.sh` prints `ok measure`. The count of record is 186,778 instructions for the release build's sort of 64 descending bytes. `generic` also has `sum_loop` and `max_plain`, the proof style of `sum` and `max` (`NOTES-step-5.md` part 13).
+- All three scripts fail when a module that they should test is missing.
 - Three refusal programs are tested on both commands. `refuses_dyn` is tested on `compile-plain` only, because the optimizer removes its calls through a table.
 
 That branch may still get commits from the review of pull request 7. This step starts at its tip, whatever it is then (section 4).
@@ -131,7 +132,7 @@ git checkout wasm-backend-step-6
 git pull --ff-only origin wasm-backend-step-6
 ```
 
-The branch starts at the tip of `wasm-backend-step-5` with this document as its one commit. If `wasm-backend-step-5` moves afterwards, you will be told, and the branch is rebased then.
+The branch is `wasm-backend-step-5` with this document on top, and nothing else differs. If `wasm-backend-step-5` moves afterwards, you will be told, and it is merged into this branch then.
 
 The programs and canisters that allocate need `deps = ["//library/alloc", "//library/bump"]` besides what they have. The tool then reads the MIR of `core`, `alloc`, `global`, `bump` and the crate.
 
@@ -545,7 +546,7 @@ Do not stop for: a sketch that needs other syntax; a host that grants 2^50 bytes
 
 ## Appendix A: what was checked, and what was not
 
-**Read, at commit `3237c149` or on `wasm-backend-step-5` at `b2f4340bc`:** the bump allocator and its constants; `global` and the macro that defines it; `alloc::alloc::out_of_memory` and that `heap_overflow` becomes `Abort(HeapOverflow)`; the contracts of `map_pages`, `unmap_pages` and `remap_pages`; the interpreter's `MapPages`, `UnmapPages`, `RemapPages` and the target and source of the bulk copy; the declarations `ThreadLocal` and `Static`; that `RefCell::new`, `UnsafeCell::new` and `Vec::new` are `const fn`; the names of the `Vec` functions the tests use; where `lower.rt` refuses the forms, how it lowers `SizeOf`, `Min` and `FillBytes`, and the memory map; the kinds of cases in the runner; that `library/heap` uses `os::thread_local`, `unmap_pages` and atomics.
+**Read, at commit `3237c149` or on `wasm-backend-step-5` at `b2f4340bc`, three commits before the base named in section 2.1:** the bump allocator and its constants; `global` and the macro that defines it; `alloc::alloc::out_of_memory` and that `heap_overflow` becomes `Abort(HeapOverflow)`; the contracts of `map_pages`, `unmap_pages` and `remap_pages`; the interpreter's `MapPages`, `UnmapPages`, `RemapPages` and the target and source of the bulk copy; the declarations `ThreadLocal` and `Static`; that `RefCell::new`, `UnsafeCell::new` and `Vec::new` are `const fn`; the names of the `Vec` functions the tests use; where `lower.rt` refuses the forms, how it lowers `SizeOf`, `Min` and `FillBytes`, and the memory map; the kinds of cases in the runner; that `library/heap` uses `os::thread_local`, `unmap_pages` and atomics.
 
 **Computed:** every reply in the cases of section 9.2, and the statuses of `vec_grow` and `vec_large`.
 
