@@ -247,9 +247,26 @@ impl<'w, 'a> Writer<'w, 'a> {
                 if total > aggregate.size {
                     return Err(String::from("a constant beyond its static"));
                 }
-                for i in 0..count {
-                    let place = offset + i * stride;
-                    self.constant(element.get(), place)?;
+                if count == 0 {
+                    return Ok(());
+                }
+                // Every element has the same bytes, pointers to statics included, since those are absolute
+                // addresses. So the first is written, and the others are copies of it: the time grows with the
+                // bytes, not with the elements times the work of one.
+                self.constant(element.get(), offset)?;
+                if stride == 0 {
+                    return Ok(());
+                }
+                let end = offset.checked_add(total).ok_or_else(|| String::from("a constant beyond its static"))?;
+                if end > self.data.len() as u64 {
+                    return Err(String::from("a constant beyond its static"));
+                }
+                let first = offset as usize;
+                let size = stride as usize;
+                let mut place = first + size;
+                while place < end as usize {
+                    self.data.as_mut_slice().copy_within(first..first + size, place);
+                    place += size;
                 }
                 Ok(())
             }

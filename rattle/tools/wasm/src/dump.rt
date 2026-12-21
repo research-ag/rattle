@@ -178,10 +178,14 @@ fn layouts(
 }
 
 /// The variants, tags and fields of an aggregate, or the stride of an array.
-pub fn shape(table: &Types<'_>, names: &BTreeMap<ItemId, String>, aggregate: types::Aggregate) -> String {
+pub fn shape(table: &mut Types<'_>, names: &BTreeMap<ItemId, String>, aggregate: types::Aggregate) -> String {
     let mut text = String::new();
     if let Some((element, count)) = types::array(table, aggregate.ty) {
-        let stride = if count == 0 { 0 } else { aggregate.size / count };
+        // The stride is the element's size, also when there are no elements.
+        let stride = match types::class_of(table, element) {
+            Ok(class) => frame::size_and_align(class).0.to_string(),
+            Err(what) => format!("unknown: {what}"),
+        };
         return format!(
             "; {count} elements of {}, stride {stride}",
             concrete_name(table, names, element, 0)

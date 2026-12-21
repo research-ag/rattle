@@ -43,16 +43,18 @@ PROGRAMS = [
     ("enum_in_memory", 41),
     ("option_ref", 32),
     ("static_ref", 12),
-    ("atomics", 31),
+    ("atomics", 80),
     # T9: forms that only `core` produces.
     ("transmute", 10),
     ("fill_bytes", 9),
     # Zero-sized storage gets a real address (section 8.4).
     ("zero_sized", 9),
+    # A static of a repeated constant (review of pull request 3).
+    ("static_repeat", 70),
 ]
 
 # Programs whose statics are built by a `const fn`.
-CONST_EVAL = ["statics", "static_ref", "atomics"]
+CONST_EVAL = ["statics", "static_ref", "atomics", "static_repeat"]
 
 # The programs that `mir_to_wasm` compiles so far. It grows task by task, up to all of `PROGRAMS`.
 WASM = [name for name, _ in PROGRAMS[:17]] + [
@@ -85,6 +87,7 @@ WASM = [name for name, _ in PROGRAMS[:17]] + [
     "fill_bytes",
     # Section 8.4, zero-sized storage
     "zero_sized",
+    "static_repeat",
 ]
 
 [
