@@ -29,6 +29,8 @@ here=tools/wasm/canisters
 # negated comparison that only that pass folds (`bench/README.md`, on `collatz`); the features that the modules use;
 # and nothing that lets it assume that a trap never happens.
 WASM_OPT_FLAGS=(-O3 --optimize-instructions --enable-memory64 --enable-bulk-memory)
+# The canisters that the tool builds, in the order of cases.txt.
+canisters=(hello echo counter library chain buffer)
 export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$HOME/.cache/rattle-wasm-runner}
 bazel build //tools/wasm:mir_to_wasm //tools/wasm/canisters:all || exit 1
 cargo build --quiet --release --manifest-path "$here/runner/Cargo.toml" || exit 1
@@ -42,7 +44,7 @@ trap 'rm -rf "$scratch"' EXIT
 failed=0
 
 mkdir "$scratch/default" "$scratch/plain"
-for name in hello echo counter library chain; do
+for name in "${canisters[@]}"; do
   for suffix in _wasm _plain_wasm; do
     dir=$([ $suffix = _wasm ] && echo default || echo plain)
     if ! cp "$out/${name}${suffix}.wasm" "$scratch/$dir/$name.wasm" 2> "$scratch/errors"; then
@@ -63,7 +65,7 @@ fi
 optimise() {
   local from=$1 to=$2 mark=$3
   mkdir "$to"
-  for name in handmade hello echo counter library chain; do
+  for name in handmade "${canisters[@]}"; do
     if ! wasm-opt "${WASM_OPT_FLAGS[@]}" "$from/$name.wasm" -o "$to/$name.wasm" \
       2> "$scratch/errors"; then
       echo "FAILED valid ($name$mark): wasm-opt refused it: $(head -n 1 "$scratch/errors")"
@@ -81,7 +83,7 @@ optimise "$scratch/plain" "$scratch/plain-opt" ", plain, wasm-opt"
 # and are printed with ` (MARK)` at their ends.
 run_build() {
   local dir=$1 mark=$2 cases=$3
-  for name in handmade hello echo counter library chain; do
+  for name in handmade "${canisters[@]}"; do
     if [ ! -f "$dir/$name.wasm" ]; then
       echo "FAILED valid ($name${mark:+, $mark}): the module $name.wasm is not there"
       failed=1
@@ -115,7 +117,7 @@ run_build "$scratch/release" "" "$scratch/cases-release"
 run_build "$scratch/default" "no wasm-opt" "$scratch/cases-default"
 
 # The same input gives the same bytes: on the default path for each canister, and on the plain path for counter.
-for name in hello echo counter library chain; do
+for name in "${canisters[@]}"; do
   mir=$(mir_of "$name")
   if [ -n "$mir" ] && "$tool" canister "$scratch/first.wasm" $mir && "$tool" canister "$scratch/second.wasm" $mir \
     && cmp -s "$scratch/first.wasm" "$scratch/second.wasm" && cmp -s "$scratch/first.wasm" "$scratch/default/$name.wasm"; then
@@ -140,6 +142,14 @@ if grep -qx 'imports: 6' <<< "$dump" && grep -qx '  import 0 ic0.trap' <<< "$dum
   echo "ok dump (counter)"
 else
   echo "FAILED dump (counter): it starts with $(head -n 4 <<< "$dump" | tr '\n' '|')"
+  failed=1
+fi
+# A canister with a heap: `ic0.trap` is still import 0 (task T4 of `SPEC-step-6.md`).
+dump=$("$tool" dump-canister $(mir_of buffer) 2> /dev/null)
+if grep -qx '  import 0 ic0.trap' <<< "$dump"; then
+  echo "ok dump (buffer)"
+else
+  echo "FAILED dump (buffer): it starts with $(head -n 4 <<< "$dump" | tr '\n' '|')"
   failed=1
 fi
 expected=$'instances: 1 of 1 functions\nimports: 3\n  import 0 ic0.trap'

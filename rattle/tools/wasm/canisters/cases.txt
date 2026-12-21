@@ -68,3 +68,14 @@ update n bump - reply 0100000000000000
 update n bump_twice - reply 0300000000000000
 query n get - reply 0300000000000000
 update n bump - reply 0400000000000000
+
+# buffer: a heap that lives for one message (section 9.2 of SPEC-step-6.md)
+install b1 buffer -
+update b1 collect 0a0b0c reply 03000000000000000a0b0c
+query b1 reversed 0a0b0c reply 03000000000000000c0b0a
+query b1 collect - reply 0000000000000000
+query b1 squares e803000000000000 reply dca2d61300000000
+query b1 squares 0000000000000000 reply 0000000000000000
+update b1 boxes 6400000000000000 reply 5613000000000000
+query b1 zeros 400d030000000000 reply 0000000000000000
+query b1 sorted 0504030201 reply 05000000000000000102030405

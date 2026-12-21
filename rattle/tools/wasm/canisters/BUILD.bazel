@@ -56,12 +56,27 @@ rattle_library(
     deps = [":ic0"],
 )
 
+# Step 6: canisters with a heap, from `bump` (rule R29 of `SPEC-step-6.md`).
+rattle_library(
+    name = "buffer",
+    srcs = ["buffer.rt"],
+    proved = False,
+    root = "buffer.rt",
+    deps = [
+        ":ic0",
+        "//library/alloc",
+        "//library/bump",
+    ],
+)
+
+CANISTERS = ["hello", "echo", "counter", "library", "chain", "buffer"]
+
 [
     canister_module(
         name = name + "_wasm",
         canister = ":" + name,
     )
-    for name in ["hello", "echo", "counter", "library", "chain"]
+    for name in CANISTERS
 ]
 
 # The plain path (section 0 of `SPEC-step-5.md`): `canister-plain`, without the compiler's MIR optimizer.
@@ -71,7 +86,7 @@ rattle_library(
         canister = ":" + name,
         optimized = False,
     )
-    for name in ["hello", "echo", "counter", "library", "chain"]
+    for name in CANISTERS
 ]
 
 # The canister of `measure.sh`, which counts the instructions of `library`'s generic code on both paths. It isn't
