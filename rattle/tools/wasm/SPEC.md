@@ -210,7 +210,7 @@ usage: mir_to_wasm list MIR...
 | `dump` | Prints the MIR of every function that `CRATE::main` reaches. |
 | `compile` | Writes a WebAssembly module to `OUTPUT` that exports `CRATE::main` under the name `main`. |
 
-`CRATE` is the program's crate name, which is its Bazel target name. `MIR...` are the `.rtm` files of the program and of every crate below it, in any order. Exit status 0 means success. On any error the tool prints lines that start with `error: ` to standard error and exits with status 1.
+`CRATE` is the program's crate name, which is its Bazel target name. `MIR...` are the `.rtm` files of the program and of every crate below it, in any order. Exit status 0 means success. On any error the tool prints lines that start with `error: ` to standard error and exits with status 1. `dump` is no exception: when a reached function calls a function without MIR, it still prints the functions it reached to standard output, with the error lines in place, and the same lines go to standard error.
 
 ### 8.2 Reading MIR files
 
@@ -287,7 +287,7 @@ A function is supported when all of the following hold. Anything else is refused
 | `Operand(op)` | Yes |
 | `Unary(Neg \| Not, ty, a)` | Yes |
 | `Binary(op, ty, a, b)` | Yes, for the operators of section 8.7 |
-| `Cast(from, to, a)`, `TruncatingCast(from, to, a)` | Yes, between `Bool` and integers of up to 64 bits |
+| `Cast(from, to, a)`, `TruncatingCast(from, to, a)` | Yes, from `Bool` to integers and between integers, of up to 64 bits |
 | Everything else | No |
 
 **Operands**
@@ -667,7 +667,7 @@ The two refusal programs are `rattle_binary` targets with `proved = False` and a
 1. runs `bazel build //tools/wasm/tests:all`;
 2. reads `bazel-bin/tools/wasm/tests/expected.txt`;
 3. for each line, runs `wasm-tools validate` on `bazel-bin/tools/wasm/tests/NAME_wasm.wasm`, which has to succeed;
-4. runs `wasmtime run --invoke main` on that file. For a status, standard output has to be exactly that number, and the exit status 0. For `trap`, the exit status has to be other than 0;
+4. runs `wasmtime run --invoke main` on that file. For a status, standard output has to be exactly that number, and the exit status 0. For `trap`, the exit status has to be other than 0 and the error text has to contain `unreachable`, so that a module that could not be invoked does not pass as a trap;
 5. compiles one program twice with the tool and compares the two files with `cmp` (rule R6);
 6. prints one line for each program (`ok NAME` or `FAILED NAME: ...`) and exits with status 1 if any failed.
 
@@ -731,3 +731,5 @@ For orientation only. Do not start any of it.
 **Checked by simulation:** the rules of sections 8.5 to 8.8 for `U8` and `I8`, for every pair of values, against exact integer arithmetic. The same rules for the wider types were not simulated.
 
 **Not checked, because the compiler was not built:** the MIR that the compiler writes for the test programs; whether the tool builds with exactly the template's dependencies; the Bazel sketch of section 9.3; the Rattle syntax of the test programs; all build times.
+
+**Changed after a review of the implementation (pull request 1):** the table of section 8.4 says which casts are supported, as section 8.8 always did; section 8.1 says what `dump` does when it has an error to report; and section 9.5 asks for the `unreachable` trap, where it asked only for a failing exit status.
