@@ -2,7 +2,7 @@
 
 Parts 1 to 11 use the names from before section 0 of the spec: there `canister` and `NAME_wasm` are the plain path, and `canister-o3` and `NAME_o3_wasm` the optimized one, now the default. Part 12 uses the new names.
 
-What the session that implemented [`SPEC-step-5.md`](SPEC-step-5.md) found. Counts of instructions say which of the four builds they are from: plain, plain after `wasm-opt`, optimized (`canister-o3`), and the release build (`canister-o3` and then `wasm-opt -O3`).
+What the session that implemented [`SPEC-step-5.md`](SPEC-step-5.md) found. Counts of instructions say which of the four builds they are from: plain, plain after `wasm-opt`, optimized (`canister-o3`), and the release build (`canister-o3` and then `wasm-opt -O3`; since part 14, `wasm-opt -O3 --optimize-instructions`).
 
 ## 1. Result
 
@@ -191,3 +191,14 @@ The guide for writing Rattle (`skills/rattle/SKILL.md`) says that iterator chain
 
 No row of record moved: the other kernels and their counts are those of part 6, 186,778 included. Of all the modules, only `generic_wasm` and `generic_plain_wasm` changed, and two runs give the same bytes for each. The check scripts' counts are unchanged, 264 and 257, since `generic` is only in `measure.sh`.
 
+## 14. `--optimize-instructions` in the release build
+
+The release build is now `mir_to_wasm canister` and then `wasm-opt -O3 --optimize-instructions --enable-memory64 --enable-bulk-memory`, and the scripts run the same `wasm-opt` for the plain path's build after `wasm-opt`.
+
+Why: the benchmark of `wasm-backend-bench-stacked` found that `collatz` took 5 % more instructions on the release build than on the plain path, 19,446,914 against 18,587,248. The optimizer turns `Cond (x != 1) { body } else { Exit }` into a guard with an empty first arm. `wasm-opt -O3`'s last function pass, `vacuum`, then drops that arm by negating the condition, which leaves `i64.eq` and `i32.eqz` where `i64.ne` would do, one instruction for each test of the loop. No pass after it folds that back. A second `optimize-instructions` at the same level does, and gives 18,587,248. Given on its own command line, without `-O3`, the pass runs at a lower level and made `gcd` worse, so it has to be on the same line.
+
+On this branch:
+
+- `measure.sh` prints the same table, every count of part 6 and part 13 unchanged: 186,778 is still the sort of record, and `cost` 269,284.
+- `tests/check.sh` exits 0 with 264 `ok`, and `canisters/check.sh` with 257, as before.
+- The flag changes the bytes of many modules after `wasm-opt`, on both paths, but none of the counts that the scripts take.

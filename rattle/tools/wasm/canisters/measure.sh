@@ -2,13 +2,14 @@
 # Copyright 2026 Anthropic PBC
 # SPDX-License-Identifier: Apache-2.0
 
-# The instruction counts of section 9.2 of `SPEC-step-5.md`. It builds four modules of `generic` and of `library`:
-# plain (`canister-plain`), plain after `wasm-opt -O3`, the default path (`canister`) without wasm-opt, and the
-# default path after `wasm-opt -O3`, the release build. It plays the queries of `measure-cases.txt` on each build of `generic` and `cost` on each build of
-# `library`, checks every result of `generic` against what it computes from the argument, and prints a table. It
-# fails on a wrong result, and unless the release build's sort of the descending and of the shuffled 64 bytes takes
-# at most a fifth of the plain count after `wasm-opt`. Run it from `rattle/`, with `POCKET_IC_BIN` naming the
-# PocketIC server and wasm-tools, wasm-opt and Cargo on the `PATH`.
+# The instruction counts of section 9.2 of `SPEC-step-5.md`. It builds four modules of `generic` and of `library`: plain
+# (`canister-plain`), plain after `wasm-opt -O3 --optimize-instructions`, the default path (`canister`) without
+# wasm-opt, and the default path after the same `wasm-opt`, the release build. It plays the queries of
+# `measure-cases.txt` on each build of `generic` and `cost` on each build of `library`, checks every result of `generic`
+# against what it computes from the argument, and prints a table. It fails on a wrong result, and unless the release
+# build's sort of the descending and of the shuffled 64 bytes takes at most a fifth of the plain count after `wasm-opt`.
+# Run it from `rattle/`, with `POCKET_IC_BIN` naming the PocketIC server and wasm-tools, wasm-opt and Cargo on the
+# `PATH`.
 
 set -uo pipefail
 
@@ -17,6 +18,10 @@ if [ -z "${POCKET_IC_BIN:-}" ]; then
   exit 1
 fi
 here=tools/wasm/canisters
+# The flags of `wasm-opt`: `-O3`, then `optimize-instructions` once more at that level, since `-O3` can end with a
+# negated comparison that only that pass folds (`bench/README.md`, on `collatz`); the features that the modules use;
+# and nothing that lets it assume that a trap never happens.
+WASM_OPT_FLAGS=(-O3 --optimize-instructions --enable-memory64 --enable-bulk-memory)
 export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$HOME/.cache/rattle-wasm-runner}
 bazel build --ui_event_filters=-info,-stdout,-stderr --noshow_progress //tools/wasm/canisters:all || exit 1
 cargo build --quiet --release --manifest-path "$here/runner/Cargo.toml" || exit 1
@@ -31,9 +36,9 @@ for name in generic library; do
   cp "bazel-bin/$here/${name}_plain_wasm.wasm" "$scratch/plain/$name.wasm" || failed=1
   cp "bazel-bin/$here/${name}_wasm.wasm" "$scratch/default/$name.wasm" || failed=1
   chmod u+w "$scratch/plain/$name.wasm" "$scratch/default/$name.wasm"
-  wasm-opt -O3 --enable-memory64 --enable-bulk-memory "$scratch/plain/$name.wasm" -o "$scratch/plain-opt/$name.wasm" \
+  wasm-opt "${WASM_OPT_FLAGS[@]}" "$scratch/plain/$name.wasm" -o "$scratch/plain-opt/$name.wasm" \
     || failed=1
-  wasm-opt -O3 --enable-memory64 --enable-bulk-memory "$scratch/default/$name.wasm" -o "$scratch/release/$name.wasm" \
+  wasm-opt "${WASM_OPT_FLAGS[@]}" "$scratch/default/$name.wasm" -o "$scratch/release/$name.wasm" \
     || failed=1
 done
 # Each of the eight modules is there and valid.

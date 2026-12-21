@@ -3,14 +3,14 @@
 # SPDX-License-Identifier: Apache-2.0
 
 # Builds the canisters and checks them in four builds. The release build comes first, without a mark: the module of
-# `canister`, which runs the compiler's MIR optimizer, after `wasm-opt -O3`. Then the same module without wasm-opt,
-# marked ` (no wasm-opt)`, and the module of `canister-plain`, without the MIR optimizer, before and after wasm-opt,
-# marked ` (plain)` and ` (plain, wasm-opt)`. In each build every module is valid and every case of cases.txt passes
-# in PocketIC; the hand-written module is in each, after wasm-opt in the two builds that have it. Two runs of each
-# command give the built bytes, the dumps start as they should, and the replies of the two paths are the same.
-# Run it from `rattle/`, with `POCKET_IC_BIN` naming the PocketIC server. It runs outside Bazel's sandbox, so that it
-# finds wasm-tools, wasm-opt, Cargo and the server. The runner's build output goes to `CARGO_TARGET_DIR`, which is
-# outside the repository: `~/.cache/rattle-wasm-runner` if it isn't set.
+# `canister`, which runs the compiler's MIR optimizer, after `wasm-opt -O3 --optimize-instructions`. Then the same
+# module without wasm-opt, marked ` (no wasm-opt)`, and the module of `canister-plain`, without the MIR optimizer,
+# before and after wasm-opt, marked ` (plain)` and ` (plain, wasm-opt)`. In each build every module is valid and every
+# case of cases.txt passes in PocketIC; the hand-written module is in each, after wasm-opt in the two builds that have
+# it. Two runs of each command give the built bytes, the dumps start as they should, and the replies of the two paths
+# are the same. Run it from `rattle/`, with `POCKET_IC_BIN` naming the PocketIC server. It runs outside Bazel's sandbox,
+# so that it finds wasm-tools, wasm-opt, Cargo and the server. The runner's build output goes to `CARGO_TARGET_DIR`,
+# which is outside the repository: `~/.cache/rattle-wasm-runner` if it isn't set.
 
 set -uo pipefail
 
@@ -25,6 +25,10 @@ if ! command -v wasm-opt > /dev/null; then
 fi
 
 here=tools/wasm/canisters
+# The flags of `wasm-opt`: `-O3`, then `optimize-instructions` once more at that level, since `-O3` can end with a
+# negated comparison that only that pass folds (`bench/README.md`, on `collatz`); the features that the modules use;
+# and nothing that lets it assume that a trap never happens.
+WASM_OPT_FLAGS=(-O3 --optimize-instructions --enable-memory64 --enable-bulk-memory)
 export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$HOME/.cache/rattle-wasm-runner}
 bazel build //tools/wasm:mir_to_wasm //tools/wasm/canisters:all || exit 1
 cargo build --quiet --release --manifest-path "$here/runner/Cargo.toml" || exit 1
@@ -55,13 +59,12 @@ else
   failed=1
 fi
 
-# optimise FROM TO MARK: each module of FROM after `wasm-opt -O3`, with the features that they use and nothing that
-# lets it assume that a trap never happens.
+# optimise FROM TO MARK: each module of FROM after `wasm-opt`.
 optimise() {
   local from=$1 to=$2 mark=$3
   mkdir "$to"
   for name in handmade hello echo counter library chain; do
-    if ! wasm-opt -O3 --enable-memory64 --enable-bulk-memory "$from/$name.wasm" -o "$to/$name.wasm" \
+    if ! wasm-opt "${WASM_OPT_FLAGS[@]}" "$from/$name.wasm" -o "$to/$name.wasm" \
       2> "$scratch/errors"; then
       echo "FAILED valid ($name$mark): wasm-opt refused it: $(head -n 1 "$scratch/errors")"
       failed=1

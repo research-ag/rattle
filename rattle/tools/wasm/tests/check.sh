@@ -4,9 +4,10 @@
 
 # Runs each test program's WebAssembly module in wasmtime, and checks it against expected.txt and traps.txt, in four
 # builds. The release build comes first, without a mark: the module of `compile`, which runs the compiler's MIR
-# optimizer, after `wasm-opt -O3`. Then the same module without wasm-opt, marked ` (no wasm-opt)`, and the module of
-# `compile-plain`, without the MIR optimizer, before and after wasm-opt, marked ` (plain)` and ` (plain, wasm-opt)`.
-# Run it from `rattle/`. It runs outside Bazel's sandbox, so that it finds wasm-tools, wasmtime and wasm-opt.
+# optimizer, after `wasm-opt -O3 --optimize-instructions`. Then the same module without wasm-opt, marked ` (no
+# wasm-opt)`, and the module of `compile-plain`, without the MIR optimizer, before and after wasm-opt, marked ` (plain)`
+# and ` (plain, wasm-opt)`. Run it from `rattle/`. It runs outside Bazel's sandbox, so that it finds wasm-tools,
+# wasmtime and wasm-opt.
 
 set -uo pipefail
 
@@ -22,8 +23,10 @@ scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 failed=0
 
-# The flags of `wasm-opt`: the features that the modules use, and nothing that lets it assume that a trap never happens.
-WASM_OPT_FLAGS=(-O3 --enable-memory64 --enable-bulk-memory)
+# The flags of `wasm-opt`: `-O3`, then `optimize-instructions` once more at that level, since `-O3` can end with a
+# negated comparison that only that pass folds (`bench/README.md`, on `collatz`); the features that the modules use;
+# and nothing that lets it assume that a trap never happens.
+WASM_OPT_FLAGS=(-O3 --optimize-instructions --enable-memory64 --enable-bulk-memory)
 
 # check_result NAME LABEL MODULE EXPECTED: the module returns EXPECTED from `main`, or traps with `unreachable` if
 # EXPECTED is `trap`.
@@ -115,7 +118,7 @@ collect() {
   done < <(cat "$out/expected.txt" "$out/traps.txt")
 }
 
-# optimise FROM TO MARK: each module of FROM after `wasm-opt -O3`, in TO. A module that wasm-opt refuses fails.
+# optimise FROM TO MARK: each module of FROM after `wasm-opt`, in TO. A module that wasm-opt refuses fails.
 optimise() {
   local from=$1 to=$2 mark=$3
   mkdir -p "$to"
