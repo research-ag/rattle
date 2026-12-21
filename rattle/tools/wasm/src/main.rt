@@ -13,6 +13,7 @@ mod crossings;
 mod dump;
 mod frame;
 mod lower;
+mod optimize;
 mod owned;
 mod program;
 mod statics;
@@ -28,9 +29,13 @@ use std::process::ExitCode;
 
 const USAGE: &str = "usage: mir_to_wasm list MIR...
        mir_to_wasm dump CRATE MIR...
+       mir_to_wasm dump-o3 CRATE MIR...
        mir_to_wasm compile CRATE OUTPUT MIR...
+       mir_to_wasm compile-o3 CRATE OUTPUT MIR...
        mir_to_wasm dump-canister MIR...
-       mir_to_wasm canister OUTPUT MIR...";
+       mir_to_wasm dump-canister-o3 MIR...
+       mir_to_wasm canister OUTPUT MIR...
+       mir_to_wasm canister-o3 OUTPUT MIR...";
 
 fn main() -> ExitCode {
     let Ok(mut arguments) = std::env::try_args() else {
@@ -74,6 +79,27 @@ fn run(words: &[String]) -> Result<(), String> {
         [command, output, files @ ..] if command.as_str() == "canister" && !files.is_empty() => {
             let (units, limits) = read_all(files)?;
             let bytes = canister::module(&units, limits)?;
+            fs::write(output.as_str(), &bytes)
+                .map_err(|error| format!("error: can't write {output}: {error}"))
+        }
+        // The optimized path: the same, after one run of the compiler's MIR optimizer (`SPEC-step-5.md`).
+        [command, name, files @ ..] if command.as_str() == "dump-o3" && !files.is_empty() => {
+            let (units, limits) = read_all(files)?;
+            show(dump::program_o3(&units, limits, name)?)
+        }
+        [command, files @ ..] if command.as_str() == "dump-canister-o3" && !files.is_empty() => {
+            let (units, limits) = read_all(files)?;
+            show(dump::canister_o3(&units, limits)?)
+        }
+        [command, name, output, files @ ..] if command.as_str() == "compile-o3" && !files.is_empty() => {
+            let (units, limits) = read_all(files)?;
+            let bytes = lower::program_o3(&units, limits, name)?;
+            fs::write(output.as_str(), &bytes)
+                .map_err(|error| format!("error: can't write {output}: {error}"))
+        }
+        [command, output, files @ ..] if command.as_str() == "canister-o3" && !files.is_empty() => {
+            let (units, limits) = read_all(files)?;
+            let bytes = canister::module_o3(&units, limits)?;
             fs::write(output.as_str(), &bytes)
                 .map_err(|error| format!("error: can't write {output}: {error}"))
         }

@@ -34,11 +34,31 @@ pub fn canister(units: &[Unit], limits: CompilationConfig) -> Result<(String, Ve
     let functions = program::index(units);
     let items = types::items(units, limits);
     let mut table = Types::new(&items);
-    let type_names = declared_names(units);
     let plan = canister::plan(units, &functions, &mut table)?;
-    let reached = program::walk(&functions, &plan.roots, &plan.imports, &mut table, &type_names);
-    let linking = canister::linking(&plan, &reached);
-    let exports = canister::exports(&plan, &linking);
+    Ok(canister_from(units, &functions, &mut table, &plan))
+}
+
+/// `dump-canister-o3`: the same for the optimized units, by section 8.4 of `SPEC-step-5.md`.
+pub fn canister_o3(units: &[Unit], limits: CompilationConfig) -> Result<(String, Vec<String>), String> {
+    let entries = canister::entries(units, limits)?;
+    let optimized = crate::optimize::units(units, entries.ids.clone(), limits)?;
+    let functions = program::index(&optimized);
+    let items = types::items(&optimized, limits);
+    let mut table = Types::new(&items);
+    let plan = entries.plan(&functions)?;
+    Ok(canister_from(&optimized, &functions, &mut table, &plan))
+}
+
+fn canister_from(
+    units: &[Unit],
+    functions: &program::Functions<'_>,
+    table: &mut Types<'_>,
+    plan: &canister::Plan<'_>,
+) -> (String, Vec<String>) {
+    let type_names = declared_names(units);
+    let reached = program::walk(functions, &plan.roots, &plan.imports, table, &type_names);
+    let linking = canister::linking(plan, &reached);
+    let exports = canister::exports(plan, &linking);
     let mut lines = Vec::new();
     lines.push(format!("imports: {}", linking.imports.len()));
     for (index, it) in linking.imports.iter().enumerate() {
@@ -48,7 +68,15 @@ pub fn canister(units: &[Unit], limits: CompilationConfig) -> Result<(String, Ve
     for (number, (it, root)) in exports.iter().zip(plan.roots.iter()).enumerate() {
         lines.push(format!("  export {} = fn {number} {}", it.name, root.name().as_str()));
     }
-    Ok(render(units, &mut table, &functions, &type_names, &reached, &linking, &lines))
+    render(units, table, functions, &type_names, &reached, &linking, &lines)
+}
+
+/// `dump-o3`: the dump of a program from its optimized MIR, by section 8.5 of `SPEC-step-5.md`. `main` is found on
+/// the units as given, so that its error is that of `dump`.
+pub fn program_o3(units: &[Unit], limits: CompilationConfig, name: &str) -> Result<(String, Vec<String>), String> {
+    let main = program::find_main(&program::index(units), name)?.id();
+    let optimized = crate::optimize::units(units, vec![main], limits)?;
+    program(&optimized, limits, name)
 }
 
 /// The dump of the instances: after the first line, `header`, then each instance, the walk's errors and the

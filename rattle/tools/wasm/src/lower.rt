@@ -47,6 +47,14 @@ pub fn program(units: &[Unit], limits: CompilationConfig, name: &str) -> Result<
     module_of(units, &mut types, &reached, &Linking::program(), &exports)
 }
 
+/// `compile-o3`: the module of a program from its optimized MIR, by section 8.5 of `SPEC-step-5.md`. `main` is found
+/// on the units as given, so that its error is that of `compile`, and then again by its id.
+pub fn program_o3(units: &[Unit], limits: CompilationConfig, name: &str) -> Result<Vec<u8>, String> {
+    let main = program::find_main(&program::index(units), name)?.id();
+    let optimized = crate::optimize::units(units, vec![main], limits)?;
+    program(&optimized, limits, name)
+}
+
 /// How a module's functions reach outside it. A program's module has no import; a canister's has those of
 /// section 8.4 of `SPEC-step-4.md`.
 pub struct Linking {

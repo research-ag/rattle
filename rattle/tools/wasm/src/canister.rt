@@ -206,10 +206,85 @@ pub fn module(units: &[Unit], limits: CompilationConfig) -> Result<Vec<u8>, Stri
     let functions = program::index(units);
     let items = types::items(units, limits);
     let mut table = Types::new(&items);
-    let names = crate::dump::declared_names(units);
     let plan = plan(units, &functions, &mut table)?;
-    let reached = program::walk(&functions, &plan.roots, &plan.imports, &mut table, &names);
-    let linking = linking(&plan, &reached);
-    let exports = exports(&plan, &linking);
-    lower::module_of(units, &mut table, &reached, &linking, &exports)
+    module_from(units, &functions, &mut table, &plan)
+}
+
+/// The module of a plan, on the plain path or the optimized one.
+fn module_from(units: &[Unit], functions: &Functions<'_>, table: &mut Types<'_>, plan: &Plan<'_>) -> Result<Vec<u8>, String> {
+    let names = crate::dump::declared_names(units);
+    let reached = program::walk(functions, &plan.roots, &plan.imports, table, &names);
+    let linking = linking(plan, &reached);
+    let exports = exports(plan, &linking);
+    lower::module_of(units, table, &reached, &linking, &exports)
+}
+
+/// What the optimized path keeps of the plan across the optimizer, by section 8.2 of `SPEC-step-5.md`: the entry
+/// points by their ids, in the plan's order, their export names, and the imports with their adapters.
+pub struct Entries {
+    pub ids: Vec<ItemId>,
+    pub exports: Vec<String>,
+    pub imports: Imports,
+}
+
+/// The entries of the units as given, or the errors of `plan`, word for word.
+pub fn entries(units: &[Unit], limits: CompilationConfig) -> Result<Entries, String> {
+    let functions = program::index(units);
+    let items = types::items(units, limits);
+    let mut table = Types::new(&items);
+    let plan = plan(units, &functions, &mut table)?;
+    let mut ids = Vec::new();
+    for root in &plan.roots {
+        ids.push(root.id());
+    }
+    let imports = with_adapters(plan.imports, &functions);
+    Ok(Entries { ids, exports: plan.exports, imports })
+}
+
+/// Section 8.3 of `SPEC-step-5.md`: the same imports, and each one's adapter, the function without MIR that its
+/// body calls, with the same row or the same error. The optimizer inlines an import function's body, so optimized
+/// code calls the adapter. The import function stays: a call that wasn't inlined still names it.
+fn with_adapters(mut imports: Imports, functions: &Functions<'_>) -> Imports {
+    let mut adapters = Vec::new();
+    for (id, fits) in &imports {
+        let Some(function) = functions.get(id) else {
+            continue;
+        };
+        let mut targets = Vec::new();
+        program::calls(function.item().get().body, &mut targets);
+        for target in targets {
+            if let mir::FunctionRef::Function(adapter, _) = target {
+                adapters.push((adapter, fits.clone()));
+            }
+        }
+    }
+    for (adapter, fits) in adapters {
+        imports.insert(adapter, fits);
+    }
+    imports
+}
+
+impl Entries {
+    /// The plan again, on the optimized units: each entry point found by its id.
+    pub fn plan<'u>(self, functions: &Functions<'u>) -> Result<Plan<'u>, String> {
+        let mut roots = Vec::new();
+        for (id, export) in self.ids.iter().zip(self.exports.iter()) {
+            let Some(root) = functions.get(id).copied() else {
+                return Err(format!("error: the optimizer dropped the entry point {export}"));
+            };
+            roots.push(root);
+        }
+        Ok(Plan { roots, exports: self.exports, imports: self.imports })
+    }
+}
+
+/// `canister-o3`: the canister's module from its optimized MIR, or every error. It writes nothing of the plain path.
+pub fn module_o3(units: &[Unit], limits: CompilationConfig) -> Result<Vec<u8>, String> {
+    let entries = entries(units, limits)?;
+    let optimized = crate::optimize::units(units, entries.ids.clone(), limits)?;
+    let functions = program::index(&optimized);
+    let items = types::items(&optimized, limits);
+    let mut table = Types::new(&items);
+    let plan = entries.plan(&functions)?;
+    module_from(&optimized, &functions, &mut table, &plan)
 }
