@@ -1,0 +1,112 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! SPIKE: a canister module of one method, from the MIR that the compiler's optimizer writes. The compiler's
+//! whole-program passes keep only what one `main` reaches, so the method is called from the `main` of a wrapper
+//! crate, and the module has that one method. It is right for one call on a freshly installed canister: the
+//! optimizer may fold the statics that `main` reads, as if nothing had written them before.
+
+use crate::canister;
+use crate::crossings;
+use crate::lower::{self, Linking};
+use crate::program::{self, Functions, Imports, Instances};
+use crate::types;
+use codegen::{Named, Unit};
+use layout::Types;
+use limits::CompilationConfig;
+use mir::{FunctionRef, PackedFunction};
+use wasm_encoder::{Code, Export, Function, op};
+
+/// The import functions of the units as given, with their rows, as `canister::plan` finds them. Each import
+/// function's body is one call of its adapter, a function without MIR. The optimizer inlines that body, so the
+/// adapter's id is added with the same row.
+fn imports(units: &[Unit], limits: CompilationConfig, symbol: &str) -> Result<Imports, String> {
+    let functions = program::index(units);
+    let items = types::items(units, limits);
+    let mut table = Types::new(&items);
+    let found = crossings::read(units, &mut table);
+    if !found.entries().iter().any(|(_, _, it)| *it == symbol) {
+        return Err(format!("error: no function is exported as {symbol}"));
+    }
+    let mut imports = canister::check_imports(&found, &functions, &mut table);
+    let mut adapters = Vec::new();
+    for (id, fits) in &imports {
+        let Some(function) = functions.get(id) else {
+            continue;
+        };
+        let mut targets = Vec::new();
+        program::calls(function.item().get().body, &mut targets);
+        for target in targets {
+            if let FunctionRef::Function(adapter, _) = target {
+                adapters.push((adapter, fits.clone()));
+            }
+        }
+    }
+    for (adapter, fits) in adapters {
+        imports.insert(adapter, fits);
+    }
+    Ok(imports)
+}
+
+struct Built<'u> {
+    reached: Instances<'u>,
+    linking: Linking,
+    exports: Vec<Export>,
+}
+
+fn build<'u>(
+    units: &[Unit],
+    functions: &Functions<'u>,
+    table: &mut Types<'_>,
+    imports: Imports,
+    name: &str,
+    symbol: &str,
+) -> Result<Built<'u>, String> {
+    let export = canister::export_name(symbol)
+        .ok_or_else(|| format!("error: {symbol} is not an entry point that this tool knows"))?;
+    let main: &'u Named<PackedFunction> = program::find_main(functions, name)?;
+    let names = crate::dump::declared_names(units);
+    let reached = program::walk(functions, &[main], &imports, table, &names);
+    let plan = canister::Plan { roots: vec![main], exports: vec![export.clone()], imports };
+    let linking = canister::linking(&plan, &reached);
+    // `main` is function K and returns a status; the export is function K + n, which calls it and drops that.
+    let shim = linking.offset() + reached.order.len() as u32;
+    let exports = vec![Export { name: export, function: shim }];
+    Ok(Built { reached, linking, exports })
+}
+
+/// `canister-o3`: the module of the entry point `symbol`, called by the `main` of the crate `name`.
+pub fn module(units: Vec<Unit>, limits: CompilationConfig, name: &str, symbol: &str) -> Result<Vec<u8>, String> {
+    let imports = imports(&units, limits, symbol)?;
+    let units = crate::optimized(units, limits, name)?;
+    let functions = program::index(&units);
+    let items = types::items(&units, limits);
+    let mut table = Types::new(&items);
+    let built = build(&units, &functions, &mut table, imports, name, symbol)?;
+    let mut code = Code::new();
+    code.call(built.linking.offset());
+    code.op(op::DROP);
+    let shim = Function { parameters: Vec::new(), results: Vec::new(), locals: Vec::new(), code };
+    lower::module_with_extra(&units, &mut table, &built.reached, &built.linking, &built.exports, vec![shim])
+}
+
+/// `dump-canister-o3`: what `canister-o3` would build, as `dump-canister` shows it.
+pub fn dump(units: Vec<Unit>, limits: CompilationConfig, name: &str, symbol: &str) -> Result<(String, Vec<String>), String> {
+    let imports = imports(&units, limits, symbol)?;
+    let units = crate::optimized(units, limits, name)?;
+    let functions = program::index(&units);
+    let items = types::items(&units, limits);
+    let mut table = Types::new(&items);
+    let names = crate::dump::declared_names(&units);
+    let built = build(&units, &functions, &mut table, imports, name, symbol)?;
+    let mut lines = Vec::new();
+    lines.push(format!("imports: {}", built.linking.imports.len()));
+    for (index, it) in built.linking.imports.iter().enumerate() {
+        lines.push(format!("  import {index} {}.{}", it.module, it.name));
+    }
+    lines.push(String::from("exports: 1"));
+    for it in &built.exports {
+        lines.push(format!("  export {} = fn {}, which calls fn 0 and drops its status", it.name, it.function - built.linking.offset()));
+    }
+    Ok(crate::dump::render(&units, &mut table, &functions, &names, &built.reached, &built.linking, &lines))
+}

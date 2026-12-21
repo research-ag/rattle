@@ -1,0 +1,24 @@
+# SPIKE: crates whose `main` calls one canister method, for `mir_to_wasm canister-o3`. They are libraries, not
+# binaries: a binary would be linked natively, against `ic0` functions that only the Internet Computer has.
+
+load("//bazel:rules.bzl", "rattle_library")
+load("//tools/wasm:defs.bzl", "crate_mir")
+
+WRAPPERS = [
+    ("hello_greet", ["//tools/wasm/canisters:hello"]),
+    ("echo_echo", ["//tools/wasm/canisters:echo"]),
+    ("echo_size", ["//tools/wasm/canisters:echo"]),
+]
+
+[
+    rattle_library(
+        name = name,
+        srcs = [name + ".rt"],
+        proved = False,
+        root = name + ".rt",
+        deps = deps,
+    )
+    for name, deps in WRAPPERS
+]
+
+[crate_mir(name = name + "_mir", crate = ":" + name) for name, _ in WRAPPERS]

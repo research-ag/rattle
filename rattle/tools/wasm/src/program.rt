@@ -276,7 +276,7 @@ pub fn instance_name(
 }
 
 /// The targets of calls, in statement order.
-fn calls<'b>(body: Body<'b>, out: &mut Vec<FunctionRef<'b>>) {
+pub fn calls<'b>(body: Body<'b>, out: &mut Vec<FunctionRef<'b>>) {
     for statement in body {
         match statement {
             Statement::Call(_, target, _) => out.push(target),
