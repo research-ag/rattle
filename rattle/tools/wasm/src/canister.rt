@@ -47,7 +47,7 @@ fn import_name(symbol: &str) -> &str {
 }
 
 /// The export name of a symbol that starts with `canister_`, by section 8.3, or `None` if the tool doesn't know it.
-fn export_name(symbol: &str) -> Option<String> {
+pub fn export_name(symbol: &str) -> Option<String> {
     if symbol == "canister_init" {
         return Some(String::from(symbol));
     }
@@ -134,6 +134,19 @@ pub fn plan<'u>(units: &[Unit], functions: &Functions<'u>, types: &mut Types<'_>
         return Err(errors.join("\n"));
     }
 
+    let imports = check_imports(&crossings, functions, types);
+
+    let mut roots = Vec::new();
+    let mut exports = Vec::new();
+    for (export, it) in points {
+        exports.push(export);
+        roots.push(it);
+    }
+    Ok(Plan { roots, exports, imports })
+}
+
+/// Each import function of the crossings, with the row of the table that it fits, or its error.
+pub fn check_imports(crossings: &crossings::Crossings, functions: &Functions<'_>, types: &mut Types<'_>) -> Imports {
     let rows = table();
     let mut imports = BTreeMap::new();
     for (id, name, symbol) in crossings.imports() {
@@ -161,14 +174,7 @@ pub fn plan<'u>(units: &[Unit], functions: &Functions<'u>, types: &mut Types<'_>
         };
         imports.insert(id, fits);
     }
-
-    let mut roots = Vec::new();
-    let mut exports = Vec::new();
-    for (export, it) in points {
-        exports.push(export);
-        roots.push(it);
-    }
-    Ok(Plan { roots, exports, imports })
+    imports
 }
 
 /// The module's imports: row 0, then each row that the walk reached, in the order of the table.

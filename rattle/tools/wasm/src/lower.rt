@@ -79,6 +79,18 @@ pub fn module_of(
     linking: &Linking,
     exports: &[Export],
 ) -> Result<Vec<u8>, String> {
+    module_with_extra(units, types, reached, linking, exports, Vec::new())
+}
+
+/// SPIKE: `module_of`, with `extra` functions after the instances, numbered from `K + n`.
+pub fn module_with_extra(
+    units: &[Unit],
+    types: &mut Types<'_>,
+    reached: &program::Instances<'_>,
+    linking: &Linking,
+    exports: &[Export],
+    extra: Vec<Function>,
+) -> Result<Vec<u8>, String> {
     // Section 8.13 of `SPEC-step-3.md`: past the limit, that is the only error.
     if reached.too_many {
         return Err(reached.errors.join("\n"));
@@ -126,6 +138,7 @@ pub fn module_of(
     if !errors.is_empty() {
         return Err(errors.join("\n"));
     }
+    lowered.extend(extra);
     let memory = Memory { stack_top: STACK_TOP as i64, data_base: STATICS_BASE, data: statics.data };
     match module_with(&linking.imports, &lowered, exports, &memory) {
         Some(bytes) => Ok(bytes),

@@ -53,7 +53,7 @@ pub fn canister(units: &[Unit], limits: CompilationConfig) -> Result<(String, Ve
 
 /// The dump of the instances: after the first line, `header`, then each instance, the walk's errors and the
 /// statics.
-fn render(
+pub fn render(
     units: &[Unit],
     table: &mut Types<'_>,
     functions: &program::Functions<'_>,

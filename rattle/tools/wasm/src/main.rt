@@ -13,6 +13,7 @@ mod crossings;
 mod dump;
 mod frame;
 mod lower;
+mod o3;
 mod owned;
 mod program;
 mod statics;
@@ -32,7 +33,9 @@ const USAGE: &str = "usage: mir_to_wasm list MIR...
        mir_to_wasm dump-canister MIR...
        mir_to_wasm canister OUTPUT MIR...
        mir_to_wasm dump-o3 CRATE MIR...
-       mir_to_wasm compile-o3 CRATE OUTPUT MIR...";
+       mir_to_wasm compile-o3 CRATE OUTPUT MIR...
+       mir_to_wasm dump-canister-o3 SYMBOL CRATE MIR...
+       mir_to_wasm canister-o3 SYMBOL CRATE OUTPUT MIR...";
 
 fn main() -> ExitCode {
     let Ok(mut arguments) = std::env::try_args() else {
@@ -97,6 +100,18 @@ fn run(words: &[String]) -> Result<(), String> {
             let (units, limits) = read_all(files)?;
             let units = optimized(units, limits, name)?;
             let bytes = lower::program(&units, limits, name)?;
+            fs::write(output.as_str(), &bytes)
+                .map_err(|error| format!("error: can't write {output}: {error}"))
+        }
+        // SPIKE: a canister of one method, the entry point SYMBOL, called by the `main` of the crate CRATE, from
+        // the MIR after the compiler's own whole-program passes and MIR optimizer.
+        [command, symbol, name, files @ ..] if command.as_str() == "dump-canister-o3" && !files.is_empty() => {
+            let (units, limits) = read_all(files)?;
+            show(o3::dump(units, limits, name, symbol)?)
+        }
+        [command, symbol, name, output, files @ ..] if command.as_str() == "canister-o3" && !files.is_empty() => {
+            let (units, limits) = read_all(files)?;
+            let bytes = o3::module(units, limits, name, symbol)?;
             fs::write(output.as_str(), &bytes)
                 .map_err(|error| format!("error: can't write {output}: {error}"))
         }
@@ -200,7 +215,7 @@ fn list(paths: &[String]) -> Result<(), String> {
 }
 
 /// SPIKE: the program after the passes and the MIR optimizer of `-O3 --whole-program`, on one thread.
-fn optimized(units: Vec<Unit>, limits: CompilationConfig, name: &str) -> Result<Vec<Unit>, String> {
+pub fn optimized(units: Vec<Unit>, limits: CompilationConfig, name: &str) -> Result<Vec<Unit>, String> {
     let program = backend::Program {
         crates: &units,
         hints: &[],
@@ -214,7 +229,7 @@ fn optimized(units: Vec<Unit>, limits: CompilationConfig, name: &str) -> Result<
     match backend::optimized_mir(program, config, &pool) {
         Ok(Some(changed)) => Ok(changed),
         Ok(None) => Ok(units),
-        Err(_) => Err(String::from("error: the MIR optimizer failed on this program")),
+        Err(error) => Err(format!("error: the MIR optimizer failed on this program: {error:?}")),
     }
 }
 
