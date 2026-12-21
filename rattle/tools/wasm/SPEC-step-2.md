@@ -14,7 +14,7 @@ After step 2 the tool compiles programs that use **memory and aggregates**:
 - pointers as values,
 - the atomic types of `core`, as plain reads and writes.
 
-The step is done when the 19 new programs of section 9.1 and the 17 programs of step 1 give the same status natively, under the interpreter and as WebAssembly in `wasmtime`, and the checklist of section 10 holds.
+The step is done when the 20 new programs of section 9.1 and the 17 programs of step 1 give the same status natively, under the interpreter and as WebAssembly in `wasmtime`, and the checklist of section 10 holds.
 
 The step does **not** bring generic code, an allocator, or the Internet Computer's interface. Those are later steps (section 13).
 
@@ -211,7 +211,7 @@ Section 8.6 in full. Arrays.
 
 Section 8.9: tags in `Construct`, `VariantOf`, `VariantAt`.
 
-**Check.** `enum_match`, `enum_in_memory` and `option_ref` are `ok`. The notes say what shape `Option<&u32>` has (tagged or niche).
+**Check.** `enum_match`, `enum_in_memory`, `option_ref` and `zero_sized` are `ok`. The notes say what shape `Option<&u32>` has (tagged or niche). `dump` on `zero_sized` shows a frame of 16 bytes for `main`.
 
 ### T8. Statics, constants and atomics
 
@@ -334,6 +334,8 @@ Each function has one frame of fixed size `F`. It holds a slot for
 
 Place the slots one after the other from offset 0: round the offset up to the slot's alignment, take it, add the slot's size. `F` is the end, rounded up to 16. Refuse a function whose `F` is above 1048576.
 
+**A function with at least one slot has a frame, even if every slot has size 0: then `F` is 16.** A slot of size 0 still needs a real address. Without a frame, `FP` would stay 0, and a `WithStorage` of a zero-sized type would give its `NonNull` local the address 0. The interpreter gives every storage an address, also one of size 0. So `F = 0` means that the function has no slot at all.
+
 So the frame must be planned before any code is written: walk the body once and collect the type of every `WithStorage`. The walk has to enter `WithStorage`, `Cond`, `Switch`, `Block` and `Loop` (`reach` in `program.rt` already walks bodies this way). During lowering, a counter gives the n-th `WithStorage` its slot. At the end of the function, check that the counter equals the number of planned slots, and fail with an internal error if not.
 
 Each function gets three more Wasm locals after those of its MIR locals: `FP: i64` (the frame's base address), `T32: i32` and `T64: i64` (scratch for the sequences of sections 8.9 and 8.11). Declare them always.
@@ -369,7 +371,7 @@ i64.add
 global.set 0
 ```
 
-A function with `F = 0` has neither. `Abort` and `Unreachable` stay `unreachable`: a trap ends the instance, so the stack pointer need not be restored.
+A function with `F = 0` has no slot and has neither. `Abort` and `Unreachable` stay `unreachable`: a trap ends the instance, so the stack pointer need not be restored.
 
 **`WithStorage(local, ty, body)`**: `local` has the class `Pointer`. Emit the slot's address and `local.set` it. Then lower `body` in place. It opens no Wasm block and is not a target of `Exit`. The storage is not cleared.
 
@@ -736,10 +738,11 @@ Each program's `main` returns a `u8`, the status. `as u8` is a checked cast in R
 | `repeat` | new | 29 | `[v; n]` |
 | `enum_in_memory` | new | 41 | `VariantAt`, an enum written through a pointer |
 | `option_ref` | new | 32 | an `Option` of a reference (a niche, if the compiler uses one) |
+| `zero_sized` | new | 9 | storage of size 0 has a real address |
 | `static_ref` | new | 12 | a static that holds the address of another |
 | `atomics` | new | 31 | `store`, `swap`, compare-exchange, `fetch_or` |
 
-That is 19 programs. With step 1's 17, `PROGRAMS` has 36 entries.
+That is 20 programs. With step 1's 17, `PROGRAMS` has 37 entries.
 
 Sketches of P2 to P9 (P1 is the program step 1 has):
 
@@ -825,6 +828,13 @@ fn main() -> u8 { let mut c = Cell::Empty; let a = peek(&c); fill(&mut c, 40); (
 fn first_above(xs: &[u32; 4], limit: u32) -> Option<&u32> { let mut i: usize = 0; while i < 4 { if xs[i] > limit { return Some(&xs[i]); } i += 1; } None }
 fn main() -> u8 { let a: [u32; 4] = [3, 9, 27, 81]; let x = match first_above(&a, 10) { Some(r) => *r, None => 0 }; let y = match first_above(&a, 100) { Some(r) => *r, None => 5 }; (x + y) as u8 }
 
+// zero_sized: `main` has no slot but zero-sized ones. A reference to `m` must not be the address 0,
+// or `Some(m)` reads as `None` where the compiler uses the null niche. Expected: 9.
+struct Marker;
+fn wrap(m: &Marker) -> Option<&Marker> { Some(m) }
+fn check(m: &Marker) -> u8 { match wrap(m) { Some(_) => 9, None => 4 } }
+fn main() -> u8 { let m = Marker; check(&m) }
+
 // static_ref: 11 + 1 = 12
 static A: u32 = 11;
 static B: &u32 = &A;
@@ -868,7 +878,7 @@ Checked by hand in `wasmtime`: with frames of 4096 bytes, 256 nested calls retur
 
 ### 9.4 Changes to the test package
 
-- `PROGRAMS` gets the 19 programs of 9.1 with their statuses.
+- `PROGRAMS` gets the 20 programs of 9.1 with their statuses.
 - `REFUSED` changes as in 9.2.
 - A new list `TRAPS = ["overflow"]`: a `rattle_binary` and a `wasm_module` each, and a line `overflow unreachable` in a second generated file, `traps.txt`, that `check.sh` reads.
 - `check.sh`: the loop for `traps.txt` (9.3). Nothing else changes: the determinism check on `primes` stays, and add the same check on `statics`.
@@ -881,7 +891,7 @@ bazel test //tools/wasm/...
 tools/wasm/tests/check.sh
 ```
 
-Both must pass. `check.sh` must print `ok` for each of the 36 programs, `ok overflow`, and `ok determinism` twice.
+Both must pass. `check.sh` must print `ok` for each of the 37 programs, `ok overflow`, and `ok determinism` twice.
 
 ## 10. Acceptance checklist
 
@@ -941,9 +951,11 @@ Do not stop for: a sketch that needs other syntax; a new program whose hand-comp
 - Every byte sequence of sections 8.4, 8.9, 8.11 and 8.12 was assembled by hand into modules. `wasm-tools` 1.249.0 validated them, and `wasmtime` ran them with the expected results: the storage example (7), a struct passed and returned through memory (7), the variant read (tags 10, 20, 77 give 0, 1, 2), statics with a data segment and two `fetch_add` (45), the repeat loop (35), compare-exchange (227), fill and copy (48), and the stack check (exact fit, one frame too many, a huge frame, the stack pointer restored).
 - The step-1 session confirmed that its `wasm-tools` 1.264.0 and `wasmtime` 51.0.2 accept a 64-bit memory without flags.
 
+- The rule that a zero-sized slot still gets a frame was added after a review of this document found that such storage could get the address 0. It is covered by the test program `zero_sized`.
+
 **Not checked**
 
-- No Rattle was compiled for this document. The sketches of the ten new programs may need other syntax, and their statuses are hand-computed.
+- No Rattle was compiled for this document. The sketches of the eleven new programs may need other syntax, and their statuses are hand-computed.
 - No code that calls the layout crate was built. Names and signatures in section 8.2 are from reading.
 - How `[v; n]`, a `match` on a reference to an enum, and `Option<&u32>` look in MIR is not known. Sections 8.9 and 8.11 cover the forms they are expected to take.
 - The bodies of `core`'s atomic functions were read in source, not in a dump.
