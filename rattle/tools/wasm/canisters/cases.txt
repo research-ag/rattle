@@ -1,0 +1,14 @@
+# Copyright 2026 Anthropic PBC
+# SPDX-License-Identifier: Apache-2.0
+
+# The hand-written module of section 9.2.
+install h handmade -
+query h greet - reply 68656c6c6f
+query h echo 010203 reply 010203
+query h get - reply 0a00000000000000
+update h inc - reply 0b00000000000000
+query h get - reply 0b00000000000000
+update h inc_then_trap - reject 5 hello
+query h get - reply 0b00000000000000
+update h stop - reject 5 unreachable
+update h silent - reject 5 *

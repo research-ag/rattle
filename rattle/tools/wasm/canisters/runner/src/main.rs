@@ -57,7 +57,8 @@ fn main() -> ExitCode {
             Ok(Some(printed)) => println!("ok {number}: {line} got {printed}"),
             Err(got) => {
                 failed = true;
-                println!("FAILED {number}: {line} got {got}");
+                // A reject message can have line breaks; the case keeps one line.
+                println!("FAILED {number}: {line} got {}", got.replace('\n', "\\n"));
             }
         }
     }
