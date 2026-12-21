@@ -15,7 +15,9 @@ use limits::CompilationConfig;
 use std::collections::BTreeMap;
 use mir::{Body, FunctionRef, IntTy, Operand, Rvalue, Statement, Ty};
 
-pub fn program(units: &[Unit], limits: CompilationConfig, name: &str) -> Result<String, String> {
+/// The dump, and its error lines: those of functions that call a function with no MIR, and those of
+/// statics that can't be laid out. The error lines are also part of the dump.
+pub fn program(units: &[Unit], limits: CompilationConfig, name: &str) -> Result<(String, Vec<String>), String> {
     let functions = program::index(units);
     let main = program::find_main(&functions, name)?;
     let reached = program::reach(&functions, main);
@@ -85,8 +87,10 @@ pub fn program(units: &[Unit], limits: CompilationConfig, name: &str) -> Result<
         body(&mut out, &names, function.body, 1);
         out.push('\n');
     }
+    let mut errors = Vec::new();
     for line in &reached.missing {
         out.push_str(&format!("{line}\n"));
+        errors.push(line.clone());
     }
     // The reached statics, in address order.
     match statics::lay_out(units, &reached, &mut table) {
@@ -105,13 +109,14 @@ pub fn program(units: &[Unit], limits: CompilationConfig, name: &str) -> Result<
                 out.push_str(&format!("static {name} at {address}, {size} bytes: {}\n", hex.join(" ")));
             }
         }
-        Err(errors) => {
-            for line in errors {
+        Err(lines) => {
+            for line in lines {
                 out.push_str(&format!("{line}\n"));
+                errors.push(line);
             }
         }
     }
-    Ok(out)
+    Ok((out, errors))
 }
 
 /// The slot of each aggregate local and each `WithStorage`, and the frame's size.
