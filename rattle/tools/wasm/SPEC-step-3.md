@@ -74,7 +74,7 @@ After step 2 was done, two rounds of reviews of pull requests 1 and 3 led to twe
 - `dump` prints the whole dump as before. When the dump holds a line that starts with `error: `, the tool also prints those lines to standard error and exits with status 1. So a status of 1 does not mean that there is no dump.
 - A `Repeat` of a zero-sized element emits no code, but still refuses an operand that a store would refuse (`check_operand` in `lower.rt`). A repeated constant in a static is written once and then copied.
 - The encoder's `module` gives `None` when a section, a function body or the data segment is longer than a 32-bit length allows. The tool then says `error: the module is too large`.
-- Statics of 2^32 bytes or more are refused before their bytes are allocated: `error: the statics: unsupported MIR: statics of 4 GiB or more`.
+- Statics that together take 2^32 bytes or more are refused before their bytes are allocated: `error: the statics: unsupported MIR: statics of 4 GiB or more`.
 - `ConstValue` emits the 64 bits of its constant, also when it is 2^63 or more. Keep that when the term comes from an instance's environment.
 - The Bazel rules pass the crate name, which is the program target's name up to its first dot. So a `wasm_module` of a helper target such as `gcd.baseline` works, and `check.sh` checks that its module is that of `gcd`.
 - `check.sh` passes `aborts` only when `wasmtime` reports the `unreachable` trap.
@@ -195,7 +195,7 @@ Do them in order. Each ends with a check. Do not start a task before the check o
 
 Add the programs of section 9.1, parts A and B, to the test package as `program_test`s with `proved = False`, without a `wasm_module` yet. Build and run them natively and under the interpreter. Where a sketch does not compile, change its syntax and keep its meaning. Then run the existing `dump` on each and keep the outputs in your scratchpad. `dump` exits with status 1 when its output has error lines. The output is complete all the same.
 
-**Check:** every program of parts A and B passes its `program_test` both ways with the status of the table. Where a hand-computed status was wrong, the native program and the interpreter agree with each other, and you have corrected the table in the notes. A program that cannot be written in Rattle is dropped and named in the notes.
+**Check:** every program of parts A and B passes its `program_test` both ways with the status of the table. Where a hand-computed status was wrong, the native program and the interpreter agree with each other, and you have corrected the table in the notes. A program of part B that cannot be written in Rattle is dropped and named in the notes. A program of part A is never dropped, because the goal and task T5 need all 15: if its sketch cannot be written, write another program that reaches the same forms, compute its status by hand, and name the change in the notes. If no program can take its place, stop (section 12).
 
 ### T2. Instances: the key, the resolver, the walk, and `dump`
 
@@ -240,7 +240,7 @@ Optional. Section 8.9 lists forms that real library code uses and no program of 
 
 Section 8.13 and section 9.2: `refuses_dyn`, `refuses_endless`, and the changed `refuses_generic_call`.
 
-**Check:** the four refusal tests pass, each checks one exact line of the error text, and no output file is written. `compile` on `refuses_endless` ends within a minute.
+**Check:** the refusal tests of section 9.2 pass, each checks one exact line of the error text, and no output file is written. That is four tests, or three if `refuses_endless` was dropped as section 9.2 allows. If `refuses_endless` exists, `compile` on it ends within a minute.
 
 ### T9. Try: the first program that allocates
 
@@ -598,7 +598,7 @@ Every line is `error: <instance name>: unsupported MIR: <reason>`, except the li
 | The callee has no MIR | `a call to a function that has no MIR`, and the walk's own line |
 | More than 50,000 instances | the single line `error: more than 50000 instances` |
 | A section, a function body or the data segment is too long for a 32-bit length | the single line `error: the module is too large`, as in step 2 |
-| Statics of 2^32 bytes or more | the single line `error: the statics: unsupported MIR: statics of 4 GiB or more`, as in step 2 |
+| Statics that together take 2^32 bytes or more | the single line `error: the statics: unsupported MIR: statics of 4 GiB or more`, as in step 2 |
 
 `<error>` is the `Debug` form of the layout crate's `Error`: `Malformed`, `TooDeep`, `TooLarge`, `BadRepr`, `TooComplex`, `Open` or `Missing(..)`.
 
@@ -844,7 +844,7 @@ bazel test //tools/wasm/...
 tools/wasm/tests/check.sh
 ```
 
-Both must pass. `check.sh` must print `ok` for each program, `ok overflow`, `ok instances` four times and `ok determinism` three times, and nothing else.
+Both must pass. `check.sh` must print `ok` for each program, `ok overflow`, `ok crate name (gcd.baseline)`, `ok instances` four times and `ok determinism` three times, and nothing else.
 
 ## 10. Acceptance checklist
 
@@ -854,7 +854,7 @@ Both must pass. `check.sh` must print `ok` for each program, `ok overflow`, `ok 
 4. Every program of section 9.1 part A gives its table status three ways: natively, under the interpreter, in `wasmtime`. A changed status is named in the notes with the reason.
 5. Every program of part B gives its status three ways, or is dropped with its refusals in the notes.
 6. The 41 programs of steps 1 and 2 still pass, and each compiles to the same bytes as at the start of this step.
-7. The four refusal tests pass, and no output file is written for them.
+7. The refusal tests of section 9.2 pass, and no output file is written for them: four, or three if `refuses_endless` was dropped as that section allows.
 8. Every module passes `wasm-tools validate` without flags.
 9. Two runs on `closure` give the same bytes.
 10. Each lowered MIR form occurs in a test program (rule R12). The notes have a table: form, program.
@@ -886,6 +886,7 @@ Stop, write down what you found, and ask the person you work for when:
 - the layout crate cannot be used as section 8.1 describes (a missing public function, a `requires` you cannot satisfy by a test);
 - the interpreter and this document disagree on what a call's callee is, or on what an instance's environment is;
 - a call names a function with a number of generic arguments that is not the function's `parameter_count`, or an argument that is not `Known`, in a program of part A;
+- a program of part A cannot be written in Rattle, and no other program reaches the forms it is there for;
 - one of the 41 old programs no longer compiles to the same bytes, and the reason is not a change this document asks for;
 - a probe program (G1 to G11) no longer gives its measured status natively;
 - a program is `ok` natively and under the interpreter but wrong in `wasmtime`, and two hours of looking have not found why;
