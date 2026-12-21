@@ -19,7 +19,7 @@ pub struct Plan {
     pub local_slots: Vec<Option<u64>>,
     /// By `WithStorage`, in the order of the walk: the offset of its slot.
     pub storage: Vec<u64>,
-    /// The frame's size, a multiple of 16.
+    /// The frame's size, a multiple of 16. It is 0 only for a function with no slot at all.
     pub size: u64,
 }
 
@@ -82,7 +82,13 @@ pub fn plan(
         let class = types::class(table, environment, ty)?;
         storage.push(planner.take(class)?);
     }
-    let size = round_up(planner.end, FRAME_ALIGN).ok_or_else(|| String::from("a frame above the stack's size"))?;
+    let mut size = round_up(planner.end, FRAME_ALIGN).ok_or_else(|| String::from("a frame above the stack's size"))?;
+    // A slot of size 0 still needs a real address: the interpreter gives every storage one, and the null niche
+    // of a reference to it reads the address 0 as `None`. So a function with any slot has a frame (section 8.4).
+    let has_slot = !storage.is_empty() || local_slots.iter().any(|slot| slot.is_some());
+    if has_slot && size == 0 {
+        size = FRAME_ALIGN;
+    }
     if size > MAX_FRAME {
         return Err(String::from("a frame above the stack's size"));
     }

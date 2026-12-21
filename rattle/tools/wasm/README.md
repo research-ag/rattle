@@ -45,7 +45,7 @@ The module has one memory with 64-bit addresses and no maximum, and one global, 
 | 65536 to 1114111 | the stack, 1 MiB, which grows down from 1114112 |
 | from 1114112 | the reached statics, in the order the program first names them, as one data segment |
 
-Each function with aggregates or `WithStorage` takes one frame of fixed size on entry. It checks the stack first and traps with `unreachable` if the frame would go below 65536. A struct, tuple, enum or array always lives in a frame slot or behind a pointer. An aggregate argument is passed as the address of the caller's value, and the callee copies it into its own slot. An aggregate result is written through an address that the caller passes as a hidden first parameter.
+Each function with aggregates or `WithStorage` takes one frame of fixed size on entry, at least 16 bytes, so that zero-sized storage too has a real address. It checks the stack first and traps with `unreachable` if the frame would go below 65536. A struct, tuple, enum or array always lives in a frame slot or behind a pointer. An aggregate argument is passed as the address of the caller's value, and the callee copies it into its own slot. An aggregate result is written through an address that the caller passes as a hidden first parameter.
 
 ## Tests
 

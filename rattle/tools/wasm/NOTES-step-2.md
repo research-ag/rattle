@@ -8,13 +8,13 @@ All eleven items of section 10 hold.
 
 | Item | Result |
 |---|---|
-| 1. Only `rattle/tools/wasm/` differs from `da728931` | yes: 38 files, all under `rattle/tools/wasm/` |
-| 2. `bazel test //tools/wasm/...` | 117 of 117 pass |
-| 3. `tests/check.sh` | exits 0; 41 `ok` lines (38 programs, `overflow`, determinism of `primes` and `statics`), nothing else |
-| 4. Statuses three ways | all 38 programs (17 of step 1, 19 of section 9.1, `transmute`, `fill_bytes`) give their table status natively, under the interpreter and in `wasmtime`; none dropped |
+| 1. Only `rattle/tools/wasm/` differs from `da728931` | yes: 39 files, all under `rattle/tools/wasm/` |
+| 2. `bazel test //tools/wasm/...` | 120 of 120 pass (117 before `zero_sized`) |
+| 3. `tests/check.sh` | exits 0; 42 `ok` lines (39 programs, `overflow`, determinism of `primes` and `statics`), nothing else |
+| 4. Statuses three ways | all 39 programs (17 of step 1, 20 of section 9.1 with `zero_sized`, `transmute`, `fill_bytes`) give their table status natively, under the interpreter and in `wasmtime`; none dropped |
 | 5. `overflow` | traps with `unreachable` (frames of 8192 bytes, the 1 MiB stack runs out) |
 | 6. Refusal tests | `refuses_float` and `refuses_generic_call` pass, each checks the exact error text, and no `.wasm` is written |
-| 7. `wasm-tools validate` | all 39 modules (38 programs and `overflow`) validate without flags |
+| 7. `wasm-tools validate` | all 40 modules (39 programs and `overflow`) validate without flags |
 | 8. Determinism | two runs on `statics` (and on `primes`) give the same bytes |
 | 9. Every lowered form has a test | yes; the table is in part 4 |
 | 10. `README.md` | updated: supported subset, memory map, calling convention, tests |
@@ -40,6 +40,21 @@ From the spec:
 - The encoder's golden module of step 1 grew from its old size to 62 bytes, because every module now has a
   memory, a global and the export of `memory`.
 - Commits: the T4 commit holds the code of T4 to T8; the T5 to T8 commits add their tests and notes.
+
+### The fix for zero-sized storage (spec commit `97fdc98a`)
+
+A review of the spec found that section 8.4 gave a function whose slots all have size 0 a frame of 0 bytes and no
+prologue. Its FP stayed 0, so a `WithStorage` of a zero-sized type gave its reference the address 0. The
+spec now says that a function with at least one slot has a frame of at least 16 bytes. `frame::plan` does that.
+
+The new program `zero_sized` (status 9) passes a `&Marker` through `Option<&Marker>`, which uses the null niche:
+
+- natively and under the interpreter: 9;
+- in `wasmtime` before the fix: **4**, and `dump` showed `frame size 0` for `main` (slots of `_2` and of the
+  `WithStorage` at 0); so `Some(&m)` read as `None`;
+- after the fix: 9, and `dump` shows `frame size 16` for `main`.
+
+With it: 39 programs, 120 tests, 42 `ok` lines, 40 modules.
 
 Where the dumps differ from section 8: see "What the dumps show" below. None changed the design.
 
@@ -107,6 +122,7 @@ tests.
 | `Fetch(Add(Wrapping))` | `statics` |
 | `Transmute` from an aggregate to a value | `transmute` |
 | `Bulk(FillBytes)` | `fill_bytes` |
+| a frame for zero-sized storage only (section 8.4) | `zero_sized` |
 | stack check in the prologue | `overflow`, `deep_frames`, `recursion_frames` |
 
 Forms left refused under T9, with the reason, are in "T9" below.

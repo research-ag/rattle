@@ -1,0 +1,24 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+// `main` has only zero-sized storage, so its frame must still give `m` a real address: with the address 0,
+// the null niche of `Option<&Marker>` reads `Some(m)` as `None`.
+
+#[derive(Drop)]
+struct Marker;
+
+fn wrap(m: &Marker) -> Option<&Marker> {
+    Some(m)
+}
+
+fn check(m: &Marker) -> u8 {
+    match wrap(m) {
+        Some(_) => 9,
+        None => 4,
+    }
+}
+
+fn main() -> u8 {
+    let m = Marker;
+    check(&m)
+}

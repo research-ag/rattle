@@ -47,6 +47,8 @@ PROGRAMS = [
     # T9: forms that only `core` produces.
     ("transmute", 10),
     ("fill_bytes", 9),
+    # Zero-sized storage gets a real address (section 8.4).
+    ("zero_sized", 9),
 ]
 
 # Programs whose statics are built by a `const fn`.
@@ -81,6 +83,8 @@ WASM = [name for name, _ in PROGRAMS[:17]] + [
     # T9
     "transmute",
     "fill_bytes",
+    # Section 8.4, zero-sized storage
+    "zero_sized",
 ]
 
 [
