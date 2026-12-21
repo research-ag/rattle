@@ -83,6 +83,8 @@ PROGRAMS = [
     ("align_of", 32),
     ("max_strict", 33),
     ("copy_bulk", 34),
+    # Step 6, part B: thread locals and pages
+    ("pages", 35),
 ]
 
 # Programs whose statics are built by a `const fn`.
@@ -152,6 +154,8 @@ WASM = [name for name, _ in PROGRAMS[:17]] + [
     "align_of",
     "max_strict",
     "copy_bulk",
+    # Step 6, T2: thread locals and pages
+    "pages",
 ]
 
 [

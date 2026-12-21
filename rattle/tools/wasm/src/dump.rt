@@ -169,6 +169,14 @@ fn render(
                 }
                 out.push_str(&format!("static {name} at {address}, {size} bytes: {}\n", hex.join(" ")));
             }
+            // Section 8.5 of `SPEC-step-6.md`: the thread locals follow, and start as zeros.
+            for (name, id) in &laid_out.thread_order {
+                let Some(&(address, size)) = laid_out.thread_locals.get(id) else {
+                    continue;
+                };
+                let zeros = vec!["00"; size as usize].join(" ");
+                out.push_str(&format!("thread local {name} at {address}, {size} bytes: {zeros}\n"));
+            }
         }
         Err(lines) => {
             for line in lines {

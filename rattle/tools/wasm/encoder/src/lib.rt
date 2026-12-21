@@ -201,6 +201,12 @@ impl Code {
         self.bytes.push(0);
     }
 
+    /// `memory.grow` of memory 0: it takes a number of pages and gives the old size in pages, or -1.
+    pub fn memory_grow(&mut self) {
+        self.bytes.push(op::MEMORY_GROW);
+        self.bytes.push(0);
+    }
+
     /// `memory.fill` in memory 0: it takes the target, the byte and the length.
     pub fn memory_fill(&mut self) {
         self.bytes.push(op::PREFIX_FC);

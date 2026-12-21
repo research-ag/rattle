@@ -97,7 +97,7 @@ pub fn module_of(
         Ok(statics) => statics,
         Err(found) => {
             errors.extend(found);
-            statics::Statics { addresses: BTreeMap::new(), order: Vec::new(), data: Vec::new() }
+            statics::Statics::empty()
         }
     };
 
@@ -124,6 +124,7 @@ pub fn module_of(
             numbers: &reached.numbers,
             signatures: &signatures,
             statics: &statics.addresses,
+            thread_locals: &statics.thread_locals,
             linking,
         };
         match lower(it, &context, types) {
@@ -148,6 +149,8 @@ struct Context<'c> {
     signatures: &'c [Option<Signature>],
     /// By static: its address and its size.
     statics: &'c BTreeMap<ItemId, (u64, u64)>,
+    /// By thread local: its address and its size.
+    thread_locals: &'c BTreeMap<ItemId, (u64, u64)>,
     linking: &'c Linking,
 }
 
@@ -699,8 +702,22 @@ impl<'c, 't, 'a> Lowering<'c, 't, 'a> {
             Rvalue::FunctionPointer(..) => Err(String::from("FunctionPointer")),
             Rvalue::CFunctionPointer(..) => Err(String::from("CFunctionPointer")),
             Rvalue::TablePointer(..) => Err(String::from("TablePointer")),
-            Rvalue::ThreadLocalPointer(..) => Err(String::from("ThreadLocalPointer")),
+            // Section 8.5 of `SPEC-step-6.md`: one thread, so the thread local's one copy, after the statics.
+            Rvalue::ThreadLocalPointer(id) => {
+                let Some(&(address, _)) = self.context.thread_locals.get(&id) else {
+                    return Err(String::from("a pointer to a thread local that has no address"));
+                };
+                self.code.i64_const(as_i64(address)?);
+                Ok(Class::Pointer)
+            }
         }
+    }
+
+    /// Evaluates an operand that has to have this type, and leaves nothing on the stack.
+    fn drop_operand(&mut self, scalar: Class, operand: Operand) -> Result<(), String> {
+        self.operand_of(scalar, operand)?;
+        self.code.op(op::DROP);
+        Ok(())
     }
 
     /// Pushes an operand that has to have this type.
@@ -1432,6 +1449,54 @@ impl<'c, 't, 'a> Lowering<'c, 't, 'a> {
                     return Err(String::from("WithAddr without two operands"));
                 };
                 self.operand_of(Class::Int(IntTy::U64), *address)?;
+                Ok(Class::Pointer)
+            }
+            // Section 8.6 of `SPEC-step-6.md`, with the code of `SPEC-step-3.md` section 8.10: `memory.grow` by
+            // whole pages. A size too large to round up asks for a page count that can never be granted. The
+            // block starts at a multiple of 65,536, and its bytes are zero.
+            Intrinsic::MapPages => {
+                let [size] = list.as_slice() else {
+                    return Err(String::from("MapPages without one operand"));
+                };
+                self.code.i64_const(0x1000000000000);
+                self.operand_of(Class::Int(IntTy::U64), *size)?;
+                self.code.i64_const(65535);
+                self.code.op(op::I64_ADD);
+                self.code.i64_const(16);
+                self.code.op(op::I64_SHR_U);
+                self.operand_of(Class::Int(IntTy::U64), *size)?;
+                self.code.i64_const(0xFFFFFFFF0000);
+                self.code.op(op::I64_GT_U);
+                self.code.op(op::SELECT);
+                self.code.memory_grow();
+                self.code.local_tee(self.t64);
+                self.code.i64_const(16);
+                self.code.op(op::I64_SHL);
+                self.code.i64_const(0);
+                self.code.local_get(self.t64);
+                self.code.i64_const(-1);
+                self.code.op(op::I64_NE);
+                self.code.op(op::SELECT);
+                Ok(Class::Pointer)
+            }
+            // Decision 3 of `SPEC-step-6.md`: nothing is given back. No correct program touches unmapped memory.
+            Intrinsic::UnmapPages => {
+                let [pointer, size] = list.as_slice() else {
+                    return Err(String::from("UnmapPages without two operands"));
+                };
+                self.drop_operand(Class::Pointer, *pointer)?;
+                self.drop_operand(Class::Int(IntTy::U64), *size)?;
+                Ok(Class::Unit)
+            }
+            // Decision 3: the null pointer, which `remap_pages` may give at any time, and then nothing changes.
+            Intrinsic::RemapPages => {
+                let [pointer, size, new_size] = list.as_slice() else {
+                    return Err(String::from("RemapPages without three operands"));
+                };
+                self.drop_operand(Class::Pointer, *pointer)?;
+                self.drop_operand(Class::Int(IntTy::U64), *size)?;
+                self.drop_operand(Class::Int(IntTy::U64), *new_size)?;
+                self.code.i64_const(0);
                 Ok(Class::Pointer)
             }
             Intrinsic::AtomicLoad(_, ty) => {

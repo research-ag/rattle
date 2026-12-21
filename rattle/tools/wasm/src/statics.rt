@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Statics, by section 8.10 of `SPEC-step-2.md`: which ones the program reaches, their addresses, and their
-//! initial bytes, which become one data segment.
+//! initial bytes, which become one data segment. Thread locals follow them, by section 8.5 of `SPEC-step-6.md`.
 
 use crate::frame::{self, round_up};
 use crate::lower::STATICS_BASE;
@@ -10,7 +10,7 @@ use crate::types::{self, Class};
 use base::ItemId;
 use codegen::{Named, Unit};
 use layout::{Environment, Types};
-use mir::{Body, Constant, Declaration, Generics, PackedDeclaration, PackedFunction, Rvalue, Statement, Static};
+use mir::{Body, Constant, Declaration, Generics, PackedDeclaration, PackedFunction, Rvalue, Statement, Static, ThreadLocal};
 use std::collections::BTreeMap;
 
 /// The reached statics, in address order.
@@ -19,8 +19,24 @@ pub struct Statics {
     pub addresses: BTreeMap<ItemId, (u64, u64)>,
     /// `(name, id)`, in address order.
     pub order: Vec<(String, ItemId)>,
-    /// The bytes from `STATICS_BASE` on.
+    /// By the thread local's id: its address and its size. A program has one thread, so each has one copy.
+    pub thread_locals: BTreeMap<ItemId, (u64, u64)>,
+    /// `(name, id)` of the thread locals, in address order, after the last static.
+    pub thread_order: Vec<(String, ItemId)>,
+    /// The bytes from `STATICS_BASE` on, the thread locals' zeros included.
     pub data: Vec<u8>,
+}
+
+impl Statics {
+    pub fn empty() -> Statics {
+        Statics {
+            addresses: BTreeMap::new(),
+            order: Vec::new(),
+            thread_locals: BTreeMap::new(),
+            thread_order: Vec::new(),
+            data: Vec::new(),
+        }
+    }
 }
 
 type Declared<'u> = BTreeMap<ItemId, (String, &'u Named<PackedDeclaration>)>;
@@ -36,6 +52,26 @@ fn declared(units: &[Unit]) -> Declared<'_> {
         }
     }
     found
+}
+
+/// Every thread local of every unit, by the id that `ThreadLocalPointer` names.
+fn declared_thread_locals(units: &[Unit]) -> Declared<'_> {
+    let mut found = BTreeMap::new();
+    for unit in units {
+        for it in unit.declarations() {
+            if let Declaration::ThreadLocal(_) = it.item().get() {
+                found.insert(it.id(), (String::from(it.name().as_str()), it));
+            }
+        }
+    }
+    found
+}
+
+fn thread_local_of(it: &Named<PackedDeclaration>) -> Option<ThreadLocal<'_>> {
+    match it.item().get() {
+        Declaration::ThreadLocal(own) => Some(own),
+        _ => None,
+    }
 }
 
 /// A static's declaration, read afresh.
@@ -69,7 +105,7 @@ pub fn lay_out(units: &[Unit], functions: &[&Named<PackedFunction>], table: &mut
     }
 
     // Addresses, in that order.
-    let mut statics = Statics { addresses: BTreeMap::new(), order: Vec::new(), data: Vec::new() };
+    let mut statics = Statics::empty();
     let mut environments = Vec::new();
     let mut end = STATICS_BASE;
     for id in &ids {
@@ -91,6 +127,42 @@ pub fn lay_out(units: &[Unit], functions: &[&Named<PackedFunction>], table: &mut
                 statics.addresses.insert(*id, (address, size));
                 statics.order.push((name.clone(), *id));
                 environments.push(environment);
+                end = after;
+            }
+            Err(what) => errors.push(format!("error: {name}: unsupported MIR: {what}")),
+        }
+    }
+    if !errors.is_empty() {
+        return Err(errors);
+    }
+
+    // Thread locals, in the order the functions first name them, after the last static. Their bytes are zeros.
+    let threads = declared_thread_locals(units);
+    let mut local_ids = Vec::new();
+    for it in functions {
+        thread_local_pointers(it.item().get().body, &mut local_ids);
+    }
+    for id in &local_ids {
+        let Some((name, it)) = threads.get(id) else {
+            errors.push(format!("error: the thread local {id:?}: unsupported MIR: a thread local that has no declaration"));
+            continue;
+        };
+        let Some(own) = thread_local_of(it) else {
+            continue;
+        };
+        // Its terms are those its type names, as a static's are: a thread local has no generic parameters.
+        let generics = Generics { parameter_count: 0, terms: own.terms.clone() };
+        let placed = types::environment(table, &generics).and_then(|environment| {
+            let class = types::class(table, &environment, own.ty)?;
+            let (size, align) = frame::size_and_align(class);
+            let address = round_up(end, align).ok_or_else(|| String::from("a thread local beyond the memory"))?;
+            let after = address.checked_add(size).ok_or_else(|| String::from("a thread local beyond the memory"))?;
+            Ok((address, size, after))
+        });
+        match placed {
+            Ok((address, size, after)) => {
+                statics.thread_locals.insert(*id, (address, size));
+                statics.thread_order.push((name.clone(), *id));
                 end = after;
             }
             Err(what) => errors.push(format!("error: {name}: unsupported MIR: {what}")),
@@ -171,6 +243,34 @@ fn pointers(body: Body<'_>, out: &mut Vec<ItemId>) {
                     pointers(body, out);
                 }
                 pointers(otherwise, out);
+            }
+            _ => {}
+        }
+    }
+}
+
+/// The thread locals that a body takes the address of, in statement order, each once.
+fn thread_local_pointers(body: Body<'_>, out: &mut Vec<ItemId>) {
+    for statement in body {
+        match statement {
+            Statement::Assign(_, Rvalue::ThreadLocalPointer(id)) => {
+                if !out.contains(&id) {
+                    out.push(id);
+                }
+            }
+            Statement::WithStorage(_, _, inner)
+            | Statement::WithWitness(_, _, _, _, inner)
+            | Statement::Block(inner)
+            | Statement::Loop(inner) => thread_local_pointers(inner, out),
+            Statement::Cond(_, on_true, on_false) => {
+                thread_local_pointers(on_true, out);
+                thread_local_pointers(on_false, out);
+            }
+            Statement::Switch(_, arms, otherwise) => {
+                for mir::Arm { keys: _, body } in arms {
+                    thread_local_pointers(body, out);
+                }
+                thread_local_pointers(otherwise, out);
             }
             _ => {}
         }
