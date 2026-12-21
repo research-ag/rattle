@@ -210,7 +210,7 @@ usage: mir_to_wasm list MIR...
 | `dump` | Prints the MIR of every function that `CRATE::main` reaches. |
 | `compile` | Writes a WebAssembly module to `OUTPUT` that exports `CRATE::main` under the name `main`. |
 
-`CRATE` is the program's crate name. For a program's own target that is the Bazel target name. A helper target such as `gcd.baseline` has its crate's name up to the first dot, here `gcd`. `MIR...` are the `.rtm` files of the program and of every crate below it, in any order. Exit status 0 means success. On any error the tool prints lines that start with `error: ` to standard error and exits with status 1. `dump` is no exception: when a reached function calls a function without MIR, it still prints the functions it reached to standard output, with the error lines in place, and the same lines go to standard error.
+`CRATE` is the program's crate name: always its Bazel target name up to the first dot. For the target `gcd` that is `gcd`, and for the helper target `gcd.baseline` it is `gcd` too. `MIR...` are the `.rtm` files of the program and of every crate below it, in any order. Exit status 0 means success. On any error the tool prints lines that start with `error: ` to standard error and exits with status 1. `dump` is no exception: when a reached function calls a function without MIR, it still prints the functions it reached to standard output, with the error lines in place, and the same lines go to standard error.
 
 ### 8.2 Reading MIR files
 

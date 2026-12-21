@@ -371,7 +371,7 @@ i64.add
 global.set 0
 ```
 
-A function with `F = 0` has no slot and has neither. `Abort` and `Unreachable` stay `unreachable`: a trap ends the instance, so the stack pointer need not be restored.
+A function with `F = 0` has no slot and has neither. `Abort` and `Unreachable` stay `unreachable`, and no code restores the stack pointer before them. A trap does not end the instance: global 0 keeps the frames that were open. The tool relies on the host for that. An instance that trapped must not be called again as it is. `wasmtime run` makes a new instance for every run, and the Internet Computer discards every change that a trapped message made.
 
 **`WithStorage(local, ty, body)`**: `local` has the class `Pointer`. Emit the slot's address and `local.set` it. Then lower `body` in place. It opens no Wasm block and is not a target of `Exit`. The storage is not cleared.
 
@@ -584,7 +584,7 @@ Find a static's declaration by the `id` field of `mir::Static`, which is what `S
 
 Addresses must all be known before any bytes are written, because of `Static(id, offset)`. So: collect, then assign addresses, then write bytes.
 
-**The data segment.** If the buffer is not empty, the module has one active data segment at `i64.const STATICS_BASE` with the whole buffer. Its length has to fit Wasm's 32-bit length, like every section's and every function body's: otherwise the encoder's `module` gives `None`, and the tool reports `error: the module is too large`. Statics of 2^32 bytes or more can never fit: refuse them before the buffer is allocated, with `statics of 4 GiB or more`.
+**The data segment.** If the buffer is not empty, the module has one active data segment at `i64.const STATICS_BASE` with the whole buffer. Its length has to fit Wasm's 32-bit length, like every section's and every function body's: otherwise the encoder's `module` gives `None`, and the tool reports `error: the module is too large`. A buffer of 2^32 bytes or more can never fit. Check the length of the whole buffer, which is all statics together with their padding, before it is allocated, and refuse it with `statics of 4 GiB or more`.
 
 ### 8.11 Intrinsics
 
@@ -742,9 +742,9 @@ Each program's `main` returns a `u8`, the status. `as u8` is a checked cast in R
 | `static_ref` | new | 12 | a static that holds the address of another |
 | `atomics` | new | 80 | `store`, `swap`, compare-exchange, `fetch_or`, and what each of them returns |
 
-That is 20 programs. With step 1's 17, `PROGRAMS` has 37 entries.
+That is 20 programs. With step 1's 17 that makes 37.
 
-Reviews after the step added two more programs, which the numbers of this document do not count: `static_repeat` (status 70) and `big_length` (status 8). `big_length` sees `[(); 1 << 63]` as a slice and indexes it at 2^63 - 1, so the slice's length is a `ConstValue` of 2^63. `static_repeat` has a static `[(u16, u32); 3000]` of a repeated constant, read at its first, middle and last element, and a static of `[(); 1 << 40]`. `zero_sized` also passes a `[(); 1 << 40]` by value, which reaches the `Repeat` of a zero-sized element.
+Reviews after the step added two more programs, `static_repeat` (status 70) and `big_length` (status 8). So `PROGRAMS` has 39 entries, and more if task T9 adds any. `big_length` sees `[(); 1 << 63]` as a slice and indexes it at 2^63 - 1, so the slice's length is a `ConstValue` of 2^63. `static_repeat` has a static `[(u16, u32); 3000]` of a repeated constant, read at its first, middle and last element, and a static of `[(); 1 << 40]`. `zero_sized` also passes a `[(); 1 << 40]` by value, which reaches the `Repeat` of a zero-sized element.
 
 Sketches of P2 to P9 (P1 is the program step 1 has):
 
@@ -883,7 +883,7 @@ Checked by hand in `wasmtime`: with frames of 4096 bytes, 256 nested calls retur
 
 ### 9.4 Changes to the test package
 
-- `PROGRAMS` gets the 20 programs of 9.1 with their statuses.
+- `PROGRAMS` gets the 20 programs of the table in 9.1 and the two that the reviews added, `static_repeat` and `big_length`, with their statuses. Each gets a `wasm_module`. `static_repeat` and `refuses_four_gib` need `const_eval = True`.
 - `REFUSED` changes as in 9.2.
 - A new list `TRAPS = ["overflow"]`: a `rattle_binary` and a `wasm_module` each, and a line `overflow unreachable` in a second generated file, `traps.txt`, that `check.sh` reads.
 - `check.sh`: the loop for `traps.txt` (9.3). Nothing else changes: the determinism check on `primes` stays, and add the same check on `statics`.
@@ -896,7 +896,7 @@ bazel test //tools/wasm/...
 tools/wasm/tests/check.sh
 ```
 
-Both must pass. `check.sh` must print `ok` for each of the 37 programs, `ok overflow`, and `ok determinism` twice.
+Both must pass. `check.sh` must print `ok` for each of the 39 programs and for each that task T9 added, `ok overflow`, `ok determinism` twice, and the line `ok crate name (gcd.baseline)` that comes with step 1's script.
 
 ## 10. Acceptance checklist
 
@@ -905,7 +905,7 @@ Both must pass. `check.sh` must print `ok` for each of the 37 programs, `ok over
 3. `tools/wasm/tests/check.sh` prints only `ok` lines and exits with 0.
 4. Every program of section 9.1 that exists gives its table status three ways: natively, under the interpreter, in `wasmtime`. Every dropped or changed program is named in the notes with the reason.
 5. `overflow` traps with `unreachable`.
-6. Both refusal tests pass, and no output file is written for them.
+6. The refusal tests of section 9.2 pass, and no output file is written for them.
 7. Every module passes `wasm-tools validate` without flags.
 8. Two runs on `statics` give the same bytes.
 9. Each lowered MIR form occurs in a test program (rule R12). The notes have a table: form, program.
@@ -957,7 +957,7 @@ Do not stop for: a sketch that needs other syntax; a new program whose hand-comp
 - The step-1 session confirmed that its `wasm-tools` 1.264.0 and `wasmtime` 51.0.2 accept a 64-bit memory without flags.
 
 - The rule that a zero-sized slot still gets a frame was added after a review of this document found that such storage could get the address 0. It is covered by the test program `zero_sized`.
-- After a review of the implementation (pull request 3) this document changed in four places: a repeated constant is written once and copied, and lengths have to fit 32 bits (both in section 8.10); a `Repeat` of a zero-sized element emits no code (section 8.11); and `atomics` checks what each operation returns, with the status 80 where it was 31 (section 9.1). A second review changed three more: `ConstValue` emits the bits of a constant of 2^63 or more (section 8.8), statics of 4 GiB or more are refused before they are allocated (section 8.10), and a `Repeat` of a zero-sized element still checks its operand (section 8.11).
+- After a review of the implementation (pull request 3) this document changed in four places: a repeated constant is written once and copied, and lengths have to fit 32 bits (both in section 8.10); a `Repeat` of a zero-sized element emits no code (section 8.11); and `atomics` checks what each operation returns, with the status 80 where it was 31 (section 9.1). A second review changed three more: `ConstValue` emits the bits of a constant of 2^63 or more (section 8.8), statics of 4 GiB or more are refused before they are allocated (section 8.10), and a `Repeat` of a zero-sized element still checks its operand (section 8.11). Reviews of this document then changed three passages: a trap does not end the instance, so the host must not reuse one (section 8.4); the limit of 4 GiB is on all statics together (section 8.10); and the two added programs are counted in sections 9.1, 9.4 and 9.5.
 
 **Not checked**
 
