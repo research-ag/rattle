@@ -98,6 +98,7 @@ PROGRAMS = [
     ("copy_overlap", 40),
     ("saturating", 41),
     ("trailing_zeros", 42),
+    ("fn_pointer", 43),
 ]
 
 # Programs whose statics are built by a `const fn`.
@@ -186,6 +187,7 @@ WASM = [name for name, _ in PROGRAMS[:17]] + [
     "copy_overlap",
     "saturating",
     "trailing_zeros",
+    "fn_pointer",
     # Step 6, T3: programs that allocate
     "boxed",
     "vec_box",

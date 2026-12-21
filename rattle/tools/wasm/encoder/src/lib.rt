@@ -1,8 +1,9 @@
 // Copyright 2026 Anthropic PBC
 // SPDX-License-Identifier: Apache-2.0
 
-//! Writes WebAssembly modules: a type, an import, a function, a memory, a global, an export, a code and a data
-//! section, and nothing else.
+//! Writes WebAssembly modules: a type, an import, a function, a table, a memory, a global, an export, an element, a
+//! code and a data section, and nothing else. The table and the element section are there only when a function
+//! pointer needs them.
 //!
 //! The imports are functions, and come first: with K of them, import `i` has index and type `i`, and function `j`
 //! has index and type `K + j`. A program's module has none. The module has one memory with 64-bit addresses,
@@ -22,9 +23,11 @@ const HEADER: [u8; 8] = [0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00];
 const TYPE_SECTION: u8 = 1;
 const IMPORT_SECTION: u8 = 2;
 const FUNCTION_SECTION: u8 = 3;
+const TABLE_SECTION: u8 = 4;
 const MEMORY_SECTION: u8 = 5;
 const GLOBAL_SECTION: u8 = 6;
 const EXPORT_SECTION: u8 = 7;
+const ELEMENT_SECTION: u8 = 9;
 const CODE_SECTION: u8 = 10;
 const DATA_SECTION: u8 = 11;
 
@@ -35,6 +38,12 @@ const MEMORY_EXPORT: u8 = 0x02;
 /// The limits of a memory with 64-bit addresses and no maximum.
 const MEMORY64_NO_MAXIMUM: u8 = 0x04;
 const MUTABLE: u8 = 0x01;
+/// A table of function references.
+const FUNCREF: u8 = 0x70;
+/// The limits of a table with a minimum and no maximum.
+const NO_MAXIMUM: u8 = 0x00;
+/// An active element segment in table 0, with an offset and function indices.
+const ACTIVE_IN_TABLE_0: u8 = 0x00;
 /// An active data segment in memory 0.
 const ACTIVE_IN_MEMORY_0: u8 = 0x00;
 const PAGE: u64 = 65536;
@@ -293,6 +302,19 @@ pub fn module(functions: &[Function], export: &str, memory: &Memory) -> Option<V
 /// It exports `exports` in this order, and then its memory as `memory`. Import `i` has type `i`, and function `j`
 /// has type `K + j`: equal types are not merged. `None` as for [`module`].
 pub fn module_with(imports: &[Import], functions: &[Function], exports: &[Export], memory: &Memory) -> Option<Vec<u8>> {
+    module_with_table(imports, functions, &[], exports, memory)
+}
+
+/// As [`module_with`], with a table of function references whose entry `i + 1` is the function of index
+/// `table[i]`, imports included. Entry 0 is null, so that no function's entry is 0, which a pointer can't be.
+/// Without entries the module has no table, and is the bytes of [`module_with`].
+pub fn module_with_table(
+    imports: &[Import],
+    functions: &[Function],
+    table: &[u32],
+    exports: &[Export],
+    memory: &Memory,
+) -> Option<Vec<u8>> {
     let mut out = Vec::new();
     out.extend_from_slice(&HEADER);
 
@@ -331,6 +353,15 @@ pub fn module_with(imports: &[Import], functions: &[Function], exports: &[Export
     }
     section(&mut out, FUNCTION_SECTION, &indices)?;
 
+    if !table.is_empty() {
+        let mut tables = Vec::new();
+        count(&mut tables, 1);
+        tables.push(FUNCREF);
+        tables.push(NO_MAXIMUM);
+        count(&mut tables, table.len() + 1);
+        section(&mut out, TABLE_SECTION, &tables)?;
+    }
+
     let mut memories = Vec::new();
     count(&mut memories, 1);
     memories.push(MEMORY64_NO_MAXIMUM);
@@ -360,6 +391,20 @@ pub fn module_with(imports: &[Import], functions: &[Function], exports: &[Export
     entries.push(MEMORY_EXPORT);
     count(&mut entries, 0);
     section(&mut out, EXPORT_SECTION, &entries)?;
+
+    if !table.is_empty() {
+        let mut elements = Vec::new();
+        count(&mut elements, 1);
+        elements.push(ACTIVE_IN_TABLE_0);
+        elements.push(op::I32_CONST);
+        signed(&mut elements, 1);
+        elements.push(op::END);
+        count(&mut elements, table.len());
+        for &function in table {
+            unsigned(&mut elements, function as u64);
+        }
+        section(&mut out, ELEMENT_SECTION, &elements)?;
+    }
 
     let mut code = Vec::new();
     count(&mut code, functions.len());

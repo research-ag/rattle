@@ -20,7 +20,7 @@ use mir::{
     Statement, Ty, UnaryOp,
 };
 use std::collections::{BTreeMap, HashMap};
-use wasm_encoder::{Code, Export, Function, Import, Memory, ValType, module_with, op};
+use wasm_encoder::{Code, Export, Function, Import, Memory, ValType, module_with_table, op};
 
 /// The memory map of section 8.3 of `SPEC-step-2.md`. Below `STACK_LIMIT` nothing lives. The stack grows down
 /// from `STACK_TOP` to `STACK_LIMIT`. The statics start at `STATICS_BASE`.
@@ -122,6 +122,7 @@ pub fn module_of(
         }
         let context = Context {
             numbers: &reached.numbers,
+            table: &reached.table,
             signatures: &signatures,
             statics: &statics.addresses,
             thread_locals: &statics.thread_locals,
@@ -136,7 +137,12 @@ pub fn module_of(
         return Err(errors.join("\n"));
     }
     let memory = Memory { stack_top: STACK_TOP as i64, data_base: STATICS_BASE, data: statics.data };
-    match module_with(&linking.imports, &lowered, exports, &memory) {
+    // The table's entries are Wasm function indices, which count the imports first.
+    let mut table = Vec::new();
+    for &number in &reached.table {
+        table.push(linking.offset() + number);
+    }
+    match module_with_table(&linking.imports, &lowered, &table, exports, &memory) {
         Some(bytes) => Ok(bytes),
         None => Err(String::from("error: the module is too large")),
     }
@@ -145,6 +151,8 @@ pub fn module_of(
 /// What every function's lowering shares.
 struct Context<'c> {
     numbers: &'c HashMap<program::Key, u32>,
+    /// The instances that function pointers name, by number: a pointer's value is its position here.
+    table: &'c [u32],
     /// By function number.
     signatures: &'c [Option<Signature>],
     /// By static: its address and its size.
@@ -699,7 +707,25 @@ impl<'c, 't, 'a> Lowering<'c, 't, 'a> {
             Rvalue::SizeFrom(..) => Err(String::from("SizeFrom")),
             Rvalue::AlignFrom(..) => Err(String::from("AlignFrom")),
             Rvalue::IsSame(..) => Err(String::from("IsSame")),
-            Rvalue::FunctionPointer(..) => Err(String::from("FunctionPointer")),
+            // Task T10 of step 6: a function pointer is the index of its instance's entry in the module's one table,
+            // which the walk fills from entry 1 on: a pointer is never null. Calls through a pointer stay refused, so
+            // nothing reads the table yet.
+            Rvalue::FunctionPointer(target) => {
+                let linking = self.context.linking;
+                match program::resolve(self.table, &self.environment, &linking.functions, target)? {
+                    program::Target::Instance(key) => {
+                        let Some(number) = self.context.numbers.get(&key).copied() else {
+                            return Err(String::from("a pointer to a function that has no MIR"));
+                        };
+                        let Some(index) = self.context.table.iter().position(|&it| it == number) else {
+                            return Err(String::from("internal error: a function pointer that the walk missed"));
+                        };
+                        self.code.i64_const(index as i64 + 1);
+                        Ok(Class::Pointer)
+                    }
+                    program::Target::Import(_) => Err(String::from("a pointer to an import function")),
+                }
+            }
             Rvalue::CFunctionPointer(..) => Err(String::from("CFunctionPointer")),
             Rvalue::TablePointer(..) => Err(String::from("TablePointer")),
             // Section 8.5 of `SPEC-step-6.md`: one thread, so the thread local's one copy, after the statics.
