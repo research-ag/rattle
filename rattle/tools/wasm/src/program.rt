@@ -185,6 +185,11 @@ pub fn walk<'u>(
         too_many: false,
     };
     for root in roots {
+        if found.order.len() >= MAX_INSTANCES {
+            found.errors = vec![format!("error: more than {MAX_INSTANCES} instances")];
+            found.too_many = true;
+            return found;
+        }
         let key = Key { id: root.id(), arguments: Vec::new() };
         found.numbers.insert(key.clone(), found.order.len() as u32);
         found.order.push(Instance { key, function: *root, name: String::from(root.name().as_str()) });
