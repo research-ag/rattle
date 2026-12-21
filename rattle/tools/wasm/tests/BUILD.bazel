@@ -94,6 +94,10 @@ PROGRAMS = [
     ("vec_try", 37),
     ("heap_align", 38),
     ("vec_of_boxes", 39),
+    # Step 6, T10: the forms that `library/heap` needs
+    ("copy_overlap", 40),
+    ("saturating", 41),
+    ("trailing_zeros", 42),
 ]
 
 # Programs whose statics are built by a `const fn`.
@@ -110,7 +114,7 @@ HEAP = [
     "heap_abort",
 ]
 
-CONST_EVAL = ["statics", "static_ref", "atomics", "static_repeat", "refuses_four_gib", "drop_glue", "max_strict"]
+CONST_EVAL = ["statics", "static_ref", "atomics", "static_repeat", "refuses_four_gib", "drop_glue", "max_strict", "copy_overlap", "saturating", "trailing_zeros"]
 
 # The programs that `mir_to_wasm` compiles so far. It grows task by task, up to all of `PROGRAMS`.
 WASM = [name for name, _ in PROGRAMS[:17]] + [
@@ -178,6 +182,10 @@ WASM = [name for name, _ in PROGRAMS[:17]] + [
     "copy_bulk",
     # Step 6, T2: thread locals and pages
     "pages",
+    # Step 6, T10: the forms that `library/heap` needs
+    "copy_overlap",
+    "saturating",
+    "trailing_zeros",
     # Step 6, T3: programs that allocate
     "boxed",
     "vec_box",
