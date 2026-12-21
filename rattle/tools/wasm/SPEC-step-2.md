@@ -576,7 +576,7 @@ Find a static's declaration by the `id` field of `mir::Static`, which is what `S
 |---|---|
 | `Scalar(ty, bits)` | The low bytes of `bits`, little-endian, in the size of the class: `Bool` 1; `Int` 1, 2, 4 or 8; `Pointer` 8; `Unit` 0. Refuse other classes. |
 | `Aggregate(ty, variant, fields)` | For field `i` of `fields`: write it at `shape.field(variant, i)`'s offset. Then, if `tag_of_variant(variant)` is `Some(n)`: write `n` at the tag's offset in the tag's size. |
-| `Repeat(ty, count, element)` | `ty` is the array type. The bytes of `element.get()` stand at `i * size(element type)` for each `i` below `count`. Write the first element once and copy its bytes to the others. The count can be very large: do not write each element with a call of its own, and copy nothing when the element's size is 0. |
+| `Repeat(ty, count, element)` | `ty` is the array type. The bytes of `element.get()` stand at `i * size(element type)` for each `i` below `count`. If `count` is 0, there is no element: write nothing. Otherwise write the first element once and copy its bytes to the others. The count can be very large: do not write each element with a call of its own, and copy nothing when the element's size is 0. |
 | `Static(id, offset)` | 8 bytes: the address of that static plus `offset`. |
 | `Function(..)`, `Table(..)` | Refuse. |
 
