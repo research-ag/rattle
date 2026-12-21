@@ -314,3 +314,25 @@ Rule R12 made me take out what I had written for a form that no test reaches: `S
 pointer types, operators on pointers (section 8.1 allows comparisons), and `Fetch` with `BitAnd`, `BitOr` or
 `BitXor` (`core`'s `fetch_or` is a loop on `exchange`, so `atomics` never produces `Fetch(BitOr)`). They are refused
 by name.
+
+## Review fixes
+
+Five findings of a CodeRabbit review of pull request 3, each fixed in its own commit:
+
+1. `dump` printed `stride 0` for an array of no elements; it now prints the element's size. Hand check: a probe
+   with `[u64; 0]` printed `stride 0` before and `stride 8` after. No dump of a test program changed by it.
+2. A `Repeat` of a zero-sized element emitted a loop that counted to its length. It now emits nothing after its
+   checks. `zero_sized` passes `[(); 1 << 40]`: before the fix its module ran in `wasmtime` until it was killed
+   after 15 seconds; now it returns 9 at once, and natively and under the interpreter it was fast before and after.
+3. A repeated constant in a static was written once per element. Now the first element is written and copied to
+   the others, after a bounds check. The new program `static_repeat` (status 70) has `[(u16, u32); 3000]`, read
+   at its first, middle and last element, and a static of `[(); 1 << 40]`: the old tool did not finish its
+   compile in 30 seconds, the new one takes about a second.
+4. `atomics` now puts the results of both `compare_exchange` calls and of `fetch_or` into its status: 80 three
+   ways, as computed by hand.
+5. The encoder refuses a section, a function body or a data segment longer than `u32::MAX` bytes, through a
+   function `length` with a unit test (`lengths_fit_32_bits`). The tool then reports "the module is too large".
+
+After them: 40 programs, `bazel test //tools/wasm/...` 123 of 123, `check.sh` 43 `ok` lines, 41 modules that
+validate. Against the tool at `f93f8e76`, every module and every dump is byte-identical except those of `atomics`
+and `zero_sized`, whose sources changed.
