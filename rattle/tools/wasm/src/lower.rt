@@ -1218,6 +1218,10 @@ impl<'c, 't, 'a> Lowering<'c, 't, 'a> {
         };
         let class = types::class_of(self.table, element)?;
         let (stride, _) = frame::size_and_align(class);
+        if stride == 0 {
+            // Nothing to write, and an operand has no effect: a loop would only count, maybe for a very long time.
+            return Ok(());
+        }
 
         self.code.i64_const(as_i64(count)?);
         self.code.local_set(self.t64);
