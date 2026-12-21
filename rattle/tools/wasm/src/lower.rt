@@ -35,8 +35,8 @@ pub struct Signature {
     pub results: Vec<ValType>,
 }
 
-/// The module, or every error.
-pub fn program(units: &[Unit], limits: CompilationConfig, name: &str) -> Result<Vec<u8>, String> {
+/// `compile-plain`: the module of the MIR as given, or every error.
+pub fn program_plain(units: &[Unit], limits: CompilationConfig, name: &str) -> Result<Vec<u8>, String> {
     let functions = program::index(units);
     let main = program::find_main(&functions, name)?;
     let items = types::items(units, limits);
@@ -47,12 +47,12 @@ pub fn program(units: &[Unit], limits: CompilationConfig, name: &str) -> Result<
     module_of(units, &mut types, &reached, &Linking::program(), &exports)
 }
 
-/// `compile-o3`: the module of a program from its optimized MIR, by section 8.5 of `SPEC-step-5.md`. `main` is found
-/// on the units as given, so that its error is that of `compile`, and then again by its id.
-pub fn program_o3(units: &[Unit], limits: CompilationConfig, name: &str) -> Result<Vec<u8>, String> {
+/// `compile`: the module of a program from its optimized MIR, by section 8.5 of `SPEC-step-5.md`. `main` is found on
+/// the units as given, so that its error is that of `compile-plain`, and then again by its id.
+pub fn program(units: &[Unit], limits: CompilationConfig, name: &str) -> Result<Vec<u8>, String> {
     let main = program::find_main(&program::index(units), name)?.id();
     let optimized = crate::optimize::units(units, vec![main], limits)?;
-    program(&optimized, limits, name)
+    program_plain(&optimized, limits, name)
 }
 
 /// How a module's functions reach outside it. A program's module has no import; a canister's has those of

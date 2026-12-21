@@ -16,9 +16,9 @@ use limits::CompilationConfig;
 use mir::{Body, FunctionRef, IntTy, Operand, Rvalue, Statement, Ty};
 use std::collections::BTreeMap;
 
-/// The dump, and its error lines: those of the walk, and those of statics that can't be laid out. The
-/// error lines are also part of the dump.
-pub fn program(units: &[Unit], limits: CompilationConfig, name: &str) -> Result<(String, Vec<String>), String> {
+/// `dump-plain`: the dump of the MIR as given, and its error lines: those of the walk, and those of statics that
+/// can't be laid out. The error lines are also part of the dump.
+pub fn program_plain(units: &[Unit], limits: CompilationConfig, name: &str) -> Result<(String, Vec<String>), String> {
     let functions = program::index(units);
     let main = program::find_main(&functions, name)?;
     let items = types::items(units, limits);
@@ -29,8 +29,9 @@ pub fn program(units: &[Unit], limits: CompilationConfig, name: &str) -> Result<
     Ok(render(units, &mut table, &functions, &type_names, &reached, &Linking::program(), &[]))
 }
 
-/// The dump of a canister, by section 8.9 of `SPEC-step-4.md`, or the errors found before the walk.
-pub fn canister(units: &[Unit], limits: CompilationConfig) -> Result<(String, Vec<String>), String> {
+/// `dump-canister-plain`: the dump of a canister's MIR as given, by section 8.9 of `SPEC-step-4.md`, or the errors
+/// found before the walk.
+pub fn canister_plain(units: &[Unit], limits: CompilationConfig) -> Result<(String, Vec<String>), String> {
     let functions = program::index(units);
     let items = types::items(units, limits);
     let mut table = Types::new(&items);
@@ -38,8 +39,8 @@ pub fn canister(units: &[Unit], limits: CompilationConfig) -> Result<(String, Ve
     Ok(canister_from(units, &functions, &mut table, &plan))
 }
 
-/// `dump-canister-o3`: the same for the optimized units, by section 8.4 of `SPEC-step-5.md`.
-pub fn canister_o3(units: &[Unit], limits: CompilationConfig) -> Result<(String, Vec<String>), String> {
+/// `dump-canister`: the same for the optimized units, by section 8.4 of `SPEC-step-5.md`.
+pub fn canister(units: &[Unit], limits: CompilationConfig) -> Result<(String, Vec<String>), String> {
     let entries = canister::entries(units, limits)?;
     let optimized = crate::optimize::units(units, entries.ids.clone(), limits)?;
     let functions = program::index(&optimized);
@@ -71,12 +72,12 @@ fn canister_from(
     render(units, table, functions, &type_names, &reached, &linking, &lines)
 }
 
-/// `dump-o3`: the dump of a program from its optimized MIR, by section 8.5 of `SPEC-step-5.md`. `main` is found on
-/// the units as given, so that its error is that of `dump`.
-pub fn program_o3(units: &[Unit], limits: CompilationConfig, name: &str) -> Result<(String, Vec<String>), String> {
+/// `dump`: the dump of a program from its optimized MIR, by section 8.5 of `SPEC-step-5.md`. `main` is found on the
+/// units as given, so that its error is that of `dump-plain`.
+pub fn program(units: &[Unit], limits: CompilationConfig, name: &str) -> Result<(String, Vec<String>), String> {
     let main = program::find_main(&program::index(units), name)?.id();
     let optimized = crate::optimize::units(units, vec![main], limits)?;
-    program(&optimized, limits, name)
+    program_plain(&optimized, limits, name)
 }
 
 /// The dump of the instances: after the first line, `header`, then each instance, the walk's errors and the

@@ -201,8 +201,8 @@ pub fn exports(plan: &Plan<'_>, linking: &Linking) -> Vec<Export> {
     out
 }
 
-/// The canister's module, or every error.
-pub fn module(units: &[Unit], limits: CompilationConfig) -> Result<Vec<u8>, String> {
+/// `canister-plain`: the module of the canister's MIR as given, or every error.
+pub fn module_plain(units: &[Unit], limits: CompilationConfig) -> Result<Vec<u8>, String> {
     let functions = program::index(units);
     let items = types::items(units, limits);
     let mut table = Types::new(&items);
@@ -278,8 +278,8 @@ impl Entries {
     }
 }
 
-/// `canister-o3`: the canister's module from its optimized MIR, or every error. It writes nothing of the plain path.
-pub fn module_o3(units: &[Unit], limits: CompilationConfig) -> Result<Vec<u8>, String> {
+/// `canister`: the canister's module from its optimized MIR, or every error. It never falls back to the plain path.
+pub fn module(units: &[Unit], limits: CompilationConfig) -> Result<Vec<u8>, String> {
     let entries = entries(units, limits)?;
     let optimized = crate::optimize::units(units, entries.ids.clone(), limits)?;
     let functions = program::index(&optimized);

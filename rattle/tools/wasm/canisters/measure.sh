@@ -3,8 +3,8 @@
 # SPDX-License-Identifier: Apache-2.0
 
 # The instruction counts of section 9.2 of `SPEC-step-5.md`. It builds four modules of `generic` and of `library`:
-# plain (`canister`), plain after `wasm-opt -O3`, optimized (`canister-o3`), and optimized after `wasm-opt -O3`, the
-# release build. It plays the queries of `measure-cases.txt` on each build of `generic` and `cost` on each build of
+# plain (`canister-plain`), plain after `wasm-opt -O3`, the default path (`canister`) without wasm-opt, and the
+# default path after `wasm-opt -O3`, the release build. It plays the queries of `measure-cases.txt` on each build of `generic` and `cost` on each build of
 # `library`, checks every result of `generic` against what it computes from the argument, and prints a table. It
 # fails on a wrong result, and unless the release build's sort of the descending and of the shuffled 64 bytes takes
 # at most a fifth of the plain count after `wasm-opt`. Run it from `rattle/`, with `POCKET_IC_BIN` naming the
@@ -23,18 +23,18 @@ cargo build --quiet --release --manifest-path "$here/runner/Cargo.toml" || exit 
 
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
-KINDS="plain plain-opt o3 o3-opt"
+KINDS="plain plain-opt default release"
 for kind in $KINDS; do mkdir "$scratch/$kind"; done
 failed=0
 
 for name in generic library; do
-  cp "bazel-bin/$here/${name}_wasm.wasm" "$scratch/plain/$name.wasm"
-  cp "bazel-bin/$here/${name}_o3_wasm.wasm" "$scratch/o3/$name.wasm"
-  for kind in plain o3; do
-    chmod u+w "$scratch/$kind/$name.wasm"
-    wasm-opt -O3 --enable-memory64 --enable-bulk-memory "$scratch/$kind/$name.wasm" -o "$scratch/$kind-opt/$name.wasm" \
-      || failed=1
-  done
+  cp "bazel-bin/$here/${name}_plain_wasm.wasm" "$scratch/plain/$name.wasm"
+  cp "bazel-bin/$here/${name}_wasm.wasm" "$scratch/default/$name.wasm"
+  chmod u+w "$scratch/plain/$name.wasm" "$scratch/default/$name.wasm"
+  wasm-opt -O3 --enable-memory64 --enable-bulk-memory "$scratch/plain/$name.wasm" -o "$scratch/plain-opt/$name.wasm" \
+    || failed=1
+  wasm-opt -O3 --enable-memory64 --enable-bulk-memory "$scratch/default/$name.wasm" -o "$scratch/release/$name.wasm" \
+    || failed=1
 done
 for file in "$scratch"/*/*.wasm; do
   wasm-tools validate "$file" || failed=1
@@ -55,7 +55,7 @@ import sys
 
 scratch, inputs = sys.argv[1:]
 CASES = [line.split() for line in open(inputs) if line.strip() and not line.startswith("#")]
-KINDS = ["plain", "plain-opt", "o3", "o3-opt"]
+KINDS = ["plain", "plain-opt", "default", "release"]
 # The inputs whose instructions for each swap are shown, and whose release count the guard bounds.
 MOST_SWAPS = {"descending", "random"}
 
@@ -102,7 +102,7 @@ for kind in KINDS:
         counts[kind, "cost", "-"] = int.from_bytes(bytes.fromhex(cost[-1])[:8], "little")
 
 show = lambda n: f"{n:,}" if n is not None else "-"
-print("| Method | Input | Swaps | Plain, raw | Plain, after wasm-opt | Optimized, raw | Release | Release / plain after wasm-opt | Plain per swap | Release per swap |")
+print("| Method | Input | Swaps | Plain, raw | Plain, after wasm-opt | Default, no wasm-opt | Release | Release / plain after wasm-opt | Plain per swap | Release per swap |")
 print("|---|---|---|---|---|---|---|---|---|---|")
 for method, name, hexed in CASES + [["cost", "-", "-"]]:
     cells = [counts.get((kind, method, name)) for kind in KINDS]
@@ -114,7 +114,7 @@ for method, name, hexed in CASES + [["cost", "-", "-"]]:
           f"{show(cells[1])} | {show(cells[2])} | {show(cells[3])} | {ratio} | {per(cells[1])} | {per(cells[3])} |")
 
 for name in sorted(MOST_SWAPS):
-    plain, release = counts.get(("plain-opt", "sort", name)), counts.get(("o3-opt", "sort", name))
+    plain, release = counts.get(("plain-opt", "sort", name)), counts.get(("release", "sort", name))
     if plain is None or release is None or 5 * release > plain:
         print(f"FAILED measure: the release build's sort of the {name} bytes takes {show(release)} instructions, "
               f"more than a fifth of {show(plain)}")

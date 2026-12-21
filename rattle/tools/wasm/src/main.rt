@@ -29,13 +29,13 @@ use std::process::ExitCode;
 
 const USAGE: &str = "usage: mir_to_wasm list MIR...
        mir_to_wasm dump CRATE MIR...
-       mir_to_wasm dump-o3 CRATE MIR...
+       mir_to_wasm dump-plain CRATE MIR...
        mir_to_wasm compile CRATE OUTPUT MIR...
-       mir_to_wasm compile-o3 CRATE OUTPUT MIR...
+       mir_to_wasm compile-plain CRATE OUTPUT MIR...
        mir_to_wasm dump-canister MIR...
-       mir_to_wasm dump-canister-o3 MIR...
+       mir_to_wasm dump-canister-plain MIR...
        mir_to_wasm canister OUTPUT MIR...
-       mir_to_wasm canister-o3 OUTPUT MIR...";
+       mir_to_wasm canister-plain OUTPUT MIR...";
 
 fn main() -> ExitCode {
     let Ok(mut arguments) = std::env::try_args() else {
@@ -62,6 +62,7 @@ fn print(text: &str) {
 fn run(words: &[String]) -> Result<(), String> {
     match words {
         [command, files @ ..] if command.as_str() == "list" && !files.is_empty() => list(files),
+        // The default path: one run of the compiler's MIR optimizer, then the lowering (`SPEC-step-5.md`).
         [command, name, files @ ..] if command.as_str() == "dump" && !files.is_empty() => {
             let (units, limits) = read_all(files)?;
             show(dump::program(&units, limits, name)?)
@@ -82,24 +83,24 @@ fn run(words: &[String]) -> Result<(), String> {
             fs::write(output.as_str(), &bytes)
                 .map_err(|error| format!("error: can't write {output}: {error}"))
         }
-        // The optimized path: the same, after one run of the compiler's MIR optimizer (`SPEC-step-5.md`).
-        [command, name, files @ ..] if command.as_str() == "dump-o3" && !files.is_empty() => {
+        // The plain path: the MIR as the front end wrote it, without the optimizer.
+        [command, name, files @ ..] if command.as_str() == "dump-plain" && !files.is_empty() => {
             let (units, limits) = read_all(files)?;
-            show(dump::program_o3(&units, limits, name)?)
+            show(dump::program_plain(&units, limits, name)?)
         }
-        [command, files @ ..] if command.as_str() == "dump-canister-o3" && !files.is_empty() => {
+        [command, files @ ..] if command.as_str() == "dump-canister-plain" && !files.is_empty() => {
             let (units, limits) = read_all(files)?;
-            show(dump::canister_o3(&units, limits)?)
+            show(dump::canister_plain(&units, limits)?)
         }
-        [command, name, output, files @ ..] if command.as_str() == "compile-o3" && !files.is_empty() => {
+        [command, name, output, files @ ..] if command.as_str() == "compile-plain" && !files.is_empty() => {
             let (units, limits) = read_all(files)?;
-            let bytes = lower::program_o3(&units, limits, name)?;
+            let bytes = lower::program_plain(&units, limits, name)?;
             fs::write(output.as_str(), &bytes)
                 .map_err(|error| format!("error: can't write {output}: {error}"))
         }
-        [command, output, files @ ..] if command.as_str() == "canister-o3" && !files.is_empty() => {
+        [command, output, files @ ..] if command.as_str() == "canister-plain" && !files.is_empty() => {
             let (units, limits) = read_all(files)?;
-            let bytes = canister::module_o3(&units, limits)?;
+            let bytes = canister::module_plain(&units, limits)?;
             fs::write(output.as_str(), &bytes)
                 .map_err(|error| format!("error: can't write {output}: {error}"))
         }

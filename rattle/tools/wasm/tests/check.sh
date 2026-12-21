@@ -2,9 +2,10 @@
 # Copyright 2026 Anthropic PBC
 # SPDX-License-Identifier: Apache-2.0
 
-# Runs each test program's WebAssembly module in wasmtime, and checks it against expected.txt. Then it does the same
-# with each module after `wasm-opt -O3`. Then the same for the optimized path of `SPEC-step-5.md` (`compile-o3`),
-# before and after `wasm-opt`, with ` (o3)` and ` (o3, wasm-opt)`.
+# Runs each test program's WebAssembly module in wasmtime, and checks it against expected.txt and traps.txt, in four
+# builds. The release build comes first, without a mark: the module of `compile`, which runs the compiler's MIR
+# optimizer, after `wasm-opt -O3`. Then the same module without wasm-opt, marked ` (no wasm-opt)`, and the module of
+# `compile-plain`, without the MIR optimizer, before and after wasm-opt, marked ` (plain)` and ` (plain, wasm-opt)`.
 # Run it from `rattle/`. It runs outside Bazel's sandbox, so that it finds wasm-tools, wasmtime and wasm-opt.
 
 set -uo pipefail
@@ -78,20 +79,61 @@ check_trap() {
   fi
 }
 
-while read -r name expected; do
-  check_result "$name" "$name" "$out/${name}_wasm.wasm" "$expected"
-done < "$out/expected.txt"
+# run_pass DIR MARK: each module DIR/NAME.wasm, with the label NAME followed by MARK.
+run_pass() {
+  local dir=$1 mark=$2
+  while read -r name expected; do
+    [ -f "$dir/$name.wasm" ] && check_result "$name$mark" "$name$mark" "$dir/$name.wasm" "$expected"
+  done < "$out/expected.txt"
+  while read -r name text; do
+    [ -f "$dir/$name.wasm" ] && check_trap "$name$mark" "$name$mark" "$dir/$name.wasm" "$text"
+  done < "$out/traps.txt"
+}
 
-while read -r name text; do
-  check_trap "$name" "$name" "$out/${name}_wasm.wasm" "$text"
-done < "$out/traps.txt"
+# collect SUFFIX DIR: copies each built module `NAME${SUFFIX}.wasm` to DIR/NAME.wasm.
+collect() {
+  local suffix=$1 dir=$2
+  mkdir -p "$dir"
+  cat "$out/expected.txt" "$out/traps.txt" | while read -r name _; do
+    cp "$out/${name}${suffix}.wasm" "$dir/$name.wasm"
+  done
+}
+
+# optimise FROM TO MARK: each module of FROM after `wasm-opt -O3`, in TO. A module that wasm-opt refuses fails.
+optimise() {
+  local from=$1 to=$2 mark=$3
+  mkdir -p "$to"
+  for module in "$from"/*.wasm; do
+    local name
+    name=$(basename "$module" .wasm)
+    if ! wasm-opt "${WASM_OPT_FLAGS[@]}" "$module" -o "$to/$name.wasm" 2> "$scratch/errors"; then
+      echo "FAILED $name$mark: wasm-opt refused it: $(head -n 1 "$scratch/errors")"
+      failed=1
+    fi
+  done
+}
+
+collect _wasm "$scratch/default"
+collect _plain_wasm "$scratch/plain"
+optimise "$scratch/default" "$scratch/release" ""
+optimise "$scratch/plain" "$scratch/plain-opt" " (plain, wasm-opt)"
+
+# The release build.
+run_pass "$scratch/release" ""
+
+# The default path without wasm-opt.
+run_pass "$scratch/default" " (no wasm-opt)"
 
 tool=bazel-bin/tools/wasm/mir_to_wasm
 
-# The first line of a dump counts the instances.
+mir_of() {
+  bazel cquery --output=starlark --starlark:expr='" ".join([f.path for f in providers(target)["//bazel:rules.bzl%CrateInfo"].mir.to_list()])' //tools/wasm/tests:$1 2> /dev/null
+}
+
+# The first line of a dump counts the instances. They count what this tool instantiates, so they are on the plain path:
+# on the default path the compiler's optimizer has already inlined and dropped most of them.
 while read -r name count; do
-  mir=$(bazel cquery --output=starlark --starlark:expr='" ".join([f.path for f in providers(target)["//bazel:rules.bzl%CrateInfo"].mir.to_list()])' //tools/wasm/tests:$name 2> /dev/null)
-  first=$("$tool" dump "$name" $mir 2> /dev/null | head -n 1)
+  first=$("$tool" dump-plain "$name" $(mir_of "$name") 2> /dev/null | head -n 1)
   case "$first" in
     "instances: $count of "*) echo "ok instances ($name)" ;;
     *)
@@ -101,70 +143,39 @@ while read -r name count; do
   esac
 done < "$out/instances.txt"
 
-# The same input gives the same bytes.
+# The same input gives the same bytes, on both paths.
 for program in primes statics closure; do
-  mir=$(bazel cquery --output=starlark --starlark:expr='" ".join([f.path for f in providers(target)["//bazel:rules.bzl%CrateInfo"].mir.to_list()])' //tools/wasm/tests:$program 2> /dev/null)
-  if [ -z "$mir" ]; then
-    echo "FAILED determinism: can't find the MIR files of $program"
-    failed=1
-  elif "$tool" compile $program "$scratch/first.wasm" $mir && "$tool" compile $program "$scratch/second.wasm" $mir \
-    && cmp -s "$scratch/first.wasm" "$scratch/second.wasm" && cmp -s "$scratch/first.wasm" "$out/${program}_wasm.wasm"; then
-    echo "ok determinism ($program)"
+  mir=$(mir_of "$program")
+  for path in default plain; do
+    if [ $path = default ]; then
+      command=compile mark="" built="$out/${program}_wasm.wasm"
+    else
+      command=compile-plain mark=", plain" built="$out/${program}_plain_wasm.wasm"
+    fi
+    if [ -n "$mir" ] && "$tool" $command $program "$scratch/first.wasm" $mir \
+      && "$tool" $command $program "$scratch/second.wasm" $mir && cmp -s "$scratch/first.wasm" "$scratch/second.wasm" \
+      && cmp -s "$scratch/first.wasm" "$built"; then
+      echo "ok determinism ($program$mark)"
+    else
+      echo "FAILED determinism ($program$mark): two runs of $command didn't give the bytes of the built module"
+      failed=1
+    fi
+  done
+done
+
+# A helper target of a crate names the same crate: `gcd.baseline` has the module of `gcd`, on both paths.
+for suffix in _wasm _plain_wasm; do
+  mark=$([ $suffix = _wasm ] || echo ", plain")
+  if cmp -s "$out/gcd_baseline$suffix.wasm" "$out/gcd$suffix.wasm"; then
+    echo "ok crate name (gcd.baseline$mark)"
   else
-    echo "FAILED determinism: two runs on $program gave different bytes"
+    echo "FAILED crate name$mark: the module of gcd.baseline differs from that of gcd"
     failed=1
   fi
 done
 
-# A helper target of a crate names the same crate: `gcd.baseline` has the module of `gcd`.
-if cmp -s "$out/gcd_baseline_wasm.wasm" "$out/gcd_wasm.wasm"; then
-  echo "ok crate name (gcd.baseline)"
-else
-  echo "FAILED crate name: the module of gcd.baseline differs from that of gcd"
-  failed=1
-fi
-
-# The second pass: each module after `wasm-opt -O3`, with the same expectation.
-mkdir "$scratch/opt"
-optimise() {
-  if ! wasm-opt "${WASM_OPT_FLAGS[@]}" "$out/${1}_wasm.wasm" -o "$scratch/opt/$1.wasm" 2> "$scratch/errors"; then
-    echo "FAILED $1 (wasm-opt): wasm-opt refused it: $(head -n 1 "$scratch/errors")"
-    failed=1
-    return 1
-  fi
-}
-while read -r name expected; do
-  optimise "$name" && check_result "$name (wasm-opt)" "$name (wasm-opt)" "$scratch/opt/$name.wasm" "$expected"
-done < "$out/expected.txt"
-while read -r name text; do
-  optimise "$name" && check_trap "$name (wasm-opt)" "$name (wasm-opt)" "$scratch/opt/$name.wasm" "$text"
-done < "$out/traps.txt"
-
-# The third pass: each program of expected.txt from its optimized module, with the same expectation.
-while read -r name expected; do
-  check_result "$name (o3)" "$name (o3)" "$out/${name}_o3_wasm.wasm" "$expected"
-done < "$out/expected.txt"
-for program in primes statics closure; do
-  mir=$(bazel cquery --output=starlark --starlark:expr='" ".join([f.path for f in providers(target)["//bazel:rules.bzl%CrateInfo"].mir.to_list()])' //tools/wasm/tests:$program 2> /dev/null)
-  if [ -n "$mir" ] && "$tool" compile-o3 $program "$scratch/first.wasm" $mir \
-    && "$tool" compile-o3 $program "$scratch/second.wasm" $mir && cmp -s "$scratch/first.wasm" "$scratch/second.wasm" \
-    && cmp -s "$scratch/first.wasm" "$out/${program}_o3_wasm.wasm"; then
-    echo "ok determinism ($program, o3)"
-  else
-    echo "FAILED determinism ($program, o3): two runs of compile-o3 didn't give the bytes of the built module"
-    failed=1
-  fi
-done
-
-# The fourth pass: the optimized modules after `wasm-opt -O3`.
-mkdir "$scratch/o3-opt"
-while read -r name expected; do
-  if ! wasm-opt "${WASM_OPT_FLAGS[@]}" "$out/${name}_o3_wasm.wasm" -o "$scratch/o3-opt/$name.wasm" 2> "$scratch/errors"; then
-    echo "FAILED $name (o3, wasm-opt): wasm-opt refused it: $(head -n 1 "$scratch/errors")"
-    failed=1
-    continue
-  fi
-  check_result "$name (o3, wasm-opt)" "$name (o3, wasm-opt)" "$scratch/o3-opt/$name.wasm" "$expected"
-done < "$out/expected.txt"
+# The plain path, before and after wasm-opt.
+run_pass "$scratch/plain" " (plain)"
+run_pass "$scratch/plain-opt" " (plain, wasm-opt)"
 
 exit $failed

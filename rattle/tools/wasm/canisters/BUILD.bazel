@@ -64,12 +64,12 @@ rattle_library(
     for name in ["hello", "echo", "counter", "library", "chain"]
 ]
 
-# The optimized path of `SPEC-step-5.md`: `canister-o3`.
+# The plain path (section 0 of `SPEC-step-5.md`): `canister-plain`, without the compiler's MIR optimizer.
 [
     canister_module(
-        name = name + "_o3_wasm",
+        name = name + "_plain_wasm",
         canister = ":" + name,
-        optimized = True,
+        optimized = False,
     )
     for name in ["hello", "echo", "counter", "library", "chain"]
 ]
@@ -90,9 +90,9 @@ canister_module(
 )
 
 canister_module(
-    name = "generic_o3_wasm",
+    name = "generic_plain_wasm",
     canister = ":generic",
-    optimized = True,
+    optimized = False,
 )
 
 crate_mir(
@@ -146,13 +146,13 @@ REFUSED = [
     for name, error in REFUSED
 ]
 
-# The same on the optimized path: the crate is refused before the optimizer runs.
+# The same on the plain path: on the default path the crate is refused before the optimizer runs.
 [
     canister_refusal_test(
-        name = name + "_o3",
+        name = name + "_plain",
         canister = ":" + name,
         error = error,
-        optimized = True,
+        optimized = False,
     )
     for name, error in REFUSED
 ]
