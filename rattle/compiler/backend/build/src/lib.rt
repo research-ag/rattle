@@ -154,6 +154,30 @@ where
     Ok(built)
 }
 
+/// The program's MIR after the passes and the MIR optimizer that `config` picks, for a backend that
+/// isn't in this crate, such as `tools/wasm`. `None` means that they changed nothing.
+///
+/// SPIKE: no theorem is stated, and the copies that a descriptor may lead to are dropped. One thread
+/// and no profile, so that the output doesn't depend on the machine.
+pub fn optimized_mir<level l>(
+    program: Program<'_>,
+    mut config: Config,
+    pool: &Pool,
+) -> Result<Option<Vec<Unit>>, BuildError>
+where
+    l >= 1,
+    logic l
+{
+    let units = passes::run(config.passes(), program, pool)?;
+    let profile = profile::Profile::none();
+    let optimizer = config.optimizer_mut();
+    let optimized = optimize::run(units, optimizer, program, &profile, &Outgrown::none(), pool)?;
+    match optimized.units {
+        Units::Changed(units) => Ok(Some(units)),
+        Units::Given(_) => Ok(None),
+    }
+}
+
 /// A dev build of the program, once the MIR optimizer has rewritten the library.
 fn over_library<level l>(
     units: Units<'_>,

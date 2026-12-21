@@ -12,6 +12,8 @@ rattle_binary(
     deps = [
         "//compiler/backend/abi/layout",
         "//compiler/backend/bodies:mir_library",
+        "//compiler/backend/build:backend",
+        "//compiler/pool",
         "//compiler/backend/codegen",
         "//compiler/base",
         "//compiler/cli/header:file_header",

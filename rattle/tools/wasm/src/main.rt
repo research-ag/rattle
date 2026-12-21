@@ -26,7 +26,9 @@ use std::process::ExitCode;
 
 const USAGE: &str = "usage: mir_to_wasm list MIR...
        mir_to_wasm dump CRATE MIR...
-       mir_to_wasm compile CRATE OUTPUT MIR...";
+       mir_to_wasm compile CRATE OUTPUT MIR...
+       mir_to_wasm dump-o3 CRATE MIR...
+       mir_to_wasm compile-o3 CRATE OUTPUT MIR...";
 
 fn main() -> ExitCode {
     let Ok(mut arguments) = std::env::try_args() else {
@@ -68,6 +70,27 @@ fn run(words: &[String]) -> Result<(), String> {
         }
         [command, name, output, files @ ..] if command.as_str() == "compile" && !files.is_empty() => {
             let (units, limits) = read_all(files)?;
+            let bytes = lower::program(&units, limits, name)?;
+            fs::write(output.as_str(), &bytes)
+                .map_err(|error| format!("error: can't write {output}: {error}"))
+        }
+        // SPIKE: the same, after the compiler's own whole-program passes and MIR optimizer, as `-O3`.
+        [command, name, files @ ..] if command.as_str() == "dump-o3" && !files.is_empty() => {
+            let (units, limits) = read_all(files)?;
+            let units = optimized(units, limits, name)?;
+            let (text, errors) = dump::program(&units, limits, name)?;
+            io::stdout()
+                .write_all(text.as_bytes())
+                .map_err(|error| format!("error: can't print the dump: {error}"))?;
+            if errors.is_empty() {
+                Ok(())
+            } else {
+                Err(errors.join("\n"))
+            }
+        }
+        [command, name, output, files @ ..] if command.as_str() == "compile-o3" && !files.is_empty() => {
+            let (units, limits) = read_all(files)?;
+            let units = optimized(units, limits, name)?;
             let bytes = lower::program(&units, limits, name)?;
             fs::write(output.as_str(), &bytes)
                 .map_err(|error| format!("error: can't write {output}: {error}"))
@@ -151,6 +174,25 @@ fn list(paths: &[String]) -> Result<(), String> {
     io::stdout()
         .write_all(text.as_bytes())
         .map_err(|error| format!("error: can't print the list: {error}"))
+}
+
+/// SPIKE: the program after the passes and the MIR optimizer of `-O3 --whole-program`, on one thread.
+fn optimized(units: Vec<Unit>, limits: CompilationConfig, name: &str) -> Result<Vec<Unit>, String> {
+    let program = backend::Program {
+        crates: &units,
+        hints: &[],
+        assembly: &[],
+        main: main_id(name),
+        limits,
+        runtime: codegen::runtime_config(),
+    };
+    let config = backend::Config::o3(backend::Scope::WholeProgram);
+    let pool = pool::Pool::new(1);
+    match backend::optimized_mir(program, config, &pool) {
+        Ok(Some(changed)) => Ok(changed),
+        Ok(None) => Ok(units),
+        Err(_) => Err(String::from("error: the MIR optimizer failed on this program")),
+    }
 }
 
 /// The id of the program's `main`.
