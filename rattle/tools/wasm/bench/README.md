@@ -76,7 +76,7 @@ Module sizes, in bytes:
 
 What the numbers say:
 
-- After `wasm-opt`, Rattle takes as many instructions as Motoko `_wrapping`, or fewer, on every task but `collatz`: the same on `mix` and `xorshift`, fewer on `gcd`, `primes` and `fib`. Neither side checks its arithmetic there. On `collatz` the release build takes 5 % more than Motoko `_wrapping`, 19,446,914 against 18,607,254. The plain path took 18,587,248 there, level with Motoko. Why the optimizer costs `collatz` about 860,000 instructions hasn't been traced yet.
+- After `wasm-opt`, Rattle takes as many instructions as Motoko `_wrapping`, or fewer, on every task but `collatz`: the same on `mix` and `xorshift`, fewer on `gcd`, `primes` and `fib`. Neither side checks its arithmetic there. On `collatz` the release build takes 5 % more than Motoko `_wrapping`, 19,446,914 against 18,607,254. The plain path took 18,587,248 there, level with Motoko. The section below says why.
 - The compiler's optimizer changes two counts after `wasm-opt`: `primes` falls from 8,856,237 on the plain path to 8,614,359, and `collatz` rises from 18,587,248 to 19,446,914. The other five are the same on both paths.
 - Motoko `_checked` shows what Motoko pays for its run-time checks: 1.3 to 2.4 times its own `_wrapping` count on tasks 2 to 5, and 1.9 and 1.8 times on `mix` and `xorshift`, where only the loop counter is checked. A proved Rattle program gets the same safety from its proofs, without instructions. That is a statement about the language's design, not something this benchmark measured: no benchmark crate is proved.
 - Before `wasm-opt`, Rattle's module is the slower one on `mix`, `collatz`, `primes` and `xorshift`, and the faster one on `gcd` and `fib`. The tool's lowering doesn't optimise (rule R17): only the compiler's MIR optimizer runs before it. So `wasm-opt` matters more to Rattle than to Motoko. On `collatz` it cuts Rattle's count by half, and on `mix` and `xorshift` by a third or more. The MIR optimizer made the raw module of `xorshift` slower (44,000,225 against 40,000,235 on the plain path) and those of `mix`, `gcd` and `primes` faster, but `wasm-opt` levels all but `primes` and `collatz`.
@@ -139,6 +139,41 @@ What the numbers say:
   end
   ```
 - The two counter reads cost 200 instructions on both sides, so they are under 0.01 % of any kernel.
+
+### Why `collatz` is slower on the release build
+
+The gap is 859,666 instructions: the 849,666 Collatz steps of the checksum plus the 10,000 starting numbers. That is the number of times the inner loop tests `x != 1`, so the release build pays exactly one instruction more for each test. After `wasm-opt` the two functions are the same, but for the head of the inner loop:
+
+```wat
+;; release build                  ;; plain path
+loop                              loop
+  local.get 0                       local.get 0
+  i64.const 1                       i64.const 1
+  i64.eq                            i64.ne
+  i32.eqz        ;; the extra one
+  if                                if
+    ...                               ...
+```
+
+- **The tool lowers the test the same way on both paths**, as `i64.ne`. What differs is the shape of the loop in MIR. The front end writes `Cond (x != 1) { body } else { Exit }`. The compiler's optimizer turns that into a guard, `Cond (x != 1) {} else { Exit }`, with the body after it. Each `Cond` becomes a Wasm `if`, so the release build's raw module has an `if` with an empty first arm.
+- **`wasm-opt -O3` then leaves a negation behind.** In version 133, `remove-unused-brs` makes `if (eqz (ne x 1)) {} else {body}`, and the last `optimize-instructions` folds that to `if (eq x 1) {} else {body}`. The last function pass, `vacuum`, then drops the empty arm by negating the condition: `if (eqz (eq x 1)) {body}`. No pass after it folds `eqz (eq …)` back into `ne`.
+- **A second run removes it.** The release module after another `wasm-opt -O3` takes 18,587,248 on `collatz`, the plain path's count.
+- **No other task has the pattern.** The outer loop of `collatz` gets the same guard, but its test ends up as one `i64.le_u`. No other function of either module, and nothing in the SHA-256 module, has a comparison followed by `i32.eqz`.
+
+Workarounds, each measured on all the tasks, on SHA-256, and on `measure.sh`'s canisters:
+
+| `wasm-opt` | `collatz` | Other changes |
+|---|---|---|
+| `-O3`, as in the tables | 19,446,914 | |
+| `-O3 --optimize-instructions` | 18,587,248 | none |
+| `-O3 --converge` | 18,587,248 | `fib` 2,400,975 → 2,250,927 (also on the plain path); SHA-256 warm 45 less; `measure.sh`'s sort of record 186,778 → 180,730, `cost` 268,417 → 254,305 |
+| `-O4` | 19,456,915 | `mix`, `gcd` and `xorshift` worse |
+
+- `--optimize-instructions` has to be on the same command line as `-O3`, so that it runs at that level. Run alone afterwards, it fixes `collatz` but makes `gcd` take 11,663,639.
+- Rewriting the loop in Rattle as `loop { if x == 1 { break; } ... }` doesn't help: the optimizer writes the same guard, and `collatz` still takes 19,446,914.
+- In the tool, the fix would be to lower a `Cond` whose first arm is empty and whose second only exits as the opposite comparison and a `br_if`, so that `wasm-opt` never sees an empty arm. That hasn't been tried.
+
+The counts of record above stay on `-O3` alone, the release build as defined.
 
 ## SHA-256
 
