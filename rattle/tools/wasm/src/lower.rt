@@ -18,7 +18,7 @@ use mir::{
     Arm, BinaryOp, Body, BulkOp, Entry, FunctionRef, IntTy, Intrinsic, List, Mode, Operand, Place, Projection, Rvalue,
     Statement, Ty, UnaryOp,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use wasm_encoder::{Code, Function, Memory, ValType, module, op};
 
 /// The memory map of section 8.3 of `SPEC-step-2.md`. Below `STACK_LIMIT` nothing lives. The stack grows down
@@ -38,12 +38,13 @@ pub struct Signature {
 pub fn program(units: &[Unit], limits: CompilationConfig, name: &str) -> Result<Vec<u8>, String> {
     let functions = program::index(units);
     let main = program::find_main(&functions, name)?;
-    let reached = program::reach(&functions, main);
     let items = types::items(units, limits);
     let mut types = Types::new(&items);
+    let names = crate::dump::declared_names(units);
+    let reached = program::instances(&functions, main, &mut types, &names);
 
-    let mut errors = reached.missing.clone();
-    let laid_out = statics::lay_out(units, &reached, &mut types);
+    let mut errors = reached.errors.clone();
+    let laid_out = statics::lay_out(units, &reached.functions(), &mut types);
     let statics = match laid_out {
         Ok(statics) => statics,
         Err(found) => {
@@ -55,10 +56,10 @@ pub fn program(units: &[Unit], limits: CompilationConfig, name: &str) -> Result<
     // Every signature first, so that a call can be checked against its callee's.
     let mut signatures = Vec::new();
     for it in &reached.order {
-        match signature(&mut types, &it.item().get()) {
+        match signature(&mut types, &it.function.item().get()) {
             Ok(found) => signatures.push(Some(found)),
             Err(what) => {
-                errors.push(format!("error: {}: unsupported MIR: {what}", it.name().as_str()));
+                errors.push(format!("error: {}: unsupported MIR: {what}", it.name));
                 signatures.push(None);
             }
         }
@@ -70,12 +71,9 @@ pub fn program(units: &[Unit], limits: CompilationConfig, name: &str) -> Result<
             continue;
         }
         let context = Context { numbers: &reached.numbers, signatures: &signatures, statics: &statics.addresses };
-        match lower(&it.item().get(), &context, &mut types) {
+        match lower(&it.function.item().get(), &context, &mut types) {
             Ok(function) => lowered.push(function),
-            Err(what) => errors.push(format!(
-                "error: {}: unsupported MIR: {what}",
-                it.name().as_str()
-            )),
+            Err(what) => errors.push(format!("error: {}: unsupported MIR: {what}", it.name)),
         }
     }
     if !errors.is_empty() {
@@ -90,7 +88,7 @@ pub fn program(units: &[Unit], limits: CompilationConfig, name: &str) -> Result<
 
 /// What every function's lowering shares.
 struct Context<'c> {
-    numbers: &'c BTreeMap<ItemId, u32>,
+    numbers: &'c HashMap<program::Key, u32>,
     /// By function number.
     signatures: &'c [Option<Signature>],
     /// By static: its address and its size.
@@ -1166,7 +1164,8 @@ impl<'c, 't, 'a> Lowering<'c, 't, 'a> {
         if generic_arguments.len() != 0 {
             return Err(String::from("a generic call"));
         }
-        let Some(number) = self.context.numbers.get(&id).copied() else {
+        let key = program::Key { id, arguments: Vec::new() };
+        let Some(number) = self.context.numbers.get(&key).copied() else {
             return Err(String::from("a call to a function that has no MIR"));
         };
         let Some(Some(signature)) = self.context.signatures.get(number as usize) else {

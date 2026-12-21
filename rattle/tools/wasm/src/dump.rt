@@ -12,39 +12,24 @@ use base::ItemId;
 use codegen::Unit;
 use layout::{Concrete, Environment, Types, View};
 use limits::CompilationConfig;
-use std::collections::BTreeMap;
 use mir::{Body, FunctionRef, IntTy, Operand, Rvalue, Statement, Ty};
+use std::collections::BTreeMap;
 
-/// The dump, and its error lines: those of functions that call a function with no MIR, and those of
-/// statics that can't be laid out. The error lines are also part of the dump.
+/// The dump, and its error lines: those of the walk, and those of statics that can't be laid out. The
+/// error lines are also part of the dump.
 pub fn program(units: &[Unit], limits: CompilationConfig, name: &str) -> Result<(String, Vec<String>), String> {
     let functions = program::index(units);
     let main = program::find_main(&functions, name)?;
-    let reached = program::reach(&functions, main);
     let items = types::items(units, limits);
     let mut table = Types::new(&items);
+    // A declared type, impl or function is shown by its name.
+    let type_names = declared_names(units);
+    let reached = program::instances(&functions, main, &mut table, &type_names);
+    let distinct = reached.functions();
 
-    // A declared type is shown by its name.
-    let mut type_names = BTreeMap::new();
-    for unit in units {
-        for it in unit.declarations() {
-            type_names.insert(it.id(), String::from(it.name().as_str()));
-        }
-    }
-
-    // A callee is shown by its number and name.
-    let mut names = BTreeMap::new();
-    for (id, it) in &functions {
-        let shown = match reached.numbers.get(id) {
-            Some(number) => format!("{number} {}", it.name().as_str()),
-            None => String::from(it.name().as_str()),
-        };
-        names.insert(*id, shown);
-    }
-
-    let mut out = String::new();
+    let mut out = format!("instances: {} of {} functions\n", reached.order.len(), distinct.len());
     for (number, it) in reached.order.iter().enumerate() {
-        let function = it.item().get();
+        let function = it.function.item().get();
         let mut parameters = Vec::new();
         let mut local = 0u32;
         for ty in function.parameters.clone() {
@@ -53,17 +38,21 @@ pub fn program(units: &[Unit], limits: CompilationConfig, name: &str) -> Result<
         }
         out.push_str(&format!(
             "fn {number} {}({}) -> {}\n",
-            it.name().as_str(),
+            it.name,
             parameters.join(", "),
             self::ty(function.result),
         ));
-        if function.generics.parameter_count != 0 {
-            out.push_str(&format!("  generic parameters: {}\n", function.generics.parameter_count));
+        if !it.key.arguments.is_empty() {
+            let mut words = Vec::new();
+            for (index, argument) in it.key.arguments.iter().enumerate() {
+                words.push(format!("{index} = {}", concrete_name(&table, &type_names, *argument, 0)));
+            }
+            out.push_str(&format!("  generic arguments: {}\n", words.join(", ")));
         }
         for term in function.generics.terms.clone() {
             out.push_str(&format!("  term {term:?}\n"));
         }
-        let environment = match types::environment(&mut table, &function.generics) {
+        let environment = match program::environment(&mut table, it) {
             Ok(environment) => {
                 let count = function.generics.terms.len() as u32;
                 layouts(&mut out, &mut table, &environment, count, &type_names);
@@ -81,19 +70,22 @@ pub fn program(units: &[Unit], limits: CompilationConfig, name: &str) -> Result<
             out.push_str(&format!("  let _{local}: {}\n", self::ty(ty)));
             local += 1;
         }
+        let mut shown = Vec::new();
         if let Some(environment) = &environment {
             frame_lines(&mut out, &mut table, environment, &function);
         }
-        body(&mut out, &names, function.body, 1);
+        call_texts(&mut table, environment.as_ref(), &reached, &functions, function.body.clone(), &mut shown);
+        let mut next = 0;
+        body(&mut out, &shown, &mut next, function.body, 1);
         out.push('\n');
     }
     let mut errors = Vec::new();
-    for line in &reached.missing {
+    for line in &reached.errors {
         out.push_str(&format!("{line}\n"));
         errors.push(line.clone());
     }
     // The reached statics, in address order.
-    match statics::lay_out(units, &reached, &mut table) {
+    match statics::lay_out(units, &distinct, &mut table) {
         Ok(laid_out) => {
             for (name, id) in &laid_out.order {
                 let Some(&(address, size)) = laid_out.addresses.get(id) else {
@@ -117,6 +109,75 @@ pub fn program(units: &[Unit], limits: CompilationConfig, name: &str) -> Result<
         }
     }
     Ok((out, errors))
+}
+
+/// The name of every declaration of every unit.
+pub fn declared_names(units: &[Unit]) -> BTreeMap<ItemId, String> {
+    let mut names = BTreeMap::new();
+    for unit in units {
+        for it in unit.declarations() {
+            names.insert(it.id(), String::from(it.name().as_str()));
+        }
+    }
+    names
+}
+
+/// The text of each call's target, in the order in which `body` prints the calls: the instance that
+/// `callee` gives, or the call as it is and the error.
+fn call_texts(
+    table: &mut Types<'_>,
+    environment: Option<&Environment>,
+    reached: &program::Instances<'_>,
+    functions: &program::Functions<'_>,
+    statements: Body<'_>,
+    out: &mut Vec<String>,
+) {
+    for statement in statements {
+        match statement {
+            Statement::Call(_, target, _) => {
+                let as_is = format!("{target:?}");
+                // After the name: a direct call's generic arguments, or a method call's target.
+                let after = match &target {
+                    FunctionRef::Function(_, arguments) if arguments.len() == 0 => String::new(),
+                    FunctionRef::Function(_, arguments) => format!(" with {arguments:?}"),
+                    _ => format!(" by {as_is}"),
+                };
+                let found = match environment {
+                    Some(environment) => program::callee(table, environment, target),
+                    None => Err(String::from("the caller has no environment")),
+                };
+                let text = match found {
+                    Ok(key) => {
+                        let name = match functions.get(&key.id) {
+                            Some(it) => String::from(it.name().as_str()),
+                            None => format!("{:?} (no MIR)", key.id),
+                        };
+                        match reached.numbers.get(&key) {
+                            Some(number) => format!("{number} {name}{after}"),
+                            None => format!("{name}{after}"),
+                        }
+                    }
+                    Err(what) => format!("{as_is}, error: {what},"),
+                };
+                out.push(text);
+            }
+            Statement::WithStorage(_, _, inner)
+            | Statement::WithWitness(_, _, _, _, inner)
+            | Statement::Block(inner)
+            | Statement::Loop(inner) => call_texts(table, environment, reached, functions, inner, out),
+            Statement::Cond(_, on_true, on_false) => {
+                call_texts(table, environment, reached, functions, on_true, out);
+                call_texts(table, environment, reached, functions, on_false, out);
+            }
+            Statement::Switch(_, arms, otherwise) => {
+                for mir::Arm { keys: _, body: inner } in arms {
+                    call_texts(table, environment, reached, functions, inner, out);
+                }
+                call_texts(table, environment, reached, functions, otherwise, out);
+            }
+            _ => {}
+        }
+    }
 }
 
 /// The slot of each aggregate local and each `WithStorage`, and the frame's size.
@@ -232,10 +293,21 @@ pub fn concrete_name(table: &Types<'_>, names: &BTreeMap<ItemId, String>, concre
         Some(View::Array(element, count)) => {
             format!("[{}; {count}]", concrete_name(table, names, element, depth + 1))
         }
-        Some(View::Instance(id)) => match names.get(&id) {
-            Some(name) => name.clone(),
-            None => format!("{id:?}"),
-        },
+        Some(View::Instance(id) | View::Witness(id)) => {
+            let name = match names.get(&id) {
+                Some(name) => name.clone(),
+                None => format!("{id:?}"),
+            };
+            let mut words = Vec::new();
+            for argument in table.arguments_of(concrete) {
+                words.push(concrete_name(table, names, argument, depth + 1));
+            }
+            if words.is_empty() {
+                name
+            } else {
+                format!("{name}<{}>", words.join(", "))
+            }
+        }
         Some(View::Const(n)) => format!("{n}"),
         Some(other) => format!("{other:?}"),
         None => String::from("?"),
@@ -292,23 +364,6 @@ fn rvalue(rv: Rvalue<'_>) -> String {
     }
 }
 
-fn function_ref(names: &BTreeMap<ItemId, String>, callee: FunctionRef<'_>) -> String {
-    match callee {
-        FunctionRef::Function(id, arguments) => {
-            let name = match names.get(&id) {
-                Some(name) => name.clone(),
-                None => format!("{id:?} (no MIR)"),
-            };
-            if arguments.len() == 0 {
-                name
-            } else {
-                format!("{name} with {arguments:?}")
-            }
-        }
-        other => format!("{other:?}"),
-    }
-}
-
 fn operands(list: mir::List<'_, Operand>) -> String {
     let mut words = Vec::new();
     for op in list {
@@ -325,7 +380,8 @@ fn line(out: &mut String, depth: usize, text: &str) {
     out.push('\n');
 }
 
-fn body(out: &mut String, names: &BTreeMap<ItemId, String>, statements: Body<'_>, depth: usize) {
+/// `calls` has the text of each call's target, in order, and `next` is the next one's position.
+fn body(out: &mut String, calls: &[String], next: &mut usize, statements: Body<'_>, depth: usize) {
     if statements.is_empty() {
         line(out, depth, "(nothing)");
         return;
@@ -333,24 +389,24 @@ fn body(out: &mut String, names: &BTreeMap<ItemId, String>, statements: Body<'_>
     for statement in statements {
         match statement {
             Statement::Assign(local, rv) => line(out, depth, &format!("_{local} = {}", rvalue(rv))),
-            Statement::Call(local, callee, arguments) => line(
-                out,
-                depth,
-                &format!("_{local} = call {}({})", function_ref(names, callee), operands(arguments)),
-            ),
+            Statement::Call(local, _, arguments) => {
+                let target = calls.get(*next).cloned().unwrap_or_default();
+                *next += 1;
+                line(out, depth, &format!("_{local} = call {target}({})", operands(arguments)));
+            }
             Statement::WithStorage(local, t, inner) => {
                 line(out, depth, &format!("WithStorage _{local}: {}", ty(t)));
-                body(out, names, inner, depth + 1);
+                body(out, calls, next, inner, depth + 1);
             }
             Statement::WithWitness(table, trait_id, _, _, inner) => {
                 line(out, depth, &format!("WithWitness {} {trait_id:?}", operand(table)));
-                body(out, names, inner, depth + 1);
+                body(out, calls, next, inner, depth + 1);
             }
             Statement::Cond(test, on_true, on_false) => {
                 line(out, depth, &format!("Cond {}", operand(test)));
-                body(out, names, on_true, depth + 1);
+                body(out, calls, next, on_true, depth + 1);
                 line(out, depth, "else");
-                body(out, names, on_false, depth + 1);
+                body(out, calls, next, on_false, depth + 1);
             }
             Statement::Switch(test, arms, otherwise) => {
                 line(out, depth, &format!("Switch {}", operand(test)));
@@ -360,18 +416,18 @@ fn body(out: &mut String, names: &BTreeMap<ItemId, String>, statements: Body<'_>
                         words.push(format!("{key}"));
                     }
                     line(out, depth, &format!("case {}", words.join(" | ")));
-                    body(out, names, inner, depth + 1);
+                    body(out, calls, next, inner, depth + 1);
                 }
                 line(out, depth, "otherwise");
-                body(out, names, otherwise, depth + 1);
+                body(out, calls, next, otherwise, depth + 1);
             }
             Statement::Block(inner) => {
                 line(out, depth, "Block");
-                body(out, names, inner, depth + 1);
+                body(out, calls, next, inner, depth + 1);
             }
             Statement::Loop(inner) => {
                 line(out, depth, "Loop");
-                body(out, names, inner, depth + 1);
+                body(out, calls, next, inner, depth + 1);
             }
             Statement::Exit(levels) => line(out, depth, &format!("Exit({levels})")),
             Statement::Return(op) => line(out, depth, &format!("Return {}", operand(op))),
