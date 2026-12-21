@@ -3,15 +3,21 @@
 # SPDX-License-Identifier: Apache-2.0
 
 # Builds the canisters and checks them: each module is valid, `canister` gives the same bytes twice, `dump-canister`
-# starts as it should, and every case of cases.txt passes in PocketIC.
+# starts as it should, and every case of cases.txt passes in PocketIC. Then it checks the five modules again after
+# `wasm-opt -O3`: each is valid, and every case passes; those lines end with ` (wasm-opt)`.
 # Run it from `rattle/`, with `POCKET_IC_BIN` naming the PocketIC server. It runs outside Bazel's sandbox, so that it
-# finds wasm-tools, Cargo and the server. The runner's build output goes to `CARGO_TARGET_DIR`, which is outside the
-# repository: `~/.cache/rattle-wasm-runner` if it isn't set.
+# finds wasm-tools, wasm-opt, Cargo and the server. The runner's build output goes to `CARGO_TARGET_DIR`, which is
+# outside the repository: `~/.cache/rattle-wasm-runner` if it isn't set.
 
 set -uo pipefail
 
 if [ -z "${POCKET_IC_BIN:-}" ]; then
   echo "FAILED: POCKET_IC_BIN is not set: it has to name the PocketIC server"
+  exit 1
+fi
+
+if ! command -v wasm-opt > /dev/null; then
+  echo "FAILED: wasm-opt is not on the PATH: it is part of Binaryen"
   exit 1
 fi
 
@@ -72,6 +78,29 @@ fi
 
 "$CARGO_TARGET_DIR/release/runner" "$here/cases.txt" "$scratch" | tee "$scratch/cases"
 if [ "${PIPESTATUS[0]}" != 0 ] || grep -qv '^ok ' "$scratch/cases"; then
+  failed=1
+fi
+
+# The second pass: the same modules after `wasm-opt -O3`, with the features that they use and nothing that lets it
+# assume that a trap never happens.
+mkdir "$scratch/opt"
+for name in handmade hello echo counter library; do
+  if ! wasm-opt -O3 --enable-memory64 --enable-bulk-memory "$scratch/$name.wasm" -o "$scratch/opt/$name.wasm" \
+    2> "$scratch/errors"; then
+    echo "FAILED valid ($name, wasm-opt): wasm-opt refused it: $(head -n 1 "$scratch/errors")"
+    failed=1
+  elif wasm-tools validate "$scratch/opt/$name.wasm" 2> "$scratch/errors"; then
+    echo "ok valid ($name, wasm-opt)"
+  else
+    echo "FAILED valid ($name, wasm-opt): $(head -n 1 "$scratch/errors")"
+    failed=1
+  fi
+done
+
+"$CARGO_TARGET_DIR/release/runner" "$here/cases.txt" "$scratch/opt" > "$scratch/cases-opt"
+status=$?
+sed 's/$/ (wasm-opt)/' "$scratch/cases-opt"
+if [ $status != 0 ] || grep -qv '^ok ' "$scratch/cases-opt"; then
   failed=1
 fi
 

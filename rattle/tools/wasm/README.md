@@ -83,7 +83,16 @@ A canister calls the system API through `extern "C"` imports whose link name is 
 | `ic0_debug_print` | `i64 i64` | none |
 | `ic0_performance_counter` | `i32` | `i64` |
 
-`ic0.trap` is always import 0. The other imports follow in the order of the table, each only if something calls it; K is their number, and instance `j` is Wasm function `K + j`. The library [`canisters/ic0.rt`](canisters/ic0.rt) declares the imports and has safe helpers: `argument_size`, `argument`, `reply`, `reject`, `print`, `trap` and `performance_counter`.
+In the tool's module `ic0.trap` is always import 0. The other imports follow in the order of the table, each only if something calls it; K is their number, and instance `j` is Wasm function `K + j`. The library [`canisters/ic0.rt`](canisters/ic0.rt) declares the imports and has safe helpers: `argument_size`, `argument`, `reply`, `reject`, `print`, `trap` and `performance_counter`.
+
+To make a module to install, run the tool and then Binaryen's `wasm-opt`, with the two features the modules use:
+
+```sh
+mir_to_wasm canister hello.wasm MIR...
+wasm-opt -O3 --enable-memory64 --enable-bulk-memory hello.wasm -o hello-opt.wasm
+```
+
+`wasm-opt` may remove an import that nothing calls, `ic0.trap` too. An instruction count is taken on the module after `wasm-opt`.
 
 **A panic** calls the system call `report` with its text, then aborts. In a canister `report` calls `ic0.trap` with the text, so the caller's reject message has `panicked: ` and the text, and the message's changes are undone. In a program's module `report` drops the text and gives 0, and the abort after it traps with `unreachable`.
 
@@ -98,6 +107,6 @@ tools/wasm/tests/check.sh
 POCKET_IC_BIN=/path/to/pocket-ic tools/wasm/canisters/check.sh
 ```
 
-`bazel test` runs the encoder's tests, the four refusal tests of programs, the five of canisters, and each program of [`tests/programs`](tests/programs) natively, from the baseline generator and under the interpreter. `check.sh` needs `wasm-tools` and `wasmtime` on the `PATH`. It validates each program's module, runs it with `wasmtime run --invoke main` and compares the result with `expected.txt`. It checks that `overflow` traps with `unreachable`, that `dump` counts the instances of `instances.txt`, and that two runs of the tool on `primes`, `statics` and `closure` give the same bytes.
+`bazel test` runs the encoder's tests, the four refusal tests of programs, the five of canisters, and each program of [`tests/programs`](tests/programs) natively, from the baseline generator and under the interpreter. `check.sh` needs `wasm-tools`, `wasmtime` and Binaryen's `wasm-opt` on the `PATH`. It validates each program's module, runs it with `wasmtime run --invoke main` and compares the result with `expected.txt`. It checks that `overflow` traps with `unreachable`, that `dump` counts the instances of `instances.txt`, and that two runs of the tool on `primes`, `statics` and `closure` give the same bytes. Then it runs each module again after `wasm-opt -O3 --enable-memory64 --enable-bulk-memory`, with the same expectation, as `ok NAME (wasm-opt)`.
 
-`canisters/check.sh` needs `wasm-tools` and Cargo on the `PATH`, and the PocketIC server (`pocket-ic-x86_64-linux.gz` of the release 16.1.0 of `dfinity/pocketic`, unpacked) in `POCKET_IC_BIN`. It builds the canisters of [`canisters`](canisters) and the [runner](canisters/runner), with Cargo's output in `CARGO_TARGET_DIR` (by default `~/.cache/rattle-wasm-runner`). It validates the four canister modules and the hand-written one, checks that `canister` gives the same bytes twice and how `dump-canister` starts, and runs the cases of [`cases.txt`](canisters/cases.txt) in PocketIC: install a module, call a method as a query or an update, and compare the reply or the reject code and message.
+`canisters/check.sh` needs `wasm-tools`, `wasm-opt` and Cargo on the `PATH`, and the PocketIC server (`pocket-ic-x86_64-linux.gz` of the release 16.1.0 of `dfinity/pocketic`, unpacked) in `POCKET_IC_BIN`. It builds the canisters of [`canisters`](canisters) and the [runner](canisters/runner), with Cargo's output in `CARGO_TARGET_DIR` (by default `~/.cache/rattle-wasm-runner`). It validates the four canister modules and the hand-written one, checks that `canister` gives the same bytes twice and how `dump-canister` starts, and runs the cases of [`cases.txt`](canisters/cases.txt) in PocketIC: install a module, call a method as a query or an update, and compare the reply or the reject code and message. Then it validates the five modules after `wasm-opt -O3` and runs the cases on them; those lines end with ` (wasm-opt)`.

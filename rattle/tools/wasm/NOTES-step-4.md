@@ -88,7 +88,16 @@ An instance shows only its first refusal, so this is a lower bound: `bump::refil
 
 ## 7. Instruction counts
 
-`library`'s query `cost` fills 64 bytes with 64, 63, … 1, sorts them with the generic insertion sort, and replies with `performance_counter(0)`: **3,008,902 instructions** (`86e92d0000000000`). The input is the worst case, 2,016 swaps and as many comparisons, so about 1,500 instructions for each step of the inner loop. Each step calls `MutSlice::swap` and indexes twice, with bounds checks, through instances that each take a frame and check the stack, and no code is merged or optimised. That is far below what a message may run, but it is the place to look when canisters get bigger.
+An instruction count is taken on the module after `wasm-opt -O3` (section 10): that is the number of record. The tool's own module is given beside it for comparison only.
+
+`library`'s query `cost` fills 64 bytes with 64, 63, … 1, sorts them with the generic insertion sort, and replies with `performance_counter(0)`:
+
+| Module | Instructions | Reply |
+|---|---|---|
+| **after `wasm-opt -O3` (of record)** | **2,019,453** | `7dd01e0000000000` |
+| the tool's own module (comparison) | 3,008,902 | `86e92d0000000000` |
+
+`wasm-opt` saves a third. The input is the worst case, 2,016 swaps and as many comparisons, so about 1,000 instructions for each step of the inner loop after `wasm-opt` (1,500 before). Each step calls `MutSlice::swap` and indexes twice, with bounds checks, through instances that each take a frame and check the stack. That is far below what a message may run, but it is the place to look when canisters get bigger.
 
 ## 8. Open problems
 
@@ -98,6 +107,7 @@ An instance shows only its first refusal, so this is a lower bound: `bump::refil
 - The canister's stack and statics have the addresses of a program's. A message that traps is rolled back by the Internet Computer, as the cases after a trap show for the memory; one that returns leaves the stack pointer at the top. Nothing checks that a method returns with the stack pointer where it started.
 - `debug_print`'s output is not checked: the runner does not read the canister's log.
 - The insertion sort's cost (section 7).
+- After `wasm-opt`, `hello` no longer imports `ic0.trap` and has no stack pointer, so "`ic0.trap` is import 0" holds for the tool's modules only (section 10).
 
 ## 9. Time
 
@@ -118,3 +128,32 @@ From the commit times on this branch, as this container's clock gives them:
 | T10, the whole check and this file | the last commit | |
 
 These are the clock's numbers, not estimates. They are short for the work, which spanned a summary of this session's context; the clock is the only measure there is, and it may not be the wall time a person saw.
+
+## 10. After the step: wasm-opt
+
+Asked for after the step, before step 5: the check scripts also run every module through `wasm-opt -O3`, and an instruction count is taken on the optimised module. The tool does not change: it writes the modules it wrote before, rules R17 and R18 hold, and `wasm-opt` runs on its output as a separate step.
+
+- **Version:** `wasm-opt version 133 (version_133)`, from Binaryen's release `version_133`, the newest with a Linux archive (`version_134` and `version_135` have none). The file `binaryen-version_133-x86_64-linux.tar.gz`, sha256 `2dc9c7813f5375db93d96ead4b78222fcc3e2677bbb832297af4797782a37489`, which is the release's own `.sha256`, unpacked outside the repository; the scripts find `wasm-opt` on the `PATH`. Nothing of it is committed.
+- **The command:** `wasm-opt -O3 --enable-memory64 --enable-bulk-memory IN -o OUT`, once for each module. The two flags are the features the modules use: the 64-bit memory, and `memory.copy` and `memory.fill`. No module needed another one. No flag lets `wasm-opt` assume that traps don't happen.
+- **`tests/check.sh`:** after the first pass, which is unchanged, a second pass optimises each module of `expected.txt` and `traps.txt`, validates it, and runs it in `wasmtime` with the same expectation: `ok NAME (wasm-opt)`. **134 `ok` lines** (71 and 63), nothing else, status 0. Every program gives the same result, and the four that trap (`aborts`, `panic_swap`, `panic_unwrap` and `overflow`) still trap with `unreachable`.
+- **`canisters/check.sh`:** after the first pass, which is unchanged, a second pass optimises the five modules, the hand-written one too, validates each (`ok valid (NAME, wasm-opt)`), and runs the runner on the same `cases.txt` against them. Each line of the second pass ends with ` (wasm-opt)`, so the output is still only `ok` lines. **112 `ok` lines** (57, then 5 and 50), status 0. Every case passes on the optimised modules.
+- Each script says so and exits with 1 if `wasm-opt` is not on the `PATH`, before it builds anything.
+
+Bytes, before and after `wasm-opt -O3`:
+
+| Module | The tool's | After `wasm-opt` |
+|---|---|---|
+| `hello` | 219 | 146 |
+| `echo` | 2,467 | 1,463 |
+| `counter` | 10,247 | 6,004 |
+| `library` | 14,279 | 7,627 |
+| `handmade` | 625 | 552 |
+| the 62 programs, in all | 111,518 | 68,456 (−38.6 %) |
+
+The largest changes among the programs: `insertion_sort` 11,936 → 5,404, `panic_swap` 8,776 → 4,275, `compare_bytes` 11,070 → 6,582. No module grew.
+
+What `wasm-opt` removed or changed:
+
+- **`hello` loses the import `ic0.trap`**, which nothing calls, and the stack pointer global, since `greet` needs no frame. Its imports are then `msg_reply_data_append` and `msg_reply`, and `greet` is function 2, not 3. PocketIC installs it, and its cases pass. So "`ic0.trap` is import 0" is true of the tool's modules only.
+- The other canisters keep every import and every export. Their functions are inlined: `echo` 15 → 6, `counter` 43 → 22, `library` 55 → 20.
+- The tiny programs shrink most in proportion: `division`, `narrow` and `bools` lose about 90 % each, down to about 50 bytes, as their `main` folds to a constant.

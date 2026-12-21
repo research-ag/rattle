@@ -2,10 +2,16 @@
 # Copyright 2026 Anthropic PBC
 # SPDX-License-Identifier: Apache-2.0
 
-# Runs each test program's WebAssembly module in wasmtime, and checks it against expected.txt.
-# Run it from `rattle/`. It runs outside Bazel's sandbox, so that it finds wasm-tools and wasmtime.
+# Runs each test program's WebAssembly module in wasmtime, and checks it against expected.txt. Then it does the same
+# with each module after `wasm-opt -O3`.
+# Run it from `rattle/`. It runs outside Bazel's sandbox, so that it finds wasm-tools, wasmtime and wasm-opt.
 
 set -uo pipefail
+
+if ! command -v wasm-opt > /dev/null; then
+  echo "FAILED: wasm-opt is not on the PATH: it is part of Binaryen"
+  exit 1
+fi
 
 bazel build //tools/wasm/tests:all || exit 1
 
@@ -14,56 +20,69 @@ scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 failed=0
 
-while read -r name expected; do
-  module=$out/${name}_wasm.wasm
+# The flags of `wasm-opt`: the features that the modules use, and nothing that lets it assume that a trap never happens.
+WASM_OPT_FLAGS=(-O3 --enable-memory64 --enable-bulk-memory)
+
+# check_result NAME LABEL MODULE EXPECTED: the module returns EXPECTED from `main`, or traps with `unreachable` if
+# EXPECTED is `trap`.
+check_result() {
+  local name=$1 label=$2 module=$3 expected=$4
   if ! wasm-tools validate "$module" 2> "$scratch/errors"; then
     echo "FAILED $name: invalid module: $(head -n 1 "$scratch/errors")"
     failed=1
-    continue
+    return
   fi
   wasmtime run --invoke main "$module" > "$scratch/output" 2> "$scratch/errors"
-  status=$?
+  local status=$?
   if [ "$expected" = trap ]; then
     if [ $status = 0 ]; then
       echo "FAILED $name: returned $(cat "$scratch/output") instead of trapping"
       failed=1
-      continue
+      return
     elif ! grep -q -F unreachable "$scratch/errors"; then
       echo "FAILED $name: failed without the unreachable trap: $(grep -v -i warning "$scratch/errors" | head -n 1)"
       failed=1
-      continue
+      return
     fi
   elif [ $status != 0 ]; then
     echo "FAILED $name: exited with $status: $(grep -v -i warning "$scratch/errors" | head -n 1)"
     failed=1
-    continue
+    return
   elif [ "$(cat "$scratch/output")" != "$expected" ]; then
     echo "FAILED $name: printed $(cat "$scratch/output") instead of $expected"
     failed=1
-    continue
+    return
   fi
-  echo "ok $name"
-done < "$out/expected.txt"
+  echo "ok $label"
+}
 
-# A trap passes when wasmtime fails and says the expected text, such as `unreachable` for the stack check.
-while read -r name text; do
-  module=$out/${name}_wasm.wasm
+# check_trap NAME LABEL MODULE TEXT: a trap passes when wasmtime fails and says the expected text, such as
+# `unreachable` for the stack check.
+check_trap() {
+  local name=$1 label=$2 module=$3 text=$4
   if ! wasm-tools validate "$module" 2> "$scratch/errors"; then
     echo "FAILED $name: invalid module: $(head -n 1 "$scratch/errors")"
     failed=1
-    continue
+    return
   fi
   wasmtime run --invoke main "$module" > "$scratch/output" 2> "$scratch/errors"
-  status=$?
-  if [ $status = 0 ]; then
+  if [ $? = 0 ]; then
     echo "FAILED $name: returned $(cat "$scratch/output") instead of trapping"
     failed=1
   elif ! grep -q -F "$text" "$scratch/errors"; then
     echo "FAILED $name: trapped without saying $text: $(grep -v -i warning "$scratch/errors" | head -n 1)"
     failed=1
   else
-    echo "ok $name"
+    echo "ok $label"
   fi
+}
+
+while read -r name expected; do
+  check_result "$name" "$name" "$out/${name}_wasm.wasm" "$expected"
+done < "$out/expected.txt"
+
+while read -r name text; do
+  check_trap "$name" "$name" "$out/${name}_wasm.wasm" "$text"
 done < "$out/traps.txt"
 
 tool=bazel-bin/tools/wasm/mir_to_wasm
@@ -103,5 +122,21 @@ else
   echo "FAILED crate name: the module of gcd.baseline differs from that of gcd"
   failed=1
 fi
+
+# The second pass: each module after `wasm-opt -O3`, with the same expectation.
+mkdir "$scratch/opt"
+optimise() {
+  if ! wasm-opt "${WASM_OPT_FLAGS[@]}" "$out/${1}_wasm.wasm" -o "$scratch/opt/$1.wasm" 2> "$scratch/errors"; then
+    echo "FAILED $1 (wasm-opt): wasm-opt refused it: $(head -n 1 "$scratch/errors")"
+    failed=1
+    return 1
+  fi
+}
+while read -r name expected; do
+  optimise "$name" && check_result "$name (wasm-opt)" "$name (wasm-opt)" "$scratch/opt/$name.wasm" "$expected"
+done < "$out/expected.txt"
+while read -r name text; do
+  optimise "$name" && check_trap "$name (wasm-opt)" "$name (wasm-opt)" "$scratch/opt/$name.wasm" "$text"
+done < "$out/traps.txt"
 
 exit $failed
