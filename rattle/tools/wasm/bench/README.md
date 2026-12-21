@@ -139,37 +139,48 @@ What the numbers say:
 
 ## SHA-256
 
-[`sha256.rt`](sha256.rt) is SHA-256 without a heap, for messages of up to 55 bytes, which fit one padded block. The round constants are a static, and the state, the schedule and the block are arrays on the stack. [`sha256.mo`](sha256.mo) uses the package `sha2` 0.4.0 of mops.one, pinned by [`mops.toml`](mops.toml) and [`mops.lock`](mops.lock): `Sha256.fromBlob`, which takes any message, and `Hasher.hashBlob32`, which takes 32 bytes and allocates nothing. Each query hashes its argument twice, and replies with the digest, the counts of the two runs, and the counter at the end of the message. The Motoko query adds the bytes allocated by both runs. [`sha256.sh`](sha256.sh) checks every digest against Python's `hashlib`.
+[`sha256.rt`](sha256.rt) is SHA-256 without a heap, for messages of up to 55 bytes, which fit one padded block. It has two versions:
+- **`sha256_unrolled`, the one compared with Motoko.** It is written the way `sha2` writes its own code. The 64 schedule words and the eight working variables are locals, the 64 rounds are straight-line code, the constants are inline, and the digest is stored straight from the locals. [`sha256_gen.py`](sha256_gen.py) writes this function into `sha256.rt`, between two marker lines. Run the script again after changing it.
+- **`sha256_loops`, the first version.** It uses loops, reads the round constants from the static `K`, and keeps the state, the schedule and the block as arrays on the stack. It stays in the benchmark to show what writing the code out buys.
 
-The messages are empty, `abc`, the bytes 0 to 31 and the bytes 100 to 154. Counts are instructions. "Cold" is the first run of a message, "warm" the second. Motoko's two runs give the same count, so its table shows one. "Message" is the counter at the end of the message, before the reply.
+[`sha256.mo`](sha256.mo) uses the package `sha2` 0.4.0 of mops.one, pinned by [`mops.toml`](mops.toml) and [`mops.lock`](mops.lock). It uses `Sha256.fromBlob`, which takes any message, and `Hasher.hashBlob32`, which takes 32 bytes and allocates nothing.
 
-| Message | Rattle cold | Rattle warm | Motoko `fromBlob` | Motoko `Hasher` | Rattle message | Motoko message | Motoko allocated | Rattle warm / `fromBlob` |
-|---|---|---|---|---|---|---|---|---|
-| empty, opt | 93,925 | 13,925 | 9,329 |  | 193,051 | 344,267 | 1,632 | 1.49 |
-| abc, opt | 94,012 | 14,012 | 12,109 |  | 193,228 | 349,833 | 1,632 | 1.16 |
-| 0..31, opt | 94,853 | 14,853 | 14,384 | 6,856 | 194,939 | 354,441 | 1,632 | 1.03 |
-| 100..154, opt | 95,520 | 15,520 | 16,721 |  | 196,296 | 359,161 | 1,632 | 0.93 |
-| empty, raw | 125,456 | 45,456 | 11,408 |  | 258,560 | 348,885 | 1,632 | 3.98 |
-| abc, raw | 125,609 | 45,609 | 14,917 |  | 258,869 | 355,909 | 1,632 | 3.06 |
-| 0..31, raw | 127,088 | 47,088 | 17,653 | 9,476 | 261,856 | 361,439 | 1,632 | 2.67 |
-| 100..154, raw | 128,261 | 48,261 | 20,407 |  | 264,225 | 366,993 | 1,632 | 2.36 |
+Each query hashes its argument twice, and replies with the digest, the counts of the two runs, and the counter at the end of the message. The Motoko query adds the bytes allocated by both runs. [`sha256.sh`](sha256.sh) checks every digest against Python's `hashlib`.
 
-Module sizes in bytes: Rattle 7,039 raw and 3,650 optimised, Motoko 350,893 and 222,357.
+The messages are empty, `abc`, the bytes 0 to 31 and the bytes 100 to 154. Counts are instructions. "Cold" is the first run of a message, "warm" the second. Motoko's two runs give the same count, so its table shows one. "Message" is the counter at the end of the message, before the reply. The cold, warm and message columns are for `sha256_unrolled`.
 
-- **The 80,000 instructions of a cold Rattle run aren't Rattle's.** PocketIC on Linux charges about 80,000 instructions for a page access because of a bug. The charge isn't made on the first page access in a message. Here it falls on the message's first access to the page of the statics, where the data segment wrote `K` at install. The queries `statics` and `order` show this:
+| Message | Rattle cold | Rattle warm | Rattle loops, warm | Motoko `fromBlob` | Motoko `Hasher` | Rattle message | Motoko message | Motoko allocated | Rattle warm / `fromBlob` |
+|---|---|---|---|---|---|---|---|---|---|
+| empty, opt | 6,493 | 6,493 | 13,893 | 9,329 |  | 98,569 | 344,267 | 1,632 | 0.70 |
+| abc, opt | 6,580 | 6,580 | 13,980 | 12,109 |  | 98,746 | 349,833 | 1,632 | 0.54 |
+| 0..31, opt | 7,421 | 7,421 | 14,821 | 14,384 | 6,856 | 100,457 | 354,441 | 1,632 | 0.52 |
+| 100..154, opt | 8,088 | 8,088 | 15,488 | 16,721 |  | 101,814 | 359,161 | 1,632 | 0.48 |
+| empty, raw | 24,807 | 24,807 | 45,424 | 11,408 |  | 137,630 | 348,885 | 1,632 | 2.17 |
+| abc, raw | 24,960 | 24,960 | 45,577 | 14,917 |  | 137,939 | 355,909 | 1,632 | 1.67 |
+| 0..31, raw | 26,439 | 26,439 | 47,056 | 17,653 | 9,476 | 140,926 | 361,439 | 1,632 | 1.50 |
+| 100..154, raw | 27,612 | 27,612 | 48,229 | 20,407 |  | 143,295 | 366,993 | 1,632 | 1.35 |
+
+Module sizes in bytes: Rattle 39,835 raw and 13,009 optimised, with both versions. Motoko 350,893 and 222,357.
+
+- **Written out the same way, and optimised, Rattle takes 0.48 to 0.70 times the instructions of `fromBlob`.** On 32 bytes it takes 1.08 times those of `Hasher` (7,421 against 6,856).
+  - `Hasher` reads its 32 bytes straight from the blob and keeps its state in its own array. It reads the digest out after the counter stops.
+  - Rattle builds the padded block, and returns the digest as an array.
+- **Without wasm-opt, Rattle takes 1.35 to 2.17 times `fromBlob`.**
+- **Writing the code out halves Rattle's count.** It is 6,493 against 13,893 for `sha256_loops`, optimised, on the empty message. The sections below show where the loops' instructions go.
+- **The unrolled version's cold run is its warm run.** It reads no static, so it never touches the page that PocketIC charges about 80,000 instructions for. That charge is a PocketIC bug on Linux, not a cost of Rattle:
+  - It isn't made on a message's first page access. In `sha256_loops` it fell on the first access to the page of the statics, where the data segment wrote `K` at install. The cold run of `sha256_loops` cost 93,925 on the empty message.
   - `statics` reads `K[5]`, then `K[6]`: 80,200 and 200 instructions optimised (80,210 and 210 raw), in each of two queries.
   - `order` first makes a 64 KiB array on the stack, which touches pages that the message hasn't used yet. Then it reads `K[5]`, which still costs 80,200.
-  - Which accesses PocketIC charges is the bug's business, and this benchmark doesn't pin it down. The array itself is one `memory.fill` of 65,536 bytes, which costs 371,272. At the 2 instructions a byte measured below, that leaves about 240,000, three times the 80,000. That looks like the same charge on some of the array's fresh pages. With the earlier loop, the same array cost 1,420,005, where such charges were hard to see.
-  - Motoko pays it too, before its counter starts, in the runtime and in Candid decoding, so its counts show nothing of it. The real IC is not expected to charge this, so compare the warm counts.
-- **Warm and optimised, Rattle is 0.93 to 1.49 times `fromBlob`: faster on the 55-byte message, slower on the shorter ones.** It is 2.2 times `Hasher` on 32 bytes. Without wasm-opt it is 2.4 to 4.0 times `fromBlob`. These counts are with the backend's lowering of rotates and of `memory.fill`. The section below explains the gap before that lowering, and what the lowering removed.
-
+  - Which accesses PocketIC charges is the bug's business, and this benchmark doesn't pin it down. The array itself is one `memory.fill` of 65,536 bytes, which costs 371,272. At the 2 instructions a byte measured below, that leaves about 240,000, three times the 80,000. That looks like the same charge on some of the array's fresh pages.
+  - Outside the two hash runs, the "Rattle message" count has about 85,000 instructions. That looks like the same charge, falling elsewhere in the message, but it hasn't been traced.
+  - Motoko pays it too, before its counter starts, in the runtime and in Candid decoding, so its counts show nothing of it. The real IC is not expected to charge this.
 - **Rattle grows less with the message than `fromBlob` does.** From empty to 55 bytes, Rattle warm grows by 1,595 instructions and `fromBlob` by 7,392. Each still hashes one block. Most of the difference is in reading the bytes in.
-- **The whole message is cheaper in Rattle: 193,000 to 196,000 against 344,000 to 359,000, optimised.** These counts include both runs and the 80,000 charge. Motoko's extra is its runtime and Candid.
+- **The whole message is cheaper in Rattle: 98,500 to 102,000 against 344,000 to 359,000, optimised.** These counts include both runs. Motoko's extra is its runtime and Candid.
 - `fromBlob` allocates 816 bytes per call. `Hasher` allocates nothing, because the query makes the hasher before the counter starts.
 
-### Where the warm gap comes from
+### Where the loop version's instructions go
 
-This analysis is of the code before the backend lowered rotates and `memory.fill`: `rotr` was built from shifts, and the warm run on the empty message cost 18,461. These numbers come from a throwaway copy of `sha256.rt`. That copy read the counter between the phases of a warm run, and had two rewritten versions of `compress`. They are counts after wasm-opt, for the empty message. Each counter read costs about 100 instructions, which is in the phase counts. The IC charges about one instruction per Wasm instruction here, so the counts follow the code.
+This analysis is of `sha256_loops`, then called `sha256_short`, before the backend lowered rotates and `memory.fill`: `rotr` was built from shifts, and the warm run on the empty message cost 18,461. These numbers come from a throwaway copy of `sha256.rt`. That copy read the counter between the phases of a warm run, and had two rewritten versions of `compress`. They are counts after wasm-opt, for the empty message. Each counter read costs about 100 instructions, which is in the phase counts. The IC charges about one instruction per Wasm instruction here, so the counts follow the code.
 
 | Phase of the 18,461 | Instructions | What the code does |
 |---|---|---|
@@ -225,7 +236,7 @@ The backend now lowers MIR's `RotateLeft` and `RotateRight` on 32- and 64-bit in
   - For a `u64` element the loop's 18 instructions cover 8 bytes, so a fill saves little there. It costs no more, though.
 - **Neither change alters a module that has no rotate and no such repeat.** Ten modules of `tests` and `canisters` changed, those that zero an array (see `NOTES-rotate-fill.md`). All of them still pass in wasmtime and PocketIC. The `cost` case of the canister `library` falls from 3,008,902 to 3,007,975 raw, and from 2,019,453 to 2,018,586 optimised.
 
-What still separates Rattle from `Hasher` is the rest of this section's first table: the loops over `w` in memory, and the copies of the block and the result.
+What still separated `sha256_loops` from `Hasher` was the rest of this section's first table: the loops over `w` in memory, and the copies of the block and the result. `sha256_unrolled` removes the loops.
 
 Run it from `rattle/`, with `mops` on the `PATH` as well as the tools of `run.sh`. It installs `sha2` 0.4.0 into a scratch copy of this directory, so nothing is downloaded into the repository:
 
