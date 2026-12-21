@@ -3,7 +3,8 @@
 # SPDX-License-Identifier: Apache-2.0
 
 # Runs each test program's WebAssembly module in wasmtime, and checks it against expected.txt. Then it does the same
-# with each module after `wasm-opt -O3`.
+# with each module after `wasm-opt -O3`. Then the same for the optimized path of `SPEC-step-5.md` (`compile-o3`),
+# before and after `wasm-opt`, with ` (o3)` and ` (o3, wasm-opt)`.
 # Run it from `rattle/`. It runs outside Bazel's sandbox, so that it finds wasm-tools, wasmtime and wasm-opt.
 
 set -uo pipefail
@@ -138,5 +139,32 @@ done < "$out/expected.txt"
 while read -r name text; do
   optimise "$name" && check_trap "$name (wasm-opt)" "$name (wasm-opt)" "$scratch/opt/$name.wasm" "$text"
 done < "$out/traps.txt"
+
+# The third pass: each program of expected.txt from its optimized module, with the same expectation.
+while read -r name expected; do
+  check_result "$name (o3)" "$name (o3)" "$out/${name}_o3_wasm.wasm" "$expected"
+done < "$out/expected.txt"
+for program in primes statics closure; do
+  mir=$(bazel cquery --output=starlark --starlark:expr='" ".join([f.path for f in providers(target)["//bazel:rules.bzl%CrateInfo"].mir.to_list()])' //tools/wasm/tests:$program 2> /dev/null)
+  if [ -n "$mir" ] && "$tool" compile-o3 $program "$scratch/first.wasm" $mir \
+    && "$tool" compile-o3 $program "$scratch/second.wasm" $mir && cmp -s "$scratch/first.wasm" "$scratch/second.wasm" \
+    && cmp -s "$scratch/first.wasm" "$out/${program}_o3_wasm.wasm"; then
+    echo "ok determinism ($program, o3)"
+  else
+    echo "FAILED determinism ($program, o3): two runs of compile-o3 didn't give the bytes of the built module"
+    failed=1
+  fi
+done
+
+# The fourth pass: the optimized modules after `wasm-opt -O3`.
+mkdir "$scratch/o3-opt"
+while read -r name expected; do
+  if ! wasm-opt "${WASM_OPT_FLAGS[@]}" "$out/${name}_o3_wasm.wasm" -o "$scratch/o3-opt/$name.wasm" 2> "$scratch/errors"; then
+    echo "FAILED $name (o3, wasm-opt): wasm-opt refused it: $(head -n 1 "$scratch/errors")"
+    failed=1
+    continue
+  fi
+  check_result "$name (o3, wasm-opt)" "$name (o3, wasm-opt)" "$scratch/o3-opt/$name.wasm" "$expected"
+done < "$out/expected.txt"
 
 exit $failed

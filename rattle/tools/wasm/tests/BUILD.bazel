@@ -159,6 +159,9 @@ WASM = [name for name, _ in PROGRAMS[:17]] + [
 
 [wasm_module(name = name + "_wasm", program = name) for name in WASM]
 
+# The optimized path of `SPEC-step-5.md`: `compile-o3`. `overflow` and the refusal programs stay on the plain path.
+[wasm_module(name = name + "_o3_wasm", program = name, optimized = True) for name in WASM]
+
 # A helper target of a crate: its crate is `gcd`, so its module must be the same bytes as `gcd_wasm`.
 wasm_module(name = "gcd_baseline_wasm", program = "gcd.baseline")
 
