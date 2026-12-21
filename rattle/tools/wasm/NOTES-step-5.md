@@ -1,5 +1,7 @@
 # Notes on step 5: the compiler's optimizer in front of the tool
 
+Parts 1 to 11 use the names from before section 0 of the spec: there `canister` and `NAME_wasm` are the plain path, and `canister-o3` and `NAME_o3_wasm` the optimized one, now the default. Part 12 uses the new names.
+
 What the session that implemented [`SPEC-step-5.md`](SPEC-step-5.md) found. Counts of instructions say which of the four builds they are from: plain, plain after `wasm-opt`, optimized (`canister-o3`), and the release build (`canister-o3` and then `wasm-opt -O3`).
 
 ## 1. Result
@@ -133,3 +135,41 @@ On the plain path it also needs `AlignOf` and `Bulk` copies.
 ## 11. Time
 
 The commits of tasks T1 to T6 are a few minutes apart. Their times are those of the commits, not of the work, which was done in one sitting.
+
+## 12. The optimized path as the default
+
+Section 0 of the spec makes the optimized path the default. Only names and defaults changed:
+
+| Before | Now |
+|---|---|
+| `compile-o3`, `dump-o3`, `canister-o3`, `dump-canister-o3` | `compile`, `dump`, `canister`, `dump-canister` |
+| `compile`, `dump`, `canister`, `dump-canister` | `compile-plain`, `dump-plain`, `canister-plain`, `dump-canister-plain` |
+| `NAME_o3_wasm` | `NAME_wasm` |
+| `NAME_wasm` | `NAME_plain_wasm` |
+| refusal test `NAME_o3` | `NAME_test` |
+| refusal test `NAME_test` | `NAME_plain` |
+
+`list` is unchanged. The attribute `optimized` is `True` unless set, on `wasm_module`, `canister_module`, `canister_refusal_test`, and also `wasm_refusal_test`, so that a program's refusal can be tested on both commands.
+
+**Bytes.** All 138 modules kept from before the change are the same bytes under their new names: the 68 `NAME_o3_wasm` as `NAME_wasm` and the 70 plain ones as `NAME_plain_wasm`. The dumps of `primes`, `closure`, `statics`, `gcd` and of the six canisters print what the old commands of the same path printed, and `list` prints the same. Two modules are new: `overflow_wasm` from `compile`, and `gcd_baseline_wasm`, which is the bytes of `gcd_wasm`.
+
+**Refusal programs** on the default `compile`, each under `timeout 60`:
+
+- `refuses_float`: refused with the plain path's line, no file.
+- `refuses_four_gib`: refused with the plain path's two lines, no file. The test checks the first.
+- `refuses_endless`: refused with `error: more than 50000 instances` in about a second, no file.
+- `refuses_dyn`: **not refused.** `compile` writes a valid module, and wasmtime returns 19, which is right: `get(&Sq(3)) + get(&Rc(2, 5))` is 9 + 10. The optimizer resolves both method calls through the table, so no `TablePointer` and no such call is left. Its test stays on the plain path only, as `refuses_dyn_plain`.
+
+So the three are tested on both commands (`NAME_test` and `NAME_plain`), and `refuses_dyn` on `compile-plain`.
+
+**`overflow`** runs on both paths and in all four builds, and traps with `unreachable` in each.
+
+**Instances.** `instances.txt` stays on `dump-plain`: its counts are what the tool instantiates, worked out by hand, and on the default path the optimizer has already inlined and dropped most instances.
+
+**Checks.**
+
+1. `bazel test //tools/wasm/...`: 208 tests pass, 205 before and 3 new refusal tests on `compile` (float, four_gib, endless).
+2. `tests/check.sh`: 264 `ok` lines, exit 0. Three more than 261: `overflow` now runs in all four builds, not two (+2), and the crate name of `gcd.baseline` is checked on both paths (+1). Determinism is still checked on six runs, now `compile` and `compile-plain`.
+3. `canisters/check.sh`: 257 `ok` lines, exit 0. Two more than 255: the hand-written module is validated in all four builds, not two. The release build comes first, without a mark. The replies of the release build are those of the plain path, but for `cost`'s count (`ok same replies (release, plain)`).
+4. `canisters/measure.sh` prints `ok measure` and the same numbers as in part 6, with the columns renamed: the sort of 64 descending bytes takes 186,778 instructions in the release build.
+

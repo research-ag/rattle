@@ -9,13 +9,13 @@ The tool is a separate program, written in Rattle in the Rust dialect, and it re
 ```text
 usage: mir_to_wasm list MIR...
        mir_to_wasm dump CRATE MIR...
-       mir_to_wasm dump-o3 CRATE MIR...
+       mir_to_wasm dump-plain CRATE MIR...
        mir_to_wasm compile CRATE OUTPUT MIR...
-       mir_to_wasm compile-o3 CRATE OUTPUT MIR...
+       mir_to_wasm compile-plain CRATE OUTPUT MIR...
        mir_to_wasm dump-canister MIR...
-       mir_to_wasm dump-canister-o3 MIR...
+       mir_to_wasm dump-canister-plain MIR...
        mir_to_wasm canister OUTPUT MIR...
-       mir_to_wasm canister-o3 OUTPUT MIR...
+       mir_to_wasm canister-plain OUTPUT MIR...
 ```
 
 `MIR...` are the `.rtm` files of the program or canister and of every crate below it, in any order, and `CRATE` is the program's crate name.
@@ -27,17 +27,17 @@ usage: mir_to_wasm list MIR...
 | `compile` | Writes a module to `OUTPUT` that exports `CRATE::main` as `main`, a function that takes nothing and returns an `i32`, and its memory as `memory`. It has no import. |
 | `dump-canister` | As `dump`, for a canister: after the first line, the imports and the exports, and a call of an import as `call import I ic0.NAME`. |
 | `canister` | Writes a canister's module to `OUTPUT` (see [Canisters](#canisters)). |
-| `dump-o3`, `compile-o3`, `dump-canister-o3`, `canister-o3` | The same on the optimized path (see [Two paths](#two-paths)), with the arguments of their plain twins. |
+| `dump-plain`, `compile-plain`, `dump-canister-plain`, `canister-plain` | The same on the plain path (see [Two paths](#two-paths)), with the arguments of their default twins. |
 
 On an error the tool prints lines that start with `error: ` and exits with status 1, and `compile` then writes nothing. Any construct that it doesn't support is an error, as in `error: f: unsupported MIR: WithStorage`.
 
-From Bazel, `wasm_module(name, program)` in [`defs.bzl`](defs.bzl) gives the module of a `rattle_binary`, and `canister_module(name, canister)` that of a `rattle_library` that is a canister, each as `NAME.wasm`. With `optimized = True` they run `compile-o3` and `canister-o3`; such a module is named `NAME_o3_wasm`.
+From Bazel, `wasm_module(name, program)` in [`defs.bzl`](defs.bzl) gives the module of a `rattle_binary`, and `canister_module(name, canister)` that of a `rattle_library` that is a canister, each as `NAME.wasm`, on the default path. With `optimized = False` they run `compile-plain` and `canister-plain`; such a module is named `NAME_plain_wasm` here.
 
 ## Two paths
 
-- The **plain path**, `compile` and `canister`, lowers the MIR as the front end wrote it. It is the reference.
-- The **optimized path**, `compile-o3` and `canister-o3`, first runs the compiler's MIR optimizer of `-O3` once over all the crates as one, from the entry points or `main`, on one thread, and then lowers the result as the plain path does. It runs nothing else of the compiler: no pruning, no folding of statics, no plain atomics, no hints. A static that a method writes stays in memory. The entry points and the imports are checked first, on the MIR as given, so a canister is refused with the same lines on both paths. The copies that a descriptor may lead to are dropped.
-- The **release build** of a canister is `canister-o3` and then `wasm-opt -O3`. An instruction count of record is taken on it.
+- The **default path**, `compile` and `canister`, first runs the compiler's MIR optimizer of `-O3` once over all the crates as one, from the entry points or `main`, on one thread, and then lowers the result as the plain path does. It runs nothing else of the compiler: no pruning, no folding of statics, no plain atomics, no hints. A static that a method writes stays in memory. The entry points and the imports are checked first, on the MIR as given, so a canister is refused with the same lines on both paths. The copies that a descriptor may lead to are dropped.
+- The **plain path**, `compile-plain` and `canister-plain`, lowers the MIR as the front end wrote it, without the optimizer. It is the reference, and it stays tested.
+- The **release build** of a canister is `mir_to_wasm canister` and then `wasm-opt -O3` (see [Canisters](#canisters)). Every instruction count of record is taken on it.
 
 The two paths agree for code without faults: the optimizer may assume that an index is in range and that a strict operator doesn't overflow. No theorem covers either path. The generic sort of 64 bytes takes about a tenth of the instructions on the release build (`NOTES-step-5.md`).
 
@@ -105,7 +105,7 @@ mir_to_wasm canister hello.wasm MIR...
 wasm-opt -O3 --enable-memory64 --enable-bulk-memory hello.wasm -o hello-opt.wasm
 ```
 
-`wasm-opt` may remove an import that nothing calls, `ic0.trap` too. An instruction count is taken on the module after `wasm-opt`.
+This is the release build. `wasm-opt` may remove an import that nothing calls, `ic0.trap` too. An instruction count is taken on the module after `wasm-opt`.
 
 **A panic** calls the system call `report` with its text, then aborts. In a canister `report` calls `ic0.trap` with the text, so the caller's reject message has `panicked: ` and the text, and the message's changes are undone. In a program's module `report` drops the text and gives 0, and the abort after it traps with `unreachable`.
 
@@ -121,8 +121,8 @@ POCKET_IC_BIN=/path/to/pocket-ic tools/wasm/canisters/check.sh
 POCKET_IC_BIN=/path/to/pocket-ic tools/wasm/canisters/measure.sh
 ```
 
-`bazel test` runs the encoder's tests, the four refusal tests of programs, the seven of canisters on each path, and each program of [`tests/programs`](tests/programs) natively, from the baseline generator and under the interpreter. `check.sh` needs `wasm-tools`, `wasmtime` and Binaryen's `wasm-opt` on the `PATH`. It validates each program's module, runs it with `wasmtime run --invoke main` and compares the result with `expected.txt`. It checks that `overflow` traps with `unreachable`, that `dump` counts the instances of `instances.txt`, and that two runs of the tool on `primes`, `statics` and `closure` give the same bytes. Then it runs each module again after `wasm-opt -O3 --enable-memory64 --enable-bulk-memory`, with the same expectation, as `ok NAME (wasm-opt)`. Then the same for each program's optimized module, as `ok NAME (o3)` and `ok NAME (o3, wasm-opt)`; `overflow` and the refusal programs stay on the plain path.
+`bazel test` runs the encoder's tests, the refusal tests of programs (three on each command, and `refuses_dyn` on `compile-plain` only: the default path compiles it), the seven of canisters on each command, and each program of [`tests/programs`](tests/programs) natively, from the baseline generator and under the interpreter. `check.sh` needs `wasm-tools`, `wasmtime` and Binaryen's `wasm-opt` on the `PATH`. It checks each program in four builds: first the release build, `compile` and then `wasm-opt -O3 --enable-memory64 --enable-bulk-memory`, as `ok NAME`; then `compile` alone as `ok NAME (no wasm-opt)`, and `compile-plain` before and after `wasm-opt` as `ok NAME (plain)` and `ok NAME (plain, wasm-opt)`. In each it validates the module, runs it with `wasmtime run --invoke main`, compares the result with `expected.txt`, and checks that `overflow` traps with `unreachable`. It also checks that `dump-plain` counts the instances of `instances.txt` (they count what the tool instantiates, so they are on the plain path), and that two runs of `compile` and of `compile-plain` on `primes`, `statics` and `closure` give the bytes of the built modules.
 
-`canisters/check.sh` needs `wasm-tools`, `wasm-opt` and Cargo on the `PATH`, and the PocketIC server (`pocket-ic-x86_64-linux.gz` of the release 16.1.0 of `dfinity/pocketic`, unpacked) in `POCKET_IC_BIN`. It builds the canisters of [`canisters`](canisters) and the [runner](canisters/runner), with Cargo's output in `CARGO_TARGET_DIR` (by default `~/.cache/rattle-wasm-runner`). It validates the five canister modules and the hand-written one, checks that `canister` gives the same bytes twice and how `dump-canister` starts, and runs the cases of [`cases.txt`](canisters/cases.txt) in PocketIC: install a module, call a method as a query or an update, and compare the reply or the reject code and message. Then it validates the six modules after `wasm-opt -O3` and runs the cases on them; those lines end with ` (wasm-opt)`. Then it does both again for the optimized modules, with ` (o3)` and ` (o3, wasm-opt)`: there it also checks that two runs of `canister-o3` give each module's bytes, how `dump-canister-o3` of `counter` starts, and that the replies are those of the plain path.
+`canisters/check.sh` needs `wasm-tools`, `wasm-opt` and Cargo on the `PATH`, and the PocketIC server (`pocket-ic-x86_64-linux.gz` of the release 16.1.0 of `dfinity/pocketic`, unpacked) in `POCKET_IC_BIN`. It builds the canisters of [`canisters`](canisters) and the [runner](canisters/runner), with Cargo's output in `CARGO_TARGET_DIR` (by default `~/.cache/rattle-wasm-runner`). It checks the same four builds, the release build first without a mark, then ` (no wasm-opt)`, ` (plain)` and ` (plain, wasm-opt)`: in each it validates the five canister modules and the hand-written one and runs the cases of [`cases.txt`](canisters/cases.txt) in PocketIC: install a module, call a method as a query or an update, and compare the reply or the reject code and message. It checks that two runs of `canister` give each module's bytes and two of `canister-plain` those of `counter`, how `dump-canister` of `counter` and `dump-canister-plain` of `hello` start, and that the release build's replies are those of the plain path, but for `cost`'s count.
 
-`canisters/measure.sh` has the same needs. It builds the canisters `generic` and `library` four ways (plain, plain after `wasm-opt`, optimized, release), plays the queries of [`measure-cases.txt`](canisters/measure-cases.txt) and `cost`, checks every result of `generic` against what it computes from the argument, and prints a table of instruction counts. It fails unless the release build's sort of 64 bytes takes at most a fifth of the plain count after `wasm-opt`, and prints `ok measure`.
+`canisters/measure.sh` has the same needs. It builds the canisters `generic` and `library` four ways (plain, plain after `wasm-opt`, default without `wasm-opt`, release), plays the queries of [`measure-cases.txt`](canisters/measure-cases.txt) and `cost`, checks every result of `generic` against what it computes from the argument, and prints a table of instruction counts. It fails unless the release build's sort of 64 bytes takes at most a fifth of the plain count after `wasm-opt`, and prints `ok measure`.
