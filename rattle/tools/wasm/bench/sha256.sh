@@ -107,16 +107,16 @@ def cell(table, key, index):
     return f"{got[index]:,}" if got else "-"
 
 
-print("| Message | Rattle cold | Rattle warm | Motoko `fromBlob` | Motoko `Hasher` | Rattle message | Motoko message "
-      "| Motoko allocated | Rattle warm / `fromBlob` |")
-print("|---|---|---|---|---|---|---|---|---|")
+print("| Message | Rattle cold | Rattle warm | Rattle loops, warm | Motoko `fromBlob` | Motoko `Hasher` | Rattle message "
+      "| Motoko message | Motoko allocated | Rattle warm / `fromBlob` |")
+print("|---|---|---|---|---|---|---|---|---|---|")
 for kind, table in (("opt", opt), ("raw", raw)):
     for name in NAMES.values():
         r, m, h = table.get(("r", "sha256", name)), table.get(("m", "sha256", name)), table.get(("m", "hasher32", name))
         ratio = f"{r[1] / m[1]:.2f}" if r and m else "-"
         hasher = f"{h[1]:,}" if h else ""
         print(f"| {name}, {kind} | {cell(table, ('r', 'sha256', name), 0)} | {cell(table, ('r', 'sha256', name), 1)} "
-              f"| {cell(table, ('m', 'sha256', name), 1)} | {hasher} | {cell(table, ('r', 'sha256', name), 2)} "
+              f"| {cell(table, ('r', 'sha256_loops', name), 1)} | {cell(table, ('m', 'sha256', name), 1)} | {hasher} | {cell(table, ('r', 'sha256', name), 2)} "
               f"| {cell(table, ('m', 'sha256', name), 2)} | {cell(table, ('m', 'sha256', name), 3)} | {ratio} |")
 print()
 print(f"statics (K[5], K[6]) twice, then order (64 KiB array, K[5]): raw {raw_statics}, opt {opt_statics}")
