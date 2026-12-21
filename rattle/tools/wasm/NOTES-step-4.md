@@ -157,3 +157,19 @@ What `wasm-opt` removed or changed:
 - **`hello` loses the import `ic0.trap`**, which nothing calls, and the stack pointer global, since `greet` needs no frame. Its imports are then `msg_reply_data_append` and `msg_reply`, and `greet` is function 2, not 3. PocketIC installs it, and its cases pass. So "`ic0.trap` is import 0" is true of the tool's modules only.
 - The other canisters keep every import and every export. Their functions are inlined: `echo` 15 → 6, `counter` 43 → 22, `library` 55 → 20.
 - The tiny programs shrink most in proportion: `division`, `narrow` and `bools` lose about 90 % each, down to about 50 bytes, as their `main` folds to a constant.
+
+## 11. After the review
+
+Three fixes from the review of the step's pull request, one commit each:
+
+- **The runner takes the reject text by position** (`b84ceb1f9`). It used to find the text after the first ` reject ` in the line, so a method or a canister id named `reject` would have cut it at the wrong place. Now the text is the rest of the line after its first six fields. A unit test covers an ordinary line, a method named `reject` and an id named `reject`. `canisters/check.sh` runs it with `cargo test --release` after the build, which adds about a second. `cases.txt` is unchanged.
+- **An import with an aggregate parameter or result fits no row** (`4b8a9aa3f`). `plan` compared only the Wasm signature, and a `&[u8]` parameter lowers to an `i64`, its address. So `fn append(bytes: &[u8], size: usize)`, linked as `ic0_msg_reply_data_append`, matched the row's `(i64 i64)` and was accepted. Now the result and each parameter are classified first, and `Class::Memory` gives the line `has another signature than the table's`.
+  - Refusing an aggregate result goes beyond the spec's sentence in section 8.4, which names parameters.
+  - There are two new refusal crates. `refuses_aggregate` declares the slice parameter, and fails without the fix. `refuses_aggregate_result` returns a `repr(C)` struct. The compiler refuses an array result itself ("foreign code can't take or return this type"). The old comparison already refused the struct, because its hidden first parameter changes the Wasm signature, so this test passes either way.
+  - Both crates also give the lowering's second line (section 2).
+- **The limit of instances holds for the roots** (`2a48d17b4`). `walk` checked `MAX_INSTANCES` only where a callee was added. Now each root is checked the same way first, so more than 50,000 roots give `error: more than 50000 instances` and nothing else. Exactly 50,000 still pass. No test was added: one would need 50,001 exported functions, and the limit's own test, `refuses_endless`, covers the callees.
+
+After the three commits:
+- `bazel test //tools/wasm/...` passes **198 tests**: the 196 of section 1 and the two new refusal tests, so seven refusal tests of canisters.
+- `tests/check.sh` prints 134 `ok` lines and `canisters/check.sh` 112, both with `wasm-opt`. All 50 cases pass on the raw and the optimised modules.
+- The 77 modules that Bazel builds under `tools/wasm` (the programs' and the canisters') have the same bytes as at `c0c02f377`.
