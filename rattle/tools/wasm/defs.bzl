@@ -62,19 +62,22 @@ canister_module = rule(
     },
 )
 
-def _wasm_refusal_test_impl(ctx):
-    mir = ctx.attr.program[CrateInfo].mir.to_list()
-    words = [ctx.executable._tool.short_path, "compile", _crate_name(ctx.attr.program), "$TEST_TMPDIR/out.wasm"]
-    words += [file.short_path for file in mir]
+def _refusal_script(ctx, mir, words):
+    """The test script: the tool fails, writes nothing, and says the error as one whole line."""
+    words = [ctx.executable._tool.short_path] + words + [file.short_path for file in mir]
     text = """#!/bin/sh
 {command} 2> $TEST_TMPDIR/errors
 status=$?
 cat $TEST_TMPDIR/errors
 [ $status != 0 ] && [ ! -e $TEST_TMPDIR/out.wasm ] && grep -qxF '{error}' $TEST_TMPDIR/errors
-""".format(command = " ".join(words), error = ctx.attr.error)
+""".format(command = " ".join(words), error = ctx.attr.error.replace("'", "'\\''"))
     script = ctx.actions.declare_file(ctx.label.name + ".sh")
     ctx.actions.write(script, text, is_executable = True)
     return [DefaultInfo(executable = script, runfiles = ctx.runfiles([ctx.executable._tool] + mir))]
+
+def _wasm_refusal_test_impl(ctx):
+    mir = ctx.attr.program[CrateInfo].mir.to_list()
+    return _refusal_script(ctx, mir, ["compile", _crate_name(ctx.attr.program), "$TEST_TMPDIR/out.wasm"])
 
 _wasm_refusal_test = rule(
     implementation = _wasm_refusal_test_impl,
@@ -89,6 +92,24 @@ _wasm_refusal_test = rule(
 def wasm_refusal_test(name, program, error, **kwargs):
     """Checks that `mir_to_wasm compile` refuses the program, writes nothing, and says `error` as one whole line."""
     _wasm_refusal_test(name = name, program = program, error = error, **dict({"size": "small"}, **kwargs))
+
+def _canister_refusal_test_impl(ctx):
+    mir = ctx.attr.canister[CrateInfo].mir.to_list()
+    return _refusal_script(ctx, mir, ["canister", "$TEST_TMPDIR/out.wasm"])
+
+_canister_refusal_test = rule(
+    implementation = _canister_refusal_test_impl,
+    attrs = {
+        "canister": attr.label(providers = [CrateInfo], mandatory = True),
+        "error": attr.string(doc = "Text that the tool's errors have to contain.", mandatory = True),
+        "_tool": attr.label(default = "//tools/wasm:mir_to_wasm", executable = True, cfg = "target"),
+    },
+    test = True,
+)
+
+def canister_refusal_test(name, canister, error, **kwargs):
+    """Checks that `mir_to_wasm canister` refuses the crate, writes nothing, and says `error` as one whole line."""
+    _canister_refusal_test(name = name, canister = canister, error = error, **dict({"size": "small"}, **kwargs))
 
 def _crate_mir_impl(ctx):
     return [DefaultInfo(files = ctx.attr.crate[CrateInfo].mir)]

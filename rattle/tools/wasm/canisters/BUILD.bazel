@@ -4,7 +4,7 @@
 # Canisters for the Internet Computer, compiled by `mir_to_wasm canister` and played against PocketIC by `check.sh`.
 
 load("//bazel:rules.bzl", "rattle_library")
-load("//tools/wasm:defs.bzl", "canister_module", "crate_mir")
+load("//tools/wasm:defs.bzl", "canister_module", "canister_refusal_test", "crate_mir")
 
 rattle_library(
     name = "hello",
@@ -59,3 +59,41 @@ crate_mir(
     name = "hello_mir",
     crate = ":hello",
 )
+
+# Section 9.5 of `SPEC-step-4.md`: crates that `mir_to_wasm canister` refuses, each with one whole line of its error.
+REFUSED = [
+    ("refuses_no_method", "error: no canister method is exported"),
+    (
+        "refuses_entry",
+        "error: refuses_entry::canister_heartbeat: the export canister_heartbeat is not an entry point that this tool knows",
+    ),
+    ("refuses_parameter", "error: refuses_parameter::bad: an entry point takes no parameters and returns nothing"),
+    (
+        "refuses_import",
+        "error: refuses_import::no_such_function: the import ic0_no_such_function is not in the table of the system API",
+    ),
+    (
+        "refuses_signature",
+        "error: refuses_signature::msg_reply: the import ic0_msg_reply has another signature than the table's",
+    ),
+]
+
+[
+    rattle_library(
+        name = name,
+        srcs = [name + ".rt"],
+        proved = False,
+        root = name + ".rt",
+        rust_deps = [],
+    )
+    for name, _ in REFUSED
+]
+
+[
+    canister_refusal_test(
+        name = name + "_test",
+        canister = ":" + name,
+        error = error,
+    )
+    for name, error in REFUSED
+]
