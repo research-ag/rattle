@@ -164,6 +164,20 @@ genrule(
     ]) + "' > $@",
 )
 
+# Section 9.3 of `SPEC-step-3.md`: the number of instances that `dump` must report, worked out by hand.
+INSTANCES = [
+    ("gen_fn", 3),
+    ("gen_size", 7),
+    ("ptr_ops", 3),
+    ("mem_swap", 5),
+]
+
+genrule(
+    name = "instances",
+    outs = ["instances.txt"],
+    cmd = "printf '%s' '" + "".join(["%s %s\n" % (name, count) for name, count in INSTANCES]) + "' > $@",
+)
+
 # Each must trap in `wasmtime`, with this text in its error output. Natively it dies by a signal, so it has
 # no `program_test`.
 TRAPS = [("overflow", "unreachable")]
