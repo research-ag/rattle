@@ -532,7 +532,7 @@ The signed and unsigned load instructions give the canonical form directly. For 
 | `VariantOf(operand)`, `VariantAt(place)` | Section 8.9. The result is an `Int(U32)`. |
 | `Load(place)`, `AddressOf(place)` | Section 8.6. |
 | `SizeOf(ty)`, `AlignOf(ty)` | `i64.const` of the layout's size or alignment. The result is a `Usize`. |
-| `ConstValue(term)` | `environment.lookup(term)`, then `try_view` must give `View::Const(n)`: `i64.const n`. The result is a `Usize`. |
+| `ConstValue(term)` | `environment.lookup(term)`, then `try_view` must give `View::Const(n)`: `i64.const n`. `n` can be 2^63 or more: emit its 64 bits, and do not refuse it as too large. The result is a `Usize`. |
 | `StaticPointer(id)` | `i64.const` of the static's address (8.10). |
 | `Intrinsic(intrinsic, operands)` | Section 8.11. |
 
@@ -584,7 +584,7 @@ Find a static's declaration by the `id` field of `mir::Static`, which is what `S
 
 Addresses must all be known before any bytes are written, because of `Static(id, offset)`. So: collect, then assign addresses, then write bytes.
 
-**The data segment.** If the buffer is not empty, the module has one active data segment at `i64.const STATICS_BASE` with the whole buffer. Its length has to fit Wasm's 32-bit length, like every section's and every function body's: otherwise the encoder's `module` gives `None`, and the tool reports `error: the module is too large`.
+**The data segment.** If the buffer is not empty, the module has one active data segment at `i64.const STATICS_BASE` with the whole buffer. Its length has to fit Wasm's 32-bit length, like every section's and every function body's: otherwise the encoder's `module` gives `None`, and the tool reports `error: the module is too large`. Statics of 2^32 bytes or more can never fit: refuse them before the buffer is allocated, with `statics of 4 GiB or more`.
 
 ### 8.11 Intrinsics
 
@@ -610,7 +610,7 @@ Checked by hand in `wasmtime`: two `fetch_add` on a static `u64`, and a successf
 |---|---|
 | `Select(ty)(condition, a, b)` | For a value: `[a] [b] [condition] select`. For `Memory`: `[target slot] [a's slot] [b's slot] [condition] select; i64.const SIZE; memory.copy`. |
 | `BlackBox(ty)(value)` | The value itself. For `Memory`, a copy. |
-| `Repeat(ty)(value)` | The target is an array. As far as `fn repeat` in the interpreter's `intrinsics.rt` was read, `ty` is the array type and the count comes from it. Confirm with your dump (rule R11). Store the value at every element with the loop below. If the element's size is 0, emit no code: the loop would only count, and the count can be very large. |
+| `Repeat(ty)(value)` | The target is an array. As far as `fn repeat` in the interpreter's `intrinsics.rt` was read, `ty` is the array type and the count comes from it. Confirm with your dump (rule R11). Store the value at every element with the loop below. If the element's size is 0, emit no code: the loop would only count, and the count can be very large. Still refuse an operand that a store would refuse. |
 
 The loop for `Repeat`, with the count in `T64` running down:
 
@@ -744,7 +744,7 @@ Each program's `main` returns a `u8`, the status. `as u8` is a checked cast in R
 
 That is 20 programs. With step 1's 17, `PROGRAMS` has 37 entries.
 
-A review after the step added one more program, which the numbers of this document do not count: `static_repeat` (status 70). It has a static `[(u16, u32); 3000]` of a repeated constant, read at its first, middle and last element, and a static of `[(); 1 << 40]`. `zero_sized` also passes a `[(); 1 << 40]` by value, which reaches the `Repeat` of a zero-sized element.
+Reviews after the step added two more programs, which the numbers of this document do not count: `static_repeat` (status 70) and `big_length` (status 8). `big_length` sees `[(); 1 << 63]` as a slice and indexes it at 2^63 - 1, so the slice's length is a `ConstValue` of 2^63. `static_repeat` has a static `[(u16, u32); 3000]` of a repeated constant, read at its first, middle and last element, and a static of `[(); 1 << 40]`. `zero_sized` also passes a `[(); 1 << 40]` by value, which reaches the `Repeat` of a zero-sized element.
 
 Sketches of P2 to P9 (P1 is the program step 1 has):
 
@@ -863,6 +863,8 @@ A program whose static is built by a `const fn`, such as `AtomicU32::new(5)`, ne
 
 `refuses_storage` leaves the list: it is `storage` now.
 
+A review after the step added a third refusal test, `refuses_four_gib`: a static `[u8; 1 << 32]`, which is exactly 2^32 bytes. Its error line is `error: the statics: unsupported MIR: statics of 4 GiB or more`.
+
 ### 9.3 A trap test
 
 `overflow` recurses without end and must trap by the stack check:
@@ -955,7 +957,7 @@ Do not stop for: a sketch that needs other syntax; a new program whose hand-comp
 - The step-1 session confirmed that its `wasm-tools` 1.264.0 and `wasmtime` 51.0.2 accept a 64-bit memory without flags.
 
 - The rule that a zero-sized slot still gets a frame was added after a review of this document found that such storage could get the address 0. It is covered by the test program `zero_sized`.
-- After a review of the implementation (pull request 3) this document changed in four places: a repeated constant is written once and copied, and lengths have to fit 32 bits (both in section 8.10); a `Repeat` of a zero-sized element emits no code (section 8.11); and `atomics` checks what each operation returns, with the status 80 where it was 31 (section 9.1).
+- After a review of the implementation (pull request 3) this document changed in four places: a repeated constant is written once and copied, and lengths have to fit 32 bits (both in section 8.10); a `Repeat` of a zero-sized element emits no code (section 8.11); and `atomics` checks what each operation returns, with the status 80 where it was 31 (section 9.1). A second review changed three more: `ConstValue` emits the bits of a constant of 2^63 or more (section 8.8), statics of 4 GiB or more are refused before they are allocated (section 8.10), and a `Repeat` of a zero-sized element still checks its operand (section 8.11).
 
 **Not checked**
 
