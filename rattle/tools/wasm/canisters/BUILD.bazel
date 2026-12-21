@@ -124,3 +124,14 @@ REFUSED = [
     )
     for name, error in REFUSED
 ]
+
+# The same on the optimized path: the crate is refused before the optimizer runs.
+[
+    canister_refusal_test(
+        name = name + "_o3",
+        canister = ":" + name,
+        error = error,
+        optimized = True,
+    )
+    for name, error in REFUSED
+]
