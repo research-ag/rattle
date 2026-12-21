@@ -14,10 +14,46 @@ rattle_library(
     rust_deps = [],
 )
 
-canister_module(
-    name = "hello_wasm",
-    canister = ":hello",
+rattle_library(
+    name = "ic0",
+    srcs = ["ic0.rt"],
+    proved = False,
+    root = "ic0.rt",
+    rust_deps = [],
 )
+
+rattle_library(
+    name = "echo",
+    srcs = ["echo.rt"],
+    proved = False,
+    root = "echo.rt",
+    deps = [":ic0"],
+)
+
+rattle_library(
+    name = "counter",
+    srcs = ["counter.rt"],
+    const_eval = True,
+    proved = False,
+    root = "counter.rt",
+    deps = [":ic0"],
+)
+
+rattle_library(
+    name = "library",
+    srcs = ["library.rt"],
+    proved = False,
+    root = "library.rt",
+    deps = [":ic0"],
+)
+
+[
+    canister_module(
+        name = name + "_wasm",
+        canister = ":" + name,
+    )
+    for name in ["hello", "echo", "counter", "library"]
+]
 
 crate_mir(
     name = "hello_mir",

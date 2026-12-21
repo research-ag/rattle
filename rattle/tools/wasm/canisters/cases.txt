@@ -18,3 +18,44 @@ install hello hello -
 query hello greet - reply 68656c6c6f
 query hello greet 0102 reply 68656c6c6f
 update hello greet - reply 68656c6c6f
+
+# echo
+install e echo -
+query e echo 010203 reply 030201
+query e echo 2a reply 2a
+query e echo - reply -
+query e echo 000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f reply 3f3e3d3c3b3a393837363534333231302f2e2d2c2b2a292827262524232221201f1e1d1c1b1a191817161514131211100f0e0d0c0b0a09080706050403020100
+query e echo 000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f40 reject 5 argument too long
+query e size 0102030405 reply 0500000000000000
+query e size - reply 0000000000000000
+query e refuse - reject 4 no
+
+# counter
+install c counter 0a00000000000000
+query c get - reply 0a00000000000000
+update c inc - reply 0b00000000000000
+update c inc - reply 0c00000000000000
+query c get - reply 0c00000000000000
+query c peek - reply 0d00000000000000
+query c get - reply 0c00000000000000
+update c add 0500000000000000 reply 1100000000000000
+update c add 01 reject 5 add: the argument is not 8 bytes
+query c get - reply 1100000000000000
+update c inc_then_panic - reject 5 panicked: called `Option::unwrap()` on a `None` value
+query c get - reply 1100000000000000
+update c inc_then_trap - reject 5 stop
+query c get - reply 1100000000000000
+update c silent - reject 5 *
+install d counter -
+query d get - reply 0000000000000000
+update d inc - reply 0100000000000000
+query c get - reply 1100000000000000
+
+# library
+install l library -
+query l sum 0102030405 reply 0f00000000000000
+query l sum - reply 0000000000000000
+query l sort 0503010402 reply 0102030405
+query l sort - reply -
+query l max 0503010402 reply 05
+query l max - reply -
