@@ -1515,6 +1515,23 @@ impl<'c, 't, 'a> Lowering<'c, 't, 'a> {
                 }
                 Ok(to_class)
             }
+            // Section 8.7 of `SPEC-step-4.md`: a program's module drops the text, and a canister's calls `ic0.trap`,
+            // which is import 0, with it. The result's value is never used: an `Abort` follows.
+            Intrinsic::SystemCall(call) if call.name() == "report".as_bytes() => {
+                let [start, size] = list.as_slice() else {
+                    return Err(String::from("SystemCall(report) without two operands"));
+                };
+                self.operand_of(Class::Pointer, *start)?;
+                self.operand_of(Class::Int(IntTy::U64), *size)?;
+                if self.context.linking.canister {
+                    self.code.call(0);
+                } else {
+                    self.code.op(op::DROP);
+                    self.code.op(op::DROP);
+                }
+                self.code.i64_const(0);
+                Ok(Class::Int(IntTy::I64))
+            }
             other => Err(format!("the intrinsic {other:?}")),
         }
     }

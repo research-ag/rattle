@@ -75,6 +75,9 @@ PROGRAMS = [
     ("iter_tools", 87),
     # Step 3: Bulk CompareBytes on unequal bytes
     ("compare_bytes", 63),
+    # Step 4, T6: the panic path, run
+    ("panic_swap", PANICKED),
+    ("panic_unwrap", PANICKED),
 ]
 
 # Programs whose statics are built by a `const fn`.
@@ -134,6 +137,11 @@ WASM = [name for name, _ in PROGRAMS[:17]] + [
     "swap_large",
     "cmp",
     "compare_bytes",
+    # Step 4, T6: the panic path
+    "insertion_sort",
+    "iter_tools",
+    "panic_swap",
+    "panic_unwrap",
 ]
 
 [
