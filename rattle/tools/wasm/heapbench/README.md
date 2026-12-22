@@ -1,6 +1,6 @@
 # The heap benchmark: a vector against Motoko's `List`
 
-A vector of 100,000 numbers, grown one element at a time and emptied again, twice, on the Internet Computer. In Rattle it is a `Vec<u64>` on `heap::Heap`, the library's allocator that reuses memory: that is the row that counts, on the release build. The same `Vec` on `bump` is beside it as a comparison. In Motoko it is a `List<Nat>` of the package `core`. It is the heap counterpart of the benchmark without a heap on `wasm-backend-bench-stacked`.
+A vector of 100,000 numbers, grown one element at a time and emptied again, twice, on the Internet Computer. In Rattle it is a `Vec<u64>` on `heap::Heap`, the library's allocator that reuses memory: that is the row that counts, on the release build. The same `Vec` on `bump` is beside it as a comparison. In Motoko it is a `List<Nat>` of the package `core`, and a `List<Nat64>` with wrapping arithmetic, whose elements and arithmetic match Rattle's. It is the heap counterpart of the benchmark without a heap on `wasm-backend-bench-stacked`.
 
 ## Method
 
@@ -17,6 +17,7 @@ What each side does:
 - **Rattle, `shrink`**: `Vec::pop` for each element, which lowers the length and frees nothing, then one `shrink_to_fit`, which gives the whole buffer back to the allocator. The table shows the two counts as pops + `shrink_to_fit`. With `heap` the freed buffer is used again by the next `grow`; with `bump` it is lost, and so is every buffer that a doubling leaves behind.
 - **Motoko, `grow`** ([`list.mo`](list.mo)): `List.add` writes `?element` into a slot of the last data block. When the blocks are full it allocates a new one of null slots (data blocks grow about as the square root of the size) and, now and then, a larger index block. Elements are never copied. A small `Nat` is stored in the slot itself: a `List` does not allocate a cell for each element. It allocates 837,576 bytes for 100,000 elements, 8.4 bytes each.
 - **Motoko, `shrink`**: `List.removeLast` reads the slot and writes null. At a block's start it drops the block after the next (one empty block is kept) and may shrink the index block. The dropped blocks are left to the incremental collector, outside the counted window. The removals allocate 30,480 bytes.
+- **Motoko with `Nat64`** ([`list64.mo`](list64.mo)): the same `List` code, with `Nat64` elements, a `Nat64` loop counter and wrapping operators (`i +%= 1`, `sum *% 31 +% x`), so that no step of a loop is checked or of any size, and no element is converted. It allocates exactly as much as the `Nat` row, 837,576 bytes per `grow` and 30,480 per `shrink`: a `Nat64` of these values sits in its slot unboxed, as a small `Nat` does, so neither row allocates for each element. A `Nat64` too large for the compact form may be boxed; these values don't reach it.
 - Both sides do the same adds and removals at the end of a growable array, with the same values and the same checksum. The differences are where the costs fall: Rattle copies on growth and frees the buffer in one call at the end; Motoko never copies, allocates and drops blocks as it goes, and leaves the freeing to the collector. Motoko's `Nat` is a checked, arbitrary-precision number: `i += 1` is checked, and the checksum converts each element to `Nat64`.
 
 ## Versions
@@ -34,14 +35,17 @@ Instructions, and memory in bytes. Two runs gave the same numbers.
 |---|---|---|---|---|---|---|---|---|---|
 | Rattle `Vec`, `heap::Heap` | 4,820,964 | 3,200,511 + 499 | 3,972,917 | 3,200,511 + 499 | 1,290,039 | 30,453,559 | 30,453,559 | 30,453,559 | 30,453,559 |
 | Rattle `Vec`, `bump` | 4,759,751 | 3,200,511 + 298 | 4,759,783 | 3,200,511 + 298 | 1,197,755 | 3,753,659 | 3,753,659 | 6,309,563 | 6,309,563 |
-| Motoko `List` | 44,855,512 | 37,971,305 | 44,853,531 | 37,971,028 | 5,482,898 | 6,269,330 | 6,334,866 | 7,186,834 | 7,186,834 |
-| Motoko `List`, without wasm-opt | 49,872,805 | 45,546,484 | 49,870,490 | 45,546,205 | 5,580,625 | 6,367,057 | 6,432,593 | 7,284,561 | 7,284,561 |
+| Motoko `List<Nat>` | 44,855,512 | 37,971,305 | 44,853,531 | 37,971,028 | 5,482,898 | 6,269,330 | 6,334,866 | 7,186,834 | 7,186,834 |
+| Motoko `List<Nat>`, without wasm-opt | 49,872,805 | 45,546,484 | 49,870,490 | 45,546,205 | 5,580,625 | 6,367,057 | 6,432,593 | 7,284,561 | 7,284,561 |
+| Motoko `List<Nat64>`, wrapping | 40,955,498 | 36,971,305 | 40,953,517 | 36,971,028 | 5,482,013 | 6,268,445 | 6,333,981 | 7,185,949 | 7,185,949 |
+| Motoko `List<Nat64>`, wrapping, without wasm-opt | 46,172,792 | 44,446,484 | 46,170,477 | 44,446,205 | 5,580,771 | 6,367,203 | 6,432,739 | 7,284,707 | 7,284,707 |
 
 - **Rattle on `heap` takes a ninth to a twelfth of Motoko's instructions.** Growing to 100,000 costs 4,820,964 the first time and 3,972,917 the second, about 40 to 48 an element, against 44,855,512 and 44,853,531 for Motoko, about 449. Emptying costs 3,201,010 (32 an element), against 37,971,305 (380).
 - **`heap` reuses the memory.** The first `grow` maps a large region, so the canister's memory goes from 1.3 MB to 30.5 MB, and then it stays there for every later round. The second `grow` is 848,047 instructions cheaper than the first, which also set up the region and found every block anew; how the difference splits was not taken apart.
 - **`bump` never gives memory back.** Each round adds 2,555,904 bytes, 39 Wasm pages: every buffer of every doubling, the last one of 1 MB and the ones before it of about as much together, and the rounding of each mapping. Its counts are the same in both rounds. It is a little faster than `heap` the first time, and slower the second.
 - **Motoko's memory starts larger and grows more slowly.** 5.5 MB after install, 0.79 MB more after the first `grow`, 0.07 MB more after the first `shrink`, and 7.2 MB after the second `grow`, where it stays after the second `shrink`. How much of that the collector could give back for reuse was not measured.
-- `wasm-opt` saves Motoko 10 % on `grow` and 17 % on `shrink`.
+- **The element type explains little of the difference.** With `Nat64` and wrapping arithmetic Motoko's `grow` falls by 3,900,014 instructions, 39 an element, 9 %, from the checked `Nat` counter; its `shrink` by exactly 1,000,000, 10 an element, 3 %, from `natToNat64`. Rattle on `heap` still takes an eighth to a tenth of Motoko's `grow` and a twelfth of its `shrink`. The rest is in `List.add` and `List.removeLast` themselves and in what Motoko does around a write into a mutable array.
+- `wasm-opt` saves Motoko 10 % on `grow` and 17 % on `shrink`, with either element type.
 
 ## Running it
 

@@ -3,11 +3,11 @@
 # SPDX-License-Identifier: Apache-2.0
 
 # The heap benchmark of README.md. Builds the Rattle canister on `heap::Heap` and on `bump` (the release build:
-# `mir_to_wasm canister`, then `wasm-opt`) and the Motoko canister with `core`'s `List` (`moc --release`, then the
-# same `wasm-opt`), plays two rounds of `grow` 100,000 and `shrink` on each in PocketIC, checks every reply, and
-# prints the table of README.md. Run it from `rattle/`, with `POCKET_IC_BIN` naming the PocketIC 15.0.0 server and
-# `moc`, `mops`, `wasm-opt`, `wasm-tools` and Cargo on the `PATH`. `mops` installs `core` 2.7.1, as mops.toml and
-# mops.lock name it, into a scratch copy of this directory.
+# `mir_to_wasm canister`, then `wasm-opt`) and the two Motoko canisters with `core`'s `List`, of `Nat` and of `Nat64`
+# (`moc --release`, then the same `wasm-opt`), plays two rounds of `grow` 100,000 and `shrink` on each in PocketIC,
+# checks every reply, and prints the table of README.md. Run it from `rattle/`, with `POCKET_IC_BIN` naming the PocketIC
+# 15.0.0 server and `moc`, `mops`, `wasm-opt`, `wasm-tools` and Cargo on the `PATH`. `mops` installs `core` 2.7.1, as
+# mops.toml and mops.lock name it, into a scratch copy of this directory.
 
 set -uo pipefail
 
@@ -34,24 +34,33 @@ trap 'rm -rf "$scratch"' EXIT
 mkdir "$scratch/raw" "$scratch/opt" "$scratch/motoko"
 cp "bazel-bin/$here/vec_wasm.wasm" "$scratch/raw/heap.wasm"
 cp "bazel-bin/$here/vec_bump_wasm.wasm" "$scratch/raw/bump.wasm"
-cp "$here/list.mo" "$here/mops.toml" "$here/mops.lock" "$scratch/motoko/"
+cp "$here/list.mo" "$here/list64.mo" "$here/mops.toml" "$here/mops.lock" "$scratch/motoko/"
 (
-  cd "$scratch/motoko" && mops install > /dev/null && moc --release $(mops sources) list.mo -o ../raw/motoko.wasm
+  cd "$scratch/motoko" && mops install > /dev/null && moc --release $(mops sources) list.mo -o ../raw/motoko.wasm \
+    && moc --release $(mops sources) list64.mo -o ../raw/motoko64.wasm
 ) || exit 1
 failed=0
-for name in heap bump motoko; do
+for name in heap bump motoko motoko64; do
   chmod u+w "$scratch/raw/$name.wasm"
   wasm-opt "${WASM_OPT_FLAGS[@]}" "$scratch/raw/$name.wasm" -o "$scratch/opt/$name.wasm" || exit 1
   wasm-tools validate "$scratch/opt/$name.wasm" || failed=1
 done
 cp "$scratch/raw/motoko.wasm" "$scratch/opt/motoko_raw.wasm"
+cp "$scratch/raw/motoko64.wasm" "$scratch/opt/motoko64_raw.wasm"
 
-# 100,000 as 8 bytes for Rattle, and as a Candid `nat` for Motoko; Motoko's `shrink` takes the empty Candid argument.
+# 100,000 as 8 bytes for Rattle, as a Candid `nat` for `list.mo` and as a Candid `nat64` for `list64.mo`; Motoko's
+# `shrink` takes the empty Candid argument.
 N=a086010000000000
 N_CANDID=4449444c00017da08d06
+N_CANDID64=4449444c000178a086010000000000
 {
-  for id in heap bump motoko motoko_raw; do
-    if [ "${id#motoko}" = "$id" ]; then grow=$N shrink=-; install=-; else grow=$N_CANDID shrink=4449444c0000; install=4449444c0000; fi
+  for id in heap bump motoko motoko_raw motoko64 motoko64_raw; do
+    if [ "${id#motoko}" = "$id" ]; then
+      grow=$N shrink=- install=-
+    else
+      grow=$N_CANDID shrink=4449444c0000 install=4449444c0000
+    fi
+    if [ "${id#motoko64}" != "$id" ]; then grow=$N_CANDID64; fi
     echo "install $id $id $install"
     echo "memory $id max 4000000000"
     for round in 1 2; do
@@ -88,7 +97,9 @@ checksum = 0
 for x in reversed(range(N)):
     checksum = (checksum * 31 + x) % 2**64
 LABELS = {"heap": "Rattle `Vec`, `heap::Heap`", "bump": "Rattle `Vec`, `bump`",
-          "motoko": "Motoko `List`", "motoko_raw": "Motoko `List`, without wasm-opt"}
+          "motoko": "Motoko `List<Nat>`", "motoko_raw": "Motoko `List<Nat>`, without wasm-opt",
+          "motoko64": "Motoko `List<Nat64>`, wrapping",
+          "motoko64_raw": "Motoko `List<Nat64>`, wrapping, without wasm-opt"}
 rows = {}
 for number, case in enumerate(cases, 1):
     if case[0] == "install":
@@ -127,8 +138,9 @@ for id, (sizes, counts) in rows.items():
             cells.append(f"{show(c[1])} + {show(c[2])}")
     print(f"| {LABELS[id]} | " + " | ".join(cells) + " | " + " | ".join(show(s) for s in sizes) + " |")
 print()
-print("Rattle's shrink is the pops + `shrink_to_fit`. Bytes allocated by Motoko, grow and shrink, two rounds: "
-      + ", ".join(show(c[2]) for c in rows["motoko"][1]) + ". Rattle's capacity after grow and after shrink: "
+print("Rattle's shrink is the pops + `shrink_to_fit`. Bytes allocated by Motoko, grow and shrink, two rounds: `Nat` "
+      + ", ".join(show(c[2]) for c in rows["motoko"][1]) + "; `Nat64` "
+      + ", ".join(show(c[2]) for c in rows["motoko64"][1]) + ". Rattle's capacity after grow and after shrink: "
       + ", ".join(f"{id} " + " / ".join(show(c[2] if c[0] == 'grow' else c[3]) for c in rows[id][1]) for id in ("heap", "bump")) + ".")
 sys.exit(1 if bad else 0)
 PY
