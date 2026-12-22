@@ -1,0 +1,249 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Traits.Draining use
+    chains_both, clones_each, copies_so_far, counted, ended, finds_some, from_first, from_last,
+    keeps_some, maps_each, numbers_each, pairs_up, so_far
+from Rattle.core.specs.Lemmas.Traits.Iterator use drains_copies, pushes_all
+from Rattle.core.specs.Traits.Iterator use Lifted, Mapping, Maps, Runs, Steps, Takes, Turn, Yields, YieldsFirstRef, begins, turns
+from Rattle.core.specs.Traits.Iterator.Accumulate use Becomes, plus
+from RattleOwnership.References use RefValue
+from Rattle.iter_tools.crate.needs use
+    main-cast-result-goal, main-fold-f-requires-overflow_add-result-goal, main-overflow_add-result-2-goal,
+    main-overflow_add-result-3-goal
+from RattleGenerated.Prelude use usize_bits
+from Rattle.iter_tools.specs use items, prefix_sum, weighted_sum
+from native.List use drop
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some
+from std.Path use refl, ◌≡◌
+
+-- What held where the run began, and holds after each turn, holds where it is.
+mod _ {ℓ} {S A F K : Type 0} {steps : Steps {ℓ} S A} {turn : Turn {ℓ} F K A} {source : S} {function : F} {start : K} where
+  pub runs-keep : {rest : S} {f : F} {kept : K} → Runs steps turn source function start rest f kept
+      → (P : S → F → K → Type 0) → P source function start
+      → ((rest : S) (f : F) (kept : K) (x : A) (after : S) (g : F) (next : K)
+        → P rest f kept → steps rest (some x) after → turn f kept x next g → P after g next)
+      → P rest f kept
+  runs-keep begins P base step = base
+  runs-keep (turns rest f kept x after g next r s t) P base step =
+      step rest f kept x after g next (runs-keep r P base step) s t
+
+-- The element after the first k is k + 1.
+pub at-drop : (k x : ℕ) (rest : List ℕ) → drop k items ≡ x ∷ rest
+    → (k < 5) × (x ≡ k + 1) × (rest ≡ drop (k + 1) items)
+at-drop zero x rest h = grind (h)
+at-drop (suc zero) x rest h = grind (h)
+at-drop (suc (suc zero)) x rest h = grind (h)
+at-drop (suc (suc (suc zero))) x rest h = grind (h)
+at-drop (suc (suc (suc (suc zero)))) x rest h = grind (h)
+at-drop (suc (suc (suc (suc (suc k))))) x rest h = absurd (grind (h))
+
+pub drop-ends : (k : ℕ) → k ≤ 5 → drop k items ≡ [] → k ≡ 5
+drop-ends zero _ h = absurd (grind (h))
+drop-ends (suc zero) _ h = absurd (grind (h))
+drop-ends (suc (suc zero)) _ h = absurd (grind (h))
+drop-ends (suc (suc (suc zero))) _ h = absurd (grind (h))
+drop-ends (suc (suc (suc (suc zero)))) _ h = absurd (grind (h))
+drop-ends (suc (suc (suc (suc (suc k))))) below _ = omega only (below)
+
+pub prefix-small : (k : ℕ) → k ≤ 5 → prefix_sum k ≤ 15
+prefix-small zero _ = omega
+prefix-small (suc zero) _ = omega
+prefix-small (suc (suc zero)) _ = omega
+prefix-small (suc (suc (suc zero))) _ = omega
+prefix-small (suc (suc (suc (suc zero)))) _ = omega
+prefix-small (suc (suc (suc (suc (suc zero))))) _ = omega
+prefix-small (suc (suc (suc (suc (suc (suc k)))))) below = absurd (omega only (below))
+
+-- ---- fold
+
+pub main-fold-f-requires-overflow_add-result {𝓁} : main-fold-f-requires-overflow_add-result-goal {𝓁}
+main-fold-f-requires-overflow_add-result known = λ state kept item (rest, runs, after, step).
+    let (k, below, at, sum) = runs-keep runs
+      (λ src _ acc. (k : ℕ) × k ≤ 5 × (src ≡ drop k items) × (acc ≡ prefix_sum k))
+      (0, omega, grind (known.iter-3.ensures.value), refl)
+      (λ r f acc x a g next (k, below, at, sum) s t.
+        let (fits, is, tail) = at-drop k x.now a (grind (at, s.lower)) in
+        (k + 1, omega only (fits), tail, grind (t, sum, is))) in
+    let (fits, is, _) = at-drop k item.now after (grind (at, step.lower)) in
+    grind (prefix-small k below, sum, is, fits)
+
+-- ---- sum
+
+pub prefix-grows : (k : ℕ) → prefix_sum (k + 1) ≡ prefix_sum k + (k + 1)
+prefix-grows k = let same : k + 1 ≡ suc k = omega in grind (same)
+
+pub sum-walk {ℓ} : {F : Type 0} (post : F → RefValue ℕ → ℕ → F → Type ℓ)
+    → ((f : F) (x : RefValue ℕ) (y : ℕ) (g : F) → post f x y g → y ≤ 2 * x.now)
+    → (xs : List ℕ) (before after : Mapping (List ℕ) F) (k c so_far : ℕ)
+    → k ≤ 5 → before.source ≡ drop k items → c ≤ 2 * prefix_sum k
+    → Yields (Maps (Lifted YieldsFirstRef) post) before xs after
+    → Takes (Becomes plus) c xs so_far
+    → so_far ≤ 30
+sum-walk post _ [] _ _ k c so_far below _ bound _ takes = omega only (prefix-small k below, bound, takes)
+sum-walk post small (y ∷ ys) before after k c so_far below at bound (next, (x, step, p), rest) (c-2, (is, _), takes) =
+    let (fits, x-is, tail) = at-drop k x.now next.source (grind (at, step.lower)) in
+    let grows = prefix-grows k in
+    sum-walk post small ys next after (k + 1) c-2 so_far (omega only (fits)) tail
+      (omega only (bound, is, small _ x y _ p, x-is, grows)) rest takes
+-- ---- The sum that main returns
+
+pub main-overflow_add-result-2 {𝓁} : main-overflow_add-result-2-goal {𝓁}
+main-overflow_add-result-2 known =
+    let sum-small : known.sum-s.result ≤ 30 = elim known.sum-s.ensures.value [
+        inl starts ↦ absurd (grind (starts))
+      | inr (rest, after, so_far, (start, xs, starts, yields, takes), ends) ↦
+          let walked = sum-walk _ (λ f x y g p. grind (p)) xs _ rest 0 start so_far (omega) (grind (known.map.ensures.value, known.iter.ensures.value)) (grind (starts)) yields takes in
+          elim ends [ inl (_, same) ↦ omega only (walked, same) | inr (_, _, (_, more)) ↦ absurd (grind (more)) ]
+    ] in
+    let count-small : known.count.result ≤ 5 =
+      let (rest, f, runs, after, ends) = known.count.ensures.value in
+      let (k, below, at, tally) = runs-keep runs
+        (λ st _ c. (k : ℕ) × k ≤ 5 × (st.source ≡ drop k items) × ((c ≤ k) ⊎ (2 ^ usize_bits ≤ k)))
+        (0, omega, grind (known.filter.ensures.value, known.iter-2.ensures.value), inl omega)
+        (λ st _ c x st-2 _ next (k, below, at, tally) (inner-rest, f, kept, inner, how) t.
+          let (k-2, from-k, below-2, inner-at) = runs-keep inner
+            (λ src _ _. (k-2 : ℕ) × k ≤ k-2 × k-2 ≤ 5 × (src ≡ drop k-2 items))
+            (k, omega, below, at)
+            (λ r _ _ y a _ _ (k-2, from-k, below-2, at-2) s _.
+              let (fits, _, tail) = at-drop k-2 y.now a (grind (at-2, s.lower)) in
+              (k-2 + 1, omega only (from-k), omega only (fits), tail)) in
+          elim how [
+              inl (_, ended) ↦ absurd (grind (ended.lower))
+            | inr (y, s, _) ↦
+                let (fits, _, tail) = at-drop k-2 y.now st-2.source (grind (inner-at, s.lower)) in
+                let counted : (next ≡ c + 1) ⊎ (2 ^ usize_bits ≤ c + 1) = t.lower in
+                (k-2 + 1, omega only (fits), tail,
+                  elim tally [
+                      inl le ↦ elim counted [ inl one ↦ inl (omega only (le, one, from-k)) | inr over ↦ inr (omega only (le, over, from-k)) ]
+                    | inr over ↦ inr (omega only (over, from-k))
+                  ])
+          ]) in
+      let fits : known.count.result < 2 ^ usize_bits = grind (known.count.range, known.target-width) in
+      elim tally [ inl le ↦ omega only (le, below) | inr over ↦ omega only (over, below, fits) ] in
+    let fold-is : known.fold-f.result ≡ 15 =
+      let (rest, f, runs, after, ends) = known.fold-f.ensures.value in
+      let (k, below, at, sum) = runs-keep runs
+        (λ src _ acc. (k : ℕ) × k ≤ 5 × (src ≡ drop k items) × (acc ≡ prefix_sum k))
+        (0, omega, grind (known.iter-3.ensures.value), refl)
+        (λ r f acc x a g next (k, below, at, sum) s t.
+          let (fits, is, tail) = at-drop k x.now a (grind (at, s.lower)) in
+          (k + 1, omega only (fits), tail, grind (t, sum, is))) in
+      let five : k ≡ 5 = drop-ends k below (grind (at, ends.lower)) in
+      grind (sum, five) in
+    let m-is : known.loop-i.m ≡ 40 =
+      let (k, below, at, _, m) = known.loop-i.invariant in
+      let empty : known.loop-i.i-iterator.source ≡ [] = grind (known.next.ensures.value, known.in-None.is) in
+      let five : k ≡ 5 = drop-ends k below (grind (at, empty)) in
+      grind (m, five) in
+    omega only (sum-small, count-small, fold-is, m-is, known.evens.is)
+
+pub main-overflow_add-result-3 {𝓁} : main-overflow_add-result-3-goal {𝓁}
+main-overflow_add-result-3 known =
+    let sum-small : known.sum-s.result ≤ 30 = elim known.sum-s.ensures.value [
+        inl starts ↦ absurd (grind (starts))
+      | inr (rest, after, so_far, (start, xs, starts, yields, takes), ends) ↦
+          let walked = sum-walk _ (λ f x y g p. grind (p)) xs _ rest 0 start so_far (omega) (grind (known.map.ensures.value, known.iter.ensures.value)) (grind (starts)) yields takes in
+          elim ends [ inl (_, same) ↦ omega only (walked, same) | inr (_, _, (_, more)) ↦ absurd (grind (more)) ]
+    ] in
+    let count-small : known.count.result ≤ 5 =
+      let (rest, f, runs, after, ends) = known.count.ensures.value in
+      let (k, below, at, tally) = runs-keep runs
+        (λ st _ c. (k : ℕ) × k ≤ 5 × (st.source ≡ drop k items) × ((c ≤ k) ⊎ (2 ^ usize_bits ≤ k)))
+        (0, omega, grind (known.filter.ensures.value, known.iter-2.ensures.value), inl omega)
+        (λ st _ c x st-2 _ next (k, below, at, tally) (inner-rest, f, kept, inner, how) t.
+          let (k-2, from-k, below-2, inner-at) = runs-keep inner
+            (λ src _ _. (k-2 : ℕ) × k ≤ k-2 × k-2 ≤ 5 × (src ≡ drop k-2 items))
+            (k, omega, below, at)
+            (λ r _ _ y a _ _ (k-2, from-k, below-2, at-2) s _.
+              let (fits, _, tail) = at-drop k-2 y.now a (grind (at-2, s.lower)) in
+              (k-2 + 1, omega only (from-k), omega only (fits), tail)) in
+          elim how [
+              inl (_, ended) ↦ absurd (grind (ended.lower))
+            | inr (y, s, _) ↦
+                let (fits, _, tail) = at-drop k-2 y.now st-2.source (grind (inner-at, s.lower)) in
+                let counted : (next ≡ c + 1) ⊎ (2 ^ usize_bits ≤ c + 1) = t.lower in
+                (k-2 + 1, omega only (fits), tail,
+                  elim tally [
+                      inl le ↦ elim counted [ inl one ↦ inl (omega only (le, one, from-k)) | inr over ↦ inr (omega only (le, over, from-k)) ]
+                    | inr over ↦ inr (omega only (over, from-k))
+                  ])
+          ]) in
+      let fits : known.count.result < 2 ^ usize_bits = grind (known.count.range, known.target-width) in
+      elim tally [ inl le ↦ omega only (le, below) | inr over ↦ omega only (over, below, fits) ] in
+    let fold-is : known.fold-f.result ≡ 15 =
+      let (rest, f, runs, after, ends) = known.fold-f.ensures.value in
+      let (k, below, at, sum) = runs-keep runs
+        (λ src _ acc. (k : ℕ) × k ≤ 5 × (src ≡ drop k items) × (acc ≡ prefix_sum k))
+        (0, omega, grind (known.iter-3.ensures.value), refl)
+        (λ r f acc x a g next (k, below, at, sum) s t.
+          let (fits, is, tail) = at-drop k x.now a (grind (at, s.lower)) in
+          (k + 1, omega only (fits), tail, grind (t, sum, is))) in
+      let five : k ≡ 5 = drop-ends k below (grind (at, ends.lower)) in
+      grind (sum, five) in
+    let m-is : known.loop-i.m ≡ 40 =
+      let (k, below, at, _, m) = known.loop-i.invariant in
+      let empty : known.loop-i.i-iterator.source ≡ [] = grind (known.next.ensures.value, known.in-None.is) in
+      let five : k ≡ 5 = drop-ends k below (grind (at, empty)) in
+      grind (m, five) in
+    omega only (sum-small, count-small, fold-is, m-is, known.evens.is)
+
+pub main-cast-result {𝓁} : main-cast-result-goal {𝓁}
+main-cast-result known =
+    let sum-small : known.sum-s.result ≤ 30 = elim known.sum-s.ensures.value [
+        inl starts ↦ absurd (grind (starts))
+      | inr (rest, after, so_far, (start, xs, starts, yields, takes), ends) ↦
+          let walked = sum-walk _ (λ f x y g p. grind (p)) xs _ rest 0 start so_far (omega) (grind (known.map.ensures.value, known.iter.ensures.value)) (grind (starts)) yields takes in
+          elim ends [ inl (_, same) ↦ omega only (walked, same) | inr (_, _, (_, more)) ↦ absurd (grind (more)) ]
+    ] in
+    let count-small : known.count.result ≤ 5 =
+      let (rest, f, runs, after, ends) = known.count.ensures.value in
+      let (k, below, at, tally) = runs-keep runs
+        (λ st _ c. (k : ℕ) × k ≤ 5 × (st.source ≡ drop k items) × ((c ≤ k) ⊎ (2 ^ usize_bits ≤ k)))
+        (0, omega, grind (known.filter.ensures.value, known.iter-2.ensures.value), inl omega)
+        (λ st _ c x st-2 _ next (k, below, at, tally) (inner-rest, f, kept, inner, how) t.
+          let (k-2, from-k, below-2, inner-at) = runs-keep inner
+            (λ src _ _. (k-2 : ℕ) × k ≤ k-2 × k-2 ≤ 5 × (src ≡ drop k-2 items))
+            (k, omega, below, at)
+            (λ r _ _ y a _ _ (k-2, from-k, below-2, at-2) s _.
+              let (fits, _, tail) = at-drop k-2 y.now a (grind (at-2, s.lower)) in
+              (k-2 + 1, omega only (from-k), omega only (fits), tail)) in
+          elim how [
+              inl (_, ended) ↦ absurd (grind (ended.lower))
+            | inr (y, s, _) ↦
+                let (fits, _, tail) = at-drop k-2 y.now st-2.source (grind (inner-at, s.lower)) in
+                let counted : (next ≡ c + 1) ⊎ (2 ^ usize_bits ≤ c + 1) = t.lower in
+                (k-2 + 1, omega only (fits), tail,
+                  elim tally [
+                      inl le ↦ elim counted [ inl one ↦ inl (omega only (le, one, from-k)) | inr over ↦ inr (omega only (le, over, from-k)) ]
+                    | inr over ↦ inr (omega only (over, from-k))
+                  ])
+          ]) in
+      let fits : known.count.result < 2 ^ usize_bits = grind (known.count.range, known.target-width) in
+      elim tally [ inl le ↦ omega only (le, below) | inr over ↦ omega only (over, below, fits) ] in
+    let fold-is : known.fold-f.result ≡ 15 =
+      let (rest, f, runs, after, ends) = known.fold-f.ensures.value in
+      let (k, below, at, sum) = runs-keep runs
+        (λ src _ acc. (k : ℕ) × k ≤ 5 × (src ≡ drop k items) × (acc ≡ prefix_sum k))
+        (0, omega, grind (known.iter-3.ensures.value), refl)
+        (λ r f acc x a g next (k, below, at, sum) s t.
+          let (fits, is, tail) = at-drop k x.now a (grind (at, s.lower)) in
+          (k + 1, omega only (fits), tail, grind (t, sum, is))) in
+      let five : k ≡ 5 = drop-ends k below (grind (at, ends.lower)) in
+      grind (sum, five) in
+    let m-is : known.loop-i.m ≡ 40 =
+      let (k, below, at, _, m) = known.loop-i.invariant in
+      let empty : known.loop-i.i-iterator.source ≡ [] = grind (known.next.ensures.value, known.in-None.is) in
+      let five : k ≡ 5 = drop-ends k below (grind (at, empty)) in
+      grind (m, five) in
+    omega only (sum-small, count-small, fold-is, m-is, known.evens.is)
+
+pub ruleset default_tactic = (auto, pushes_all, ended, counted, from_first, from_last, so_far,
+    drains_copies, copies_so_far, clones_each, numbers_each, pairs_up, chains_both, maps_each, keeps_some, finds_some)

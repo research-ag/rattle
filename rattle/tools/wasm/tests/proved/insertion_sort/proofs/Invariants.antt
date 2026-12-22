@@ -1,0 +1,23 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.insertion_sort.crate.given use sort-given
+from Rattle.insertion_sort.specs use Above, Bridge, Gap, Holds, SortedBelow
+from RattleGenerated.Prelude use length, ◌<◌, ◌≡◌, ◌≤◌
+
+abbrev pub sort {𝓁} : (g : _) → sort-given {𝓁, _} g
+sort g = record {
+  loop-i = λ now. length now.xs.old ≡ now.n × 1 ≤ now.i
+    × SortedBelow g.T-Ord.cmp now.xs.old now.i
+    × ((v : _) → Holds now.args.xs.old v → Holds now.xs.old v)
+    × ((v : _) → Holds now.xs.old v → Holds now.args.xs.old v);
+  loop-j = λ now. length now.xs.old ≡ now.n × now.j ≤ now.i × now.i < now.n
+    × Gap g.T-Ord.cmp now.xs.old now.j now.i
+    × Above g.T-Ord.cmp now.xs.old now.j now.i
+    × Bridge g.T-Ord.cmp now.xs.old now.j now.i
+    × ((v : _) → Holds now.args.xs.old v → Holds now.xs.old v)
+    × ((v : _) → Holds now.xs.old v → Holds now.args.xs.old v);
+}

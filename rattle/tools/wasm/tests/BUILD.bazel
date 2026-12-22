@@ -158,13 +158,10 @@ UNPROVED = [
     "pointer_constant",
     "static_repeat",
     "heap_align",
-    # Their safety rests on what they compute: that `sort` sorts, and what the iterator chains give.
-    "insertion_sort",
-    "iter_tools",
 ]
 
 # The programs whose proofs need specs of their own, in `proved/NAME/specs/`.
-WITH_SPECS = ["collatz", "fib", "recursion", "slice_index", "slice_iter", "slice_len", "trait_super"]
+WITH_SPECS = ["collatz", "fib", "insertion_sort", "iter_tools", "recursion", "slice_index", "slice_iter", "slice_len", "trait_super"]
 
 # The programs that `mir_to_wasm` compiles so far. It grows task by task, up to all of `PROGRAMS`.
 WASM = [name for name, _ in PROGRAMS[:17]] + [

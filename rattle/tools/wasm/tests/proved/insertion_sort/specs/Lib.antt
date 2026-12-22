@@ -1,0 +1,35 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Sequences.Slice use HasAt
+from Rattle.core.specs.Traits.Cmp use IsAtMost, Less, Ordering
+from std.List use List
+from std.Path use ◌≡◌
+from std.Logic use ◌≢◌
+
+mod _ {A : Type 0} where
+  -- Whether v is an element of the list.
+  abbrev pub Holds : List A → A → Type 0
+  Holds list v = (k : ℕ) × HasAt list k v
+
+  -- The first `end` elements are in order.
+  abbrev pub SortedBelow : (A → A → Ordering) → List A → ℕ → Type 0
+  SortedBelow cmp list end =
+      (p q : ℕ) (x y : A) → p < q → q < end → HasAt list p x → HasAt list q y → IsAtMost cmp x y
+
+  -- While `insertion_sort` moves the element at `hole` down: the first `last + 1` elements are in order but for it.
+  abbrev pub Gap : (A → A → Ordering) → List A → (hole last : ℕ) → Type 0
+  Gap cmp list hole last =
+      (p q : ℕ) (x y : A) → p < q → q ≤ last → p ≢ hole → q ≢ hole → HasAt list p x → HasAt list q y
+      → IsAtMost cmp x y
+
+  -- It is less than every element after it, up to `last`.
+  abbrev pub Above : (A → A → Ordering) → List A → (hole last : ℕ) → Type 0
+  Above cmp list hole last =
+      (q : ℕ) (x y : A) → hole < q → q ≤ last → HasAt list hole x → HasAt list q y → cmp x y ≡ Less
+
+  -- Its two neighbours are in order.
+  abbrev pub Bridge : (A → A → Ordering) → List A → (hole last : ℕ) → Type 0
+  Bridge cmp list hole last =
+      0 < hole → hole < last → (x y : A) → HasAt list (hole - 1) x → HasAt list (hole + 1) y → IsAtMost cmp x y

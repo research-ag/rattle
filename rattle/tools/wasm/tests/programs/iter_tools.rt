@@ -3,7 +3,7 @@
 
 fn main() -> u8 {
     let xs: [u32; 5] = [1, 2, 3, 4, 5];
-    let s: u32 = xs.iter().map(|x| *x * 2).sum();
+    let s: u32 = xs.iter().map(|x| x.wrapping_mul(2)).sum();
     let evens = xs.iter().filter(|x| **x % 2 == 0).count() as u32;
     let f = xs.iter().fold(0u32, |acc, x| acc + *x);
     let mut m = 0u32;

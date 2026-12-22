@@ -1,0 +1,17 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.iter_tools.crate.given use main-given
+from Rattle.iter_tools.specs use items, weighted_sum
+from RattleGenerated.Prelude use ◌≡◌, ◌≤◌
+from native.List use drop
+
+-- The loop has taken k elements, and m sums i × the element at i over them.
+abbrev pub main {𝓁} : main-given {𝓁, _}
+main = record {
+  loop-i = λ now. (k : _) × k ≤ 5 × (now.i-iterator.source ≡ drop k items) × (now.i-iterator.count ≡ k)
+    × (now.m ≡ weighted_sum k);
+}

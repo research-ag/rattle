@@ -1,0 +1,19 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌
+from std.List use List, [], ◌∷◌
+
+-- The array that `main` iterates over.
+abbrev pub items : List ℕ
+items = 1 ∷ 2 ∷ 3 ∷ 4 ∷ 5 ∷ []
+
+-- The sum of its first k elements, which are 1 to k.
+abbrev pub prefix_sum : ℕ → ℕ
+prefix_sum zero = 0
+prefix_sum (suc k) = prefix_sum k + (k + 1)
+
+-- The sum of i × the element at i, over its first k elements.
+abbrev pub weighted_sum : ℕ → ℕ
+weighted_sum zero = 0
+weighted_sum (suc k) = weighted_sum k + k * (k + 1)

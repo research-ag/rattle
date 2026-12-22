@@ -1,0 +1,302 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set, at_set_other, at_set_same, has_some
+from Rattle.core.specs.Sequences.Slice use HasAt
+from Rattle.core.specs.Traits.Cmp use Equal, Greater, IsAtMost, IsSorted, IsTotalOrder, Less, Ordering, nat_cmp
+from Rattle.insertion_sort.specs use Above, Bridge, Gap, Holds, SortedBelow
+from Rattle.insertion_sort.crate.needs use main-cast-result-3-goal, sort-loop-i-preserved-goal, sort-loop-j-preserved-goal, sort-returns-goal
+from native.List use get_elem?, length, lengths, set
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use some
+from std.Path use refl, sym, ◌≡◌
+
+-- ---- A total order
+
+mod _ {A : Type 0} {cmp : A → A → Ordering} (laws : IsTotalOrder cmp) where
+  le-trans-cases : (x y z : A) (o r : Ordering) → cmp x y ≡ o → cmp y z ≡ r → o ≢ Greater → r ≢ Greater
+      → IsAtMost cmp x z
+  le-trans-cases x y z Less Less e f _ _ = λ h. grind (h, laws.trans x y z e f)
+  le-trans-cases x y z Less Equal e f _ _ = λ h.
+      let zy : cmp z y ≡ Equal = grind (laws.antisymm z y, f) in
+      grind (h, e, laws.congr z y x zy, laws.antisymm y x, laws.antisymm x z)
+  le-trans-cases x y z Less Greater _ _ _ q = absurd (q refl)
+  le-trans-cases x y z Equal r e f _ q = λ h. q (grind (h, f, laws.congr x y z e))
+  le-trans-cases x y z Greater r _ _ p _ = absurd (p refl)
+
+  pub le-trans : (x y z : A) → IsAtMost cmp x y → IsAtMost cmp y z → IsAtMost cmp x z
+  le-trans x y z p q = le-trans-cases x y z (cmp x y) (cmp y z) refl refl p q
+
+  pub less-of-greater : (x y : A) → cmp y x ≡ Greater → cmp x y ≡ Less
+  less-of-greater x y e = grind (laws.antisymm x y, e)
+
+mod _ {A : Type 0} (cmp : A → A → Ordering) where
+  pub le-of-less : (x y : A) → cmp x y ≡ Less → IsAtMost cmp x y
+  le-of-less x y e = λ h. grind (e, h)
+
+  -- Moving a value along an equality.
+  pub le-right : (x y z : A) → IsAtMost cmp x y → z ≡ y → IsAtMost cmp x z
+  le-right x y z p e = λ h. p (grind (h, e))
+
+  pub le-left : (x y z : A) → IsAtMost cmp x y → z ≡ x → IsAtMost cmp z y
+  le-left x y z p e = λ h. p (grind (h, e))
+
+-- ---- A swap of two elements
+
+mod _ {A : Type 0} where
+  -- Where an element of a list with two elements swapped comes from.
+  pub swapped : (l : List A) (one other k : ℕ) (x y v : A) → HasAt (set (set l one y) other x) k v
+      → ((k ≡ other) × (v ≡ x)) ⊎ (((k ≡ one) × (k ≢ other) × (v ≡ y)) ⊎ ((k ≢ other) × (k ≢ one) × HasAt l k v))
+  swapped l one other k x y v h = elim (at_set (set l one y) other k x h) [
+      inl a ↦ inl a
+    | inr b ↦ elim (at_set l one k y b.1) [
+          inl c ↦ inr (inl (c.0, b.0, c.1))
+        | inr d ↦ inr (inr (b.0, d.0, d.1))
+      ]
+  ]
+
+  -- The swap keeps every element.
+  pub swap-keeps : (l : List A) (one other k : ℕ) (x y v : A) → one ≢ other → HasAt l one x → HasAt l other y
+      → HasAt l k v → Holds (set (set l one y) other x) v
+  swap-keeps l one other k x y v apart hx hy hv =
+      let one-fits : one < length l = at_bound l one hx in
+      let other-fits : other < length l = at_bound l other hy in
+      let sets : length (set l one y) ≡ length l = grind (lengths) in
+      let at-other : HasAt (set (set l one y) other x) other x = at_set_same (set l one y) other x (grind (sets, other-fits)) in
+      let at-one : HasAt (set (set l one y) other x) one y =
+        grind (at_set_other (set l one y) other one x apart, at_set_same l one y one-fits) in
+      let cases : (k ≡ one) ⊎ (k ≢ one) = omega in
+      elim cases [
+          inl is-one ↦ (other, grind (at-other, hx, hv, is-one))
+        | inr not-one ↦
+            let cases-2 : (k ≡ other) ⊎ (k ≢ other) = omega in
+            elim cases-2 [
+                inl is-other ↦ (one, grind (at-one, hy, hv, is-other))
+              | inr not-other ↦
+                  (k, grind (hv, at_set_other (set l one y) other k x not-other, at_set_other l one k y not-one))
+            ]
+      ]
+
+  pub swap-back : (l : List A) (one other k : ℕ) (x y v : A) → HasAt l one x → HasAt l other y
+      → HasAt (set (set l one y) other x) k v → Holds l v
+  swap-back l one other k x y v hx hy h = elim (swapped l one other k x y v h) [
+      inl a ↦ (one, grind (hx, a.1))
+    | inr b ↦ elim b [ inl c ↦ (other, grind (hy, c.2)) | inr d ↦ (k, d.2) ]
+  ]
+
+-- ---- One step of the inner loop, and its end
+
+mod _ {A : Type 0} {cmp : A → A → Ordering} (laws : IsTotalOrder cmp) where
+  -- The element at j − 1, x, is greater than the one at j, y, so they swap: the hole moves to j − 1.
+  pub gap-step : (l : List A) (j i n : ℕ) (x y : A) → 0 < j → j ≤ i → i < n → length l ≡ n
+      → HasAt l (j - 1) x → HasAt l j y → Gap cmp l j i → Bridge cmp l j i
+      → Gap cmp (set (set l (j - 1) y) j x) (j - 1) i
+  gap-step l j i n x y positive below fits size hx hy gap bridge p q a b pq qi pne qne hp hq =
+      elim (swapped l (j - 1) j p x y a hp) [
+          inl pj ↦ elim (swapped l (j - 1) j q x y b hq) [
+              inl qj ↦ absurd (omega only (pq, pj.0, qj.0))
+            | inr q-rest ↦ elim q-rest [
+                  inl q1 ↦ absurd (qne q1.0)
+                | inr qo ↦
+                    let next-fits : j + 1 < length l = omega only (pq, pj.0, qi, fits, size, qo.1) in
+                    let (m, hm) = has_some l (j + 1) next-fits in
+                    let x-m : IsAtMost cmp x m = bridge positive (omega only (pq, pj.0, qi, qo.1)) x m hx hm in
+                    let cases : (q ≡ j + 1) ⊎ (j + 1 < q) = omega only (pq, pj.0, qo.0) in
+                    elim cases [
+                        inl next ↦ le-left cmp x b a (le-right cmp x m b x-m (grind (hm, qo.2, next))) pj.1
+                      | inr later ↦
+                          let m-b : IsAtMost cmp m b = gap (j + 1) q m b later qi (omega) qo.0 hm qo.2 in
+                          le-left cmp x b a (le-trans laws x m b x-m m-b) pj.1
+                    ]
+              ]
+          ]
+        | inr p-rest ↦ elim p-rest [
+              inl p1 ↦ absurd (pne p1.0)
+            | inr po ↦ elim (swapped l (j - 1) j q x y b hq) [
+                  inl qj ↦
+                    let a-x : IsAtMost cmp a x = gap p (j - 1) a x (omega only (pq, qj.0, po.1)) (omega only (below)) po.0 (omega only (positive)) po.2 hx in
+                    le-right cmp a x b a-x qj.1
+                | inr q-rest ↦ elim q-rest [
+                      inl q1 ↦ absurd (qne q1.0)
+                    | inr qo ↦ gap p q a b pq qi po.0 qo.0 po.2 qo.2
+                  ]
+              ]
+          ]
+      ]
+
+  pub above-step : (l : List A) (j i : ℕ) (x y : A) → 0 < j → HasAt l (j - 1) x → HasAt l j y → cmp x y ≡ Greater
+      → Above cmp l j i → Above cmp (set (set l (j - 1) y) j x) (j - 1) i
+  above-step l j i x y positive hx hy greater above q a b later qi ha hb =
+      elim (swapped l (j - 1) j (j - 1) x y a ha) [
+          inl aj ↦ absurd (omega only (positive, aj.0))
+        | inr a-rest ↦ elim a-rest [
+              inl a1 ↦ elim (swapped l (j - 1) j q x y b hb) [
+                  inl qj ↦ grind (less-of-greater laws y x greater, a1.2, qj.1)
+                | inr q-rest ↦ elim q-rest [
+                      inl q1 ↦ absurd (omega only (later, q1.0))
+                    | inr qo ↦ grind (above q y b (omega only (later, qo.0, qo.1)) qi hy qo.2, a1.2)
+                  ]
+              ]
+            | inr ao ↦ absurd (ao.1 refl)
+          ]
+      ]
+
+  pub bridge-step : (l : List A) (j i : ℕ) (x y : A) → 0 < j → j ≤ i → HasAt l (j - 1) x → HasAt l j y
+      → Gap cmp l j i → Bridge cmp (set (set l (j - 1) y) j x) (j - 1) i
+  bridge-step l j i x y positive below hx hy gap inner _ a b ha hb =
+      elim (swapped l (j - 1) j (j - 1 - 1) x y a ha) [
+          inl aj ↦ absurd (omega only (aj.0, positive))
+        | inr a-rest ↦ elim a-rest [
+              inl a1 ↦ absurd (omega only (inner, a1.0))
+            | inr ao ↦ elim (swapped l (j - 1) j (j - 1 + 1) x y b hb) [
+                  inl bj ↦
+                    let a-x : IsAtMost cmp a x = gap (j - 1 - 1) (j - 1) a x (omega only (inner)) (omega only (below)) (omega only (inner)) (omega only (positive)) ao.2 hx in
+                    le-right cmp a x b a-x bj.1
+                | inr b-rest ↦ absurd (elim b-rest [ inl b1 ↦ b1.1 (omega only (positive)) | inr bo ↦ bo.0 (omega only (positive)) ])
+              ]
+          ]
+      ]
+
+  -- The inner loop has ended: the hole is at 0, or after an element that isn't greater.
+  pub gap-end : (l : List A) (j i n : ℕ) → j ≤ i → i < n → length l ≡ n
+      → Gap cmp l j i → Above cmp l j i
+      → ((x y : A) → 0 < j → HasAt l (j - 1) x → HasAt l j y → IsAtMost cmp x y)
+      → SortedBelow cmp l (i + 1)
+  gap-end l j i n below fits size gap above last p q a b pq qi ha hb =
+      let cases : (q ≡ j) ⊎ (q ≢ j) = omega in
+      elim cases [
+          inl qj ↦
+            let jb : HasAt l j b = grind (hb, qj) in
+            let cases-2 : (p ≡ j - 1) ⊎ (p < j - 1) = omega only (pq, qj) in
+            elim cases-2 [
+                inl pj ↦ last a b (omega only (pq, qj)) (grind (ha, pj)) jb
+              | inr earlier ↦
+                  let before-fits : j - 1 < length l = omega only (pq, qj, below, fits, size) in
+                  let (m, hm) = has_some l (j - 1) before-fits in
+                  let a-m : IsAtMost cmp a m = gap p (j - 1) a m earlier (omega only (below, pq, qj)) (omega only (earlier)) (omega only (pq, qj)) ha hm in
+                  le-trans laws a m b a-m (last m b (omega only (pq, qj)) hm jb)
+            ]
+        | inr not-q ↦
+            let cases-2 : (p ≡ j) ⊎ (p ≢ j) = omega in
+            elim cases-2 [
+                inl pj ↦ le-of-less cmp a b (above q a b (omega only (pq, pj)) (omega only (qi)) (grind (ha, pj)) hb)
+              | inr not-p ↦ gap p q a b pq (omega only (qi)) not-p not-q ha hb
+            ]
+      ]
+
+-- ---- The goals of `sort`
+
+pub sort-loop-j-preserved {𝓁} : sort-loop-j-preserved-goal {𝓁}
+sort-loop-j-preserved generics known =
+    let laws = generics.T-Ord.total in
+    let (count, below, fits, gap, above, bridge, forth, back) = known.loop-j.invariant in
+    let x = known.element-xs.value in
+    let y = known.element-xs-2.value in
+    let hx = known.element-xs.is in
+    let hy = known.element-xs-2.is in
+    let positive = known.if-j-gt0.is in
+    let greater : generics.T-Ord.cmp x y ≡ Greater = elim known.after-match-partial_cmp.branch [
+        inl way ↦ grind (known.partial_cmp.ensures.value, way.in-Some.is, way.in-Greater.is,
+          generics.T-Ord.matches_partial_cmp x y)
+      | inr way ↦ absurd (grind (way.value-is, known.if.is))
+    ] in
+    let (sx, sy, hsx, hsy, new-is) = known.swap.ensures.value in
+    let swapped-is : known.borrow-swap.new ≡ set (set known.loop-j.xs (known.loop-j.j - 1) y) known.loop-j.j x =
+      grind (new-is, hsx, hsy, hx, hy) in
+    let apart : known.loop-j.j - 1 ≢ known.loop-j.j = omega only (positive) in
+    ( grind (count, known.borrow-swap.length),
+      grind (below, known.j.is),
+      fits,
+      grind (gap-step laws known.loop-j.xs known.loop-j.j known.loop-i.i known.len-n.result x y positive below fits count
+        hx hy gap bridge, swapped-is, known.j.is),
+      grind (above-step laws known.loop-j.xs known.loop-j.j known.loop-i.i x y positive hx hy greater above,
+        swapped-is, known.j.is),
+      grind (bridge-step laws known.loop-j.xs known.loop-j.j known.loop-i.i x y positive below hx hy gap,
+        swapped-is, known.j.is),
+      λ v h. let (k, hk) = forth v h in
+        grind (swap-keeps known.loop-j.xs (known.loop-j.j - 1) known.loop-j.j k x y v apart hx hy hk, swapped-is),
+      λ v h. let (k, hk) = h in
+        back v (swap-back known.loop-j.xs (known.loop-j.j - 1) known.loop-j.j k x y v hx hy (grind (hk, swapped-is))) )
+
+pub sort-loop-i-preserved {𝓁} : sort-loop-i-preserved-goal {𝓁}
+sort-loop-i-preserved generics known =
+    let laws = generics.T-Ord.total in
+    let (count, below, fits, gap, above, _, forth, back) = known.loop-j.invariant in
+    let last : (a b : _) → 0 < known.loop-j.j → HasAt known.loop-j.xs (known.loop-j.j - 1) a
+        → HasAt known.loop-j.xs known.loop-j.j b → IsAtMost generics.T-Ord.cmp a b =
+      λ a b positive ha hb. elim known.not-then-j-gt0.branch [
+          inl way ↦ absurd (omega only (way.if-j-gt0.is, positive))
+        | inr way ↦ λ h. elim way.after-match-partial_cmp.branch [
+              inl w ↦ grind (w.value-is, way.if.is)
+            | inr w ↦ elim w.not-in-Some.branch [
+                  inl none-way ↦ grind (none-way.in-None.is, way.partial_cmp.ensures.value,
+                    generics.T-Ord.matches_partial_cmp a b, way.element-xs.is, way.element-xs-2.is, ha, hb)
+                | inr some-way ↦ elim some-way.in_default.is [
+                      inl less ↦ grind (less.is, some-way.in-Some.is, way.partial_cmp.ensures.value,
+                        generics.T-Ord.matches_partial_cmp a b, way.element-xs.is, way.element-xs-2.is, ha, hb, h)
+                    | inr equal ↦ grind (equal.is, some-way.in-Some.is, way.partial_cmp.ensures.value,
+                        generics.T-Ord.matches_partial_cmp a b, way.element-xs.is, way.element-xs-2.is, ha, hb, h)
+                  ]
+              ]
+          ]
+      ] in
+    let sorted = gap-end laws known.loop-j.xs known.loop-j.j known.loop-i.i known.len-n.result below fits count gap above last in
+    ( count, grind (known.i.is), grind (sorted, known.i.is), forth, back )
+
+pub sort-returns {𝓁} : sort-returns-goal {𝓁}
+sort-returns generics known =
+    let (count, _, sorted, _, _) = known.loop-i.invariant in
+    λ p q a b pq ha hb.
+      let hb-2 : HasAt known.loop-i.xs q b = grind (hb, known.end-xs) in
+      let q-fits : q < known.loop-i.i = grind (at_bound known.loop-i.xs q hb-2, count, known.loop-i-test.is) in
+      sorted p q a b pq q-fits (grind (ha, known.end-xs)) hb-2
+
+-- ---- What `main` reads
+
+-- The first element of a sorted list is at most each element.
+pub first-least : (l : List ℕ) (m a : ℕ) → IsSorted nat_cmp l → Holds l m → HasAt l 0 a → a ≤ m
+first-least l m a sorted (k, hk) ha =
+    let cases : (k ≡ 0) ⊎ (0 < k) = omega in
+    elim cases [
+        inl first ↦ grind (hk, ha, first)
+      | inr later ↦
+          let at-most = sorted 0 k a m later ha hk in
+          let order : (a ≤ m) ⊎ (m < a) = omega in
+          elim order [ inl fine ↦ fine | inr over ↦ absurd (at-most (grind (over))) ]
+    ]
+
+pub small-a : (k v : ℕ) → HasAt (5 ∷ 1 ∷ 4 ∷ 2 ∷ 3 ∷ []) k v → v ≤ 5
+small-a zero v h = grind (h)
+small-a (suc zero) v h = grind (h)
+small-a (suc (suc zero)) v h = grind (h)
+small-a (suc (suc (suc zero))) v h = grind (h)
+small-a (suc (suc (suc (suc zero)))) v h = grind (h)
+small-a (suc (suc (suc (suc (suc k))))) v h = grind (h)
+
+pub small-b : (k v : ℕ) → HasAt (30 ∷ 10 ∷ 20 ∷ []) k v → v ≤ 30
+small-b zero v h = grind (h)
+small-b (suc zero) v h = grind (h)
+small-b (suc (suc zero)) v h = grind (h)
+small-b (suc (suc (suc k))) v h = grind (h)
+
+pub main-cast-result-3 {𝓁} : main-cast-result-3-goal {𝓁}
+main-cast-result-3 known =
+    let a-first : known.element-a.value ≤ 1 =
+      first-least known.borrow-sort.new 1 known.element-a.value known.sort.ensures.value
+        (known.sort.ensures.unnamed-2 1 (1, refl)) known.element-a.is in
+    let a-last : known.element-a-2.value ≤ 5 =
+      let (k, hk) = known.sort.ensures.unnamed-3 known.element-a-2.value (4, known.element-a-2.is) in small-a k _ hk in
+    let b-first : known.element-b.value ≤ 10 =
+      first-least known.borrow-sort-2.new 10 known.element-b.value known.sort-2.ensures.value
+        (known.sort-2.ensures.unnamed-2 10 (1, refl)) known.element-b.is in
+    let b-last : known.element-b-2.value ≤ 30 =
+      let (k, hk) = known.sort-2.ensures.unnamed-3 known.element-b-2.value (2, known.element-b-2.is) in small-b k _ hk in
+    omega only (a-first, a-last, b-first, b-last)
+
+pub ruleset default_tactic = (auto)
