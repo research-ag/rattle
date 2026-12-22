@@ -217,3 +217,60 @@ What it explains in this step's measurements:
 - **`heap`.** Its first allocation maps a large region, and every first touch of a 64 KiB region of it is charged. That is a part of `journal_heap`'s first `fill` costing 2,588,063 more than its second (7,929,686 against 5,341,623). The Vec's own growth is the other part, and the two were not separated.
 
 So a count that includes a first touch measures memory as much as code. To compare code, compare warm runs, or subtract 80,000 for each new Wasm page. Nothing in the tool changes for this: the charge is the system's, the same for any compiler.
+
+## 14. PocketIC 15.0.0
+
+The user's decision: "Switch to measure and bench with pocket-ic 15.0.0 instead of 16.1.0. 15.0.0 does not charge the multiple of 80k for page accesses. It is too hard to account for the page accesses and make sense of the results because they are hard to predict."
+
+**The switch.**
+- The server is `pocket-ic-x86_64-linux.gz` of the release 15.0.0 of `dfinity/pocketic`, sha256 of the `.gz` `972d592975bdd0f046b05b5414ed6f9a044c676ef912b8ac81d359dd4982b038`; `pocket-ic-server 15.0.0`.
+- The runner's crate goes from `pocket-ic` `=16.1.0` to `=15.0.0`. The 16.1.0 crate refuses a 15.0.0 server ("Incompatible PocketIC server version: got 15.0.0; expected >=16.0.0, <17"), and the 15.0.0 crate takes only a 15 server. `Cargo.lock` follows. The runner's code is unchanged.
+- Nothing else changes: no script, no case, no module.
+
+**The premise.** The counter-replying copies of `counter`, `journal`, `journal_heap`, `buffer` and `buffer_heap` from part 13's measurements, the same modules, on both servers (release build; whole message, up to the reply):
+
+| Message | 16.1.0 | 15.0.0 | Pages on 16.1.0 |
+|---|---|---|---|
+| a method that touches no memory before it reads the counter | 313 | 313 | 0 |
+| `counter` `reply(&[])` | 80,477 | 493 | 1 |
+| `counter` `get` (query) | 160,552 | 584 | 2 |
+| `counter` `inc` (update) | 320,826 | 890 | 4 |
+| `journal` `append` of 1 byte, empty log (update) | 484,116 | 4,212 | 6 |
+| `journal` `len` (query) | 160,577 | 609 | 2 |
+| `buffer` `boxes` 1 (`bump`) | 322,891 | 2,955 | 4 |
+| `buffer_heap` `boxes` 1 (`heap::Heap`) | 512,584 | 32,680 | 6 |
+
+On 15.0.0 no count has a step of 80,000. A page that a message touches first still costs exactly **16 instructions** there: every 15.0.0 count is the 16.1.0 count less 79,984 for each page. On 16.1.0 an update pays about twice the pages of a query: `inc` touches the stack's and the statics' pages as a query does, and pays for them twice.
+
+**The checks on 15.0.0.** `canisters/check.sh`: 574 `ok`, every reply the same as on 16.1.0. `measure.sh`: `ok measure`, its guard holding (the sort is a fifth of the plain count or less). `tests/check.sh` (336) and `bazel test` (261) don't use PocketIC.
+
+**Parts 7 and 12 on both servers**, as `16.1.0 / 15.0.0`; a memory row that is the same on both has one number. No memory row moved.
+
+| Row | Plain, raw | Plain, after wasm-opt | Default, no wasm-opt | Release |
+|---|---|---|---|---|
+| `generic` `sort`, 64 descending bytes, kernel | 2,925,377 / 2,925,377 | 1,943,026 / 1,943,026 | 273,918 / 273,918 | 186,778 / 186,778 |
+| `buffer` `sorted`, 64 descending bytes | 3,312,526 / 2,992,590 | 2,294,123 / 1,974,187 | 610,694 / 290,758 | 506,975 / 187,039 |
+| `library` `cost`, the same sort without a heap or an argument | 3,008,902 / 2,928,918 | 2,019,453 / 1,939,469 | 357,237 / 277,253 | 269,284 / 189,300 |
+| `buffer` `boxes`, n = 1 | 327,539 / 7,603 | 325,542 / 5,606 | 323,685 / 3,749 | 322,869 / 2,933 |
+| `buffer` `boxes`, n = 1,001 | 2,048,195 / 1,728,259 | 1,414,918 / 1,094,982 | 590,341 / 270,405 | 431,853 / 111,917 |
+| `buffer` `squares`, n = 1,000 | 979,494 / 659,558 | 827,846 / 507,910 | 397,078 / 77,142 | 385,752 / 65,816 |
+| `buffer` `squares`, n = 100,000 | 67,357,938 / 64,478,514 | 52,552,111 / 49,672,687 | 10,042,157 / 7,162,733 | 9,040,195 / 6,160,771 |
+| `journal` `fill`, n = 100,000 into an empty log | 15,637,521 / 14,357,777 | 8,431,690 / 7,151,946 | 9,222,993 / 7,943,249 | 6,120,986 / 4,841,242 |
+| `journal` memory after install, bytes | 1,213,286 | 1,203,119 | 1,205,381 | 1,199,474 |
+| `journal` memory after `fill` 100,000, bytes | 1,737,574 | 1,727,407 | 1,729,669 | 1,723,762 |
+| `journal` memory after 10 times `fill` 100,000 and `clear`, bytes | 1,737,574 | 1,727,407 | 1,729,669 | 1,723,762 |
+| `journal` memory before `churn` 10, bytes | 1,213,286 | 1,203,119 | 1,205,381 | 1,199,474 |
+| `journal` memory after `churn` 10, bytes | 2,524,006 | 2,513,839 | 2,516,101 | 2,510,194 |
+| `journal_heap` `fill` 100,000 into an empty log, round 1 | 17,486,120 / 14,446,728 | 10,243,369 / 7,203,977 | 11,049,700 / 8,010,308 | 7,929,686 / 4,890,294 |
+| `journal_heap` `fill` 100,000 into an empty log, round 2 | 14,844,045 / 14,204,173 | 7,643,165 / 7,003,293 | 8,441,891 / 7,802,019 | 5,341,623 / 4,701,751 |
+| `journal_heap` `fill` 100,000 into an empty log, round 3 | 14,844,045 / 14,204,173 | 7,643,165 / 7,003,293 | 8,441,891 / 7,802,019 | 5,341,623 / 4,701,751 |
+| `journal_heap` memory after install, bytes | 1,434,195 | 1,283,156 | 1,451,749 | 1,292,085 |
+| `journal_heap` memory after `fill` 100,000 and `clear`, round 1, bytes | 27,451,987 | 27,300,948 | 27,469,541 | 27,309,877 |
+| `journal_heap` memory after `fill` 100,000 and `clear`, round 2, bytes | 27,451,987 | 27,300,948 | 27,469,541 | 27,309,877 |
+| `journal_heap` memory after `fill` 100,000 and `clear`, round 3, bytes | 27,451,987 | 27,300,948 | 27,469,541 | 27,309,877 |
+| `journal_heap` memory after `churn` 10, round 1, bytes | 29,549,139 | 29,398,100 | 29,566,693 | 29,407,029 |
+| `journal_heap` memory after `churn` 10, round 2, bytes | 29,549,139 | 29,398,100 | 29,566,693 | 29,407,029 |
+| `journal_heap` memory after `churn` 10, round 3, bytes | 29,549,139 | 29,398,100 | 29,566,693 | 29,407,029 |
+
+**The count of record** for the sort stays **186,778**, the release build's count of `generic`'s `sort` of the 64 descending bytes. It is read inside the message, so it is the same on both servers. The whole-message counts of this step are from 15.0.0 from now on. On 15.0.0 a whole message comes close to its kernel: `library`'s `cost` is 189,300 against the sort's 186,778, and `buffer`'s `sorted`, the same sort with a heap and an argument, is 187,039. Part 13 still says what 16.1.0 and, by the planning session's reading of `dfinity/ic`, the Internet Computer charge.
+

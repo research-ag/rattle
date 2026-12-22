@@ -10,7 +10,7 @@ publish = false
 
 [dependencies]
 candid = "0.10.37"
-pocket-ic = "=16.1.0"
+pocket-ic = "=15.0.0"
 
 # Its own workspace, so that no workspace above it is looked for.
 [workspace]
