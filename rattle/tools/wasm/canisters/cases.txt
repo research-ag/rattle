@@ -193,31 +193,6 @@ memory pi max 6000000
 update pi i_churn 6400000000000000 reply -
 memory pi max 6000000
 
-# context stays the last section: all cases share one PocketIC, and this section moves its clock on by more than a
-# day, so a section after it that writes times relative to the runner's start would find them out of date. A new
-# section goes before it.
-# context: the caller and the time (step 8). Without a sender the caller is the anonymous principal, 04; the
-# management canister aaaaa-aa has no bytes; rrkah-fqaaa-aaaaa-aaaaq-cai is 00000000000000010101.
-install cx context -
-query cx caller - reply 04
-query@aaaaa-aa cx caller - reply -
-query@rrkah-fqaaa-aaaaa-aaaaq-cai cx caller - reply 00000000000000010101
-update@rrkah-fqaaa-aaaaa-aaaaq-cai cx caller - reply 00000000000000010101
-# The time is a clock, not 0; it moves with `advance`, and by that much.
-query cx recent - reply 01
-query cx minute - reply 00
-update cx stamp - reply -
-query cx minute - reply 00
-advance 60
-query cx minute - reply 01
-advance 86400
-query cx minute - reply 00
-update cx stamp - reply -
-advance 59
-query cx minute - reply 00
-advance 1
-query cx minute - reply 01
-
 # candid_demo: Candid calls, given and expected in Candid's text form; malformed messages in hexadecimal.
 # The messages of hexadecimal arguments, from the 13th on: trailing bytes, a text that isn't UTF-8, a text cut short,
 # an index out of the table, a func type, an extra argument of a type opt T = opt T nested 70 deep, and an extra
@@ -265,3 +240,82 @@ update cd bump (5 : nat64) reply (5 : nat64)
 update cd bump (7 : nat64) reply (12 : nat64)
 query cd count () reply (12 : nat64)
 query cd count (1 : nat) reply (12 : nat64)
+
+# icrc1_ledger: an ICRC-1 ledger. alice is uuc56-gyb, bob hqgi5-iic, carol jmf34-nyd, and the minting account
+# z6277-2iq. The initial balance is transaction 0.
+install L icrc1_ledger (record { token_name = "Test Token"; token_symbol = "TT"; decimals = 8 : nat8; transfer_fee = 10 : nat; minting_account = record { owner = principal "z6277-2iq" }; initial_balances = vec { record { record { owner = principal "uuc56-gyb" }; 1000 : nat } } })
+query L icrc1_name () reply ("Test Token")
+query L icrc1_symbol () reply ("TT")
+query L icrc1_decimals () reply (8 : nat8)
+query L icrc1_fee () reply (10 : nat)
+query L icrc1_total_supply () reply (1000 : nat)
+query L icrc1_minting_account () reply (opt record { owner = principal "z6277-2iq"; subaccount = null : opt blob })
+query L icrc1_metadata () reply (vec { record { "icrc1:name"; variant { Text = "Test Token" } }; record { "icrc1:symbol"; variant { Text = "TT" } }; record { "icrc1:decimals"; variant { Nat = 8 : nat } }; record { "icrc1:fee"; variant { Nat = 10 : nat } } } : vec record { text; variant { Nat : nat; Int : int; Text : text; Blob : blob } })
+query L icrc1_supported_standards () reply (vec { record { name = "ICRC-1"; url = "https://github.com/dfinity/ICRC-1/tree/main/standards/ICRC-1" } })
+query L icrc1_balance_of (record { owner = principal "uuc56-gyb" }) reply (1000 : nat)
+query L icrc1_balance_of (record { owner = principal "hqgi5-iic" }) reply (0 : nat)
+update@uuc56-gyb L icrc1_transfer (record { to = record { owner = principal "hqgi5-iic" }; amount = 100 : nat }) reply (variant { Ok = 1 : nat })
+query L icrc1_balance_of (record { owner = principal "uuc56-gyb" }) reply (890 : nat)
+query L icrc1_balance_of (record { owner = principal "hqgi5-iic" }) reply (100 : nat)
+query L icrc1_total_supply () reply (990 : nat)
+update@uuc56-gyb L icrc1_transfer (record { to = record { owner = principal "hqgi5-iic" }; amount = 100 : nat; fee = opt (5 : nat) }) reply (variant { Err = variant { BadFee = record { expected_fee = 10 : nat } } })
+update@hqgi5-iic L icrc1_transfer (record { to = record { owner = principal "uuc56-gyb" }; amount = 95 : nat }) reply (variant { Err = variant { InsufficientFunds = record { balance = 100 : nat } } })
+update@hqgi5-iic L icrc1_transfer (record { to = record { owner = principal "uuc56-gyb" }; amount = 90 : nat; fee = opt (10 : nat) }) reply (variant { Ok = 2 : nat })
+query L icrc1_balance_of (record { owner = principal "hqgi5-iic" }) reply (0 : nat)
+query L icrc1_balance_of (record { owner = principal "uuc56-gyb" }) reply (980 : nat)
+update L icrc1_transfer (record { to = record { owner = principal "uuc56-gyb" }; amount = 1 : nat }) reply (variant { Err = variant { InsufficientFunds = record { balance = 0 : nat } } })
+update@z6277-2iq L icrc1_transfer (record { to = record { owner = principal "jmf34-nyd" }; amount = 500 : nat }) reply (variant { Ok = 3 : nat })
+update@z6277-2iq L icrc1_transfer (record { to = record { owner = principal "jmf34-nyd" }; amount = 500 : nat; fee = opt (10 : nat) }) reply (variant { Err = variant { BadFee = record { expected_fee = 0 : nat } } })
+query L icrc1_total_supply () reply (1480 : nat)
+update@jmf34-nyd L icrc1_transfer (record { to = record { owner = principal "z6277-2iq" }; amount = 5 : nat }) reply (variant { Err = variant { BadBurn = record { min_burn_amount = 10 : nat } } })
+update@jmf34-nyd L icrc1_transfer (record { to = record { owner = principal "z6277-2iq" }; amount = 50 : nat; fee = opt (0 : nat) }) reply (variant { Ok = 4 : nat })
+query L icrc1_balance_of (record { owner = principal "jmf34-nyd" }) reply (450 : nat)
+query L icrc1_total_supply () reply (1430 : nat)
+update@z6277-2iq L icrc1_transfer (record { to = record { owner = principal "z6277-2iq" }; amount = 1 : nat }) reply (variant { Err = variant { GenericError = record { error_code = 2 : nat; message = "the minting account can't send to itself" } } })
+update@uuc56-gyb L icrc1_transfer (record { to = record { owner = principal "uuc56-gyb"; subaccount = opt blob "\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01" }; amount = 10 : nat }) reply (variant { Ok = 5 : nat })
+query L icrc1_balance_of (record { owner = principal "uuc56-gyb"; subaccount = opt blob "\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01" }) reply (10 : nat)
+query L icrc1_balance_of (record { owner = principal "uuc56-gyb" }) reply (960 : nat)
+update@uuc56-gyb L icrc1_transfer (record { from_subaccount = opt blob "\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01"; to = record { owner = principal "hqgi5-iic" }; amount = 1 : nat }) reply (variant { Err = variant { InsufficientFunds = record { balance = 10 : nat } } })
+update@uuc56-gyb L icrc1_transfer (record { to = record { owner = principal "hqgi5-iic"; subaccount = opt blob "\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01" }; amount = 1 : nat }) reject 4 icrc1_transfer: a subaccount has to be 32 bytes
+query L icrc1_balance_of (record { owner = principal "hqgi5-iic"; subaccount = opt blob "\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01" }) reject 4 icrc1_balance_of: a subaccount has to be 32 bytes
+update@uuc56-gyb L icrc1_transfer (record { to = record { owner = principal "hqgi5-iic" }; amount = 1 : nat; created_at_time = opt (0 : nat64) }) reply (variant { Err = variant { TooOld } })
+update@uuc56-gyb L icrc1_transfer (record { to = record { owner = principal "hqgi5-iic" }; amount = 1 : nat; created_at_time = opt (18446744073709551615 : nat64) }) reply *
+update@uuc56-gyb L icrc1_transfer (record { to = record { owner = principal "hqgi5-iic" }; amount = 1 : nat; created_at_time = opt $START }) reply (variant { Ok = 6 : nat })
+update@uuc56-gyb L icrc1_transfer (record { to = record { owner = principal "hqgi5-iic" }; amount = 1 : nat; created_at_time = opt $START }) reply (variant { Err = variant { Duplicate = record { duplicate_of = 6 : nat } } })
+update@uuc56-gyb L icrc1_transfer (record { to = record { owner = principal "hqgi5-iic" }; amount = 1 : nat; created_at_time = opt $START; memo = opt blob "x" }) reply (variant { Ok = 7 : nat })
+update@uuc56-gyb L icrc1_transfer (record { to = record { owner = principal "hqgi5-iic" }; amount = 1 : nat; created_at_time = opt $START; fee = opt (10 : nat) }) reply (variant { Ok = 8 : nat })
+update@uuc56-gyb L icrc1_transfer (record { to = record { owner = principal "hqgi5-iic" }; amount = 1 : nat }) reply (variant { Ok = 9 : nat })
+update@uuc56-gyb L icrc1_transfer (record { to = record { owner = principal "hqgi5-iic" }; amount = 1 : nat }) reply (variant { Ok = 10 : nat })
+update@uuc56-gyb L icrc1_transfer (record { to = record { owner = principal "hqgi5-iic" }; amount = 1 : nat; memo = opt blob "mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm" }) reply (variant { Err = variant { GenericError = record { error_code = 1 : nat; message = "a memo has at most 32 bytes" } } })
+query L icrc1_balance_of (record { owner = principal "hqgi5-iic" }) reply (5 : nat)
+query L icrc1_balance_of (record { owner = principal "uuc56-gyb" }) reply (905 : nat)
+query L icrc1_total_supply () reply (1370 : nat)
+update@uuc56-gyb L icrc1_transfer (record { to = record { owner = principal "hqgi5-iic" }; amount = 18446744073709551616 : nat }) reject 4 candid: a number out of range
+update@uuc56-gyb L icrc1_transfer (record { to = record { owner = principal "hqgi5-iic" } }) reject 4 candid: a missing field or argument
+update L icrc1_transfer 00 reject 4 candid: the message doesn't start with DIDL
+query L icrc1_balance_of ("alice") reject 4 candid: a value of the wrong type
+
+# context stays the last section: all cases share one PocketIC, and this section moves its clock on by more than a
+# day, so a section after it that writes times relative to the runner's start would find them out of date. A new
+# section goes before it.
+# context: the caller and the time (step 8). Without a sender the caller is the anonymous principal, 04; the
+# management canister aaaaa-aa has no bytes; rrkah-fqaaa-aaaaa-aaaaq-cai is 00000000000000010101.
+install cx context -
+query cx caller - reply 04
+query@aaaaa-aa cx caller - reply -
+query@rrkah-fqaaa-aaaaa-aaaaq-cai cx caller - reply 00000000000000010101
+update@rrkah-fqaaa-aaaaa-aaaaq-cai cx caller - reply 00000000000000010101
+# The time is a clock, not 0; it moves with `advance`, and by that much.
+query cx recent - reply 01
+query cx minute - reply 00
+update cx stamp - reply -
+query cx minute - reply 00
+advance 60
+query cx minute - reply 01
+advance 86400
+query cx minute - reply 00
+update cx stamp - reply -
+advance 59
+query cx minute - reply 00
+advance 1
+query cx minute - reply 01

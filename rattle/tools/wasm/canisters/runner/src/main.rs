@@ -15,7 +15,9 @@
 //! ```
 //!
 //! `query` or `update` may be followed by `@PRINCIPAL`, the textual principal that sends the call; it is the anonymous
-//! one otherwise. `advance SECONDS` moves PocketIC's time on.
+//! one otherwise. In Candid text, `$START` stands for PocketIC's time when the runner starts, in nanoseconds since
+//! 1970, as a `nat64`. `advance SECONDS` moves PocketIC's time
+//! on.
 //!
 //! `ARGUMENT` and `BYTES` are lower-case hexadecimal, or `-` for no bytes; `BYTES` may be `*`, any reply. Either may
 //! also be Candid's text form of a list of values, such as `("Ada", 36 : nat8)`, which may hold spaces: the argument
@@ -54,6 +56,7 @@ fn main() -> ExitCode {
         unsafe { std::env::set_var("POCKET_IC_MUTE_SERVER", "1") };
     }
     let pic = PocketIc::new();
+    let start = pic.get_time().as_nanos_since_unix_epoch();
     let mut canisters: BTreeMap<String, Option<Principal>> = BTreeMap::new();
     let mut failed = false;
     for (index, line) in text.lines().enumerate() {
@@ -61,7 +64,8 @@ fn main() -> ExitCode {
             continue;
         }
         let number = index + 1;
-        match run(&pic, &mut canisters, directory, line) {
+        let line_now = line.replace("$START", &format!("({start} : nat64)"));
+        match run(&pic, &mut canisters, directory, &line_now) {
             Ok(None) => println!("ok {number}: {line}"),
             Ok(Some(printed)) => println!("ok {number}: {line} got {printed}"),
             Err(got) => {
@@ -164,10 +168,12 @@ fn judge(outcome: Result<Vec<u8>, RejectResponse>, expected: &[&str], line: &str
             Err(_) => Err(got(&outcome)),
         },
         ["reply", wanted] if wanted.starts_with('(') => {
-            let wanted = canonical(&bytes(wanted)?)?;
+            let named = named(wanted)?;
+            // Encoding fails for a value with no type of its own, such as a `vec` of variants of different cases.
+            let wanted = bytes(wanted).and_then(|bytes| canonical(&bytes)).ok();
             match &outcome {
                 Ok(reply) => match canonical(reply) {
-                    Ok(reply) if reply == wanted => Ok(None),
+                    Ok(reply) if Some(&reply) == wanted.as_ref() || reply == named => Ok(None),
                     Ok(reply) => Err(format!("reply {reply}")),
                     Err(error) => Err(format!("reply {} ({error})", hex(reply))),
                 },
@@ -259,6 +265,35 @@ fn canonical(bytes: &[u8]) -> Result<String, String> {
     candid::IDLArgs::from_bytes(bytes).map(|args| args.to_string()).map_err(|error| format!("not Candid: {error}"))
 }
 
+/// Candid's text form of these values as a decoder prints them, without encoding them: a field's name becomes its
+/// id, and a record's fields are in the order of their ids. Encoding takes each value's type from the value alone, so
+/// that a `vec` of variants of different cases has no type; this form doesn't need one.
+fn named(text: &str) -> Result<String, String> {
+    fn label(label: &candid::types::Label) -> candid::types::Label {
+        candid::types::Label::Id(label.get_id())
+    }
+    fn plain(value: &candid::IDLValue) -> candid::IDLValue {
+        use candid::IDLValue::*;
+        use candid::types::value::{IDLField, VariantValue};
+        match value {
+            Opt(inner) => Opt(Box::new(plain(inner))),
+            Vec(items) => Vec(items.iter().map(plain).collect()),
+            Record(fields) => {
+                let mut fields: std::vec::Vec<IDLField> =
+                    fields.iter().map(|field| IDLField { id: label(&field.id), val: plain(&field.val) }).collect();
+                fields.sort_by_key(|field| field.id.get_id());
+                Record(fields)
+            }
+            Variant(VariantValue(field, index)) => {
+                Variant(VariantValue(Box::new(IDLField { id: label(&field.id), val: plain(&field.val) }), *index))
+            }
+            other => other.clone(),
+        }
+    }
+    let args = candid_parser::parse_idl_args(text).map_err(|error| format!("{text} is not Candid: {error}"))?;
+    Ok(candid::IDLArgs::new(&args.args.iter().map(plain).collect::<Vec<_>>()).to_string())
+}
+
 fn bytes(text: &str) -> Result<Vec<u8>, String> {
     if text == "-" {
         return Ok(Vec::new());
@@ -296,7 +331,7 @@ fn message(payload: &Box<dyn std::any::Any + Send>) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{reject_text, words};
+    use super::{bytes, named, reject_text, words};
 
     #[test]
     fn reject_text_is_taken_by_position() {
@@ -313,5 +348,15 @@ mod tests {
             "query", "c", "f", "(record { a = \"x y\" })", "reply", "(1 : nat)"
         ]);
         assert_eq!(words("query c f 00 reply -"), ["query", "c", "f", "00", "reply", "-"]);
+    }
+
+    #[test]
+    fn named_fields_become_ids_in_order() {
+        assert_eq!(
+            named(r#"(record { b = 1 : nat; a = variant { x = null } })"#).unwrap(),
+            candid::IDLArgs::from_bytes(&bytes(r#"(record { a = variant { x = null }; b = 1 : nat })"#).unwrap())
+                .unwrap()
+                .to_string()
+        );
     }
 }

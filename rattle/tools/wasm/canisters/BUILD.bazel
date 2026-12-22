@@ -158,7 +158,22 @@ rattle_library(
     ],
 )
 
-CANISTERS = ["hello", "echo", "counter", "library", "chain", "buffer", "journal", "buffer_heap", "journal_heap", "pool", "context", "candid_demo"]
+# An ICRC-1 ledger, with Candid.
+rattle_library(
+    name = "icrc1_ledger",
+    srcs = ["icrc1_ledger.rt"],
+    const_eval = True,
+    proved = False,
+    root = "icrc1_ledger.rt",
+    deps = [
+        ":candid",
+        ":ic0",
+        "//library/alloc",
+        "//library/heap",
+    ],
+)
+
+CANISTERS = ["hello", "echo", "counter", "library", "chain", "buffer", "journal", "buffer_heap", "journal_heap", "pool", "context", "candid_demo", "icrc1_ledger"]
 
 [
     canister_module(

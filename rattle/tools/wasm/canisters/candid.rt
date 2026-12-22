@@ -3,10 +3,10 @@
 
 //! Candid for the canisters of this package: a decoder for a message's argument and an encoder for its reply.
 //!
-//! It knows the types `null`, `bool`, `nat`, `int`, `nat8` to `nat64`, `int8` to `int64`, `text`, `reserved`,
-//! `empty`, `opt`, `vec` (and so `blob`), `record` and `variant`. A `nat` or an `int` has to fit in 64 bits. A
-//! message may also hold `float32`, `float64` and `principal` values where the method expects none, as a record's
-//! extra field or an extra argument: those are checked and skipped. `func` and `service` aren't supported.
+//! It knows the types `null`, `bool`, `nat`, `int`, `nat8` to `nat64`, `int8` to `int64`, `text`, `principal`,
+//! `reserved`, `empty`, `opt`, `vec` (and so `blob`), `record` and `variant`. A `nat` or an `int` has to fit in 64
+//! bits. A message may also hold `float32` and `float64` values where the method expects none, as a record's extra
+//! field or an extra argument: those are checked and skipped. `func` and `service` aren't supported.
 //!
 //! Types and values are tables, not trees, so that no type is recursive. A `Type` is a primitive or the index of an
 //! entry of a `Types`, whose records and variants keep their fields in `fields`. A value is the index of a node of a
@@ -28,6 +28,8 @@ pub const MAX_DEPTH: usize = 64;
 /// takes no bytes, so a `vec null` could otherwise claim any number.
 pub const VALUES_PER_BYTE: usize = 4;
 pub const SPARE_VALUES: usize = 1024;
+/// The longest principal, in bytes.
+pub const MAX_PRINCIPAL: usize = 29;
 
 /// Why a message can't be decoded, or a reply encoded.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -55,7 +57,7 @@ pub enum Error {
     TooMany,
     /// Bytes are left after the last argument.
     Trailing,
-    /// A `func` or `service` type, or a `float` or `principal` where one is expected.
+    /// A `func` or `service` type, or a `float` where one is expected.
     Unsupported,
     /// A value or type given to the encoder that isn't in its tables.
     NoSuchValue,
@@ -272,7 +274,7 @@ impl Types {
 }
 
 /// A value. Its parts are other nodes: `Present` names the value of an `opt`, `List` and `Record` a range of
-/// `items`, and `Variant` the case's position and value. `Text` and `Blob` are a range of `bytes`.
+/// `items`, and `Variant` the case's position and value. `Text`, `Blob` and `Principal` are a range of `bytes`.
 #[derive(Clone, Copy)]
 pub enum Value {
     Null,
@@ -281,6 +283,7 @@ pub enum Value {
     Int(i64),
     Text(usize, usize),
     Blob(usize, usize),
+    Principal(usize, usize),
     Absent,
     Present(usize),
     List(usize, usize),
@@ -371,6 +374,12 @@ impl Values {
         self.add(Value::Blob(first, bytes.len()))
     }
 
+    /// A principal, from its bytes: at most 29.
+    pub fn principal(&mut self, bytes: &[u8]) -> usize {
+        let first = self.add_bytes(bytes);
+        self.add(Value::Principal(first, bytes.len()))
+    }
+
     pub fn none(&mut self) -> usize {
         self.add(Value::Absent)
     }
@@ -455,10 +464,10 @@ impl Values {
         }
     }
 
-    /// The bytes of a text or a blob.
+    /// The bytes of a text, a blob or a principal.
     pub fn as_bytes(&self, node: usize) -> Option<&[u8]> {
         match self.get(node) {
-            Some(Value::Text(first, count)) | Some(Value::Blob(first, count)) => {
+            Some(Value::Text(first, count)) | Some(Value::Blob(first, count)) | Some(Value::Principal(first, count)) => {
                 part(self.bytes.as_slice(), first, count)
             }
             _ => None,
@@ -1095,6 +1104,19 @@ impl Decoder {
                 let first = values.add_bytes(bytes);
                 Ok(values.add(Value::Text(first, count)))
             }
+            Type::Principal => {
+                if self.byte()? != 1 {
+                    return Err(Error::BadValue);
+                }
+                let count = self.size()?;
+                if count > MAX_PRINCIPAL {
+                    return Err(Error::BadValue);
+                }
+                let start = self.take(count)?;
+                let bytes = part(self.input.as_slice(), start, count).ok_or(Error::Truncated)?;
+                let first = values.add_bytes(bytes);
+                Ok(values.add(Value::Principal(first, count)))
+            }
             Type::Empty => Err(Error::Mismatch),
             _ => Err(Error::Unsupported),
         }
@@ -1140,7 +1162,7 @@ impl Decoder {
                         return Err(Error::BadValue);
                     }
                     let count = self.size()?;
-                    if count > 29 {
+                    if count > MAX_PRINCIPAL {
                         return Err(Error::BadValue);
                     }
                     self.take(count)?;
@@ -1255,7 +1277,7 @@ fn writable(types: &Types, ty: Type) -> Result<(), Error> {
         Type::At(index) => {
             if index < types.entries.len() { Ok(()) } else { Err(Error::NoSuchValue) }
         }
-        Type::Float32 | Type::Float64 | Type::Principal => Err(Error::Unsupported),
+        Type::Float32 | Type::Float64 => Err(Error::Unsupported),
         _ => Ok(()),
     }
 }
@@ -1381,6 +1403,15 @@ fn put_value(types: &Types, ty: Type, values: &Values, node: usize, out: &mut Ve
             if !is_utf8(bytes) {
                 return Err(Error::Utf8);
             }
+            put_bytes(out, bytes);
+            Ok(())
+        }
+        (Shape::Primitive(Type::Principal), Value::Principal(_, count)) => {
+            if count > MAX_PRINCIPAL {
+                return Err(Error::Range);
+            }
+            let bytes = values.as_bytes(node).ok_or(Error::NoSuchValue)?;
+            out.push(1);
             put_bytes(out, bytes);
             Ok(())
         }
