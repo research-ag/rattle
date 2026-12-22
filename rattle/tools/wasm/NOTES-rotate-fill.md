@@ -65,3 +65,5 @@ Since section 0 of `SPEC-step-5.md`, the optimized path is the default, and the 
 `cost` in the release build: 268,417 instructions on this branch, against 269,284 on step 5.
 
 The branch was moved a third time, onto `wasm-backend-step-5` at 3af730b70, without a conflict. With the release build's new flags the counts above are the same: `cost` is 268,417 on the release build, and the number of record stays 186,778. `bazel test` has 214 tests, `tests/check.sh` prints 272 `ok` lines and `canisters/check.sh` 257: step 5's 208, 264 and 257, with three tests and eight lines for `rotates` and `repeat_fill`.
+
+On PocketIC 15.0.0, which the branch uses since the switch of the benchmark branch, `cost` is 188,433 on the release build (268,417 on 16.1.0, one Wasm page of 80,000 less 16); the sort of record is 186,778 on both servers.

@@ -50,11 +50,11 @@ The Rattle module needs the two feature flags. The Motoko module names its featu
 - Motoko compiler 2.3.1, the newest release: the archive `motoko-Linux-x86_64-2.3.1.tar.gz` of `caffeinelabs/motoko`, sha256 `0682f4e06f01cfec0b2319fee87557164e00cbb9d0377633f5620da2410105df`. The release has no checksum file of its own.
 - Its default and only persistence mode is enhanced orthogonal persistence, with a 64-bit memory. Version 2.3.1 has no flag for the classical 32-bit mode, so only the default is measured.
 - `wasm-opt` version 133 (Binaryen `version_133`).
-- PocketIC server 16.1.0, with the runner of [`../canisters/runner`](../canisters/runner).
+- PocketIC server 15.0.0 (`pocket-ic-x86_64-linux.gz` of the release 15.0.0 of `dfinity/pocketic`, sha256 `972d592975bdd0f046b05b5414ed6f9a044c676ef912b8ac81d359dd4982b038`), with the runner of [`../canisters/runner`](../canisters/runner), whose crate `pocket-ic` is pinned to 15.0.0. Until the user's switch, the counts were taken on 16.1.0, which charges 80,000 instructions for each Wasm page that a message touches first; 15.0.0 charges 16. Every count of the first table and every hash run is the same on both servers: they are read inside the message, around code that touches no new page. Only the whole-message counts and the probes below moved.
 
 ## Results
 
-Instructions between the two counter reads, on PocketIC 16.1.0. The last column is the ratio of the two numbers of record.
+Instructions between the two counter reads, on PocketIC 15.0.0, the same as on 16.1.0. The last column is the ratio of the two numbers of record.
 
 | Task | Rattle | Rattle, raw | Rattle plain | Motoko `_wrapping` | Motoko `_wrapping`, raw | Motoko `_checked` | Motoko `_checked`, raw | Motoko allocated | Rattle / Motoko `_wrapping` |
 |---|---|---|---|---|---|---|---|---|---|
@@ -193,14 +193,14 @@ Rattle's columns are the release build, but for the two *plain* columns: the pla
 
 | Message | Rattle cold | Rattle warm | Rattle loops, warm | Rattle plain warm | Rattle plain loops, warm | Motoko `fromBlob` | Motoko `Hasher` | Rattle message | Motoko message | Motoko allocated | Rattle warm / `fromBlob` |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| empty, opt | 6,352 | 6,352 | 12,254 | 6,493 | 13,893 | 9,329 |  | 96,733 | 344,267 | 1,632 | 0.68 |
-| abc, opt | 6,421 | 6,421 | 12,323 | 6,580 | 13,980 | 12,109 |  | 96,874 | 349,833 | 1,632 | 0.53 |
-| 0..31, opt | 7,088 | 7,088 | 12,990 | 7,421 | 14,821 | 14,384 | 6,856 | 98,237 | 354,441 | 1,632 | 0.49 |
-| 100..154, opt | 7,617 | 7,617 | 13,519 | 8,088 | 15,488 | 16,721 |  | 99,318 | 359,161 | 1,632 | 0.46 |
-| empty, raw | 11,388 | 11,388 | 20,789 | - | - | 11,408 |  | 107,350 | 348,885 | 1,632 | 1.00 |
-| abc, raw | 11,475 | 11,475 | 20,876 | - | - | 14,917 |  | 107,527 | 355,909 | 1,632 | 0.77 |
-| 0..31, raw | 12,316 | 12,316 | 21,717 | - | - | 17,653 | 9,476 | 109,238 | 361,439 | 1,632 | 0.70 |
-| 100..154, raw | 12,983 | 12,983 | 22,384 | - | - | 20,407 |  | 110,595 | 366,993 | 1,632 | 0.64 |
+| empty, opt | 6,352 | 6,352 | 12,254 | 6,493 | 13,893 | 9,329 |  | 16,749 | 24,331 | 1,632 | 0.68 |
+| abc, opt | 6,421 | 6,421 | 12,323 | 6,580 | 13,980 | 12,109 |  | 16,890 | 29,897 | 1,632 | 0.53 |
+| 0..31, opt | 7,088 | 7,088 | 12,990 | 7,421 | 14,821 | 14,384 | 6,856 | 18,253 | 34,505 | 1,632 | 0.49 |
+| 100..154, opt | 7,617 | 7,617 | 13,519 | 8,088 | 15,488 | 16,721 |  | 19,334 | 39,225 | 1,632 | 0.46 |
+| empty, raw | 11,388 | 11,388 | 20,789 | - | - | 11,408 |  | 27,366 | 28,949 | 1,632 | 1.00 |
+| abc, raw | 11,475 | 11,475 | 20,876 | - | - | 14,917 |  | 27,543 | 35,973 | 1,632 | 0.77 |
+| 0..31, raw | 12,316 | 12,316 | 21,717 | - | - | 17,653 | 9,476 | 29,254 | 41,503 | 1,632 | 0.70 |
+| 100..154, raw | 12,983 | 12,983 | 22,384 | - | - | 20,407 |  | 30,611 | 47,057 | 1,632 | 0.64 |
 
 Module sizes in bytes, with both versions: Rattle 39,643 raw and 13,306 optimised, and on the plain path 39,835 and 13,009. Motoko 350,893 and 222,407.
 
@@ -209,15 +209,12 @@ Module sizes in bytes, with both versions: Rattle 39,643 raw and 13,306 optimise
   - Rattle builds the padded block, and returns the digest as an array.
 - **Without wasm-opt, Rattle takes 0.64 to 1.00 times `fromBlob`.** The compiler's optimizer more than halves the raw count: the plain path's raw module took 24,807 to 27,612, 1.35 to 2.17 times `fromBlob`.
 - **Writing the code out halves Rattle's count.** It is 6,352 against 12,254 for `sha256_loops`, optimised, on the empty message (6,493 against 13,893 on the plain path). The sections below show where the loops' instructions go.
-- **The unrolled version's cold run is its warm run.** It reads no static, so it never touches the page that PocketIC charges about 80,000 instructions for. That charge is a PocketIC bug on Linux, not a cost of Rattle:
-  - It isn't made on a message's first page access. In `sha256_loops` it fell on the first access to the page of the statics, where the data segment wrote `K` at install. The cold run of `sha256_loops` cost 93,925 on the empty message.
-  - `statics` reads `K[5]`, then `K[6]`: 80,200 and 200 instructions, raw and optimised, in each of two queries. On the plain path's raw module they were 80,210 and 210.
-  - `order` first makes a 64 KiB array on the stack, which touches pages that the message hasn't used yet. Then it reads `K[5]`, which still costs 80,200.
-  - Which accesses PocketIC charges is the bug's business, and this benchmark doesn't pin it down. The array itself is one `memory.fill` of 65,536 bytes, which costs 371,272 on the plain path. On the release build it costs 451,272, exactly 80,000 more, raw and optimised; that hasn't been traced either. At the 2 instructions a byte measured below, the plain path's count leaves about 240,000, three times the 80,000, and the release build's about 320,000, four times. That looks like the same charge on some of the array's fresh pages.
-  - Outside the two hash runs, the "Rattle message" count has about 84,000 instructions. That looks like the same charge, falling elsewhere in the message, but it hasn't been traced.
-  - Motoko pays it too, before its counter starts, in the runtime and in Candid decoding, so its counts show nothing of it. The real IC is not expected to charge this.
+- **The unrolled version's cold run is its warm run.** It reads no static, and touches no page that the message hasn't touched already. The two probes of `sha256.rt` show the page charge, on both servers:
+  - `statics` reads `K[5]`, then `K[6]`, in each of two queries: 216 and 200 instructions on 15.0.0, the first read paying 16 for the statics' page. On 16.1.0 they were 80,200 and 200.
+  - `order` first makes a 64 KiB array on the stack, one `memory.fill` of 65,536 bytes, then reads `K[5]`. On 15.0.0 the array costs 131,336 on the release build and 131,320 on the plain path, about 2 instructions a byte, and `K[5]` costs 216. On 16.1.0 they were 451,272 and 371,272: the release build touched one Wasm page more, and each page cost 80,000.
+  - This README first called the charge a PocketIC bug. The planning session found it in the Internet Computer's own source (`NOTES-step-6.md` part 13 on `wasm-backend-step-6`): 5,000 instructions for each 4 KiB page of a 64 KiB region that a message touches first. 16.1.0 charges it, the first access included: a method that touches only the stack pays it once. The 93,925 of `sha256_loops`' cold run on the empty message, on 16.1.0, was that charge for the statics' page.
 - **Rattle grows less with the message than `fromBlob` does.** From empty to 55 bytes, Rattle warm grows by 1,265 instructions (1,595 on the plain path) and `fromBlob` by 7,392. Each still hashes one block. Most of the difference is in reading the bytes in.
-- **The whole message is cheaper in Rattle: 96,700 to 99,400 against 344,000 to 359,000, optimised.** These counts include both runs. Motoko's extra is its runtime and Candid.
+- **The whole message is cheaper in Rattle: 16,700 to 19,400 against 24,300 to 39,300, optimised, on 15.0.0.** These counts include both runs. Motoko's extra is its runtime and Candid. On 16.1.0 they were 96,700 to 99,400 against 344,000 to 359,000: Rattle's message touched one page before its counter stopped, and Motoko's four.
 - `fromBlob` allocates 816 bytes per call. `Hasher` allocates nothing, because the query makes the hasher before the counter starts.
 
 ### Where the loop version's instructions go
@@ -264,7 +261,7 @@ The backend now lowers MIR's `RotateLeft` and `RotateRight` on 32- and 64-bit in
 - **The rotate saves 2,304 instructions optimised**, the 4 instructions for each of the 576 rotations counted above.
 - **`memory.fill` saves 2,240 optimised.**
 - **The two savings add up:** together they remove 4,536.
-- **`memory.fill` isn't free: it costs about 2 instructions a byte.** A throwaway canister measured a `[0u8; N]` with each lowering. Each count includes the message's 80,000-instruction PocketIC charge.
+- **`memory.fill` isn't free: it costs about 2 instructions a byte.** A throwaway canister measured a `[0u8; N]` with each lowering, on PocketIC 16.1.0. Each count includes that server's 80,000-instruction page charge, once below 32 KiB.
 
   | N | Fill | Loop |
   |---|---|---|
