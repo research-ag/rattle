@@ -116,7 +116,7 @@ The new table of `measure.sh`. The counts are of the whole message, read by the 
 
 Two runs gave the same numbers.
 
-- **The first allocation.** A message that makes one box costs 322,869 instructions on the release build, and nearly the same on the plain path (327,539): it is the memory's growth and the first touch of the new pages, not the code. The sort with a heap costs 237,691 more than `library`'s `cost` on the release build. That difference is the argument's copy and pushes plus the first allocation.
+- **The first allocation.** A message that makes one box costs 322,869 instructions on the release build, and nearly the same on the plain path (327,539): it is the memory's growth and the first touch of the new pages, not the code: four Wasm pages of the system's page charge, 4 × 80,000, and 2,869 for the rest (part 13). The sort with a heap costs 237,691 more than `library`'s `cost` on the release build. That difference is the argument's copy and pushes plus the first allocation.
 - **One `Box`** after it, with its push and its part of the sum: (431,853 − 322,869) / 1,000 = **109** on the release build, and 1,089 on the plain path after `wasm-opt`.
 - **One push** of a `u64`, with its square and its part of the sum, growth included: (9,040,195 − 385,752) / 99,000 = **87** on the release build, and 522 on the plain path after `wasm-opt`.
 - **One byte appended** to `journal`'s log, through the `RefCell` and with growth: 6,120,986 / 100,000 = **61** on the release build.
@@ -148,7 +148,7 @@ Two runs gave the same numbers.
 - **Candid**: arguments and replies are raw bytes.
 - **Types aligned to more than 16 bytes** are refused on both paths, as a value in a frame and as a parameter (part 2), since frames are aligned to 16. Nothing in the library has one: no `repr(align)` above 16 in `library/`. Real code that would need one: padding to a cache line (64 or 128 bytes), as concurrent code does against false sharing, and page-aligned buffers declared as types; a canister has one thread, so the first matters little. The heap gives blocks of any alignment through `Layout`.
 - Indirect calls (since T10 a function pointer can be stored, but not called), `dyn`, floats and 128-bit integers are refused.
-- **The first allocation** of a message that grows the memory costs about 320,000 instructions.
+- **The first allocation** of a message that grows the memory costs about 320,000 instructions, nearly all of it the system's charge for touching new pages (part 13).
 
 ## 10. Open problems
 
@@ -157,7 +157,7 @@ Two runs gave the same numbers.
 - `UnmapPages` does nothing. That is right for `bump`, which never calls it. An allocator that unmaps and maps again would get new pages each time, and the memory would still not shrink.
 - `RemapPages` always gives null, and its caller has to copy. Only `pages` reaches it.
 - Thread locals are one static each, which is right for one thread, as a canister has.
-- What costs most in the first allocation, the growth or the touch of the new pages, was not taken apart.
+- What costs most in the first allocation, the growth or the touch of the new pages, was not taken apart by measurement. Part 13 gives the answer from the Internet Computer's source: the touch. Which four 64 KiB regions a one-box message touches for the first time was not found.
 
 ## 11. Time
 
@@ -201,3 +201,19 @@ The commits of tasks T1 to T7 are minutes apart. Their times are those of the co
 - R18: every module and dump of the base is the same bytes.
 
 Part 9's first point is answered for canisters that use `heap`; `bump` still keeps every block.
+
+## 13. The page charge
+
+The Internet Computer charges a message for the memory it touches, on top of the instructions it runs. The planning session read this in the replica's source, `rs/config/src/subnet_config.rs` and `rs/memory_tracker/src/deterministic.rs` in `dfinity/ic`. This session did not read those files: `dfinity/ic` is outside its repositories.
+
+- A message pays **5,000 instructions for each 4 KiB page** of a 64 KiB region that it touches for the first time. That is **80,000 for each Wasm page** of 64 KiB.
+- `memory.grow` itself costs 300.
+- The charge counts in `ic0.performance_counter`, so it is in every count of this step that crosses a new page.
+
+What it explains in this step's measurements:
+
+- **The first allocation.** One box costs 322,869 on the release build. That is 4 × 80,000 + 2,869, so the code is about 1 % of it. The plain path is 327,539, 4,670 more, which is the plain code's difference. Which four regions are touched (the new chunk, the thread local `bump::TOP`, the stack, the argument) was not taken apart.
+- **The bench's `order` probe**, on `wasm-backend-bench-stacked`. A `memory.fill` of 64 KiB costs exactly 80,000 more on the release build than on the plain path (451,272 against 371,272). The release build touches one Wasm page more.
+- **`heap`.** Its first allocation maps a large region, and every first touch of a 64 KiB region of it is charged. That is a part of `journal_heap`'s first `fill` costing 2,588,063 more than its second (7,929,686 against 5,341,623). The Vec's own growth is the other part, and the two were not separated.
+
+So a count that includes a first touch measures memory as much as code. To compare code, compare warm runs, or subtract 80,000 for each new Wasm page. Nothing in the tool changes for this: the charge is the system's, the same for any compiler.

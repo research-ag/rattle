@@ -91,7 +91,7 @@ with `deps = ["//library/alloc", "//library/heap"]`. `Box`, `Vec` and the rest o
 
 `MapPages(size)` grows the memory by `size` rounded up to 64 KiB, and gives the address of the new pages, or null if the memory can't grow or `size` is above 2^48 − 65,536. The pages are zeros. `bump` cuts blocks from chunks of 64 KiB and gives a block above 16 KiB pages of its own. **What `bump` doesn't do**: it gives nothing back. A freed block is lost, `UnmapPages` does nothing, and the memory never shrinks, so a canister that makes and drops vectors grows with each (`NOTES-step-6.md` part 7). A vector that is cleared keeps its block and is used again. A request that the memory can't meet is an error for `try_reserve` and a trap (`unreachable`) for `reserve`, `push` and `with_capacity`.
 
-The module still has one global and no memory maximum. With `bump`, the first allocation of a message grows the memory, which costs about 320,000 instructions on the release build.
+The module still has one global and no memory maximum. With `bump`, the first allocation of a message grows the memory, which costs about 320,000 instructions on the release build: nearly all of it is the Internet Computer's charge of 80,000 instructions for each 64 KiB page that a message touches first (`NOTES-step-6.md` part 13).
 
 ## Canisters
 
