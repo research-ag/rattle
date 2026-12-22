@@ -3,7 +3,7 @@
 
 from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.core.specs.Sequences.Slice use HasAt
-from Rattle.core.specs.Traits.Cmp use IsAtMost, Less, Ordering
+from Rattle.core.specs.Traits.Cmp use Equal, IsAtMost, Less, Ordering
 from std.List use List
 from std.Path use ◌≡◌
 from std.Logic use ◌≢◌
@@ -33,3 +33,29 @@ mod _ {A : Type 0} where
   abbrev pub Bridge : (A → A → Ordering) → List A → (hole last : ℕ) → Type 0
   Bridge cmp list hole last =
       0 < hole → hole < last → (x y : A) → HasAt list (hole - 1) x → HasAt list (hole + 1) y → IsAtMost cmp x y
+
+  -- ---- Stability: where each element came from
+
+  -- The element at k came from `source k` of `old`.
+  abbrev pub Traced : List A → List A → (ℕ → ℕ) → Type 0
+  Traced old list source = (k : ℕ) (x : A) → HasAt list k x → HasAt old (source k) x
+
+  -- Of two equal elements below `end`, the first came from earlier.
+  abbrev pub KeepsEqual : (A → A → Ordering) → List A → (ℕ → ℕ) → (end : ℕ) → Type 0
+  KeepsEqual cmp list source end =
+      (p q : ℕ) (x y : A) → p < q → q < end → HasAt list p x → HasAt list q y → cmp x y ≡ Equal
+      → source p < source q
+
+  -- The first `end` elements are sorted stably so far, and those after haven't moved.
+  abbrev pub StableBelow : (A → A → Ordering) → List A → List A → (end : ℕ) → Type 0
+  StableBelow cmp old list end =
+      (source : ℕ → ℕ) × Traced old list source × KeepsEqual cmp list source end
+      × ((k : ℕ) → k < end → source k < end) × ((k : ℕ) → end ≤ k → source k ≡ k)
+
+  -- The same while the element from `last` moves down: it is at `hole`, and the others up to `last` came from before it.
+  abbrev pub StableGap : (A → A → Ordering) → List A → List A → (hole last : ℕ) → Type 0
+  StableGap cmp old list hole last =
+      (source : ℕ → ℕ) × Traced old list source × (source hole ≡ last)
+      × ((k : ℕ) → k ≤ last → k ≢ hole → source k < last) × ((k : ℕ) → last < k → source k ≡ k)
+      × ((p q : ℕ) (x y : A) → p < q → q ≤ last → p ≢ hole → q ≢ hole → HasAt list p x → HasAt list q y
+        → cmp x y ≡ Equal → source p < source q)

@@ -2,12 +2,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
 ghost { from Rattle.core.specs.Traits.Cmp use IsSorted };
+ghost { from Rattle.core.specs.Sequences.Sort use IsStable, Permutes };
 
-// The elements end up in order, and are those that the slice held.
+// The elements end up in order, equal ones in the order they were, and are those that the slice held.
 fn sort<T: Ord + Copy>(xs: &mut [T])
     ensures { IsSorted T-Ord.cmp xs.new }
     ensures { (v : _) → specs.Holds xs.old v → specs.Holds xs.new v }
     ensures { (v : _) → specs.Holds xs.new v → specs.Holds xs.old v }
+    ensures { IsStable T-Ord.cmp xs }
+    ensures { Permutes xs }
 {
     let n = xs.len();
     let mut i = 1;

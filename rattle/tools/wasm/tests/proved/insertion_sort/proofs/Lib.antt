@@ -9,13 +9,17 @@ from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set, at_set_other, at_set_same, has_some
 from Rattle.core.specs.Sequences.Slice use HasAt
 from Rattle.core.specs.Traits.Cmp use Equal, Greater, IsAtMost, IsSorted, IsTotalOrder, Less, Ordering, nat_cmp
-from Rattle.insertion_sort.specs use Above, Bridge, Gap, Holds, SortedBelow
-from Rattle.insertion_sort.crate.needs use main-cast-result-3-goal, sort-loop-i-preserved-goal, sort-loop-j-preserved-goal, sort-returns-goal
+from Rattle.insertion_sort.specs use Above, Bridge, Gap, Holds, KeepsEqual, SortedBelow, StableBelow, StableGap, Traced
+from Rattle.insertion_sort.crate.needs use main-cast-result-3-goal, sort-loop-i-init-goal, sort-loop-i-preserved-goal, sort-loop-j-preserved-goal, sort-returns-goal
 from native.List use get_elem?, length, lengths, set
-from std.List use List, [], ◌∷◌
+from std.List use List, Perm, [], ◌∷◌
+from std.Bool use cond
+from native.Bool use eqb
+from Rattle.core.specs.Lemmas.Unsafe.Elements use swap_permutes
 from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
 from std.Option use some
-from std.Path use refl, sym, ◌≡◌
+from std.Path use refl, subst, sym, ◌≡◌
+use std.List.Perm
 
 -- ---- A total order
 
@@ -190,12 +194,102 @@ mod _ {A : Type 0} {cmp : A → A → Ordering} (laws : IsTotalOrder cmp) where
             ]
       ]
 
+-- ---- Stability
+
+-- The source map after the elements at j − 1 and j swap.
+abbrev pub transposed : (ℕ → ℕ) → ℕ → ℕ → ℕ
+transposed src j k = cond (eqb k (j - 1)) (src j) (cond (eqb k j) (src (j - 1)) (src k))
+
+pub at-first : (src : ℕ → ℕ) (j : ℕ) → transposed src j (j - 1) ≡ src j
+at-first src j = grind
+
+pub at-second : (src : ℕ → ℕ) (j : ℕ) → 0 < j → transposed src j j ≡ src (j - 1)
+at-second src j positive = let apart : j ≢ j - 1 = omega only (positive) in grind (apart)
+
+pub at-other : (src : ℕ → ℕ) (j k : ℕ) → k ≢ j - 1 → k ≢ j → transposed src j k ≡ src k
+at-other src j k one other = grind (one, other)
+
+mod _ {A : Type 0} {cmp : A → A → Ordering} where
+  pub stable-start : (l : List A) → StableBelow cmp l l 1
+  stable-start l = (λ k. k, λ k x h. h, λ p q x y pq q1 _ _ _. absurd (omega only (pq, q1)),
+      λ k below. below, λ k _. refl)
+
+  pub gap-start : (old l : List A) (i : ℕ) → StableBelow cmp old l i → StableGap cmp old l i i
+  gap-start old l i (src, traced, keeps, earlier, untouched) =
+      (src, traced, untouched i (omega), λ k below not. earlier k (omega only (below, not)),
+        λ k after. untouched k (omega only (after)),
+        λ p q x y pq qi _ not-q hp hq same. keeps p q x y pq (omega only (qi, not-q)) hp hq same)
+
+  pub gap-stable-step : (old l : List A) (j i : ℕ) (x y : A) → 0 < j → j ≤ i
+      → HasAt l (j - 1) x → HasAt l j y → StableGap cmp old l j i
+      → StableGap cmp old (set (set l (j - 1) y) j x) (j - 1) i
+  gap-stable-step old l j i x y positive below hx hy (src, traced, at-hole, earlier, untouched, ordered) =
+      let first = at-first src j in
+      let second = at-second src j positive in
+      ( transposed src j,
+        λ k v h. elim (swapped l (j - 1) j k x y v h) [
+            inl kj ↦ grind (traced (j - 1) x hx, kj.0, kj.1, second)
+          | inr rest ↦ elim rest [
+                inl k1 ↦ grind (traced j y hy, k1.0, k1.2, first)
+              | inr ko ↦ grind (traced k v ko.2, at-other src j k ko.1 ko.0)
+            ]
+        ],
+        grind (first, at-hole),
+        λ k ki not. let cases : (k ≡ j) ⊎ (k ≢ j) = omega in
+          elim cases [
+              inl kj ↦ grind (kj, second, earlier (j - 1) (omega only (below)) (omega only (positive)))
+            | inr other ↦ grind (at-other src j k not other, earlier k ki other)
+          ],
+        λ k after. grind (at-other src j k (omega only (after, below)) (omega only (after, below)), untouched k after),
+        λ p q a b pq qi p-not q-not hp hq same. elim (swapped l (j - 1) j p x y a hp) [
+            inl pj ↦ elim (swapped l (j - 1) j q x y b hq) [
+                inl qj ↦ absurd (omega only (pq, pj.0, qj.0))
+              | inr q-rest ↦ elim q-rest [
+                    inl q1 ↦ absurd (q-not q1.0)
+                  | inr qo ↦
+                      let old-order = ordered (j - 1) q x b (omega only (pj.0, pq)) qi (omega only (positive)) qo.0 hx qo.2 (grind (same, pj.1)) in
+                      grind (old-order, pj.0, second, at-other src j q qo.1 qo.0)
+                ]
+            ]
+          | inr p-rest ↦ elim p-rest [
+                inl p1 ↦ absurd (p-not p1.0)
+              | inr po ↦ elim (swapped l (j - 1) j q x y b hq) [
+                    inl qj ↦
+                      let old-order = ordered p (j - 1) a x (omega only (pq, qj.0, po.1)) (omega only (below)) po.0 (omega only (positive)) po.2 hx (grind (same, qj.1)) in
+                      grind (old-order, qj.0, second, at-other src j p po.1 po.0)
+                  | inr q-rest ↦ elim q-rest [
+                        inl q1 ↦ absurd (q-not q1.0)
+                      | inr qo ↦ grind (ordered p q a b pq qi po.0 qo.0 po.2 qo.2 same, at-other src j p po.1 po.0, at-other src j q qo.1 qo.0)
+                    ]
+                ]
+            ]
+        ] )
+
+  pub gap-stable-end : (old l : List A) (j i : ℕ) → j ≤ i → Above cmp l j i → StableGap cmp old l j i
+      → StableBelow cmp old l (i + 1)
+  gap-stable-end old l j i below above (src, traced, at-hole, earlier, untouched, ordered) =
+      ( src, traced,
+        λ p q a b pq qi hp hq same.
+          let cases : (q ≡ j) ⊎ (q ≢ j) = omega in
+          elim cases [
+              inl qj ↦ grind (at-hole, qj, earlier p (omega only (pq, qi)) (omega only (pq, qj)))
+            | inr not-q ↦
+                let cases-2 : (p ≡ j) ⊎ (p ≢ j) = omega in
+                elim cases-2 [
+                    inl pj ↦ absurd (grind (above q a b (omega only (pq, pj)) (omega only (qi)) (grind (hp, pj)) hq, same))
+                  | inr not-p ↦ ordered p q a b pq (omega only (qi)) not-p not-q hp hq same
+                ]
+          ],
+        λ k ki. let cases : (k ≡ j) ⊎ (k ≢ j) = omega in
+          elim cases [ inl kj ↦ grind (kj, at-hole) | inr other ↦ omega only (earlier k (omega only (ki)) other) ],
+        λ k after. untouched k (omega only (after)) )
+
 -- ---- The goals of `sort`
 
 pub sort-loop-j-preserved {𝓁} : sort-loop-j-preserved-goal {𝓁}
 sort-loop-j-preserved generics known =
     let laws = generics.T-Ord.total in
-    let (count, below, fits, gap, above, bridge, forth, back) = known.loop-j.invariant in
+    let (count, below, fits, gap, above, bridge, forth, back, stable, perm) = known.loop-j.invariant in
     let x = known.element-xs.value in
     let y = known.element-xs-2.value in
     let hx = known.element-xs.is in
@@ -222,12 +316,16 @@ sort-loop-j-preserved generics known =
       λ v h. let (k, hk) = forth v h in
         grind (swap-keeps known.loop-j.xs (known.loop-j.j - 1) known.loop-j.j k x y v apart hx hy hk, swapped-is),
       λ v h. let (k, hk) = h in
-        back v (swap-back known.loop-j.xs (known.loop-j.j - 1) known.loop-j.j k x y v hx hy (grind (hk, swapped-is))) )
+        back v (swap-back known.loop-j.xs (known.loop-j.j - 1) known.loop-j.j k x y v hx hy (grind (hk, swapped-is))),
+      grind (gap-stable-step known.args.xs.old known.loop-j.xs known.loop-j.j known.loop-i.i x y positive below hx hy stable,
+        swapped-is, known.j.is),
+      subst (Perm known.args.xs.old) (sym swapped-is)
+        (Perm.trans perm (Perm.symm (swap_permutes known.loop-j.xs (known.loop-j.j - 1) known.loop-j.j hx hy))) )
 
 pub sort-loop-i-preserved {𝓁} : sort-loop-i-preserved-goal {𝓁}
 sort-loop-i-preserved generics known =
     let laws = generics.T-Ord.total in
-    let (count, below, fits, gap, above, _, forth, back) = known.loop-j.invariant in
+    let (count, below, fits, gap, above, _, forth, back, stable, perm) = known.loop-j.invariant in
     let last : (a b : _) → 0 < known.loop-j.j → HasAt known.loop-j.xs (known.loop-j.j - 1) a
         → HasAt known.loop-j.xs known.loop-j.j b → IsAtMost generics.T-Ord.cmp a b =
       λ a b positive ha hb. elim known.not-then-j-gt0.branch [
@@ -247,11 +345,19 @@ sort-loop-i-preserved generics known =
           ]
       ] in
     let sorted = gap-end laws known.loop-j.xs known.loop-j.j known.loop-i.i known.len-n.result below fits count gap above last in
-    ( count, grind (known.i.is), grind (sorted, known.i.is), forth, back )
+    ( count, grind (known.i.is), grind (sorted, known.i.is), forth, back,
+      grind (gap-stable-end known.args.xs.old known.loop-j.xs known.loop-j.j known.loop-i.i below above stable, known.i.is),
+      perm )
+
+pub sort-loop-i-init {𝓁} : sort-loop-i-init-goal {𝓁}
+sort-loop-i-init generics known =
+    ( grind (known.len-n.ensures.value), omega,
+      λ p q a b pq q1 _ _. absurd (omega only (pq, q1)),
+      λ v h. h, λ v h. h, stable-start known.args.xs.old, Perm.refl _ )
 
 pub sort-returns {𝓁} : sort-returns-goal {𝓁}
 sort-returns generics known =
-    let (count, _, sorted, _, _) = known.loop-i.invariant in
+    let (count, _, sorted, _, _, _, _) = known.loop-i.invariant in
     λ p q a b pq ha hb.
       let hb-2 : HasAt known.loop-i.xs q b = grind (hb, known.end-xs) in
       let q-fits : q < known.loop-i.i = grind (at_bound known.loop-i.xs q hb-2, count, known.loop-i-test.is) in
