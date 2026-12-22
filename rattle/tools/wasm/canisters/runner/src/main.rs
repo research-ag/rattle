@@ -17,7 +17,10 @@
 //! `query` or `update` may be followed by `@PRINCIPAL`, the textual principal that sends the call; it is the anonymous
 //! one otherwise. `advance SECONDS` moves PocketIC's time on.
 //!
-//! `ARGUMENT` and `BYTES` are lower-case hexadecimal, or `-` for no bytes; `BYTES` may be `*`, any reply.
+//! `ARGUMENT` and `BYTES` are lower-case hexadecimal, or `-` for no bytes; `BYTES` may be `*`, any reply. Either may
+//! also be Candid's text form of a list of values, such as `("Ada", 36 : nat8)`, which may hold spaces: the argument
+//! is encoded with the `candid` crate, and a reply passes if it decodes to the same values as the expected text once
+//! that is encoded.
 //! `TEXT` is the rest of the line, which the reject message has to contain; `*` alone is any message. A `memory`
 //! case passes when the memory size that PocketIC reports for the canister is at most `BYTES`, a decimal number, and
 //! prints the size it read (section 8.9 of `SPEC-step-6.md`).
@@ -78,7 +81,7 @@ fn run(
     directory: &str,
     line: &str,
 ) -> Result<Option<String>, String> {
-    let words: Vec<&str> = line.split(' ').collect();
+    let words = words(line);
     match words.as_slice() {
         ["install", id, module, argument] => {
             let argument = bytes(argument)?;
@@ -160,6 +163,17 @@ fn judge(outcome: Result<Vec<u8>, RejectResponse>, expected: &[&str], line: &str
             Ok(reply) => Ok(Some(hex(reply))),
             Err(_) => Err(got(&outcome)),
         },
+        ["reply", wanted] if wanted.starts_with('(') => {
+            let wanted = canonical(&bytes(wanted)?)?;
+            match &outcome {
+                Ok(reply) => match canonical(reply) {
+                    Ok(reply) if reply == wanted => Ok(None),
+                    Ok(reply) => Err(format!("reply {reply}")),
+                    Err(error) => Err(format!("reply {} ({error})", hex(reply))),
+                },
+                Err(_) => Err(got(&outcome)),
+            }
+        }
         ["reply", wanted] => match &outcome {
             Ok(reply) if *reply == bytes(wanted)? => Ok(None),
             _ => Err(got(&outcome)),
@@ -181,16 +195,77 @@ fn judge(outcome: Result<Vec<u8>, RejectResponse>, expected: &[&str], line: &str
     }
 }
 
-/// The text of a `reject` case: the rest of the line after its first six fields, which are the kind, the id, the
-/// method, the argument, `reject` and the code. `run` splits a line at single spaces, so spaces in the text stay.
-/// Empty when no text follows.
+/// The words of a line, split at single spaces, but a word that starts with `(` runs to the `)` that closes it,
+/// outside quotes.
+fn words(line: &str) -> Vec<&str> {
+    let mut words = Vec::new();
+    let mut start = 0;
+    while start <= line.len() {
+        let end = word_end(line, start);
+        words.push(&line[start..end]);
+        start = end + 1;
+    }
+    words
+}
+
+/// Where the word that starts at `start` ends.
+fn word_end(line: &str, start: usize) -> usize {
+    let rest = &line[start..];
+    if !rest.starts_with('(') {
+        return start + rest.find(' ').unwrap_or(rest.len());
+    }
+    let (mut depth, mut quoted, mut escaped) = (0usize, false, false);
+    for (at, char) in rest.char_indices() {
+        if quoted {
+            if escaped {
+                escaped = false;
+            } else if char == '\\' {
+                escaped = true;
+            } else if char == '"' {
+                quoted = false;
+            }
+            continue;
+        }
+        match char {
+            '"' => quoted = true,
+            '(' => depth += 1,
+            ')' => {
+                depth -= 1;
+                if depth == 0 {
+                    return start + at + 1;
+                }
+            }
+            _ => {}
+        }
+    }
+    line.len()
+}
+
+/// The text of a `reject` case: the rest of the line after its first six words, which are the kind, the id, the
+/// method, the argument, `reject` and the code. Spaces in the text stay. Empty when no text follows.
 fn reject_text(line: &str) -> &str {
-    line.splitn(7, ' ').nth(6).unwrap_or("")
+    let mut start = 0;
+    for _ in 0..6 {
+        if start > line.len() {
+            return "";
+        }
+        start = word_end(line, start) + 1;
+    }
+    if start > line.len() { "" } else { &line[start..] }
+}
+
+/// Candid's text form of the values that these bytes encode.
+fn canonical(bytes: &[u8]) -> Result<String, String> {
+    candid::IDLArgs::from_bytes(bytes).map(|args| args.to_string()).map_err(|error| format!("not Candid: {error}"))
 }
 
 fn bytes(text: &str) -> Result<Vec<u8>, String> {
     if text == "-" {
         return Ok(Vec::new());
+    }
+    if text.starts_with('(') {
+        let args = candid_parser::parse_idl_args(text).map_err(|error| format!("{text} is not Candid: {error}"))?;
+        return args.to_bytes().map_err(|error| format!("{text} can't be encoded: {error}"));
     }
     let malformed = || format!("{text} is not lower-case hexadecimal");
     if text.len() % 2 != 0 || !text.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)) {
@@ -221,7 +296,7 @@ fn message(payload: &Box<dyn std::any::Any + Send>) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::reject_text;
+    use super::{reject_text, words};
 
     #[test]
     fn reject_text_is_taken_by_position() {
@@ -229,5 +304,14 @@ mod tests {
         assert_eq!(reject_text("query c reject - reject 4 no method reject"), "no method reject");
         assert_eq!(reject_text("query reject greet 00 reject 5 *"), "*");
         assert_eq!(reject_text("query c greet - reject 5"), "");
+        assert_eq!(reject_text("query c greet (\"a ) b\", 1) reject 4 candid: no"), "candid: no");
+    }
+
+    #[test]
+    fn candid_text_is_one_word() {
+        assert_eq!(words("query c f (record { a = \"x y\" }) reply (1 : nat)"), [
+            "query", "c", "f", "(record { a = \"x y\" })", "reply", "(1 : nat)"
+        ]);
+        assert_eq!(words("query c f 00 reply -"), ["query", "c", "f", "00", "reply", "-"]);
     }
 }

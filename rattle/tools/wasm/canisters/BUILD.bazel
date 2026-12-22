@@ -135,7 +135,30 @@ rattle_library(
     deps = [":ic0"],
 )
 
-CANISTERS = ["hello", "echo", "counter", "library", "chain", "buffer", "journal", "buffer_heap", "journal_heap", "pool", "context"]
+# Candid: a decoder and an encoder, and a canister that serves Candid calls with them.
+rattle_library(
+    name = "candid",
+    srcs = ["candid.rt"],
+    proved = False,
+    root = "candid.rt",
+    deps = ["//library/alloc"],
+)
+
+rattle_library(
+    name = "candid_demo",
+    srcs = ["candid_demo.rt"],
+    const_eval = True,
+    proved = False,
+    root = "candid_demo.rt",
+    deps = [
+        ":candid",
+        ":ic0",
+        "//library/alloc",
+        "//library/heap",
+    ],
+)
+
+CANISTERS = ["hello", "echo", "counter", "library", "chain", "buffer", "journal", "buffer_heap", "journal_heap", "pool", "context", "candid_demo"]
 
 [
     canister_module(
