@@ -1,0 +1,36 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Rattle.vec_of_boxes.crate.needs use build_and_sum-loop-i-preserved-goal
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use List, Some, ℕ, ◌++◌, ◌<◌, ◌≡◌, ◌∷◌, []
+from Rattle.core.specs.Lemmas.Auto use auto, with_elements, with_lists
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_back, at_front
+from native.List use get_elem?, lengths
+
+-- If every element of v is below m, and y is, every element of v ++ [y] is.
+pub append-below : (v : List ℕ) (y m k x : ℕ) → ((j z : ℕ) → get_elem? v j ≡ Some z → z < m) → y < m
+    → get_elem? (v ++ [ y ]) k ≡ Some x → x < m
+append-below [] y m zero x all small h = grind (h, small)
+append-below [] y m (suc k) x all small h = grind (h)
+append-below (a ∷ v) y m zero x all small h =
+    let first : get_elem? (a ∷ v) zero ≡ Some x = grind (h) in
+    all zero x first
+append-below (a ∷ v) y m (suc k) x all small h =
+    let rest : get_elem? (v ++ [ y ]) k ≡ Some x = grind (h) in
+    append-below v y m k x (λ j z found. all (suc j) z (grind (found))) small rest
+
+pub ruleset default_tactic = (auto, with_elements, with_lists, at_back, at_front, lengths, append-below)
+
+-- A push of i, which is below 500, keeps every element below 500.
+pub build_and_sum-loop-i-preserved {𝓁} : build_and_sum-loop-i-preserved-goal {𝓁}
+build_and_sum-loop-i-preserved known =
+    let (count, _, all) = known.loop-i.invariant in
+    let pushed = known.push.ensures.value in
+    let small : known.loop-i.i < 500 = grind (known.loop-i-test.is) in
+    ( grind (count, pushed, known.i.is, lengths),
+      grind (known.loop-i-test.is, known.i.is),
+      λ k x found. append-below known.loop-i.v known.loop-i.i 500 k x all small (grind (found, pushed)) )

@@ -1,7 +1,11 @@
 // Copyright 2026 Anthropic PBC
 // SPDX-License-Identifier: Apache-2.0
 
-fn first_above(xs: &[u32; 4], limit: u32) -> Option<&u32> {
+ghost { from native.List use get_elem? };
+
+fn first_above(xs: &[u32; 4], limit: u32) -> Option<&u32>
+    ensures { (r : _) → result ≡ Some r → (k : ℕ) × (get_elem? xs.now k ≡ Some r.now) }
+{
     let mut i: usize = 0;
     while i < 4 {
         if xs[i] > limit {

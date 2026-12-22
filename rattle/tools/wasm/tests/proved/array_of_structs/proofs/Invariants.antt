@@ -1,0 +1,17 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.array_of_structs.crate.given use main-given
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use Some, length, ℕ, ◌^◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≤◌, ◌∷◌, []
+from native.List use get_elem?, replicate, set
+
+abbrev pub main {𝓁} : main-given {𝓁, _}
+main = record {
+  loop-i = λ now. length now.ps ≡ 3 × now.i ≤ 3 × now.s ≤ 40 * now.i
+    × ((j : ℕ) (v : _) → get_elem? now.ps j ≡ Some v → v.y ≤ 40)
+    × ((j : ℕ) (v : _) → now.i ≤ j → get_elem? now.ps j ≡ Some v → v.y + v.x ≤ 40);
+}

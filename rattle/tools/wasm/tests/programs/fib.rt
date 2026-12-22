@@ -1,7 +1,9 @@
 // Copyright 2026 Anthropic PBC
 // SPDX-License-Identifier: Apache-2.0
 
-fn fib(rounds: u32) -> u64 {
+fn fib(rounds: u32) -> u64
+    requires { rounds ≤ 92 }
+{
     let mut a: u64 = 0;
     let mut b: u64 = 1;
     let mut i = 0;

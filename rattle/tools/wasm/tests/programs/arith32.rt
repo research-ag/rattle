@@ -1,11 +1,16 @@
 // Copyright 2026 Anthropic PBC
 // SPDX-License-Identifier: Apache-2.0
 
-fn mix(a: u32, b: u32) -> u32 {
+fn mix(a: u32, b: u32) -> u32
+    requires { a * 3 + b < 2 ^ 32 }
+    ensures { result ≡ a * 3 + b - a / 2 }
+{
     a * 3 + b - a / 2
 }
 
-fn signed(a: i32, b: i32) -> i32 {
+fn signed(a: i32, b: i32) -> i32
+    requires { pos 0 ≤ℤ a +ℤ pos 1000 × a ≤ℤ pos 1000 × pos 0 <ℤ b × b ≤ℤ pos 1000 }
+{
     (a - b) * 2 + a / b + a % b
 }
 

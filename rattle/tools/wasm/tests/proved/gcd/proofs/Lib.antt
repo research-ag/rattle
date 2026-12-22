@@ -1,0 +1,25 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+from Prim.Native.Nat use zero, ℕ, ◌%◌, ◌<◌
+from RattleGenerated.Prelude use ◌≡◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from native.Gcd use dvd-gcd, gcd
+from native.Nat use dvd-mod_iff, dvd_of_mod-eq-zero, le_of_dvd, mod-eq-zero_of_dvd
+
+-- `n % m ≡ 0` says that m divides n, for every m, 0 too.
+
+-- A divisor of b and of a % b divides a.
+pub divides-back : (a b c : ℕ) → b % c ≡ 0 → (a % b) % c ≡ 0 → a % c ≡ 0
+divides-back a b c p q = mod-eq-zero_of_dvd c ((dvd-mod_iff c (dvd_of_mod-eq-zero c p)).0 (dvd_of_mod-eq-zero c q))
+
+-- A number that divides both 1071 and 462 divides their greatest common divisor, 21.
+pub common-divisor : (r : ℕ) → 1071 % r ≡ 0 → 462 % r ≡ 0 → r < 256
+unfolding gcd
+common-divisor r p q =
+    let d = dvd-gcd r 1071 462 (dvd_of_mod-eq-zero r p) (dvd_of_mod-eq-zero r q) in
+    let positive : zero < gcd 1071 462 = grind in
+    let small : gcd 1071 462 < 256 = grind in
+    grind (le_of_dvd positive d, small)
+
+pub ruleset default_tactic = (auto, divides-back, common-divisor)

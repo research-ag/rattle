@@ -1,0 +1,16 @@
+# Copyright 2026 Anthropic PBC
+# SPDX-License-Identifier: Apache-2.0
+
+# The specs and proofs of `programs/const_status.rt`. A file of either is named by its path in this package.
+
+filegroup(
+    name = "proofs",
+    srcs = glob(["proofs/*.antt"]),
+    visibility = ["//tools/wasm/tests:__pkg__"],
+)
+
+filegroup(
+    name = "specs",
+    srcs = glob(["specs/*.antt"], allow_empty = True),
+    visibility = ["//tools/wasm/tests:__pkg__"],
+)

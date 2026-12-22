@@ -7,11 +7,15 @@ enum Cell {
     Full(u32),
 }
 
-fn fill(c: &mut Cell, v: u32) {
+fn fill(c: &mut Cell, v: u32)
+    ensures { c.new ≡ types.Full v }
+{
     *c = Cell::Full(v);
 }
 
-fn peek(c: &Cell) -> u32 {
+fn peek(c: &Cell) -> u32
+    ensures { (c.now ≡ types.Empty → result ≡ 1) × ((v : ℕ) → c.now ≡ types.Full v → result ≡ v) }
+{
     match c {
         Cell::Empty => 1,
         Cell::Full(v) => *v,

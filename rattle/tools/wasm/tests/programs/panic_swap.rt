@@ -1,7 +1,12 @@
 // Copyright 2026 Anthropic PBC
 // SPDX-License-Identifier: Apache-2.0
 
-fn pick(xs: &[u32], i: usize) -> u32 {
+ghost { from native.List use get_elem? };
+
+fn pick(xs: &[u32], i: usize) -> u32
+    requires { i < length xs.now }
+    ensures { get_elem? xs.now i ≡ Some result }
+{
     xs[i]
 }
 

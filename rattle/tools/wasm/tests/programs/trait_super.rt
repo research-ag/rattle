@@ -2,13 +2,25 @@
 // SPDX-License-Identifier: Apache-2.0
 
 trait Area {
-    fn area(&self) -> u32;
+    ghost size: { Self → ℕ };
+    ghost value: { Self → ℕ };
+
+    fn area(&self) -> u32
+        requires { size self.now < 2 ^ 32 }
+        ensures { result ≡ value self.now };
 }
 
 trait Shape: Area {
-    fn sides(&self) -> u32;
+    ghost side_count: { Self → ℕ };
+    ghost points: { Self → ℕ };
 
-    fn score(&self) -> u32 {
+    fn sides(&self) -> u32
+        ensures { result ≡ side_count self.now };
+
+    fn score(&self) -> u32
+        requires { Self-Area.size self.now < 2 ^ 32 × Self-Area.value self.now + side_count self.now ≤ points self.now × points self.now < 2 ^ 32 }
+        ensures { result ≤ points self.now }
+    {
         self.area() + self.sides()
     }
 }
@@ -20,24 +32,36 @@ struct Sq(u32);
 struct Tri(u32, u32);
 
 impl Area for Sq {
+    ghost size = { λ it. it.field-0 * it.field-0 };
+    ghost value = { λ it. it.field-0 * it.field-0 };
+
     fn area(&self) -> u32 {
         self.0 * self.0
     }
 }
 
 impl Shape for Sq {
+    ghost side_count = { λ _. 4 };
+    ghost points = { λ it. it.field-0 * it.field-0 + 4 };
+
     fn sides(&self) -> u32 {
         4
     }
 }
 
 impl Area for Tri {
+    ghost size = { λ it. it.field-0 * it.field-1 };
+    ghost value = { λ it. it.field-0 * it.field-1 / 2 };
+
     fn area(&self) -> u32 {
         self.0 * self.1 / 2
     }
 }
 
 impl Shape for Tri {
+    ghost side_count = { λ _. 3 };
+    ghost points = { λ _. 100 };
+
     fn sides(&self) -> u32 {
         3
     }
@@ -47,12 +71,22 @@ impl Shape for Tri {
     }
 }
 
-fn area_of<T: Area>(x: &T) -> u32 {
+fn area_of<T: Area>(x: &T) -> u32
+    requires { T-Area.size x.now < 2 ^ 32 }
+    ensures { result ≡ T-Area.value x.now }
+{
     x.area()
 }
 
 // Has only the witness of `T: Shape`, so the witness of `T: Area` that it passes on is a `Part` of it.
-fn total<T: Shape>(xs: &[T]) -> u32 {
+fn total<T: Shape>(xs: &[T]) -> u32
+    requires {
+        specs.every (λ v. ltb (T-Area.size v) (2 ^ 32) && leb (T-Area.value v + T-Shape.side_count v) (T-Shape.points v)
+            && ltb (T-Shape.points v) (2 ^ 32)) xs.now ≡ true
+    }
+    requires { specs.weights (λ v. T-Shape.points v + T-Area.value v) xs.now < 2 ^ 32 }
+    ensures { result ≤ specs.weights (λ v. T-Shape.points v + T-Area.value v) xs.now }
+{
     let mut s = 0;
     for x in xs.iter() {
         s += x.score() + area_of(x);

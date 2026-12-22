@@ -14,14 +14,18 @@ fn wrap(m: &Marker) -> Option<&Marker> {
     Some(m)
 }
 
-fn check(m: &Marker) -> u8 {
+fn check(m: &Marker) -> u8
+    ensures { result ≤ 9 }
+{
     match wrap(m) {
         Some(_) => 9,
         None => 4,
     }
 }
 
-fn units(xs: [(); HUGE]) -> u8 {
+fn units(xs: [(); HUGE]) -> u8
+    ensures { result ≡ 0 }
+{
     let ys = xs;
     0
 }

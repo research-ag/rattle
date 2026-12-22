@@ -1,7 +1,9 @@
 // Copyright 2026 Anthropic PBC
 // SPDX-License-Identifier: Apache-2.0
 
-fn kind(n: u32) -> u32 {
+fn kind(n: u32) -> u32
+    ensures { result ≤ 40 }
+{
     match n {
         0 => 10,
         1 | 2 => 20,

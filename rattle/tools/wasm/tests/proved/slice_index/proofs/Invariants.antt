@@ -1,0 +1,17 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.slice_index.crate.given use sum-given
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use Some, length, ℕ, ◌^◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≤◌, ◌∷◌, []
+from native.List use get_elem?, replicate, set
+from RattleGenerated.Prelude use take
+from Rattle.slice_index.specs use total
+
+abbrev pub sum {𝓁} : sum-given {𝓁, _}
+sum = record {
+  loop-i = λ now. now.i ≤ now.n × now.n ≤ length now.xs.now × now.s ≤ 255 * now.i × now.s ≡ total (take now.i now.xs.now);
+}

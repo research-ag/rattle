@@ -1,7 +1,10 @@
 // Copyright 2026 Anthropic PBC
 // SPDX-License-Identifier: Apache-2.0
 
-fn bump(x: &mut u32) {
+fn bump(x: &mut u32)
+    requires { x.old + 1 < 2 ^ 32 }
+    ensures { x.new ≡ x.old + 1 }
+{
     *x += 1;
 }
 

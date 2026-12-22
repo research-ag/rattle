@@ -1,0 +1,15 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.vec_of_boxes.crate.given use build_and_sum-given
+from RattleGenerated.Prelude use Some, length, ℕ, ◌*◌, ◌+◌, ◌<◌, ◌≡◌, ◌≤◌
+from native.List use get_elem?
+
+abbrev pub build_and_sum {𝓁} : build_and_sum-given {𝓁, _}
+build_and_sum = record {
+  loop-i = λ now. length now.v ≡ now.i × now.i ≤ 500 × ((k x : ℕ) → get_elem? now.v k ≡ Some x → x < 500);
+  loop-j = λ now. length now.v ≡ 500 × now.j ≤ 500 × now.sum ≤ 499 * now.j × ((k x : ℕ) → get_elem? now.v k ≡ Some x → x < 500);
+}

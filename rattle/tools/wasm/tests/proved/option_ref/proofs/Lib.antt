@@ -1,0 +1,17 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use Some, ℕ, ◌≡◌, ◌≤◌, ◌∷◌, []
+from Rattle.core.specs.Lemmas.Auto use auto
+from native.List use get_elem?
+
+-- Every element of `main`'s array is at most 81.
+pub at-most-81 : (k v : ℕ) → get_elem? (3 ∷ 9 ∷ 27 ∷ 81 ∷ []) k ≡ Some v → v ≤ 81
+at-most-81 zero v h = grind (h)
+at-most-81 (suc zero) v h = grind (h)
+at-most-81 (suc (suc zero)) v h = grind (h)
+at-most-81 (suc (suc (suc zero))) v h = grind (h)
+at-most-81 (suc (suc (suc (suc k)))) v h = grind (h)
+
+pub ruleset default_tactic = (auto, at-most-81)

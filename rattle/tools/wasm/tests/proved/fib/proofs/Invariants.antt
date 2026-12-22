@@ -1,0 +1,14 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.fib.crate.given use fib-given
+from Rattle.fib.specs use fib as fibonacci
+from RattleGenerated.Prelude use ◌+◌, ◌≡◌, ◌≤◌
+
+abbrev pub fib {𝓁} : fib-given {𝓁, _}
+fib = record {
+  loop-i = λ now. now.a ≡ fibonacci now.i × now.b ≡ fibonacci (now.i + 1) × now.i ≤ now.rounds;
+}

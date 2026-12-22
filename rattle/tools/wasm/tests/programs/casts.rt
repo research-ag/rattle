@@ -9,7 +9,9 @@ fn extend(c: i8) -> i64 {
     c as i64
 }
 
-fn code(t: bool) -> u8 {
+fn code(t: bool) -> u8
+    ensures { result ≤ 1 }
+{
     t as u8
 }
 

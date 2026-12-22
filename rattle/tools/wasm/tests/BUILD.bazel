@@ -129,6 +129,43 @@ HEAP_LIBRARY = ["heap_program"]
 
 CONST_EVAL = ["statics", "static_ref", "atomics", "static_repeat", "refuses_four_gib", "drop_glue", "max_strict", "copy_overlap", "saturating", "trailing_zeros", "copy_empty", "fill_empty"]
 
+# The programs that aren't proved: nothing checks an index, an arithmetic step or any other goal of theirs. Each
+# line says what stands in the way.
+UNPROVED = [
+    # They read an atomic static on purpose, so that the compiler can't fold the value. To the prover another
+    # thread may have stored any value there, so their arithmetic and casts can't be shown to fit.
+    "atomics",
+    "drop_glue",
+    "max_strict",
+    "saturating",
+    "statics",
+    "trailing_zeros",
+    # The prover knows nothing of the value of `size_of` or `align_of`.
+    "align_of",
+    "gen_size",
+    # `1 << 50` fits only in a 64-bit `usize`, and the prover names no 64-bit target but x86-64.
+    "vec_try",
+    # `double` and `triple` need their argument small, but are passed as `fn` pointers, which promise nothing.
+    "fn_pointer",
+    # Raw pointers, which need a proof by hand (`rattle/docs/BY_HAND.md`).
+    "copy_bulk",
+    "copy_overlap",
+    "fill_bytes",
+    "pages",
+    "ptr_ops",
+    # What the prover can't generate a proof for yet: a cast from a number to a pointer, a const argument of more
+    # than 32 bits, and a call of a function without a plain contract.
+    "pointer_constant",
+    "static_repeat",
+    "heap_align",
+    # Their safety rests on what they compute: that `sort` sorts, and what the iterator chains give.
+    "insertion_sort",
+    "iter_tools",
+]
+
+# The programs whose proofs need specs of their own, in `proved/NAME/specs/`.
+WITH_SPECS = ["collatz", "fib", "recursion", "slice_index", "slice_iter", "slice_len", "trait_super"]
+
 # The programs that `mir_to_wasm` compiles so far. It grows task by task, up to all of `PROGRAMS`.
 WASM = [name for name, _ in PROGRAMS[:17]] + [
     "for_range",
@@ -226,7 +263,9 @@ WASM = [name for name, _ in PROGRAMS[:17]] + [
         srcs = ["programs/" + name + ".rt"],
         root = "programs/" + name + ".rt",
         status = status,
-        proved = False,
+        proved = name not in UNPROVED,
+        proofs = [] if name in UNPROVED else ["//tools/wasm/tests/proved/" + name + ":proofs"],
+        specs = ["//tools/wasm/tests/proved/" + name + ":specs"] if name in WITH_SPECS else [],
         const_eval = name in CONST_EVAL,
         deps = ["//library/alloc", "//library/bump"] if name in HEAP else ["//library/alloc", "//library/heap"] if name in HEAP_LIBRARY else [],
     )

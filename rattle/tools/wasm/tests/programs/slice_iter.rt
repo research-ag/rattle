@@ -1,7 +1,10 @@
 // Copyright 2026 Anthropic PBC
 // SPDX-License-Identifier: Apache-2.0
 
-fn sum(xs: &[u8]) -> u32 {
+fn sum(xs: &[u8]) -> u32
+    requires { length xs.now ≤ 16 }
+    ensures { result ≡ specs.total xs.now + length xs.now }
+{
     let mut s: u32 = 0;
     for x in xs.iter() {
         s += *x as u32;

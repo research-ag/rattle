@@ -1,0 +1,14 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.primes.crate.given use count_primes-given
+from RattleGenerated.Prelude use ◌*◌, ◌+◌, ◌<◌, ◌≤◌
+
+abbrev pub count_primes {𝓁} : count_primes-given {𝓁, _}
+count_primes = record {
+  loop-n = λ now. now.count + 2 ≤ now.n × now.n ≤ now.limit + 2 × now.limit ≤ 255;
+  loop-d = λ now. now.count + 2 ≤ now.n × now.n < now.limit × now.limit ≤ 255 × 2 ≤ now.d × now.d ≤ now.n;
+}

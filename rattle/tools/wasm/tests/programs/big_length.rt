@@ -6,7 +6,9 @@
 
 const HUGE: usize = 1 << 63;
 
-fn at(s: &[()], i: usize) -> u8 {
+fn at(s: &[()], i: usize) -> u8
+    requires { i < length s.now }
+{
     let _unit = s[i];
     8
 }

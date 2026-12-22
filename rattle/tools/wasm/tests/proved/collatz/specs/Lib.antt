@@ -1,0 +1,14 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use Bool, cond, eqb, leb, ℕ, ◌%◌, ◌&&◌, ◌*◌, ◌+◌, ◌/◌, ◌||◌
+
+-- One step of the Collatz map.
+abbrev pub next : ℕ → ℕ
+next n = cond (eqb (n % 2) 0) (n / 2) (3 * n + 1)
+
+-- Whether n reaches 1 within k steps, and is at most 9232 until it does.
+abbrev pub reaches : ℕ → ℕ → Bool
+reaches zero n = eqb n 1
+reaches (suc k) n = eqb n 1 || (leb n 9232 && reaches k (next n))

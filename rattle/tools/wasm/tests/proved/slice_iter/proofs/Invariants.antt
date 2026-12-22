@@ -1,0 +1,15 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.slice_iter.crate.given use sum-given
+from Rattle.slice_iter.specs use total
+from RattleGenerated.Prelude use length, ◌*◌, ◌+◌, ◌-◌, ◌≡◌, ◌≤◌
+
+abbrev pub sum {𝓁} : sum-given {𝓁, _}
+sum = record {
+  loop-x = λ now. now.s + total now.x-iterator ≡ total now.xs.now × length now.xs.now ≤ 16 
+    × now.s ≤ 255 * (length now.xs.now - length now.x-iterator) × length now.x-iterator ≤ length now.xs.now;
+}

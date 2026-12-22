@@ -1,0 +1,15 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.gcd.crate.given use gcd-given
+from Prim.Native.Nat use ℕ, ◌%◌
+from RattleGenerated.Prelude use ◌≡◌
+
+-- A divisor of both of the pair divides both of the arguments.
+abbrev pub gcd {𝓁} : gcd-given {𝓁, _}
+gcd = record {
+  loop-b = λ now. (c : ℕ) → now.a % c ≡ 0 → now.b % c ≡ 0 → (now.args.a % c ≡ 0) × (now.args.b % c ≡ 0);
+}

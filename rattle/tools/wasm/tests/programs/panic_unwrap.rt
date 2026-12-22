@@ -1,7 +1,9 @@
 // Copyright 2026 Anthropic PBC
 // SPDX-License-Identifier: Apache-2.0
 
-fn find(xs: &[u32], x: u32) -> Option<usize> {
+fn find(xs: &[u32], x: u32) -> Option<usize>
+    ensures { (i : ℕ) → result ≡ Some i → i < length xs.now }
+{
     let mut i = 0;
     while i < xs.len() {
         if xs[i] == x {

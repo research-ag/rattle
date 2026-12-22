@@ -1,0 +1,16 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use List, Some, take, ℕ, ◌+◌, ◌∷◌, ◌≡◌, []
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.slice_iter.specs use total
+from native.List use get_elem?
+
+-- One more element of a prefix adds that element to its sum.
+pub total-take-next : (xs : List ℕ) (i v : ℕ) → get_elem? xs i ≡ Some v → total (take (suc i) xs) ≡ total (take i xs) + v
+total-take-next [] i v h = grind (h)
+total-take-next (x ∷ xs) zero v h = grind (h)
+total-take-next (x ∷ xs) (suc i) v h = grind (total-take-next xs i v h)
+
+pub ruleset default_tactic = (auto, total-take-next)

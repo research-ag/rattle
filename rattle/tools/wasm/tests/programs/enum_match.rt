@@ -7,7 +7,9 @@ enum Shape {
     Rect(u32, u64),
 }
 
-fn pick(n: u32) -> Shape {
+fn pick(n: u32) -> Shape
+    ensures { (n ≡ 0 → result ≡ types.Empty) × (n ≡ 1 → result ≡ types.Square 5) × (2 ≤ n → result ≡ types.Rect 2 7) }
+{
     if n == 0 {
         Shape::Empty
     } else if n == 1 {
@@ -17,7 +19,11 @@ fn pick(n: u32) -> Shape {
     }
 }
 
-fn area(s: Shape) -> u64 {
+fn area(s: Shape) -> u64
+    requires { (a : ℕ) → s ≡ types.Square a → a ≤ 5 }
+    requires { (w h : ℕ) → s ≡ types.Rect w h → w * h ≤ 25 }
+    ensures { result ≤ 25 }
+{
     match s {
         Shape::Empty => 0,
         Shape::Square(a) => (a * a) as u64,
@@ -25,7 +31,9 @@ fn area(s: Shape) -> u64 {
     }
 }
 
-fn half(n: u32) -> Option<u32> {
+fn half(n: u32) -> Option<u32>
+    ensures { (v : ℕ) → result ≡ Some v → v ≤ n }
+{
     if n % 2 == 0 { Some(n / 2) } else { None }
 }
 

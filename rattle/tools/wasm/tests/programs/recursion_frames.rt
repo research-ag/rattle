@@ -1,11 +1,17 @@
 // Copyright 2026 Anthropic PBC
 // SPDX-License-Identifier: Apache-2.0
 
-fn bump(x: &mut u32) {
+fn bump(x: &mut u32)
+    requires { x.old + 1 < 2 ^ 32 }
+    ensures { x.new ≡ x.old + 1 }
+{
     *x += 1;
 }
 
-fn walk(n: u32, total: &mut u32) {
+fn walk(n: u32, total: &mut u32)
+    requires { total.old + (n + 1) * (n + 2) < 2 ^ 32 }
+    ensures { total.new ≤ total.old + (n + 1) * (n + 2) }
+{
     let mut here: u32 = n;
     bump(&mut here);
     if n > 0 {

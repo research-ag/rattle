@@ -1,0 +1,31 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use inl, inr, ℕ, ◌+◌, ◌<◌, ◌^◌, ◌≡◌, ◌≤◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.fib.specs use fib, go
+
+pub go-add : (k a b : ℕ) → go (suc (suc k)) a b ≡ go k a b + go (suc k) a b
+go-add zero a b = grind
+go-add (suc k) a b = grind (go-add k b (a + b))
+
+-- fib (n + 2) = fib n + fib (n + 1).
+pub fib-add : (n : ℕ) → fib (suc (suc n)) ≡ fib n + fib (suc n)
+fib-add n = grind (go-add n 0 1)
+
+pub fib-next : (n : ℕ) → fib n ≤ fib (suc n)
+fib-next zero = grind
+fib-next (suc n) = grind (fib-add n)
+
+pub fib-le : (m n : ℕ) → m ≤ n → fib m ≤ fib n
+fib-le m zero h = grind (h)
+fib-le m (suc n) h =
+    let cases : (m ≤ n) ⊎ (m ≡ suc n) = omega in
+    elim cases [ inl le ↦ grind (fib-le m n le, fib-next n) | inr same ↦ grind (same) ]
+
+-- fib 93 is the last that fits in 64 bits.
+pub fib-93 : fib 93 < 2 ^ 64
+fib-93 = grind
+
+pub ruleset default_tactic = (auto, fib-add, fib-le, fib-93)

@@ -2,7 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 trait Area {
-    fn area(&self) -> u32;
+    ghost value: { Self → ℕ };
+
+    fn area(&self) -> u32
+        requires { value self.now < 2 ^ 32 }
+        ensures { result ≡ value self.now };
 }
 
 #[derive(Drop)]
@@ -12,18 +16,25 @@ struct Sq(u32);
 struct Rc(u32, u32);
 
 impl Area for Sq {
+    ghost value = { λ it. it.field-0 * it.field-0 };
+
     fn area(&self) -> u32 {
         self.0 * self.0
     }
 }
 
 impl Area for Rc {
+    ghost value = { λ it. it.field-0 * it.field-1 };
+
     fn area(&self) -> u32 {
         self.0 * self.1
     }
 }
 
-fn twice<T: Area>(x: &T) -> u32 {
+fn twice<T: Area>(x: &T) -> u32
+    requires { T-Area.value x.now * 2 < 2 ^ 32 }
+    ensures { result ≡ T-Area.value x.now * 2 }
+{
     x.area() * 2
 }
 

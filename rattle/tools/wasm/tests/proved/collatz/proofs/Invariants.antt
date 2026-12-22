@@ -1,0 +1,14 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.collatz.crate.given use steps-given
+from Rattle.collatz.specs use reaches
+from RattleGenerated.Prelude use true, ◌+◌, ◌-◌, ◌≡◌, ◌≤◌
+
+abbrev pub steps {𝓁} : steps-given {𝓁, _}
+steps = record {
+  loop-n = λ now. reaches (111 - now.count) now.n ≡ true × now.count ≤ 111;
+}

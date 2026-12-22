@@ -1,0 +1,18 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.trait_super.crate.given use total-given
+from Rattle.trait_super.specs use every, weights
+from RattleGenerated.Prelude use leb, ltb, true, ◌&&◌, ◌+◌, ◌<◌, ◌^◌, ◌≡◌, ◌≤◌
+
+abbrev pub total {𝓁} : (g : _) → total-given {𝓁, _} g
+total g = record {
+  loop-x = λ now. now.s + weights (λ v. g.T-Shape.points v + g.T-Area.value v) now.x-iterator
+      ≤ weights (λ v. g.T-Shape.points v + g.T-Area.value v) now.xs.now
+    × weights (λ v. g.T-Shape.points v + g.T-Area.value v) now.xs.now < 2 ^ 32
+    × every (λ v. ltb (g.T-Area.size v) (2 ^ 32) && leb (g.T-Area.value v + g.T-Shape.side_count v) (g.T-Shape.points v)
+        && ltb (g.T-Shape.points v) (2 ^ 32)) now.x-iterator ≡ true;
+}

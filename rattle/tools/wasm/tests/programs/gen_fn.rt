@@ -1,7 +1,9 @@
 // Copyright 2026 Anthropic PBC
 // SPDX-License-Identifier: Apache-2.0
 
-fn swap<T>(pair: (T, T)) -> (T, T) {
+fn swap<T>(pair: (T, T)) -> (T, T)
+    ensures { result.0 ≡ pair.1 × result.1 ≡ pair.0 }
+{
     let (a, b) = pair;
     (b, a)
 }

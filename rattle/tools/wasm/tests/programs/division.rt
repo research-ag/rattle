@@ -1,31 +1,45 @@
 // Copyright 2026 Anthropic PBC
 // SPDX-License-Identifier: Apache-2.0
 
-fn div32(a: i32, b: i32) -> i32 {
+fn div32(a: i32, b: i32) -> i32
+    requires { pos 0 <ℤ b }
+{
     a / b
 }
 
-fn rem32(a: i32, b: i32) -> i32 {
+fn rem32(a: i32, b: i32) -> i32
+    requires { pos 0 <ℤ b }
+{
     a % b
 }
 
-fn div_u32(a: u32, b: u32) -> u32 {
+fn div_u32(a: u32, b: u32) -> u32
+    requires { 0 < b }
+{
     a / b
 }
 
-fn rem_u32(a: u32, b: u32) -> u32 {
+fn rem_u32(a: u32, b: u32) -> u32
+    requires { 0 < b }
+{
     a % b
 }
 
-fn div64(a: i64, b: i64) -> i64 {
+fn div64(a: i64, b: i64) -> i64
+    requires { pos 0 <ℤ b }
+{
     a / b
 }
 
-fn rem64(a: i64, b: i64) -> i64 {
+fn rem64(a: i64, b: i64) -> i64
+    requires { pos 0 <ℤ b }
+{
     a % b
 }
 
-fn div8(a: i8, b: i8) -> i8 {
+fn div8(a: i8, b: i8) -> i8
+    requires { pos 0 <ℤ b }
+{
     a / b
 }
 

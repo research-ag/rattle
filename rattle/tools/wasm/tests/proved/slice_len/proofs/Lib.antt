@@ -1,0 +1,32 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Rattle.slice_len.crate.needs use sum-returns-goal
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use List, Some, length, take, ℕ, ◌+◌, ◌∷◌, ◌≡◌, []
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.slice_len.specs use total
+from native.List use get_elem?
+
+-- One more element of a prefix adds that element to its sum.
+pub total-take-next : (xs : List ℕ) (i v : ℕ) → get_elem? xs i ≡ Some v → total (take (suc i) xs) ≡ total (take i xs) + v
+total-take-next [] i v h = grind (h)
+total-take-next (x ∷ xs) zero v h = grind (h)
+total-take-next (x ∷ xs) (suc i) v h = grind (total-take-next xs i v h)
+
+-- A prefix as long as the list is the list.
+pub take-all : (xs : List ℕ) → take (length xs) xs ≡ xs
+take-all [] = grind
+take-all (x ∷ xs) = grind (take-all xs)
+
+pub ruleset default_tactic = (auto, total-take-next, take-all)
+
+-- At the end, i is the length, so the prefix is the whole slice.
+pub sum-returns {𝓁} : sum-returns-goal {𝓁}
+sum-returns known =
+    let (_, _, _, sums) = known.loop-i.invariant in
+    let whole : known.loop-i.i ≡ length known.args.xs.now = grind (known.len.ensures.value, known.loop-i-test.is, known.loop-i.invariant) in
+    grind (sums, whole, take-all known.args.xs.now)

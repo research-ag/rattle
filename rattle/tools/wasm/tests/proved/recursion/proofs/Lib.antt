@@ -1,0 +1,26 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+from Prim.Native.Nat use suc, zero
+from std.Path use refl
+from RattleGenerated.Prelude use ℕ, ◌-◌, ◌≢◌, ◌*◌, ◌<◌, ◌≡◌, ◌≤◌, ◌^◌, ◌⊎◌, inl, inr
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.recursion.specs use factorial
+
+-- n! grows with n.
+pub factorial-le : (m n : ℕ) → m ≤ n → factorial m ≤ factorial n
+factorial-le m zero h = grind (h)
+factorial-le m (suc n) h =
+    let cases : (m ≤ n) ⊎ (m ≡ suc n) = omega in
+    elim cases [ inl le ↦ grind (factorial-le m n le) | inr same ↦ grind (same) ]
+
+-- n · (n − 1)! is n!, for n > 0.
+pub factorial-step : (n : ℕ) → n ≢ 0 → n * factorial (n - 1) ≡ factorial n
+factorial-step zero h = absurd (h refl)
+factorial-step (suc n) h = grind
+
+-- 20! fits in 64 bits.
+pub factorial-20 : factorial 20 < 2 ^ 64
+factorial-20 = grind
+
+pub ruleset default_tactic = (auto, factorial-le, factorial-20, factorial-step)

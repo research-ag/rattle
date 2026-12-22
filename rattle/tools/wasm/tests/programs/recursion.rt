@@ -1,7 +1,10 @@
 // Copyright 2026 Anthropic PBC
 // SPDX-License-Identifier: Apache-2.0
 
-fn fact(n: u64) -> u64 {
+fn fact(n: u64) -> u64
+    requires { n ≤ 20 }
+    ensures { result ≡ specs.factorial n }
+{
     if n == 0 { 1 } else { n * fact(n - 1) }
 }
 

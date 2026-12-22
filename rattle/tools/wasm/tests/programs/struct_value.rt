@@ -7,11 +7,16 @@ struct Point {
     y: u64,
 }
 
-fn make(a: u32, b: u64) -> Point {
+fn make(a: u32, b: u64) -> Point
+    ensures { result.x ≡ a × result.y ≡ b }
+{
     Point { x: a, y: b }
 }
 
-fn sum(p: Point) -> u64 {
+fn sum(p: Point) -> u64
+    requires { p.x + p.y < 2 ^ 64 }
+    ensures { result ≡ p.x + p.y }
+{
     p.x as u64 + p.y
 }
 

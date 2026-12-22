@@ -8,26 +8,36 @@ struct Pair<T> {
 }
 
 impl<T> Pair<T> {
-    fn new(a: T, b: T) -> Pair<T> {
+    fn new(a: T, b: T) -> Pair<T>
+        ensures { result.a ≡ a × result.b ≡ b }
+    {
         Pair { a, b }
     }
 
-    fn flip(self) -> Pair<T> {
+    fn flip(self) -> Pair<T>
+        ensures { result.a ≡ self.b × result.b ≡ self.a }
+    {
         let Pair { a, b } = self;
         Pair { a: b, b: a }
     }
 
-    fn first(&self) -> &T {
+    fn first(&self) -> &T
+        ensures { result.now ≡ self.now.a }
+    {
         &self.a
     }
 }
 
-fn wrap<T>(x: T) -> Option<T> {
+fn wrap<T>(x: T) -> Option<T>
+    ensures { result ≡ Some x }
+{
     Some(x)
 }
 
 // Calls `wrap` once with its own parameter and once with `Option<T>`, a term built from it.
-fn nest<T>(x: T) -> Option<Option<T>> {
+fn nest<T>(x: T) -> Option<Option<T>>
+    ensures { result ≡ Some (Some x) }
+{
     wrap(wrap(x))
 }
 

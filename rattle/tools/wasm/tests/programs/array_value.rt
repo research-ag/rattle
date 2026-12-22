@@ -1,7 +1,12 @@
 // Copyright 2026 Anthropic PBC
 // SPDX-License-Identifier: Apache-2.0
 
-fn fill(seed: u64) -> [u64; 40] {
+ghost { from native.List use get_elem? };
+
+fn fill(seed: u64) -> [u64; 40]
+    requires { seed + 40 < 2 ^ 64 }
+    ensures { (j v : ℕ) → get_elem? result j ≡ Some v → v < seed + 40 }
+{
     let mut a: [u64; 40] = [0; 40];
     let mut i: usize = 0;
     while i < 40 {
@@ -11,7 +16,9 @@ fn fill(seed: u64) -> [u64; 40] {
     a
 }
 
-fn last(a: [u64; 40]) -> u64 {
+fn last(a: [u64; 40]) -> u64
+    ensures { get_elem? a 39 ≡ Some result }
+{
     a[39]
 }
 

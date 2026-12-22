@@ -1,0 +1,35 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from Rattle.collatz.crate.needs use steps-loop-n-preserved-goal, steps-overflow_add-n-goal, steps-overflow_mul-n-goal
+from RattleGenerated.Prelude use inl, inr, true, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.collatz.specs use next, reaches
+
+-- A number that isn't 1 and reaches 1 within k steps is small, and its successor reaches 1 within k − 1.
+pub reaches-step : (k n : ℕ) → n ≢ 1 → reaches k n ≡ true → (0 < k) × (n ≤ 9232) × (reaches (k - 1) (next n) ≡ true)
+reaches-step zero n other h = absurd (grind (other, h))
+reaches-step (suc k) n other h = grind (other, h)
+
+pub ruleset default_tactic = (auto, reaches-step)
+
+pub steps-overflow_mul-n {𝓁} : steps-overflow_mul-n-goal {𝓁}
+steps-overflow_mul-n known =
+    grind (reaches-step (111 - known.loop-n.count) known.loop-n.n known.loop-n-test.is known.loop-n.invariant.0)
+
+pub steps-overflow_add-n {𝓁} : steps-overflow_add-n-goal {𝓁}
+steps-overflow_add-n known =
+    grind (reaches-step (111 - known.loop-n.count) known.loop-n.n known.loop-n-test.is known.loop-n.invariant.0)
+
+pub steps-loop-n-preserved {𝓁} : steps-loop-n-preserved-goal {𝓁}
+steps-loop-n-preserved known =
+    let step = reaches-step (111 - known.loop-n.count) known.loop-n.n known.loop-n-test.is known.loop-n.invariant.0 in
+    let fewer : 111 - (known.loop-n.count + 1) ≡ (111 - known.loop-n.count) - 1 = omega in
+    elim known.if-n-eq0.branch [
+        inl way ↦ grind (step, fewer, way.if-n-eq0.is, way.n.is, way.n-is, known.count.is)
+      | inr way ↦ grind (step, fewer, way.if-n-eq0.is, way.n.is, way.n-is, known.count.is)
+    ]

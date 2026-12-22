@@ -1,0 +1,9 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_set, at_set_other, at_set_same
+from native.List use lengths
+from Rattle.core.specs.Lemmas.Lists use at_replicate
+
+pub ruleset default_tactic = (auto, at_set, at_set_same, at_set_other, lengths, at_replicate)

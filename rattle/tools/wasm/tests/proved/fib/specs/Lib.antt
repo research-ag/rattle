@@ -1,0 +1,14 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use ℕ, ◌+◌
+
+-- `go k a b` takes k steps of (a, b) ↦ (b, a + b) and gives the first.
+abbrev pub go : ℕ → ℕ → ℕ → ℕ
+go zero a b = a
+go (suc k) a b = go k b (a + b)
+
+-- The Fibonacci numbers, in linear time: fib 0 = 0, fib 1 = 1.
+abbrev pub fib : ℕ → ℕ
+fib n = go n 0 1

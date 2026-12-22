@@ -1,11 +1,15 @@
 // Copyright 2026 Anthropic PBC
 // SPDX-License-Identifier: Apache-2.0
 
-fn mix64(a: u64, b: u64) -> u64 {
+fn mix64(a: u64, b: u64) -> u64
+    requires { a * b + 17 < 2 ^ 64 }
+{
     (a * b + 17) % 1000
 }
 
-fn quotient(a: i64, b: i64) -> i64 {
+fn quotient(a: i64, b: i64) -> i64
+    requires { pos 0 <ℤ b }
+{
     a / b
 }
 

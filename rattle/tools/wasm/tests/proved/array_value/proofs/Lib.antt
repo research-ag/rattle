@@ -1,0 +1,16 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+from RattleGenerated.Prelude use Some, ℕ, ◌<◌, ◌≡◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Lists use at_replicate
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set, at_set_other, at_set_same
+from native.List use get_elem?, length-replicate, lengths, replicate
+
+-- Every element of `replicate n x` is x.
+pub replicate-elem : (n x j v : ℕ) → get_elem? (replicate n x) j ≡ Some v → v ≡ x
+replicate-elem n x j v h =
+    let lt : j < n = grind (at_bound (replicate n x) j h, length-replicate n x) in
+    grind (h, at_replicate n j x lt)
+
+pub ruleset default_tactic = (auto, at_set, at_set_same, at_set_other, lengths, at_replicate, replicate-elem)

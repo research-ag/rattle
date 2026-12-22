@@ -1,11 +1,17 @@
 // Copyright 2026 Anthropic PBC
 // SPDX-License-Identifier: Apache-2.0
 
-fn touch(x: &mut u64) {
+fn touch(x: &mut u64)
+    requires { x.old + 1 < 2 ^ 64 }
+    ensures { x.new ≡ x.old + 1 }
+{
     *x += 1;
 }
 
-fn climb(n: u64, total: &mut u64) {
+fn climb(n: u64, total: &mut u64)
+    requires { n ≤ 199 × total.old + 200 < 2 ^ 64 }
+    ensures { total.new ≤ total.old + 200 - n }
+{
     let mut buf: [u64; 64] = [n; 64];
     touch(&mut buf[63]);
     if n < 199 {

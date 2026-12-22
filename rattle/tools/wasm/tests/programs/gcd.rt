@@ -1,7 +1,9 @@
 // Copyright 2026 Anthropic PBC
 // SPDX-License-Identifier: Apache-2.0
 
-fn gcd(a: u32, b: u32) -> u32 {
+fn gcd(a: u32, b: u32) -> u32
+    ensures { a % result ≡ 0 × b % result ≡ 0 }
+{
     let mut a = a;
     let mut b = b;
     while b != 0 {

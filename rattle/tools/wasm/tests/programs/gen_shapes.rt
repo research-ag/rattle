@@ -12,7 +12,9 @@ struct Wide {
     b: u64,
 }
 
-fn keep<T>(x: T) -> T {
+fn keep<T>(x: T) -> T
+    ensures { result ≡ x }
+{
     let y = x;
     y
 }

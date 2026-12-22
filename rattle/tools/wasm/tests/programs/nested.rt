@@ -14,11 +14,19 @@ struct Outer {
     xs: [u32; 3],
 }
 
-fn build(k: u32) -> Outer {
+ghost { from native.List use get_elem? };
+
+fn build(k: u32) -> Outer
+    requires { k + 2 < 2 ^ 32 }
+    ensures { result.tag ≡ 2 × result.inner.a ≡ 300 × result.xs ≡ k ∷ (k + 1) ∷ (k + 2) ∷ [] }
+{
     Outer { tag: 2, inner: Inner { a: 300, b: 5 }, xs: [k, k + 1, k + 2] }
 }
 
-fn weigh(o: &Outer) -> u64 {
+fn weigh(o: &Outer) -> u64
+    requires { o.now.inner.b < 2 ^ 32 }
+    ensures { (x : ℕ) → get_elem? o.now.xs 1 ≡ Some x → result ≡ o.now.tag + o.now.inner.a / 100 + o.now.inner.b + x }
+{
     o.tag as u64 + (o.inner.a / 100) as u64 + o.inner.b + o.xs[1] as u64
 }
 

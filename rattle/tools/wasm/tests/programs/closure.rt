@@ -1,7 +1,10 @@
 // Copyright 2026 Anthropic PBC
 // SPDX-License-Identifier: Apache-2.0
 
-fn apply<F: Fn(u32) -> u32 + Drop>(f: F, x: u32) -> u32 {
+fn apply<F: Fn(u32) -> u32 + Drop>(f: F, x: u32) -> u32
+    requires { F-Fn.pre f x }
+    ensures { F-Fn.post f x result }
+{
     f(x)
 }
 

@@ -1,0 +1,14 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+from RattleGenerated.Prelude use Bool, List, true, ℕ, ◌&&◌, ◌+◌, ◌∷◌, []
+
+-- The sum of the weights of a list's items.
+abbrev pub weights : {A : Type 0} → (A → ℕ) → List A → ℕ
+weights f [] = 0
+weights f (x ∷ rest) = f x + weights f rest
+
+-- Whether a test holds for every item of a list.
+abbrev pub every : {A : Type 0} → (A → Bool) → List A → Bool
+every f [] = true
+every f (x ∷ rest) = f x && every f rest

@@ -3,7 +3,10 @@
 
 // Step 2's refuses_generic_call: `len` of a slice is generic.
 
-fn sum(xs: &[u8]) -> u32 {
+fn sum(xs: &[u8]) -> u32
+    requires { length xs.now ≤ 16 }
+    ensures { result ≡ specs.total xs.now }
+{
     let mut i: usize = 0;
     let mut s: u32 = 0;
     while i < xs.len() {

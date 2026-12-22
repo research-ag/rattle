@@ -1,0 +1,15 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.vec_grow.crate.given use main-given
+from RattleGenerated.Prelude use Some, length, ℕ, ◌*◌, ◌+◌, ◌<◌, ◌≡◌, ◌≤◌
+from native.List use get_elem?
+
+abbrev pub main {𝓁} : main-given {𝓁, _}
+main = record {
+  loop-i = λ now. length now.v ≡ now.i × now.i ≤ 1000 × ((k x : ℕ) → get_elem? now.v k ≡ Some x → x < 1000);
+  loop-j = λ now. length now.v ≡ 1000 × now.j ≤ 1000 × now.sum ≤ 999 * now.j × ((k x : ℕ) → get_elem? now.v k ≡ Some x → x < 1000);
+}

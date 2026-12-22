@@ -8,12 +8,18 @@ struct Rec {
     c: u16,
 }
 
-fn bump(r: &mut Rec) {
+fn bump(r: &mut Rec)
+    requires { r.old.b + 1 < 2 ^ 32 }
+    ensures { r.new.a ≡ r.old.a × r.new.b ≡ r.old.b + 1 × r.new.c ≡ 9 }
+{
     r.b += 1;
     r.c = 9;
 }
 
-fn total(r: &Rec) -> u32 {
+fn total(r: &Rec) -> u32
+    requires { r.now.a + r.now.b + r.now.c < 2 ^ 32 }
+    ensures { result ≡ r.now.a + r.now.b + r.now.c }
+{
     r.a as u32 + r.b + r.c as u32
 }
 
