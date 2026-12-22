@@ -4,6 +4,72 @@ This document is the task description for the sixth step of a compiler backend t
 
 All names in this document are those of `SPEC-step-5.md` section 0: `canister` and `compile` run the compiler's MIR optimizer, `canister-plain` and `compile-plain` do not, and the release build is the default command and then `wasm-opt` with the flags that the check scripts keep in `WASM_OPT_FLAGS`: `-O3 --optimize-instructions --enable-memory64 --enable-bulk-memory` (`NOTES-step-5.md` part 14).
 
+## 0. Amendment: what the build changed
+
+This section was added after the step was built, at `55a17c6c6` on `wasm-backend-step-6`. Where it and a later section disagree, this section holds. `NOTES-step-6.md` has the details: part 2 for the deviations and part 12 for task T10.
+
+### A task that was added: T10, the allocator that reuses memory
+
+The user asked for it during the step, because a canister on `bump` grows with every message that makes and drops values. It replaces the first paragraph of section 13: the allocator that gives memory back is chosen, and it is the library's `heap::Heap`, used as it is (R28).
+
+- **Forms.** What `heap` needs came in, each with a test program: `Bulk CopyBytes` (`copy_overlap`), saturating `Sub` and `Mul` on `u64` (`saturating`), `TrailingZeros` on `u32` and `u64` (`trailing_zeros`), and `FunctionPointer` (`fn_pointer`). Their design is below.
+- **Function pointers.** A function pointer is an `i64` that holds the index of its function in the module's one table of function references. Entries start at 1 and entry 0 is null, so no function pointer is 0. A module without a function pointer has no table. A call through a pointer and `dyn` stay refused: they are a later step.
+- **Canisters.** `buffer_heap` and `journal_heap` are `buffer` and `journal` with `heap::Heap` as their allocator, and pass the same 37 cases. R29 named `bump`; it now reads "one of the library's allocators". `buffer` and `journal` stay on `bump`.
+- **Reuse.** `measure.sh` fails unless the memory of `journal_heap` is the same after the third round of `fill` and `clear`, and of `churn`, as after the first.
+
+### What the build did differently
+
+- **`heap_align`** (section 9.1). The tool refuses a type aligned to more than 16 bytes, as a value in a frame and as a parameter, which this document did not know. The program checks boxes of types aligned to 1, 2, 8 and 16 bytes, and blocks aligned to 64, 4,096, 65,536 and 131,072 bytes that it asks the allocator for with a `Layout`, with sizes on both sides of 16,384 bytes. It gives each block back. Its status is 38.
+- **Thread locals with terms** (section 8.5) are accepted: `pages::COUNT` and `bump::TOP` have terms without being generic.
+- **`measure.sh`** (section 9.3) compares `buffer`'s `sorted` with `library`'s `cost`, because a new method on `generic` would change its module (R18). `buffer` and `journal` have counting methods for the script only.
+- **`vec_large`** pushes `(i % 256) as u8`, because the interpreter faults on a lossy cast. Its status is 159.
+- **`refuses_no_allocator`** (section 9.4) is refused by both commands, each with its own first line.
+- **One form under R21:** unsigned saturating `Add` on `u64`, which `Vec::try_reserve` reaches.
+
+### The design of what T10 added
+
+No document designed these before they were built. This is the design as built, written down afterwards. The planning session went through the code and would have chosen the same in each case.
+
+**Function pointers: one table, indices from 1.**
+
+- `Rvalue::FunctionPointer(target)` becomes `i64.const k`, of class `Pointer`. `k` is the place of the target's instance in the module's one table of function references.
+- The walk collects the targets of function pointers together with the targets of calls, in statement order (`program::reached`). A target of a pointer becomes an instance as a call's target does. Each new one gets the next entry, so one instance has one entry and two pointers to it are equal.
+- Entries start at 1 and entry 0 is null. A function pointer is never 0, which `Option<fn>` reads as `None`.
+- The module gets a table section, `funcref` with a minimum of the entries + 1 and no maximum, and one active element segment in table 0 at `i32.const 1` with the Wasm function indices, which count the imports first. A table is indexed by `i32` in a module whose memory is 64-bit too.
+- A module that makes no function pointer has no table and no element section, and is the bytes it was (R18).
+- Refused: a pointer to an import, `CFunctionPointer`, `TablePointer`, and every call through a pointer. `heap` only stores its pointer.
+- For the step that brings calls through a pointer: the call is `i32.wrap_i64` of the value and `call_indirect`, with the type of the callee's signature. For calls to other canisters, check in the interface specification under which name the host expects the table to be exported.
+- Not taken: indices from 0 (the first try, which read `Some(double)` as `None`); the Wasm function index as the value without a table (nothing could call it later, and index 0 is an import).
+
+**Unsigned saturating arithmetic on `u64`**, without a branch:
+
+| Form | Value | Code |
+|---|---|---|
+| `Add` | `MAX` if `a + b < a`, else `a + b` | `i64.const -1`, `a`, `b`, `i64.add`, `local.tee T`, `local.get T`, `a`, `i64.lt_u`, `select` |
+| `Sub` | 0 if `a < b`, else `a - b` | `i64.const 0`, `a`, `b`, `i64.sub`, `a`, `b`, `i64.lt_u`, `select` |
+| `Mul` | `MAX` if `a > MAX / d`, else `a * b`, where `d` is `b`, or 1 if `b` is 0 | `i64.const -1`, `a`, `b`, `i64.mul`, `a`, `i64.const -1`, `b`, `b`, `i64.eqz`, `i64.extend_i32_u`, `i64.add`, `i64.div_u`, `i64.gt_u`, `select` |
+
+With `b` of 0 the division is by 1, so it never traps, and `a > MAX` is false, so the product 0 is chosen. `Mul` costs one division; only `heap`'s size arithmetic reaches it. Not taken: a 128-bit product (Wasm has none without the wide-arithmetic proposal), and an estimate from leading zeros (not exact at the edge). The other widths stay refused (R12).
+
+**`TrailingZeros`** on `u32` and `u64` is `i32.ctz` and `i64.ctz`. Both give the width for 0, as the form does.
+
+**`Bulk CopyBytes`** is `memory.copy`, as `CopyNonoverlapping` is: `memory.copy` is right for ranges that overlap. The operands are the target, the source and the size in bytes.
+
+### Measuring: PocketIC 15.0.0
+
+The user decided on 2026-12-22 that measurements and the benchmark run on PocketIC 15.0.0 and no longer on 16.1.0. PocketIC 16.1.0 charges a message 80,000 instructions for each 64 KiB page of memory that it touches first (5,000 for each of its 16 OS pages), and the counter that the canisters read sees the charge. Whole-message counts are then mostly page charges, which are hard to predict, and they hide what the code costs. The counts of sections 9.3 and of `NOTES-step-6.md` part 7 were taken on 16.1.0 and include these charges.
+
+### The counts at the end, as the step's session reported them
+
+| Check | After T9 | After T10 |
+|---|---|---|
+| `bazel test //tools/wasm/...` | 249 | 261 |
+| `tests/check.sh`, `ok` lines | 320 | 336 |
+| `canisters/check.sh`, `ok` lines | 416 | 574 |
+| Cases in `cases.txt` | 93 | 130 |
+
+Every module and every dump that existed before the step is the same bytes (R18): 140 modules and 138 dumps.
+
 ## 1. Goal
 
 After step 5 a canister has no heap. It cannot use `Box` or `Vec`, and all its state is in statics of a fixed size.
@@ -366,7 +432,7 @@ All are in `tests/programs/` and run in all four builds. They are in `WASM`, but
 | `vec_large` | 159 | `Vec::<u8>::with_capacity(100_000)`, pushes `i as u8` for each `i`, and gives the last element: the block is larger than a chunk |
 | `vec_zeroed` | 36 | A zeroed vector of 20,000 `u64`: every element is zero, and the first and the last keep what is stored |
 | `vec_try` | 37 | `try_reserve(1 << 50)` on a `Vec<u8>` gives an error, and the vector then still takes 100 pushes |
-| `heap_align` | 38 | Boxes of types aligned to 1, 2, 8, 16, 64 and 4,096 bytes: each address is a multiple of its alignment, and 1,000 small boxes are all different |
+| `heap_align` | 38 | Boxes of types aligned to 1, 2, 8 and 16 bytes, and blocks aligned to 64, 4,096, 65,536 and 131,072 bytes asked for with a `Layout` (section 0): each address is a multiple of its alignment, and 1,000 small boxes are all different |
 | `vec_of_boxes` | 39 | A `Vec<Box<u64>>` of 500, summed, then dropped, then built again |
 | `heap_abort` | trap | `Vec::<u8>::with_capacity(1 << 50)`. It is in `TRAPS` with `unreachable` |
 
