@@ -1,0 +1,54 @@
+# The heap benchmark: a vector against Motoko's `List`
+
+A vector of 100,000 numbers, grown one element at a time and emptied again, twice, on the Internet Computer. In Rattle it is a `Vec<u64>` on `heap::Heap`, the library's allocator that reuses memory: that is the row that counts, on the release build. The same `Vec` on `bump` is beside it as a comparison. In Motoko it is a `List<Nat>` of the package `core`. It is the heap counterpart of the benchmark without a heap on `wasm-backend-bench-stacked`.
+
+## Method
+
+Each canister keeps one vector between messages, and has two update methods:
+
+- `grow` adds 0, 1, …, 99,999 at the end, and replies with the size and the instructions of the adds.
+- `shrink` removes every element, last first, folds them into a checksum (`sum * 31 + x`, wrapping in 64 bits), and replies with it and the instructions.
+
+[`run.sh`](run.sh) plays install, then `grow`, `shrink`, `grow`, `shrink`, and reads the canister's memory size from PocketIC after each. It checks every size and checksum. Counts are instructions between two reads of the counter inside the message (`ic0.performance_counter` and `Prim.performanceCounter`), so they leave out the message's fixed cost, Candid, and Motoko's collector unless it runs between the two reads. Memory is the canister's Wasm memory, which never shrinks.
+
+What each side does:
+
+- **Rattle, `grow`** ([`vec.rt`](vec.rt)): `Vec::push` through `ic0::State` (a `RefCell`). An element is 8 bytes in the vector's one buffer, and no element is allocated on its own. When the buffer is full its capacity doubles, up to 131,072: 18 reallocations, each of which copies the elements unless the allocator can grow the block where it is.
+- **Rattle, `shrink`**: `Vec::pop` for each element, which lowers the length and frees nothing, then one `shrink_to_fit`, which gives the whole buffer back to the allocator. The table shows the two counts as pops + `shrink_to_fit`. With `heap` the freed buffer is used again by the next `grow`; with `bump` it is lost, and so is every buffer that a doubling leaves behind.
+- **Motoko, `grow`** ([`list.mo`](list.mo)): `List.add` writes `?element` into a slot of the last data block. When the blocks are full it allocates a new one of null slots (data blocks grow about as the square root of the size) and, now and then, a larger index block. Elements are never copied. A small `Nat` is stored in the slot itself: a `List` does not allocate a cell for each element. It allocates 837,576 bytes for 100,000 elements, 8.4 bytes each.
+- **Motoko, `shrink`**: `List.removeLast` reads the slot and writes null. At a block's start it drops the block after the next (one empty block is kept) and may shrink the index block. The dropped blocks are left to the incremental collector, outside the counted window. The removals allocate 30,480 bytes.
+- Both sides do the same adds and removals at the end of a growable array, with the same values and the same checksum. The differences are where the costs fall: Rattle copies on growth and frees the buffer in one call at the end; Motoko never copies, allocates and drops blocks as it goes, and leaves the freeing to the collector. Motoko's `Nat` is a checked, arbitrary-precision number: `i += 1` is checked, and the checksum converts each element to `Nat64`.
+
+## Versions
+
+- Rattle: the release build, `mir_to_wasm canister` and then `wasm-opt -O3 --optimize-instructions --enable-memory64 --enable-bulk-memory`, as in [`../canisters/measure.sh`](../canisters/measure.sh).
+- Motoko compiler 2.3.1, `moc --release`, with its default and only persistence mode, enhanced orthogonal persistence, whose collector is the incremental one. Then the same `wasm-opt`. The row without `wasm-opt` is the module as `moc` wrote it.
+- `core` 2.7.1 of mops.one, pinned by [`mops.toml`](mops.toml) and [`mops.lock`](mops.lock).
+- `wasm-opt` version 133, and PocketIC server 15.0.0, which doesn't charge 80,000 instructions for each Wasm page that a message touches first (`../NOTES-step-6.md` parts 13 and 14).
+
+## Results
+
+Instructions, and memory in bytes. Two runs gave the same numbers.
+
+| Canister | Grow 1 | Shrink 1 | Grow 2 | Shrink 2 | Memory: install | after grow 1 | after shrink 1 | after grow 2 | after shrink 2 |
+|---|---|---|---|---|---|---|---|---|---|
+| Rattle `Vec`, `heap::Heap` | 4,820,964 | 3,200,511 + 499 | 3,972,917 | 3,200,511 + 499 | 1,290,039 | 30,453,559 | 30,453,559 | 30,453,559 | 30,453,559 |
+| Rattle `Vec`, `bump` | 4,759,751 | 3,200,511 + 298 | 4,759,783 | 3,200,511 + 298 | 1,197,755 | 3,753,659 | 3,753,659 | 6,309,563 | 6,309,563 |
+| Motoko `List` | 44,855,512 | 37,971,305 | 44,853,531 | 37,971,028 | 5,482,898 | 6,269,330 | 6,334,866 | 7,186,834 | 7,186,834 |
+| Motoko `List`, without wasm-opt | 49,872,805 | 45,546,484 | 49,870,490 | 45,546,205 | 5,580,625 | 6,367,057 | 6,432,593 | 7,284,561 | 7,284,561 |
+
+- **Rattle on `heap` takes a ninth to a twelfth of Motoko's instructions.** Growing to 100,000 costs 4,820,964 the first time and 3,972,917 the second, about 40 to 48 an element, against 44,855,512 and 44,853,531 for Motoko, about 449. Emptying costs 3,201,010 (32 an element), against 37,971,305 (380).
+- **`heap` reuses the memory.** The first `grow` maps a large region, so the canister's memory goes from 1.3 MB to 30.5 MB, and then it stays there for every later round. The second `grow` is 848,047 instructions cheaper than the first, which also set up the region and found every block anew; how the difference splits was not taken apart.
+- **`bump` never gives memory back.** Each round adds 2,555,904 bytes, 39 Wasm pages: every buffer of every doubling, the last one of 1 MB and the ones before it of about as much together, and the rounding of each mapping. Its counts are the same in both rounds. It is a little faster than `heap` the first time, and slower the second.
+- **Motoko's memory starts larger and grows more slowly.** 5.5 MB after install, 0.79 MB more after the first `grow`, 0.07 MB more after the first `shrink`, and 7.2 MB after the second `grow`, where it stays after the second `shrink`. How much of that the collector could give back for reuse was not measured.
+- `wasm-opt` saves Motoko 10 % on `grow` and 17 % on `shrink`.
+
+## Running it
+
+From `rattle/`, with `moc`, `mops`, `wasm-opt`, `wasm-tools` and Cargo on the `PATH`:
+
+```sh
+POCKET_IC_BIN=/path/to/pocket-ic tools/wasm/heapbench/run.sh
+```
+
+It prints the versions and the table, and exits with 1 if a size, a checksum or a case is wrong.

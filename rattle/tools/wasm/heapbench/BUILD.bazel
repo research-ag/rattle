@@ -1,0 +1,32 @@
+# Copyright 2026 Anthropic PBC
+# SPDX-License-Identifier: Apache-2.0
+
+# The heap benchmark: a vector grown to 100,000 elements and emptied again, in Rattle on both of the library's
+# allocators and in Motoko with `core`'s `List`. `run.sh` builds and plays it; see `README.md`.
+
+load("//bazel:rules.bzl", "rattle_library")
+load("//tools/wasm:defs.bzl", "canister_module")
+
+[
+    rattle_library(
+        name = name,
+        srcs = [name + ".rt"],
+        const_eval = True,
+        proved = False,
+        root = name + ".rt",
+        deps = [
+            "//library/alloc",
+            "//library/" + allocator,
+            "//tools/wasm/canisters:ic0",
+        ],
+    )
+    for name, allocator in [("vec", "heap"), ("vec_bump", "bump")]
+]
+
+[
+    canister_module(
+        name = name + "_wasm",
+        canister = ":" + name,
+    )
+    for name in ["vec", "vec_bump"]
+]
