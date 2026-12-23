@@ -44,7 +44,7 @@ def _wasm_refusal_test_impl(ctx):
 {command} 2> $TEST_TMPDIR/errors
 status=$?
 cat $TEST_TMPDIR/errors
-[ $status != 0 ] && [ ! -e $TEST_TMPDIR/out.wasm ] && grep -qF '{error}' $TEST_TMPDIR/errors
+[ $status != 0 ] && [ ! -e $TEST_TMPDIR/out.wasm ] && grep -qxF '{error}' $TEST_TMPDIR/errors
 """.format(command = " ".join(words), error = ctx.attr.error)
     script = ctx.actions.declare_file(ctx.label.name + ".sh")
     ctx.actions.write(script, text, is_executable = True)
@@ -61,5 +61,5 @@ _wasm_refusal_test = rule(
 )
 
 def wasm_refusal_test(name, program, error, **kwargs):
-    """Checks that `mir_to_wasm compile` refuses the program, writes nothing, and says `error`."""
+    """Checks that `mir_to_wasm compile` refuses the program, writes nothing, and says `error` as one whole line."""
     _wasm_refusal_test(name = name, program = program, error = error, **dict({"size": "small"}, **kwargs))

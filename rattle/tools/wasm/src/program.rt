@@ -1,12 +1,14 @@
 // Copyright 2026 Anthropic PBC
 // SPDX-License-Identifier: Apache-2.0
 
-//! The functions that `main` reaches, and their numbers.
+//! The instances that `main` reaches, and their numbers, by section 8.2 of `SPEC-step-3.md`.
 
+use crate::owned;
 use base::ItemId;
 use codegen::{Named, Unit};
-use mir::{Body, FunctionRef, PackedFunction, Statement};
-use std::collections::BTreeMap;
+use layout::{Concrete, Environment, Types};
+use mir::{Body, FunctionRef, GenericArg, List, PackedFunction, Statement};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 pub type Functions<'u> = BTreeMap<ItemId, &'u Named<PackedFunction>>;
 
@@ -39,59 +41,176 @@ pub fn find_main<'u>(functions: &Functions<'u>, name: &str) -> Result<&'u Named<
     }
 }
 
-/// The functions in the order of their numbers, which is the order in which they are reached.
-pub struct Reached<'u> {
-    pub order: Vec<&'u Named<PackedFunction>>,
-    pub numbers: BTreeMap<ItemId, u32>,
-    /// A function's calls to functions that have no MIR.
-    pub missing: Vec<String>,
+/// The most instances a program may have: the Internet Computer refuses a module with more functions.
+pub const MAX_INSTANCES: usize = 50000;
+
+/// One function with closed generic arguments.
+#[derive(Clone, Drop, PartialEq, Eq, Hash)]
+pub struct Key {
+    pub id: ItemId,
+    pub arguments: Vec<Concrete>,
 }
 
-/// Walks from `main`, which gets number 0. A callee gets the next number when it is first seen,
-/// with a body read in statement order and nested bodies in place.
-pub fn reach<'u>(functions: &Functions<'u>, main: &'u Named<PackedFunction>) -> Reached<'u> {
-    let mut reached = Reached {
-        order: vec![main],
-        numbers: BTreeMap::new(),
-        missing: Vec::new(),
-    };
-    reached.numbers.insert(main.id(), 0);
+/// An instance that the walk reached.
+pub struct Instance<'u> {
+    pub key: Key,
+    pub function: &'u Named<PackedFunction>,
+    /// For errors and for `dump`: the function's name, and its arguments if it has any.
+    pub name: String,
+}
+
+/// The instances in the order of their numbers, which is the order in which they are reached.
+pub struct Instances<'u> {
+    /// An instance's number is its position here. It is its Wasm function index.
+    pub order: Vec<Instance<'u>>,
+    /// For lookups only. Never iterate it.
+    pub numbers: HashMap<Key, u32>,
+    pub errors: Vec<String>,
+    /// Whether the walk stopped at `MAX_INSTANCES`. Then its error is the program's only one.
+    pub too_many: bool,
+}
+
+impl<'u> Instances<'u> {
+    /// Each distinct function once, in the order of its first instance.
+    pub fn functions(&self) -> Vec<&'u Named<PackedFunction>> {
+        let mut seen = BTreeSet::new();
+        let mut found = Vec::new();
+        for it in &self.order {
+            if seen.insert(it.key.id) {
+                found.push(it.function);
+            }
+        }
+        found
+    }
+}
+
+/// The instance that a call names, under the caller's environment. The walk and the lowering both use
+/// this, and nothing else.
+pub fn callee(types: &mut Types<'_>, environment: &Environment, target: FunctionRef<'_>) -> Result<Key, String> {
+    match target {
+        FunctionRef::Function(id, arguments) => Ok(Key { id, arguments: known(environment, arguments)? }),
+        FunctionRef::Method(source, trait_id, index, own) => {
+            let GenericArg::Known(term) = source else {
+                return Err(String::from("a method call through a table"));
+            };
+            let witness = environment
+                .lookup(term)
+                .map_err(|error| format!("the witness Term({term}): {error:?}"))?;
+            let (id, mut arguments) = owned::method(types, witness, trait_id, index)
+                .map_err(|error| format!("method {index} of the witness Term({term}): {error:?}"))?;
+            arguments.extend(known(environment, own)?);
+            Ok(Key { id, arguments })
+        }
+        FunctionRef::Indirect(_) => Err(String::from("an indirect call")),
+        FunctionRef::IndirectC(_) => Err(String::from("an indirect C call")),
+    }
+}
+
+/// The values of generic arguments, which all have to be `Known`.
+fn known(environment: &Environment, arguments: List<'_, GenericArg>) -> Result<Vec<Concrete>, String> {
+    let mut found = Vec::new();
+    for argument in arguments {
+        let GenericArg::Known(term) = argument else {
+            return Err(String::from("a generic argument that comes from a table"));
+        };
+        found.push(
+            environment
+                .lookup(term)
+                .map_err(|error| format!("the generic argument Term({term}): {error:?}"))?,
+        );
+    }
+    Ok(found)
+}
+
+/// The environment of an instance.
+pub fn environment(types: &mut Types<'_>, it: &Instance<'_>) -> Result<Environment, String> {
+    owned::instantiate(types, &it.function.item().get().generics, &it.key.arguments)
+        .map_err(|error| format!("its generic arguments: {error:?}"))
+}
+
+/// Walks from `main`, which gets number 0. A callee gets the next number when it is first seen, with a
+/// body read in statement order and nested bodies in place.
+pub fn instances<'u>(
+    functions: &Functions<'u>,
+    main: &'u Named<PackedFunction>,
+    types: &mut Types<'_>,
+    names: &BTreeMap<ItemId, String>,
+) -> Instances<'u> {
+    let key = Key { id: main.id(), arguments: Vec::new() };
+    let mut found = Instances { order: Vec::new(), numbers: HashMap::new(), errors: Vec::new(), too_many: false };
+    found.numbers.insert(key.clone(), 0);
+    found.order.push(Instance { key, function: main, name: String::from(main.name().as_str()) });
 
     let mut next = 0;
-    while let Some(it) = reached.order.get(next).copied() {
+    while next < found.order.len() {
+        let Some(it) = found.order.get(next) else {
+            break;
+        };
+        let (function, name) = (it.function, it.name.clone());
+        let arguments = it.key.arguments.clone();
         next += 1;
-        let mut callees = Vec::new();
-        calls(it.item().get().body, &mut callees);
-
-        let mut lacks = false;
-        for id in callees {
-            if reached.numbers.contains_key(&id) {
+        let environment = match owned::instantiate(types, &function.item().get().generics, &arguments) {
+            Ok(environment) => environment,
+            Err(error) => {
+                found.errors.push(format!("error: {name}: unsupported MIR: its generic arguments: {error:?}"));
                 continue;
             }
-            match functions.get(&id) {
-                Some(callee) => {
-                    let number = reached.order.len() as u32;
-                    reached.numbers.insert(id, number);
-                    reached.order.push(*callee);
-                }
-                None => lacks = true,
+        };
+
+        let mut targets = Vec::new();
+        calls(function.item().get().body, &mut targets);
+        let mut lacks = false;
+        for target in targets {
+            // An error here is reported by the lowering of this instance, which asks the same function.
+            let Ok(key) = callee(types, &environment, target) else {
+                continue;
+            };
+            if found.numbers.contains_key(&key) {
+                continue;
             }
+            let Some(callee) = functions.get(&key.id).copied() else {
+                lacks = true;
+                continue;
+            };
+            if found.order.len() >= MAX_INSTANCES {
+                found.errors = vec![format!("error: more than {MAX_INSTANCES} instances")];
+                found.too_many = true;
+                return found;
+            }
+            let name = instance_name(types, names, callee, &key.arguments);
+            found.numbers.insert(key.clone(), found.order.len() as u32);
+            found.order.push(Instance { key, function: callee, name });
         }
         if lacks {
-            reached.missing.push(format!(
-                "error: {}: calls a function that has no MIR",
-                it.name().as_str()
-            ));
+            found.errors.push(format!("error: {name}: calls a function that has no MIR"));
         }
     }
-    reached
+    found
 }
 
-/// The callees of direct calls, in statement order.
-fn calls(body: Body<'_>, out: &mut Vec<ItemId>) {
+/// The function's name, and then ` with [` and the names of its arguments.
+pub fn instance_name(
+    types: &Types<'_>,
+    names: &BTreeMap<ItemId, String>,
+    it: &Named<PackedFunction>,
+    arguments: &[Concrete],
+) -> String {
+    let name = String::from(it.name().as_str());
+    if arguments.is_empty() {
+        return name;
+    }
+    let mut words = Vec::new();
+    for argument in arguments {
+        words.push(crate::dump::concrete_name(types, names, *argument, 0));
+    }
+    format!("{name} with [{}]", words.join(", "))
+}
+
+/// The targets of calls, in statement order.
+fn calls<'b>(body: Body<'b>, out: &mut Vec<FunctionRef<'b>>) {
     for statement in body {
         match statement {
-            Statement::Call(_, FunctionRef::Function(id, _), _) => out.push(id),
+            Statement::Call(_, target, _) => out.push(target),
             Statement::WithStorage(_, _, inner)
             | Statement::WithWitness(_, _, _, _, inner)
             | Statement::Block(inner)

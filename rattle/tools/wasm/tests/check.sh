@@ -66,9 +66,23 @@ while read -r name text; do
   fi
 done < "$out/traps.txt"
 
-# The same input gives the same bytes.
 tool=bazel-bin/tools/wasm/mir_to_wasm
-for program in primes statics; do
+
+# The first line of a dump counts the instances.
+while read -r name count; do
+  mir=$(bazel cquery --output=starlark --starlark:expr='" ".join([f.path for f in providers(target)["//bazel:rules.bzl%CrateInfo"].mir.to_list()])' //tools/wasm/tests:$name 2> /dev/null)
+  first=$("$tool" dump "$name" $mir 2> /dev/null | head -n 1)
+  case "$first" in
+    "instances: $count of "*) echo "ok instances ($name)" ;;
+    *)
+      echo "FAILED instances: $name: $first instead of $count instances"
+      failed=1
+      ;;
+  esac
+done < "$out/instances.txt"
+
+# The same input gives the same bytes.
+for program in primes statics closure; do
   mir=$(bazel cquery --output=starlark --starlark:expr='" ".join([f.path for f in providers(target)["//bazel:rules.bzl%CrateInfo"].mir.to_list()])' //tools/wasm/tests:$program 2> /dev/null)
   if [ -z "$mir" ]; then
     echo "FAILED determinism: can't find the MIR files of $program"

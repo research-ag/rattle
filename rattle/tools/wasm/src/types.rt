@@ -130,7 +130,12 @@ pub fn class_of(types: &mut Types<'_>, concrete: Concrete) -> Result<Class, Stri
             }
         }
         Some(View::Array(..)) => aggregate(types, concrete),
-        Some(View::MaybeUninit(_)) => Err(String::from("a MaybeUninit type")),
+        // Section 8.5 of `SPEC-step-3.md`: the class of the inner type, and the layout of the handle itself.
+        Some(View::MaybeUninit(inner)) => match class_of(types, inner)? {
+            Class::Never => Err(String::from("a MaybeUninit of an empty type")),
+            Class::Memory(_) => aggregate(types, concrete),
+            class => Ok(class),
+        },
         Some(View::Simd(..)) => Err(String::from("a SIMD type")),
         Some(View::Const(_)) => Err(String::from("a constant where a type is expected")),
         Some(View::Witness(_)) => Err(String::from("a witness where a type is expected")),

@@ -6,12 +6,11 @@
 
 use crate::frame::{self, round_up};
 use crate::lower::STATICS_BASE;
-use crate::program::Reached;
 use crate::types::{self, Class};
 use base::ItemId;
 use codegen::{Named, Unit};
 use layout::{Environment, Types};
-use mir::{Body, Constant, Declaration, Generics, PackedDeclaration, Rvalue, Statement, Static};
+use mir::{Body, Constant, Declaration, Generics, PackedDeclaration, PackedFunction, Rvalue, Statement, Static};
 use std::collections::BTreeMap;
 
 /// The reached statics, in address order.
@@ -48,12 +47,12 @@ fn static_of(it: &Named<PackedDeclaration>) -> Option<Static<'_>> {
 }
 
 /// Collects the reached statics, gives them addresses and writes their bytes. The errors name the statics.
-pub fn lay_out(units: &[Unit], reached: &Reached<'_>, table: &mut Types<'_>) -> Result<Statics, Vec<String>> {
+pub fn lay_out(units: &[Unit], functions: &[&Named<PackedFunction>], table: &mut Types<'_>) -> Result<Statics, Vec<String>> {
     let declared = declared(units);
 
     // The statics that the functions name, at their first sight, and then those that the statics name.
     let mut ids = Vec::new();
-    for it in &reached.order {
+    for it in functions {
         pointers(it.item().get().body, &mut ids);
     }
     let mut next = 0;

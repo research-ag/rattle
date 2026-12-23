@@ -53,10 +53,32 @@ PROGRAMS = [
     ("static_repeat", 70),
     # A ConstValue of 2^63 (review of pull request 3).
     ("big_length", 8),
+    # Step 3, part A: generic code.
+    ("gen_fn", 46),
+    ("gen_size", 25),
+    ("gen_shapes", 36),
+    ("gen_struct", 50),
+    ("gen_recursion", 42),
+    ("trait_static", 38),
+    ("trait_super", 140),
+    ("closure", 16),
+    ("drop_glue", 7),
+    ("mem_swap", 56),
+    ("swap_large", 107),
+    ("ptr_ops", 5),
+    ("cmp", 94),
+    ("slice_iter", 9),
+    ("slice_len", 201),
+    # Step 3, part B: library programs.
+    ("option_tools", 31),
+    ("insertion_sort", 154),
+    ("iter_tools", 87),
+    # Step 3: Bulk CompareBytes on unequal bytes
+    ("compare_bytes", 63),
 ]
 
 # Programs whose statics are built by a `const fn`.
-CONST_EVAL = ["statics", "static_ref", "atomics", "static_repeat", "refuses_four_gib"]
+CONST_EVAL = ["statics", "static_ref", "atomics", "static_repeat", "refuses_four_gib", "drop_glue"]
 
 # The programs that `mir_to_wasm` compiles so far. It grows task by task, up to all of `PROGRAMS`.
 WASM = [name for name, _ in PROGRAMS[:17]] + [
@@ -91,6 +113,27 @@ WASM = [name for name, _ in PROGRAMS[:17]] + [
     "zero_sized",
     "static_repeat",
     "big_length",
+    # Step 3, T3: direct generic calls
+    "gen_fn",
+    "gen_shapes",
+    "gen_struct",
+    "gen_recursion",
+    # Step 3, T4: method calls through a known witness
+    "trait_static",
+    "trait_super",
+    "closure",
+    "drop_glue",
+    # Step 3: these need no form of sections 8.5 to 8.8
+    "slice_iter",
+    "slice_len",
+    "option_tools",
+    # Step 3, T5
+    "gen_size",
+    "ptr_ops",
+    "mem_swap",
+    "swap_large",
+    "cmp",
+    "compare_bytes",
 ]
 
 [
@@ -121,6 +164,20 @@ genrule(
     ]) + "' > $@",
 )
 
+# Section 9.3 of `SPEC-step-3.md`: the number of instances that `dump` must report, worked out by hand.
+INSTANCES = [
+    ("gen_fn", 3),
+    ("gen_size", 7),
+    ("ptr_ops", 3),
+    ("mem_swap", 5),
+]
+
+genrule(
+    name = "instances",
+    outs = ["instances.txt"],
+    cmd = "printf '%s' '" + "".join(["%s %s\n" % (name, count) for name, count in INSTANCES]) + "' > $@",
+)
+
 # Each must trap in `wasmtime`, with this text in its error output. Natively it dies by a signal, so it has
 # no `program_test`.
 TRAPS = [("overflow", "unreachable")]
@@ -143,7 +200,7 @@ genrule(
     cmd = "printf '%s' '" + "".join(["%s %s\n" % (name, text) for name, text in TRAPS]) + "' > $@",
 )
 
-REFUSED = ["refuses_float", "refuses_generic_call", "refuses_four_gib"]
+REFUSED = ["refuses_float", "refuses_four_gib", "refuses_dyn", "refuses_endless"]
 
 [
     rattle_binary(
@@ -163,8 +220,9 @@ REFUSED = ["refuses_float", "refuses_generic_call", "refuses_four_gib"]
         error = error,
     )
     for name, error in [
-        ("refuses_float", "refuses_float::main: unsupported MIR: the type Float(Binary64)"),
-        ("refuses_generic_call", "refuses_generic_call::sum: unsupported MIR: a generic call"),
+        ("refuses_float", "error: refuses_float::main: unsupported MIR: the type Float(Binary64)"),
         ("refuses_four_gib", "error: the statics: unsupported MIR: statics of 4 GiB or more"),
+        ("refuses_dyn", "error: refuses_dyn::get: unsupported MIR: a method call through a table"),
+        ("refuses_endless", "error: more than 50000 instances"),
     ]
 ]
