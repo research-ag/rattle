@@ -1019,16 +1019,12 @@ impl Decoder {
                 _ => Err(Error::BadValue),
             },
             _ => {
-                // A value that isn't optional fits `opt inner` as `inner`, unless `inner` is itself
-                // `null`, `reserved` or an `opt`; else it becomes `null`.
-                let unfit = match types.shape(inner)? {
-                    Shape::Primitive(Type::Null) | Shape::Primitive(Type::Reserved) | Shape::Opt(_) => true,
-                    _ => false,
-                };
-                if unfit {
-                    self.skip(wire, depth)?;
-                    return Ok(values.add(Value::Absent));
-                }
+                // A value of a type that is neither `null`, `reserved` nor an `opt` is read as `inner`, whatever
+                // `inner` is, and becomes `null` only if it doesn't fit: Candid's rule puts the condition on the
+                // message's type, so `true` read as `opt opt bool` is `opt opt true`. If `inner` is an option that
+                // never ends (`type T = opt T`, which a canister can build with `Type::At`), each level reads the
+                // value again one level deeper, until `decode` gives `TooDeep`, which `attempt` passes on: such a
+                // read fails, as the specification's tests ask, and doesn't become `null`.
                 self.attempt(types, wire, inner, values, depth)
             }
         }

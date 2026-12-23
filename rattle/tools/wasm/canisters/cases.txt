@@ -236,6 +236,15 @@ query cd profile (record { name = "Ed"; age = 300 : nat16; tags = vec {} : vec t
 query cd mirror (record { a = -128 : int8; b = -2 : int16; c = 2147483647 : int32; d = -9223372036854775808 : int64; e = 65535 : nat16; f = 7 : nat32; g = null; h = record { 255 : nat8; "pair" }; i = variant { y = -5 : int }; j = opt opt true; k = 3 : nat }) reply (record { a = -128 : int8; b = -2 : int16; c = 2147483647 : int32; d = -9223372036854775808 : int64; e = 65535 : nat16; f = 7 : nat32; g = null; h = record { 255 : nat8; "pair" }; i = variant { y = -5 : int }; j = opt opt true; k = null : reserved })
 query cd mirror (record { a = 1 : int8; b = 2 : int16; c = -3 : int32; d = 4 : int64; e = 5 : nat16; f = 6 : nat32; g = null; h = record { 0 : nat8; "" }; i = variant { x }; j = opt null }) reply (record { a = 1 : int8; b = 2 : int16; c = -3 : int32; d = 4 : int64; e = 5 : nat16; f = 6 : nat32; g = null; h = record { 0 : nat8; "" }; i = variant { x }; j = opt (null : opt bool); k = null : reserved })
 query cd mirror (record { a = 1 : int8; b = 2 : int16; c = -3 : int32; d = 4 : int64; e = 5 : nat16; f = 6 : nat32; g = null; h = record { 0 : nat8; "" }; i = variant { z = 1 : nat }; j = null }) reject 4 candid: a value of the wrong type
+# A value that isn't optional is read at `opt opt bool` as `opt bool`, then as `bool`: `true` comes back as
+# `opt opt true`, and a `nat`, which fits `opt bool` only as its `null`, as `opt null`. At `opt text`, where the
+# inner type isn't an option, a `nat` becomes `null`. Read as `opt T` where `T = opt T`, a value fails.
+query cd mirror (record { a = 1 : int8; b = 2 : int16; c = -3 : int32; d = 4 : int64; e = 5 : nat16; f = 6 : nat32; g = null; h = record { 0 : nat8; "" }; i = variant { x }; j = true }) reply (record { a = 1 : int8; b = 2 : int16; c = -3 : int32; d = 4 : int64; e = 5 : nat16; f = 6 : nat32; g = null; h = record { 0 : nat8; "" }; i = variant { x }; j = opt opt true; k = null : reserved })
+query cd mirror (record { a = 1 : int8; b = 2 : int16; c = -3 : int32; d = 4 : int64; e = 5 : nat16; f = 6 : nat32; g = null; h = record { 0 : nat8; "" }; i = variant { x }; j = 5 : nat }) reply (record { a = 1 : int8; b = 2 : int16; c = -3 : int32; d = 4 : int64; e = 5 : nat16; f = 6 : nat32; g = null; h = record { 0 : nat8; "" }; i = variant { x }; j = opt (null : opt bool); k = null : reserved })
+query cd profile (record { name = "Ev"; age = 40 : nat8; tags = vec {} : vec text; email = 7 : nat }) reply (variant { ok = record { greeting = "Welcome, Ev"; tag_count = 0 : nat32; contact = false } })
+query cd endless (null) reply (false)
+query cd endless (opt opt null) reply (true)
+query cd endless (true) reject 4 candid: types nest too deep
 update cd bump (5 : nat64) reply (5 : nat64)
 update cd bump (7 : nat64) reply (12 : nat64)
 query cd count () reply (12 : nat64)
