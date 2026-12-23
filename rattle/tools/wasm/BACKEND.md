@@ -1,12 +1,12 @@
 # The WebAssembly backend for Rattle
 
-Specification of the whole backend, as it stands after step 6.
+Specification of the whole backend, as it stands after step 7.
 
 ## 0. About this document
 
-**What it is.** One document that says what holds now for the whole backend. It describes the tool in `rattle/tools/wasm/` of the fork `research-ag/rattle` at commit `9b6589e33` (branch `wasm-backend-step-6`).
+**What it is.** One document that says what holds now for the whole backend. It describes the tool in `rattle/tools/wasm/` of the fork `research-ag/rattle` at commit `db6e32fc5` (branch `wasm-backend-step-7`).
 
-**Status on 2026-12-23.** Steps 1 to 5 are merged into the permanent branch `wasm-backend`. Step 6 (the heap) is on its own branch and under review. What exists only since step 6 is marked "(step 6)". Step 7 (the page runtime) has a task brief, `BRIEF-step-7.md`, and is not built; this document does not describe it yet.
+**Status on 2026-12-23.** Steps 1 to 6 are merged into the permanent branch `wasm-backend`. Step 7 (the page runtime) is built on its own branch and is not reviewed. What exists only since step 6 is marked "(step 6)", and what exists only since step 7 "(step 7)".
 
 **The step documents stay.** `SPEC.md` (step 1), `SPEC-step-2.md` to `SPEC-step-6.md` and the `NOTES` files are history. They say why a thing was decided and in which order, and they hold the task lists, the probes and the real dumps. The code cites them by section number, so they are neither edited nor renumbered. Section 19 maps this document to them.
 
@@ -75,6 +75,7 @@ The decisions that shape it:
 | The optimizer in front is the compiler's, run once | Its work on MIR, where types and generics are known, cannot be done by `wasm-opt` |
 | `wasm-opt` runs after the tool, outside it | The tool stays small; the scripts run it |
 | The library's allocators are used as they are | No allocator is written for this backend |
+| Pages come from a small runtime inside the module (step 7) | Wasm can only grow its memory. So the module itself keeps the pages that are given back and hands them out again |
 
 ## 2. Using the tool
 
@@ -94,6 +95,7 @@ The decisions that shape it:
 
 - `CRATE` is the name of the crate whose `main` is the program's root. A canister needs no crate name: its roots are found in the files.
 - `MIR...` is the MIR file of the crate and of every crate below it. Every command needs at least one.
+- A program or canister that maps pages also needs the MIR file of the page runtime (section 13.2) among them. The Bazel rules add it (step 7).
 - Anything else prints the usage text of nine lines.
 
 ### 2.2 Output and errors
@@ -115,7 +117,7 @@ Messages about files:
 
 `list` prints the path and then, indented by two: `fn {name}[ generic] ({types}) -> {type}`, `type`, `impl`, `thread local` or `static` with a name, `foreign {name}`, and the crossings as `export {symbol} by {name}`, `import {symbol} by {name}` or `crossing {role} by {name}`.
 
-A dump starts with `instances: {n} of {m} functions`. For a canister the imports and exports follow: `imports: 3`, `  import 0 ic0.trap`, `exports: 1`, `  export {export name} = fn {number} {name}`. Then each instance comes with its generic arguments, terms, locals, slots, frame size and body, and at the end the statics, thread locals and table entries.
+A dump starts with `instances: {n} of {m} functions`. For a canister the imports and exports follow: `imports: 3`, `  import 0 ic0.trap`, `exports: 1`, `  export {export name} = fn {number} {name}`. Then each instance comes with its generic arguments, terms, locals, slots, frame size and body, and at the end the statics, thread locals and table entries. If the module holds the page runtime, one line for each of its instances follows, in number order: `page runtime: fn {number} {name}` (step 7).
 
 ### 2.3 Bazel rules
 
@@ -126,8 +128,10 @@ Bazel commands run from `rattle/`. The rules are in `rattle/tools/wasm/defs.bzl`
 | `wasm_module` | `program`, `optimized` (default `True`) | `{name}.wasm`, by `compile` or `compile-plain`. The crate name is the target's name up to the first `.` |
 | `canister_module` | `canister`, `optimized` (default `True`) | `{name}.wasm`, by `canister` or `canister-plain` |
 | `wasm_refusal_test` | `program`, `error`, `optimized` | A test: the tool fails, writes no file, and `error` is one whole line of standard error |
-| `canister_refusal_test` | `canister`, `error`, `optimized` | The same for a canister |
+| `canister_refusal_test` | `canister`, `error`, `optimized`, `with_runtime` (default `True`) | The same for a canister |
 | `crate_mir` | `crate` | The MIR files of the crate and of those below it |
+
+The first four rules put the MIR files of the page runtime, `//tools/wasm/runtime:wasm_runtime`, after the crate's own on the command line (step 7). Only the two tests of a canister without the runtime set `with_runtime` to `False`.
 
 Names: `{name}_wasm` is a module of the default path and `{name}_plain_wasm` one of the plain path. `{name}_test` is a refusal test on the default path and `{name}_plain` one on the plain path.
 
@@ -183,6 +187,7 @@ All paths are under `rattle/tools/wasm/`.
 | `src/optimize.rt` | The one call into the compiler's optimizer |
 | `src/dump.rt` | The text of a dump, and the type names used in errors |
 | `encoder/` | The crate `wasm_encoder`: sections, instructions, LEB128 |
+| `runtime/pages.rt` | The crate `wasm_runtime`: the page runtime (section 13.2). It is not part of the tool; its MIR is an input of the tool (step 7) |
 | `defs.bzl`, `BUILD.bazel` | The rules of 2.3 and the tool's target |
 | `tests/` | Test programs, their lists and `check.sh` |
 | `canisters/` | Test canisters, `ic0.rt`, `cases.txt`, the runner, `check.sh`, `measure.sh` |
@@ -228,7 +233,7 @@ A module has one memory, memory 0, with 64-bit addresses and no maximum. The Int
 | 0 to 65,535 | Nothing. No object ever has an address here |
 | 65,536 to 1,114,111 | The stack: 1 MiB, growing down. `SP` starts at 1,114,112 |
 | from 1,114,112 | The statics, then the thread locals (section 9) |
-| the pages after those | The heap. These pages exist only after a `memory.grow` |
+| the pages after those | The heap: the pages that the page runtime got from the host (section 13.2). They exist only after a `memory.grow` |
 
 Constants:
 
@@ -244,7 +249,7 @@ Constants:
 | `PAGE` | 65,536 | A Wasm page |
 
 - The memory's first size is the pages up to the end of the data, at least up to the stack's top: 17 pages for a module without statics.
-- Only `MapPages` grows the memory (section 13). Nothing shrinks it; Wasm has no way to.
+- Only the page runtime grows the memory (section 13.2, rule R31). Nothing shrinks it; Wasm has no way to.
 - There is one global, `SP`, a mutable `i64`.
 
 ## 6. Functions
@@ -425,8 +430,8 @@ Casts to `Bool` and casts to or from pointers are refused.
 | `CompareExchange` | Load the old value, store the new one if the old equals the expected, the old value |
 | `Fetch` | Only `Add(Wrapping)` on integers: load, add, store, the old value |
 | `Transmute(from, to)` | Only from an aggregate to a value of the same size: a load from its slot |
-| `MapPages(size)` | Section 13.2 (step 6) |
-| `UnmapPages(pointer, size)` | Both operands are evaluated and dropped (step 6) |
+| `MapPages(size)` | `[size] ; call` of the page runtime's `map_pages`. In an instance of the page runtime itself: `memory.grow` (section 13.2) (step 7) |
+| `UnmapPages(pointer, size)` | `[pointer] [size] ; call` of the page runtime's `unmap_pages`. In an instance of the page runtime itself: both operands are evaluated and dropped (step 7) |
 | `RemapPages(pointer, size, new)` | All operands are evaluated and dropped; the result is 0, null (step 6) |
 | `SystemCall` named `report` | Section 11.6 |
 
@@ -491,6 +496,8 @@ Refused: a static with a function pointer or a table pointer; statics and thread
 
 A canister's statics are its state between messages (section 11.7).
 
+The page runtime's one static, its pool, is laid out like any other, in the modules that reach the runtime. It takes 1,104 bytes. (step 7)
+
 ## 10. Instances, generic code and the walk
 
 ### 10.1 Instances
@@ -507,6 +514,10 @@ A generic function has no single Wasm function. An **instance** is a function id
 The roots are `main` for a program and the entry points for a canister, in the order of their export names. Roots have no generic arguments and get the numbers 0, 1, 2 and so on.
 
 The walk takes the instances in number order. For each it reads the body in statement order, nested bodies in place, and resolves every `Call` and every `FunctionPointer` under the instance's environment. A callee not seen before gets the next number. So the number of an instance is fixed by the program alone, and no hash map's order decides anything (rule R6).
+
+**Page intrinsics (step 7).** A `MapPages` reaches the page runtime's `map_pages` and an `UnmapPages` its `unmap_pages`, in statement order like a call; `RemapPages` reaches nothing. The functions are found by their ids, `wasm_runtime::map_pages` and `wasm_runtime::unmap_pages`. If the runtime is not among the MIR files, each instance that holds such an intrinsic gives `error: {name}: maps pages without the page runtime among the MIR files`.
+
+**Runtime instances (step 7).** After the walk, the instances that the runtime's two functions reach through calls and function pointers, the two included, are marked. Only in them does a page intrinsic mean the host (section 7.8). A function of `core` that the runtime uses is marked too, also where the rest of the program shares the instance; that is harmless while none of them holds a page intrinsic. A module that reaches no page intrinsic has no runtime instance and nothing of the runtime in it.
 
 Before an instance is added the count is compared with `MAX_INSTANCES`. At the limit the walk stops with the one line `error: more than 50000 instances`. The Internet Computer refuses a module with more functions, and a program with endless instances has to end in an error.
 
@@ -660,7 +671,7 @@ The first four are found before the walk and before the optimizer, so both paths
 
 On the default path the tool makes one call into the compiler's optimizer, the one of `-O3`, through public items only:
 
-1. All functions and declarations of all units are handed over as one crate.
+1. All functions and declarations of all units are handed over as one crate. The page runtime's two functions are marked as never to be inlined (step 7; see 12.4).
 2. `backend::rewrite_crate(ItemId::root("the entry points"), ..., Budget::large(), pool)` with a pool of one thread, so that the same input gives the same bytes (rule R26).
 3. `apply::apply` gives the units back: a crate with what the optimizer wrote, then the units as given without the functions it changed.
 
@@ -675,9 +686,10 @@ None of the compiler's whole-program passes run: no pruning, no folding or empty
 ### 12.3 Order of the steps
 
 - **A program.** `main` is found on the units as given, so its error is the plain path's. The optimizer runs with `main` as the root. `main` is found again by its id and is instance 0.
+- **The page runtime (step 7).** If its two functions are among the units, they are roots as well, for a program and for a canister, and are found again by their ids after the optimizer.
 - **A canister.** Entry points and imports are checked on the units as given. The adapters are added to the imports. The optimizer runs with the entry points as roots. Each entry point is found again by its id. Then the walk, the linking and the exports are the plain path's, with the same export names in the same order.
 
-Errors of this stage: `error: there is no crate to optimize` and `error: the optimizer's result does not fit the crates: {misfit}`.
+Errors of this stage: `error: there is no crate to optimize`, `error: the optimizer's result does not fit the crates: {misfit}` and `error: the optimizer dropped the page runtime's {name}`.
 
 ### 12.4 What to know about it
 
@@ -687,12 +699,13 @@ Errors of this stage: `error: there is no crate to optimize` and `error: the opt
 - The two paths can differ in what they refuse. `refuses_dyn` is refused on the plain path; on the default path the optimizer resolves its calls and the module is valid and right.
 - Replies of a canister are the same on both paths. Instance counts and module sizes are not.
 - A `canister` run takes about 0.5 s, a `canister-plain` run 0.02 s.
+- The optimizer does not see that a page intrinsic reaches the page runtime, so it cannot inline the runtime into the allocators. A crate that calls the runtime's functions directly is another matter: a copy of `map_pages` inside such a caller would be no runtime instance, its own `MapPages` would call the runtime, and that call would take pages from the pool that the copy is changing. So the two functions are never inlined. Only the test canister `pool` calls them directly. A function that the runtime calls may be inlined anywhere, because none holds a page intrinsic. (step 7)
 
 ### 12.5 `wasm-opt`
 
 The scripts run `wasm-opt` with the flags of 2.4; the tool never calls it. It works on the module alone and knows nothing of types or generics. It removes an import that nothing calls, so a release build may lack the `ic0.trap` that the tool always writes as import 0.
 
-## 13. Allocators and pages (step 6)
+## 13. Allocators and pages (steps 6 and 7)
 
 ### 13.1 Allocators
 
@@ -707,38 +720,113 @@ Both come with Rattle and are used as they are (rule R28). No allocator is writt
 
 `heap` is modelled on mimalloc. It takes memory from the host in segments of 2 MiB, each at a multiple of 2 MiB. A segment is cut into pages of 64 KiB, 512 KiB or the whole segment, and a page serves blocks of one size. A block above about 252 KiB gets a mapping of its own, in multiples of 512 KiB; freed, such a block is kept for reuse in one of a fixed number of slots.
 
-### 13.2 Pages
+### 13.2 Pages: the page runtime (step 7)
 
-The page operations are MIR intrinsics. They are not calls to the host: `memory.grow` is a Wasm instruction, and the Internet Computer has no call that takes a page back.
+The page operations are MIR intrinsics. On a native host they are calls of the operating system, which takes pages back. Wasm has only the instruction `memory.grow`, and the Internet Computer has no call that takes a page back. So a small runtime inside the module stands between the intrinsics and `memory.grow`: it keeps the ranges that are given back and hands them out again.
 
-| Intrinsic | Lowering |
-|---|---|
-| `MapPages(size)` | `pages = size > 0xFFFFFFFF0000 ? 0x1000000000000 : (size + 65535) >> 16`; `memory.grow`; the result is the old size in bytes, or 0 (null) if the grow gave -1 |
-| `UnmapPages(pointer, size)` | Nothing. The operands are evaluated and dropped |
-| `RemapPages(pointer, size, new)` | Nothing; the result is null, which the caller answers by copying |
+**Where.** `runtime/pages.rt`, the crate `wasm_runtime`, target `//tools/wasm/runtime:wasm_runtime`, unproved, written in Rattle. It has two public functions without generic parameters:
 
-New pages are zeros and start at a multiple of 64 KiB, which meets what `MapPages` promises.
+```rust
+pub fn map_pages(size: usize) -> *mut u8                 // Wasm: (i64) -> i64
+pub unsafe fn unmap_pages(start: *mut u8, size: usize)   // Wasm: (i64, i64) -> ()
+```
+
+**What they promise.** What the interpreter defines for the two intrinsics, and one thing more:
+
+- `map_pages(size)` gives the start of `size` bytes that are zero, at a multiple of 4,096. It gives null if the host refuses or if `size` is above 2^47. The range it reserves is `size` rounded up to 4,096, and at least 4,096.
+- `unmap_pages(start, size)` gives back a run of pages. Any run of a mapping can be given back, not only a whole mapping. The size is rounded up to 4,096.
+- If the rounded size is a multiple of 2 MiB, the start is a multiple of 2 MiB.
+
+**Lowering.**
+
+| Intrinsic | Outside the runtime | In a runtime instance (section 10.2) |
+|---|---|---|
+| `MapPages(size)` | `[size] ; call K + n`, with `n` the number of `map_pages` | `pages = size > 0xFFFFFFFF0000 ? 0x1000000000000 : (size + 65535) >> 16`; `memory.grow`; the result is the old size in bytes, or 0 (null) if the grow gave -1 |
+| `UnmapPages(pointer, size)` | `[pointer] [size] ; call K + n`, with `n` the number of `unmap_pages` | Nothing. The operands are evaluated and dropped |
+| `RemapPages(pointer, size, new)` | Nothing; the result is null, which the caller answers by copying | The same |
+
+The lowering checks the Wasm signatures of the runtime's functions; with another one the instance is refused with `the page runtime's {name} has another signature`. Without the runtime a page intrinsic is refused with `MapPages without the page runtime` or `UnmapPages without the page runtime`; the walk's error of 10.2 comes before it.
+
+**State.** One static, the pool:
+
+- `top`, the end of the last range the host gave, or 0 before the first;
+- a table of at most 64 free ranges, each with a start, a size and a flag `clean`.
+
+The ranges are in address order, do not overlap, and no two touch. Every byte of a clean range is still the host's zero. Because the state is a static, a trap or a query rolls it back together with the memory.
+
+**Algorithm.** Constants: `PAGE = 4096`, `UNIT = 65536`, `BIG = 2097152`, `SLOTS = 64`, `MOST = 1 << 47`. `host(n)` is the intrinsic `MapPages(n)` inside the runtime, a plain `memory.grow`, called with a multiple of `UNIT`.
+
+```
+map_pages(size):
+    if size > MOST: return null
+    need  = max(PAGE, round_up(size, PAGE))
+    align = BIG if need % BIG == 0 else PAGE
+    if top == 0:                         # first call: learn where the memory ends
+        p = host(UNIT);  if p is null: return null
+        insert(p, UNIT, clean);  top = p + UNIT
+    a = take(need, align);  if found: return a
+    base = the start of the free range that ends at top, or top if there is none
+    a    = round_up(base, align)
+    ask  = round_up(a + need - top, UNIT)
+    p = host(ask);  if p is null: return null
+    insert(p, ask, clean);  top = p + ask
+    return take(need, align), or null    # null only if the host's ranges do not follow each other
+
+take(need, align):
+    for each free range (start, size, clean), lowest address first:
+        a = round_up(start, align)
+        if a + need <= start + size:
+            remove the range
+            insert(start, a - start, clean)
+            insert(a + need, start + size - a - need, clean)
+            if not clean: fill [a, a + need) with zeros
+            return a
+    not found
+
+unmap_pages(start, size):
+    if size == 0 or size > MOST or start > MOST or start is not a multiple of PAGE: return
+    length = round_up(size, PAGE)
+    if [start, start + length) overlaps a free range: return
+    insert(start, length, not clean)
+
+insert(start, size, clean):
+    if size == 0: return
+    merge it with the free range that ends at start and with the one that starts at
+        start + size, if there are such; a merged range is clean only if all its parts are
+    if the table is full: drop the smallest range, which may be the new one
+```
+
+- The runtime asks the host in multiples of 64 KiB and hands out multiples of 4,096. What is left of a unit stays in the pool for the next request.
+- A range that was given back is cleared when it is handed out again, with one `memory.fill`: about one instruction per byte (section 17). Fresh pages from the host are not cleared.
+- A call of `unmap_pages` that cannot be right is ignored: a size of 0, a start that is no multiple of 4,096, a range that overlaps a free one. A range that is still in use and is given back by mistake is not detected.
+- The runtime allocates nothing and calls no allocator.
+
+**Why the 2 MiB rule.** `heap` needs each segment at a multiple of 2 MiB, and asks for 2 MiB or 16 bytes less (`heap/src/vacant.rt`). `memory.grow` gives pages at the memory's end, which is aligned by chance only. If the address is not aligned, `heap` unmaps the range and maps again, longer by the excess. That works on a host that puts a new mapping right below the last one, and fails on one that appends: `heap` tries again behind a filler and in the end maps 4 MiB for one segment. Before step 7 every one of those unmapped ranges was lost, and `journal_heap` stood at 27.3 MB after its first fill. A pool without the rule would still waste 2 MiB for each segment and clear every reused range. With the rule the first try is aligned and `heap` unmaps nothing at a new segment. The pages that are skipped for the alignment go into the pool and serve smaller requests.
 
 ### 13.3 Running out of memory
 
 When the host refuses, `MapPages` gives null and the allocator gives an error. The `try_` functions of `Vec` pass it on, so a method can answer. Everything else aborts, which is `unreachable`: the caller gets reject code 5 without a readable text, and the message's changes are rolled back.
 
-### 13.4 Limit: unmapped pages are lost
+### 13.4 Limits of the page runtime (step 7)
 
-Because `UnmapPages` does nothing and `MapPages` always grows, every range that an allocator unmaps is lost for good. `bump` never unmaps. `heap` does, in these places:
+- **Memory never shrinks.** Pages that are given back are reused, not returned to the Internet Computer. A canister's memory size is its high-water mark.
+- **A full table loses a range.** A free range that does not fit into the table of 64 is dropped, the smallest first. Neighbours merge, so `heap` is not expected to get there. The canister `pool` forces it with 100 ranges that do not touch and checks only that mapping still works.
+- **Reuse costs a clear.** About one instruction per byte: 2.1 million for a segment of 2 MiB.
+- **`RemapPages` gives null.** A large block that grows is copied.
+- **The marking is by reach.** A function that the runtime calls and that the rest of the program calls too is a runtime instance (section 10.2). If such a function ever held a page intrinsic, its outside callers would get the plain `memory.grow`. Today none does.
+
+Where `heap` gives pages back, which now go into the pool:
 
 | Place | When |
 |---|---|
-| `vacant::map_aligned`, `vacant::map` | At each new segment whose first mapping is not at a multiple of 2 MiB. This is the ordinary path here |
+| `vacant::map_aligned`, `vacant::map` | When a segment's first mapping is not at a multiple of 2 MiB. With the runtime this no longer happens |
 | `kept::keep` | When the slots for a freed large block's size are full; the oldest kept block goes |
 | `heap::trim()` | When a program calls it |
-| `Alloc::map` | When the host refuses memory: kept blocks are unmapped and the heap trimmed before one more try. An update that then replies commits the loss |
+| `Alloc::map` | When the host refuses memory: kept blocks are unmapped and the heap trimmed before one more try |
 
-What still works: blocks that `heap` keeps are reused. `measure.sh` checks that the memory of `journal_heap` is the same after the third round of filling and clearing as after the first.
+`bump` never unmaps. It gains from the runtime only that a request below 64 KiB no longer takes a whole Wasm page.
 
-The cost at a new segment, **calculated from `heap/src/vacant.rt` and not measured**: `heap` maps 2 MiB; if the address is not aligned it unmaps and maps again, longer by the excess, expecting a host that puts a new mapping right below the last. `memory.grow` appends above, so that try is misaligned too. `heap` repeats this once behind a filler and then maps 4 MiB and keeps all of it. From a memory of 18 pages the first segment ends at 264 pages, about 17.3 MB: 182 pages are unmapped and lost, and 64 are kept for a segment of 32. This is in line with `journal_heap`, whose memory is 1.29 MB after install and 27.3 MB after its first fill.
-
-Section 18 has the proposed fix.
+What the checks hold (section 16): the memory of `journal_heap` is the same after the third round as after the first, for filling and clearing, for `churn` and for `spread`, which keeps 20 large blocks alive at once and so makes `heap` unmap. Its memory after the first fill has an upper bound.
 
 ## 14. The module
 
@@ -781,7 +869,7 @@ The numbers are those of the step documents, because the code cites them. "Produ
 | R11 | task | Dump before you lower. Where a real dump and a document differ, the dump is right |
 | R12 | product | No lowering without a test. A form comes in only with a program or a case that reaches it; otherwise it stays refused |
 | R13 | product | Never look at a function's terms directly; ask the environment |
-| R14 | product | One function resolves a call, for the walk, the lowering and the dump. It also says whether the callee is an import |
+| R14 | product | One function resolves a call, for the walk, the lowering and the dump. It also says whether the callee is an import. One function says which function of the page runtime a page intrinsic reaches |
 | R15 | product | Nothing is cached by function alone; everything belongs to an instance |
 | R16 | product | Count instances in the walk and refuse more than 50,000 |
 | R17 | product | The tool does not optimise: no merging of instances, no removal of branches, no inlining |
@@ -793,15 +881,17 @@ The numbers are those of the step documents, because the code cites them. "Produ
 | R24 | product | All four builds, always. Where two builds give different results, do not change an expectation: find out which is wrong. A test that pins what the tool itself instantiates stays on the plain path and says so |
 | R25 | product | The count of record is the release build's. Every instruction count and memory size says which build and which PocketIC it is from |
 | R27 | task | Done with step 5: code was copied from the spike, not merged |
-| R28 | product | The library is used as it is. No allocator is copied or written |
+| R28 | product | The library is used as it is. No allocator is copied or written. The page runtime is not an allocator: it stands below the allocators, where the host's pages are |
 | R29 | product | Each program and canister that allocates names one of the library's allocators |
 | R30 | product | A test program's status does not depend on its host: natively, in the interpreter and in `wasmtime` it is the same. No test of an exact address, of a page size beyond 4,096 or of whether `remap_pages` succeeds |
+| R31 | product | Only the page runtime grows the memory. Outside its instances the tool emits no `memory.grow` |
 
 Standing decisions without a number:
 
 - The default path is the tool's default, and `wasm-opt` is the last stage of every build that counts.
 - A new feature has to work on the release build and is tested and measured there. Whether it also has to work on the plain path is decided in that step's brief.
 - Measurements are taken on PocketIC 15.0.0 (section 17).
+- A new check has to fail before the change that it tests. A step runs each new check on the tool as it was and records what it gave.
 
 ## 16. Tests and checks
 
@@ -811,15 +901,18 @@ The test programs are in `tests/programs/`, their lists in `tests/BUILD.bazel`.
 
 | List | Count | Meaning |
 |---|---|---|
-| `PROGRAMS` | 81 | Name and expected status. Each runs natively and in the interpreter |
-| `WASM` | 81 | The names compiled to Wasm, on both paths |
+| `PROGRAMS` | 83 | Name and expected status. Each runs natively and in the interpreter |
+| `WASM` | 83 | The names compiled to Wasm, on both paths |
 | `TRAPS` | 2 | `overflow`, `heap_abort`: must trap with `unreachable` |
 | `HEAP` | 9 | Programs that also depend on `//library/alloc` and `//library/bump` |
+| `HEAP_LIBRARY` | 1 | `heap_program`, which depends on `//library/alloc` and `//library/heap` (step 7) |
 | `CONST_EVAL` | 12 | Programs whose statics a `const fn` builds |
 | `INSTANCES` | 4 | Programs whose number of instances on the plain path is pinned |
 | `REFUSED` | 4 | `refuses_float`, `refuses_four_gib`, `refuses_dyn`, `refuses_endless` |
 
 A program's result is the `U8` that `main` returns. It is the process status natively and the number `wasmtime` prints. A program passes when all hosts and all four builds give the expected number.
+
+Two programs test the page runtime on all three hosts (step 7). `page_reuse` maps, unmaps and maps again through the intrinsics, also a part of a mapping, and checks that a reused range is zeros and that its neighbours keep their bytes. `heap_program` has `heap::Heap` as its allocator: it makes and drops vectors of many sizes, more large ones at a time than `heap` keeps, and calls `heap::trim()`. On a host that never reuses pages both still pass: they show that reuse is right, and the canister `pool` and the memory bounds show that it happens.
 
 ### 16.2 Canisters
 
@@ -832,10 +925,11 @@ A program's result is the `U8` that `main` returns. It is the process status nat
 | `library` | Generic library code: `sum`, `sort`, `max`; `cost` for measuring |
 | `chain` | Entry points that call each other |
 | `buffer`, `buffer_heap` | A heap that lives for one message: `Vec`, `Box`, sorting |
-| `journal`, `journal_heap` | A `Vec<u8>` kept between messages: persistence, rollback, out of memory, reuse |
+| `journal`, `journal_heap` | A `Vec<u8>` kept between messages: persistence, rollback, out of memory, reuse. `journal_heap` `spread` keeps 20 vectors of 300,000 bytes alive at once, so that `heap` unmaps (step 7) |
+| `pool` | The page runtime, without an allocator (step 7). Its direct methods call the runtime's functions: 2 MiB alignment, the same address after unmapping, zeros after reuse, unmapping a part, merging, wrong calls, a size too large, a full table, and `cost`. Its `i_` methods do the same through the intrinsics, and show that the tool sends them to the runtime |
 | `generic` | Only for `measure.sh` |
 
-`buffer` and `journal` use `bump`; the `_heap` copies use `heap`. The test programs of 16.1 that allocate use `bump`, so `heap` is tested through these two canisters only. Eight more crates are refused by the tool and test its refusals, among them `refuses_no_allocator`.
+`buffer` and `journal` use `bump`; the `_heap` copies use `heap`. The test programs of 16.1 that allocate use `bump`, except `heap_program`. Eight more crates are refused by the tool and test its refusals, among them `refuses_no_allocator`. The two tests `refuses_no_runtime` compile `buffer_heap` without the page runtime's MIR files, one on each path.
 
 ### 16.3 The case file and the runner
 
@@ -860,17 +954,19 @@ All three run from `rattle/`, outside Bazel's sandbox, and go on after a failure
 | Script | What it checks |
 |---|---|
 | `tests/check.sh` | Each program and trap in all four builds: validation, the run in `wasmtime`, the number or the trap. The pinned instance counts. That two runs give the same bytes. That the crate name comes from the target's name |
-| `canisters/check.sh` | Each module valid in all four builds. Every case in all four builds. The same bytes from two runs. Three dumps. That the release build and the plain build give the same replies |
-| `canisters/measure.sh` | Prints the tables of section 17 and `ok measure`. Fails unless the release sort takes at most a fifth of the plain build after `wasm-opt`, and unless the memory of `journal_heap` stays the same from round to round |
+| `canisters/check.sh` | Each module valid in all four builds. Every case in all four builds. The same bytes from two runs. Four dumps, one of them `journal_heap`'s with the two `page runtime:` lines. That the release build and the plain build give the same replies; counts of `cost` and memory sizes are left out, because both depend on the code |
+| `canisters/measure.sh` | Prints the tables of section 17 and `ok measure`. Fails unless the release sort takes at most a fifth of the plain build after `wasm-opt`; unless the memory of `journal_heap` is the same after the third round as after the first, for fill and clear, for `churn` and for `spread`; and unless its memory after the first fill is at most `MEMORY_HEAP_FILLED`, 8,600,932 bytes, in every build |
 
-### 16.5 Counts at `9b6589e33`
+### 16.5 Counts at `db6e32fc5`
 
 | Check | Count | Made of |
 |---|---|---|
-| `bazel test //tools/wasm/...` | 267 tests | |
-| `tests/check.sh` | 344 `ok` lines | 83 names in 4 builds, 4 instance counts, 6 determinism, 2 crate name |
-| `canisters/check.sh` | 594 `ok` lines | 10 modules and 135 cases in 4 builds, 10 determinism, 3 dumps, 1 same replies |
+| `bazel test //tools/wasm/...` | 275 tests | |
+| `tests/check.sh` | 352 `ok` lines | 85 names in 4 builds, 4 instance counts, 6 determinism, 2 crate name |
+| `canisters/check.sh` | 708 `ok` lines | 11 modules and 162 cases in 4 builds, 11 determinism, 4 dumps, 1 same replies |
 | `canisters/measure.sh` | `ok measure` | |
+
+At `9b6589e33`, the end of step 6, the counts were 267, 344 and 594.
 
 ## 17. Measuring
 
@@ -882,7 +978,7 @@ All three run from `rattle/`, outside Bazel's sandbox, and go on after a failure
 
 **Why 15.0.0.** PocketIC 16.1.0 charges 80,000 instructions for each Wasm page that a message touches first. That is 5,000 for each 4 KiB page of the host. Version 15.0.0 charges 16. The charge is real on the Internet Computer, but it dominates small methods and is hard to predict, so it hides what the code itself costs. A count from a charging server can be compared after subtracting 80,000 for each new page, or by comparing warm runs.
 
-**Numbers**, PocketIC 15.0.0, whole message up to the reply unless "kernel":
+**Numbers** at the end of step 6 (`9b6589e33`), PocketIC 15.0.0, whole message up to the reply unless "kernel":
 
 | Measurement | plain | plain, `wasm-opt` | no `wasm-opt` | release |
 |---|---|---|---|---|
@@ -895,16 +991,36 @@ All three run from `rattle/`, outside Bazel's sandbox, and go on after a failure
 | `journal_heap` `fill`, first round (`heap`) | 14,446,858 | 7,204,055 | 8,010,438 | 4,890,372 |
 | `journal_heap` `fill`, later rounds | 14,204,173 | 7,003,293 | 7,802,019 | 4,701,751 |
 
-Memory in bytes, release build:
+Step 7 changed the rows of the canisters that map pages, and no other. Release build, at `db6e32fc5`:
 
-| Canister | After install | After the first fill | After later rounds |
-|---|---|---|---|
-| `journal` (`bump`), fill 100,000 | 1,199,498 | 1,723,786 | the same after ten rounds of fill and clear; each churn of a 100,000-byte vector adds two pages |
-| `journal_heap` (`heap`), fill 100,000 and clear | 1,292,117 | 27,309,909 | 27,309,909 |
+| Measurement | Step 6 | Step 7 |
+|---|---|---|
+| `generic` `sort`, kernel: the count of record | 186,778 | 186,778 |
+| `buffer` `sorted`, 64 descending bytes | 187,083 | 188,011 |
+| `buffer` `boxes`, 1,001 boxes | 111,965 | 112,903 |
+| `buffer` `squares`, 100,000 numbers | 6,160,861 | 6,164,359 |
+| `journal` `fill`, 100,000 bytes (`bump`) | 4,841,326 | 4,843,250 |
+| `journal_heap` `fill`, first round (`heap`) | 4,890,372 | 4,889,619 |
+| `journal_heap` `fill`, later rounds | 4,701,751 | 4,701,751 |
+| `buffer_heap` `boxes`, 1 box | 32,606 | 31,782 |
+| `buffer_heap` `boxes`, 1,001 boxes | 210,160 | 209,336 |
+| `pool` `cost`: `map_pages` of 1,048,576 bytes that were used before | | 1,049,033 |
 
-Read from these: the MIR optimizer is worth a factor of about ten on generic code, `wasm-opt` another third; `heap` costs 1 % more instructions than `bump` on the first fill and less afterwards; `heap` takes far more memory at the start (section 13.4).
+A message that maps pages with `bump` costs about 940 instructions more than before: the runtime searches its table where there was one `memory.grow`. With `heap` the first allocation got about 800 cheaper, because the first try for a segment is now aligned. Clearing a reused range costs one instruction per byte.
 
-`NOTES-step-6.md` has all rows, the counts on 16.1.0 and what a single page touch costs.
+Memory in bytes, release build, at `db6e32fc5`:
+
+| Canister | After install | After the first fill of 100,000 | After `churn` 10 | After `spread` 20 |
+|---|---|---|---|---|
+| `journal` (`bump`) | 1,200,862 | 1,594,078 | 2,249,438 | |
+| `journal_heap` (`heap`) | 1,295,044 | 6,341,316 | 8,438,468 | 18,399,940 |
+| `journal_heap` at the end of step 6 | 1,292,117 | 27,309,909 | 29,407,061 | 39,894,238, then 2 MiB more each round |
+
+Each number of step 7 is the same after three rounds. A memory size takes in the module's code, so it differs a little from build to build. Calculated from these sizes, `journal_heap` has 19 Wasm pages after install, 96 after the first fill and 128 after `churn`.
+
+Read from these: the MIR optimizer is worth a factor of about ten on generic code, `wasm-opt` another third; `heap` costs 1 % more instructions than `bump` on the first fill and less afterwards; `heap` starts with more memory than `bump`, because it takes it in segments of 2 MiB.
+
+`NOTES-step-6.md` has all rows of step 6, the counts on 16.1.0 and what a single page touch costs. `NOTES-step-7.md` has the rows that step 7 changed, in all four builds where it measured them, and what the new checks gave on the tool of step 6.
 
 ## 18. Limits, and what later steps add
 
@@ -913,7 +1029,7 @@ Read from these: the MIR optimizer is worth a factor of about ten on generic cod
 | Limit | Detail |
 |---|---|
 | No calls through pointers, no `dyn` | A function pointer can be made but not called; a method call through a table is refused |
-| Unmapped pages are lost | Section 13.4 |
+| Memory never shrinks; `RemapPages` gives null | Section 13.4 |
 | Upgrades lose all state | No stable memory, no upgrade hooks among the entry points |
 | No calls to other canisters | No `ic0.call_*` rows; this includes the management canister |
 | System API of eight rows | No caller, time, cycles, certified data or stable memory |
@@ -933,15 +1049,7 @@ Read from these: the MIR optimizer is worth a factor of about ten on generic cod
 
 The order is not decided.
 
-**The page runtime: step 7.** Its task brief is written; nothing of it is built. Two functions of a small runtime inside the module stand behind `MapPages` and `UnmapPages`:
-
-- `UnmapPages` puts the range into a pool of free ranges; neighbours merge.
-- `MapPages` takes a fitting range from the pool, and clears it if it was used before, since it promises zeros. Only if none fits does it grow the memory.
-- A request for a multiple of 2 MiB gets an address that is a multiple of 2 MiB, and the pages skipped for that go into the pool. Then `heap`'s first mapping of a segment is aligned and it unmaps nothing. A pool without this rule would still waste 2 MiB for each segment.
-- The pool's table is a static, so a trap or a query rolls it back together with the memory.
-- The runtime is written in Rattle in the tool's folder. The tool lowers the two intrinsics to calls of it, and keeps the plain `memory.grow` in the instances that the runtime itself reaches. Library and compiler stay unchanged.
-
-A simulation of `heap`'s code gives 64 pages of memory after the first segment in place of 264, and 32 more for each further segment.
+**Pages.** `RemapPages` through the runtime, which could grow a block in place when the range behind it is free. A check that ignores an `unmap_pages` outside the ranges that the host gave.
 
 **Calls through pointers, and `dyn`.** `call_indirect` through the table that already exists; `TablePointer`, `Method` through a table, `SizeFrom`, `AlignFrom`, `IsSame`, tables and function pointers in statics. The default path has to keep the copies that a descriptor leads to (12.4). Calls to other canisters need this, because a reply arrives at a function named by its table index.
 
@@ -965,9 +1073,9 @@ Side branches of the fork hold work that is not part of this document: proofs of
 | 4 | Canisters: entry points, the system API, PocketIC, `wasm-opt` | `SPEC-step-4.md`, `NOTES-step-4.md` |
 | 5 | The MIR optimizer in front; the release build as the default | `SPEC-step-5.md`, `NOTES-step-5.md` |
 | 6 | The heap: allocators, pages, thread locals, function pointer values | `SPEC-step-6.md`, `NOTES-step-6.md` |
-| 7 | The page runtime. Not built yet | `BRIEF-step-7.md` |
+| 7 | The page runtime behind `MapPages` and `UnmapPages` | `BRIEF-step-7.md`, `NOTES-step-7.md` |
 
-Each step's spec holds the reasons, the alternatives that were not taken, the task list and the stop conditions. Each step's notes hold what was built differently, the real dumps and every measured number. `SPEC-step-3.md` sections 8.6 to 8.10 hold designs that are not built yet; rule R21 points there.
+Each step's spec holds the reasons, the alternatives that were not taken, the task list and the stop conditions. From step 7 on a step has a short brief in place of a spec, and this document is changed with it. Each step's notes hold what was built differently, the real dumps and every measured number. `SPEC-step-3.md` sections 8.6 to 8.10 hold designs that are not built yet; rule R21 points there.
 
 What the code's citations mean:
 
@@ -978,5 +1086,8 @@ What the code's citations mean:
 | R18 | A step does not change a module that exists | 15 |
 | R21 | Forms that step 3 designed | 15 |
 | R29 | The allocator line | 13.1 |
+| R31 | Only the page runtime grows the memory | 13.2, 15 |
+| `BRIEF-step-7.md` sections 3, 4.1, 4.2, 4.4 and 4.5 | The page runtime, the walk's part, the lowering, the dump line, the rules' attribute | 13.2, 10.2, 7.8, 2.2, 2.3 |
+| `NOTES-step-7.md` | Why the runtime is never inlined | 12.4 |
 | decision 3 of `SPEC-step-4.md` | An import function is the import | 11.4 |
 | task T10 of `SPEC-step-6.md` | The allocator `heap`, and with it function pointer values and saturating multiplication | 13.1, 10.4, 7.6 |
