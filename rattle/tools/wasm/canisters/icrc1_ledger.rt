@@ -646,10 +646,11 @@ fn set_up(ledger: &mut Ledger, built: &Built, values: &Values, init: usize) -> R
         let account = values.item(holding, 0).ok_or(b"init: a malformed balance".as_slice())?;
         let amount = values.item(holding, 1).and_then(|node| values.as_nat(node)).ok_or(b"init: a malformed balance".as_slice())?;
         let key = account_key(types, built.account, values, account).ok_or(b"init: a malformed account".as_slice())?;
-        if ledger.supply > u64::MAX - amount {
+        let Some(supply) = ledger.supply.checked_add(amount) else {
             return Err(b"init: the supply doesn't fit in 64 bits");
-        }
-        ledger.supply += amount;
+        };
+        ledger.supply = supply;
+        // A balance is at most the supply, which took this amount without an overflow.
         let balance = ledger.balance(&key);
         ledger.set_balance(&key, balance + amount);
         ledger.count += 1;
@@ -892,19 +893,22 @@ fn transfer(ledger: &mut Ledger, request: &Request, now: u64) -> Result<u64, Ref
         }
     }
     if minting {
-        if ledger.supply > u64::MAX - request.amount {
+        let Some(supply) = ledger.supply.checked_add(request.amount) else {
             return Err(Refusal::Generic(3, b"the supply would not fit in 64 bits"));
-        }
-        ledger.supply += request.amount;
+        };
+        ledger.supply = supply;
+        // A balance is at most the supply, which took this amount without an overflow.
         let balance = ledger.balance(&request.to);
         ledger.set_balance(&request.to, balance + request.amount);
     } else {
+        // The amount and the fee, which no balance has if their sum doesn't fit in 64 bits.
         let balance = ledger.balance(&request.from);
-        if request.amount > u64::MAX - expected_fee || balance < request.amount + expected_fee {
+        let Some(left) = request.amount.checked_add(expected_fee).and_then(|cost| balance.checked_sub(cost)) else {
             return Err(Refusal::InsufficientFunds(balance));
-        }
-        ledger.set_balance(&request.from, balance - request.amount - expected_fee);
-        // What was taken from the supply is the fee, and on a burn the amount too.
+        };
+        ledger.set_balance(&request.from, left);
+        // What was taken from the supply is the fee, and on a burn the amount too. The balances sum to the supply, so
+        // neither subtraction can go below 0, and the receiver's balance with the amount is at most the supply.
         if burning {
             ledger.supply -= request.amount;
         } else {
