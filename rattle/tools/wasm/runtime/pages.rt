@@ -71,23 +71,41 @@ pub fn map_pages(size: usize) -> *mut u8 {
         if found != 0 {
             return operations::with_addr(0 as *mut u8, found);
         }
+        // No free range fits. The block comes out of the host's new pages, and out of the last free range if that
+        // one reaches the top. It is cut out before anything is inserted, so that a full table can't drop it.
         let top = (*pool).top;
-        let mut base = top;
         let count = (*pool).count;
-        if count > 0 && (*pool).starts[count - 1] + (*pool).sizes[count - 1] == top {
-            base = (*pool).starts[count - 1];
-        }
+        let last = count > 0 && (*pool).starts[count - 1] + (*pool).sizes[count - 1] == top;
+        let base = if last { (*pool).starts[count - 1] } else { top };
         let at = round_up(base, align);
+        // `at + need > top`: else the block would lie in the last range, and `take` would have found it.
         let ask = round_up(at + need - top, UNIT);
         let more = operations::map_pages(ask);
         let start = operations::addr(more);
         if start == 0 {
             return more;
         }
-        insert(pool, start, ask, true);
         (*pool).top = start + ask;
-        let found = take(pool, need, align);
-        operations::with_addr(0 as *mut u8, found)
+        if start != top {
+            // Never on Wasm, whose new pages follow the old ones.
+            insert(pool, start, ask, true);
+            let found = take(pool, need, align);
+            return operations::with_addr(0 as *mut u8, found);
+        }
+        let mut low = start;
+        let mut clean = true;
+        if last {
+            low = (*pool).starts[count - 1];
+            clean = (*pool).clean[count - 1];
+            remove(pool, count - 1);
+        }
+        // Only the part of the block in the old range can hold old bytes.
+        if !clean && at < top {
+            core::alloc::write_zeros(operations::with_addr(0 as *mut u8, at), top - at);
+        }
+        insert(pool, low, at - low, clean);
+        insert(pool, at + need, start + ask - at - need, true);
+        operations::with_addr(0 as *mut u8, at)
     }
 }
 

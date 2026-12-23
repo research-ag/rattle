@@ -176,6 +176,9 @@ query pl cost - reply *
 query pl i_big - reply 0000000000000000
 query pl i_cycle - reply 0100000000000000
 query pl i_zero - reply 0000000000000000
+# The table full of free ranges that don't fit: the block comes out of the host's new pages (fix of PR 10's review).
+query pl full - reply 0100000000000000
+query pl i_full - reply 0100000000000000
 # churn maps and unmaps 2 MiB a number of times; the memory stays at 64 pages, about 4.2 MB.
 install pc pool -
 update pc churn 6400000000000000 reply -
