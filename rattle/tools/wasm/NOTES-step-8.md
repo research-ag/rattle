@@ -114,3 +114,34 @@ The rows of section 6 about `candid_demo` and `icrc1_ledger` (module sizes, memo
 - `wasm-backend-icrc1` is to be rebased onto this step, which then rewrites it again; pushing it needs a force-push.
 - `wasm-backend-candid` (`1c55548e2`) is superseded by the rebased Candid commit on `wasm-backend-icrc1` and stays as it is.
 - The ~120 extra instructions of `journal`'s `fill` are not explained.
+
+## 7. Addition: the caller and the time
+
+The user asked for it in the planning session: the general pieces of `wasm-backend-icrc1` come onto the step line, but not Candid and not the ledger. So this part takes back a little of section 5's "no T2".
+
+**What came in, with the lines of `wasm-backend-icrc1`:**
+
+- `src/canister.rt`: the rows `ic0_msg_caller_size () -> i64`, `ic0_msg_caller_copy (i64, i64, i64) -> ()` and `ic0_time () -> i64`, after the first eight, so that a module that calls none of them keeps its imports.
+- `canisters/ic0.rt`: the three declarations, `MAX_PRINCIPAL` (29), `caller` (traps on a longer principal) and `time`.
+- The runner: `query@PRINCIPAL` and `update@PRINCIPAL`, and `advance SECONDS` (PocketIC's `advance_time`, then a `tick`). Both are pieces of their own in the branch's runner and needed nothing of its Candid reader: no `candid_parser`, no Candid text, no `$START` or `$NOW`.
+
+**What stays out:** Candid in the runner, `candid.rt`, `candid_demo`, `icrc1_ledger`.
+
+**The canister `context`** (`canisters/context.rt`; `ic0` is its only dependency, and it has no allocator). Four methods: `caller` replies with the sender's bytes; `recent` with 1 if the time is after 2020; `stamp` keeps the time in a static; `minute` replies 1 if at least 60 seconds and less than a day have passed since the last `stamp` (0 before any). The cases and what each would catch:
+
+| Case | Catches |
+|---|---|
+| `caller` with no sender → `04` | the anonymous principal not reaching the canister, or a size or copy that is off |
+| `caller` as `aaaaa-aa` → empty | a size of 0 mishandled |
+| `caller` as `rrkah-fqaaa-aaaaa-aaaaq-cai` → `00000000000000010101`, as a query and as an update | an offset or size swapped in `ic0_msg_caller_copy`, a wrong row, the runner ignoring the sender |
+| `recent` → `01` | a `time` that is 0, or not nanoseconds since 1970 |
+| `minute` before `stamp` → `00`; just after → `00` | a static that isn't kept, or a test that passes without time passing |
+| `advance 60`, `minute` → `01` | a time that doesn't move with `advance` |
+| `advance 86400`, `minute` → `00` | a time that moves too little (the window is closed) |
+| `stamp`, `advance 59` → `00`, `advance 1` → `01` | a time that moves by the wrong amount, to the second |
+
+**Fails first.** On step 8's tool (`94b2c8172`, `src/canister.rt` before the rows), the canister is refused on both paths: `error: ic0::ic0_msg_caller_size: the import ic0_msg_caller_size is not in the table of the system API`, the same for `ic0_msg_caller_copy` and `ic0_time`, then `unsupported MIR: a call to an import that fits no row of the table` for `context::caller`, `minute`, `recent` and `stamp` (`canister`), or `ic0::caller` and `ic0::time` (`canister-plain`).
+
+**R18.** Against the files of `94b2c8172` built here, every existing module is byte for byte the same; only `context`'s two modules are new. Three existing dumps changed, all on the plain path: `dump-canister-plain` of `buffer`, `buffer_heap` and `library`. In each, the three `MaybeUninit(Concrete { index: N })` lines of a function's terms print an index 2 higher: the index of a type in the crate graph's table, which now holds two more types from `ic0`. No instruction, size or local changed. Since the modules are the same, every measure row is the same; the count of record is 186,778.
+
+**Checks**, all exit 0: `bazel test //tools/wasm/...` 281; `tests/check.sh` 360 `ok`; `canisters/check.sh` 793 `ok` (716, plus 18 case lines of `context`, four of them `advance`, in four builds, plus its four validations and one determinism check); `measure.sh` `ok measure`.

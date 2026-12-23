@@ -14,6 +14,9 @@
 //! memory ID max BYTES
 //! ```
 //!
+//! `query` or `update` may be followed by `@PRINCIPAL`, the textual principal that sends the call; it is the anonymous
+//! one otherwise. `advance SECONDS` moves PocketIC's time on.
+//!
 //! `ARGUMENT` and `BYTES` are lower-case hexadecimal, or `-` for no bytes; `BYTES` may be `*`, any reply.
 //! `TEXT` is the rest of the line, which the reject message has to contain; `*` alone is any message. A `memory`
 //! case passes when the memory size that PocketIC reports for the canister is at most `BYTES`, a decimal number, and
@@ -100,20 +103,35 @@ fn run(
                 }
             }
         }
-        [kind @ ("query" | "update"), id, method, argument, expected @ ..] => {
+        [kind, id, method, argument, expected @ ..] if kind.starts_with("query") || kind.starts_with("update") => {
+            let (kind, sender) = match kind.split_once('@') {
+                Some((kind, sender)) => {
+                    let sender = Principal::from_text(sender).map_err(|_| format!("{sender} is no principal"))?;
+                    (kind, sender)
+                }
+                None => (*kind, Principal::anonymous()),
+            };
+            if kind != "query" && kind != "update" {
+                return Err(String::from("a line that is no case"));
+            }
             let canister = match canisters.get(*id) {
                 Some(Some(canister)) => *canister,
                 Some(None) => return Err(format!("the canister {id} was not installed")),
                 None => return Err(format!("no canister {id}")),
             };
             let argument = bytes(argument)?;
-            let sender = Principal::anonymous();
-            let outcome = if *kind == "query" {
+            let outcome = if kind == "query" {
                 pic.query_call(canister, sender, method, argument)
             } else {
                 pic.update_call(canister, sender, method, argument)
             };
             judge(outcome, expected, line)
+        }
+        ["advance", seconds] => {
+            let seconds: u64 = seconds.parse().map_err(|_| format!("{seconds} is no number of seconds"))?;
+            pic.advance_time(std::time::Duration::from_secs(seconds));
+            pic.tick();
+            Ok(None)
         }
         ["memory", id, "max", bound] => {
             let canister = match canisters.get(*id) {
