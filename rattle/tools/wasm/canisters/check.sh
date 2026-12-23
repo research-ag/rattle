@@ -30,7 +30,7 @@ here=tools/wasm/canisters
 # and nothing that lets it assume that a trap never happens.
 WASM_OPT_FLAGS=(-O3 --optimize-instructions --enable-memory64 --enable-bulk-memory)
 # The canisters that the tool builds, in the order of cases.txt.
-canisters=(hello echo counter library chain buffer journal buffer_heap journal_heap)
+canisters=(hello echo counter library chain buffer journal buffer_heap journal_heap pool)
 export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$HOME/.cache/rattle-wasm-runner}
 bazel build //tools/wasm:mir_to_wasm //tools/wasm/canisters:all || exit 1
 cargo build --quiet --release --manifest-path "$here/runner/Cargo.toml" || exit 1
@@ -106,8 +106,15 @@ run_build() {
   fi
 }
 
+# A crate's MIR files, and then the page runtime's that are not among them, as the rules of `defs.bzl` pass them.
+crate_mir_files() {
+  bazel cquery --output=starlark --starlark:expr='" ".join([f.path for f in providers(target)["//bazel:rules.bzl%CrateInfo"].mir.to_list()])' "$1" 2> /dev/null
+}
 mir_of() {
-  bazel cquery --output=starlark --starlark:expr='" ".join([f.path for f in providers(target)["//bazel:rules.bzl%CrateInfo"].mir.to_list()])' "//$here:$1" 2> /dev/null
+  local own
+  own=$(crate_mir_files "//$here:$1")
+  [ -n "$own" ] || return 0
+  { echo "$own"; crate_mir_files //tools/wasm/runtime:wasm_runtime; } | tr ' ' '\n' | awk 'NF && !seen[$0]++' | tr '\n' ' '
 }
 
 # The release build.
@@ -144,6 +151,15 @@ else
   echo "FAILED dump (counter): it starts with $(head -n 4 <<< "$dump" | tr '\n' '|')"
   failed=1
 fi
+# Step 7 (section 7.4 of `BRIEF-step-7.md`): a canister with `heap` names the page runtime's two functions.
+dump=$("$tool" dump-canister $(mir_of journal_heap) 2> /dev/null)
+if grep -qE '^page runtime: fn [0-9]+ wasm_runtime::map_pages$' <<< "$dump" \
+  && grep -qE '^page runtime: fn [0-9]+ wasm_runtime::unmap_pages$' <<< "$dump"; then
+  echo "ok dump (journal_heap)"
+else
+  echo "FAILED dump (journal_heap): $(grep '^page runtime' <<< "$dump" | tr '\n' '|')"
+  failed=1
+fi
 # A canister with a heap: `ic0.trap` is still import 0 (task T4 of `SPEC-step-6.md`).
 dump=$("$tool" dump-canister $(mir_of buffer) 2> /dev/null)
 if grep -qx '  import 0 ic0.trap' <<< "$dump"; then
@@ -165,8 +181,10 @@ fi
 run_build "$scratch/plain" "plain" "$scratch/cases-plain"
 run_build "$scratch/plain-opt" "plain, wasm-opt" "$scratch/cases-plain-opt"
 
-# A case that takes any reply prints it: the release build's are the plain path's, but for `cost`'s count.
-if diff <(grep -v ' cost ' "$scratch/cases-plain") <(grep -v ' cost ' "$scratch/cases-release") > "$scratch/diff"; then
+# A case that takes any reply prints it: the release build's are the plain path's, but for `cost`'s count and the
+# memory sizes, which take in the size of the code.
+if diff <(grep -v -e ' cost ' -e ': memory ' "$scratch/cases-plain") \
+  <(grep -v -e ' cost ' -e ': memory ' "$scratch/cases-release") > "$scratch/diff"; then
   echo "ok same replies (release, plain)"
 else
   echo "FAILED same replies (release, plain): $(head -n 4 "$scratch/diff" | tr '\n' '|')"

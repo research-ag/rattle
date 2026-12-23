@@ -155,3 +155,40 @@ query jh1 len - reply 0000000000000000
 update jh1 fill 0300000000000000 reply 0300000000000000
 query jh1 read - reply 000102
 query jh2 read - reply 07
+# Step 7: 20 vectors of 300,000 bytes at once, each with one byte written, k % 251 + 1 for k below 20.
+update jh2 spread 1400000000000000 reply d200000000000000
+update jh2 spread 1400000000000000 reply d200000000000000
+query jh2 read - reply 07
+
+# pool: the page runtime of step 7 (BRIEF-step-7.md section 7.2), called as functions, and through the page
+# intrinsics in the methods i_*. Each query starts from an empty pool.
+install pl pool -
+query pl big - reply 0000000000000000
+query pl big_twice - reply 0000200000000000
+query pl cycle - reply 0100000000000000
+query pl zero - reply 0000000000000000
+query pl part - reply 0100000000000000
+query pl merge - reply 0100000000000000
+query pl wrong - reply 0100000000000000
+query pl too_much - reply 0100000000000000
+query pl overflow - reply 0100000000000000
+query pl cost - reply *
+query pl i_big - reply 0000000000000000
+query pl i_cycle - reply 0100000000000000
+query pl i_zero - reply 0000000000000000
+# The table full of free ranges that don't fit: the block comes out of the host's new pages (fix of PR 10's review).
+query pl full - reply 0100000000000000
+query pl i_full - reply 0100000000000000
+# churn maps and unmaps 2 MiB a number of times; the memory stays at 64 pages, about 4.2 MB.
+install pc pool -
+update pc churn 6400000000000000 reply -
+memory pc max 6000000
+update pc churn 6400000000000000 reply -
+memory pc max 6000000
+# The same through the page intrinsics, which the tool sends to the runtime. Before step 7 each call grew the
+# memory: about 210 MB after the first 100.
+install pi pool -
+update pi i_churn 6400000000000000 reply -
+memory pi max 6000000
+update pi i_churn 6400000000000000 reply -
+memory pi max 6000000

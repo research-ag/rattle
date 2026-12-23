@@ -112,7 +112,20 @@ rattle_library(
     for name in ["buffer", "journal"]
 ]
 
-CANISTERS = ["hello", "echo", "counter", "library", "chain", "buffer", "journal", "buffer_heap", "journal_heap"]
+# Step 7: the page runtime, called directly and through the page intrinsics. No allocator.
+rattle_library(
+    name = "pool",
+    srcs = ["pool.rt"],
+    const_eval = True,
+    proved = False,
+    root = "pool.rt",
+    deps = [
+        ":ic0",
+        "//tools/wasm/runtime:wasm_runtime",
+    ],
+)
+
+CANISTERS = ["hello", "echo", "counter", "library", "chain", "buffer", "journal", "buffer_heap", "journal_heap", "pool"]
 
 [
     canister_module(
@@ -229,4 +242,20 @@ canister_refusal_test(
     canister = ":refuses_no_allocator",
     error = "error: alloc::alloc::give_back: calls a function that has no MIR",
     optimized = False,
+)
+
+# `BRIEF-step-7.md` section 7.4: a canister that allocates, without the page runtime's MIR files, on both paths.
+canister_refusal_test(
+    name = "refuses_no_runtime_test",
+    canister = ":buffer_heap",
+    error = "error: heap::alloc::kept::keep: maps pages without the page runtime among the MIR files",
+    with_runtime = False,
+)
+
+canister_refusal_test(
+    name = "refuses_no_runtime_plain",
+    canister = ":buffer_heap",
+    error = "error: heap::mapping::fresh: maps pages without the page runtime among the MIR files",
+    optimized = False,
+    with_runtime = False,
 )

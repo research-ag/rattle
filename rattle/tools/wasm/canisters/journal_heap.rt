@@ -159,3 +159,26 @@ pub extern "C" fn churn() {
     }
     reply_number(total);
 }
+
+/// Step 7 (section 7.3 of `BRIEF-step-7.md`): makes `n` vectors of 300,000 bytes that are alive at once, writes one
+/// byte into each, and drops them all. Each has pages of its own, and `heap` keeps 16 such blocks, so with `n` 20 it
+/// unmaps at least 4. Replies with the sum of the bytes written.
+#[unsafe(export_name = "canister_update_spread")]
+pub extern "C" fn spread() {
+    let n = number();
+    let mut all: Vec<Vec<u8>> = Vec::new();
+    let mut k = 0u64;
+    while k < n {
+        let mut bytes: Vec<u8> = Vec::zeroed(300_000);
+        bytes[(k as usize * 4099) % 300_000] = (k % 251) as u8 + 1;
+        all.push(bytes);
+        k += 1;
+    }
+    let mut total = 0u64;
+    let mut i = 0;
+    while i < all.len() {
+        total += all[i][(i * 4099) % 300_000] as u64;
+        i += 1;
+    }
+    reply_number(total);
+}

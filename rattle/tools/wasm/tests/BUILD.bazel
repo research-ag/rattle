@@ -102,6 +102,9 @@ PROGRAMS = [
     ("copy_empty", 47),
     ("fill_empty", 48),
     ("fn_pointer", 43),
+    # Step 7: the page runtime (section 7.1 of `BRIEF-step-7.md`)
+    ("page_reuse", 49),
+    ("heap_program", 50),
 ]
 
 # Programs whose statics are built by a `const fn`.
@@ -117,6 +120,9 @@ HEAP = [
     "vec_of_boxes",
     "heap_abort",
 ]
+
+# The programs that name `heap::Heap`, the library's allocator that reuses memory, as theirs (step 7).
+HEAP_LIBRARY = ["heap_program"]
 
 CONST_EVAL = ["statics", "static_ref", "atomics", "static_repeat", "refuses_four_gib", "drop_glue", "max_strict", "copy_overlap", "saturating", "trailing_zeros", "copy_empty", "fill_empty"]
 
@@ -203,6 +209,9 @@ WASM = [name for name, _ in PROGRAMS[:17]] + [
     "vec_try",
     "heap_align",
     "vec_of_boxes",
+    # Step 7: the page runtime
+    "page_reuse",
+    "heap_program",
 ]
 
 [
@@ -213,7 +222,7 @@ WASM = [name for name, _ in PROGRAMS[:17]] + [
         status = status,
         proved = False,
         const_eval = name in CONST_EVAL,
-        deps = ["//library/alloc", "//library/bump"] if name in HEAP else [],
+        deps = ["//library/alloc", "//library/bump"] if name in HEAP else ["//library/alloc", "//library/heap"] if name in HEAP_LIBRARY else [],
     )
     for name, status in PROGRAMS
 ]

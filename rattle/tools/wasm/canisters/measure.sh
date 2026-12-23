@@ -13,7 +13,8 @@
 # no guard; each `memory` case is bounded by ten times what was measured. Last, task T10 of step 6: `journal_heap`,
 # `journal` with the allocator that reuses memory, in the same four builds. It fails unless the memory after the
 # third `fill` 100,000 and `clear` is the memory after the first, and the memory after the third `churn` 10 is the
-# memory after the first.
+# memory after the first. Step 7 adds three rounds of `spread` 20, which unmap blocks: the memory after the third is
+# that after the first; and the memory after the first `fill` is at most `MEMORY_HEAP_FILLED`.
 # Run it from `rattle/`, with `POCKET_IC_BIN` naming the PocketIC server and wasm-tools, wasm-opt and Cargo on the
 # `PATH`.
 
@@ -245,6 +246,9 @@ PY
 # Task T10 of step 6: `journal_heap` reuses memory. The bound of its `memory` cases, in bytes: ten times the largest
 # size that any of the four builds had when this task measured them.
 MEMORY_REUSED=295666930
+# Step 7: the memory after the first `fill` 100,000, in bytes: the largest of the four builds when step 7 measured it,
+# plus 2,097,152. Each try that fails to align a segment costs 2 MiB or more.
+MEMORY_HEAP_FILLED=8600932
 for kind in $KINDS; do
   cases="$scratch/$kind.reuse"
   {
@@ -259,19 +263,25 @@ for kind in $KINDS; do
       echo "update h churn 0a00000000000000 reply *"
       echo "memory h max $MEMORY_REUSED"
     done
+    for round in 1 2 3; do
+      echo "update h spread 1400000000000000 reply *"
+      echo "memory h max $MEMORY_REUSED"
+    done
   } > "$cases"
   "$CARGO_TARGET_DIR/release/runner" "$cases" "$scratch/$kind" > "$scratch/$kind.reuse.txt" || failed=1
 done
 
-python3 -I - "$scratch" << 'PY' || failed=1
+python3 -I - "$scratch" "$MEMORY_HEAP_FILLED" << 'PY' || failed=1
 import sys
 
 scratch = sys.argv[1]
+filled_bound = int(sys.argv[2])
 KINDS = ["plain", "plain-opt", "default", "release"]
 le = lambda n: n.to_bytes(8, "little")
 # The line numbers of the `fill_count` cases, of the `memory` cases after each `fill` and `clear`, of the `churn`
-# cases and of the `memory` cases after each `churn`.
+# cases and of the `memory` cases after each `churn`; then of the `spread` cases and the `memory` cases after them.
 FILLS, FILLED, CHURNS, CHURNED = [3, 6, 9], [5, 8, 11], [12, 14, 16], [13, 15, 17]
+SPREADS, SPREAD = [18, 20, 22], [19, 21, 23]
 bad = False
 counts, sizes = {}, {}
 for kind in KINDS:
@@ -296,11 +306,20 @@ for kind in KINDS:
         if not words or words[-1] != le(10 * (99_999 % 251)).hex():
             print(f"FAILED result ({kind}): `journal_heap` `churn`")
             bad = True
-    for number in [2] + FILLED + CHURNED:
+    for number in SPREADS:
+        words = lines.get(number)
+        if not words or words[-1] != le(sum(k % 251 + 1 for k in range(20))).hex():
+            print(f"FAILED result ({kind}): `journal_heap` `spread`")
+            bad = True
+    for number in [2] + FILLED + CHURNED + SPREAD:
         words = lines.get(number)
         if words and words[-2] == "got":
             sizes[kind, number] = int(words[-1])
-    for what, (first, _, third) in [("`fill` and `clear`", FILLED), ("`churn`", CHURNED)]:
+    first_fill = sizes.get((kind, FILLED[0]))
+    if first_fill is None or first_fill > filled_bound:
+        print(f"FAILED memory ({kind}): {first_fill} after the first `fill`, above {filled_bound}")
+        bad = True
+    for what, (first, _, third) in [("`fill` and `clear`", FILLED), ("`churn`", CHURNED), ("`spread`", SPREAD)]:
         if sizes.get((kind, first)) is None or sizes.get((kind, first)) != sizes.get((kind, third)):
             print(f"FAILED reuse ({kind}): the memory after the third {what} is {sizes.get((kind, third))}, "
                   f"after the first {sizes.get((kind, first))}")
@@ -315,7 +334,8 @@ for round in (1, 2, 3):
           + " | ".join(show(counts.get((kind, round))) for kind in KINDS) + " |")
 for label, number in [("after install", 2)] \
         + [(f"after `fill` 100,000 and `clear`, round {r}", n) for r, n in enumerate(FILLED, 1)] \
-        + [(f"after `churn` 10, round {r}", n) for r, n in enumerate(CHURNED, 1)]:
+        + [(f"after `churn` 10, round {r}", n) for r, n in enumerate(CHURNED, 1)] \
+        + [(f"after `spread` 20, round {r}", n) for r, n in enumerate(SPREAD, 1)]:
     print(f"| Memory {label}, bytes | " + " | ".join(show(sizes.get((kind, number))) for kind in KINDS) + " |")
 sys.exit(1 if bad else 0)
 PY
