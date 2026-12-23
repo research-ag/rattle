@@ -3,18 +3,34 @@
 
 //! The MIR of the functions that `main` reaches, as text.
 
+use crate::frame;
+use crate::lower::STATICS_BASE;
 use crate::program;
+use crate::statics;
+use crate::types::{self, Class};
 use base::ItemId;
 use codegen::Unit;
+use layout::{Concrete, Environment, Types, View};
+use limits::CompilationConfig;
 use std::collections::BTreeMap;
 use mir::{Body, FunctionRef, IntTy, Operand, Rvalue, Statement, Ty};
 
-/// The dump, and its error lines: those of functions that call a function with no MIR. The error lines are
-/// also part of the dump.
-pub fn program(units: &[Unit], name: &str) -> Result<(String, Vec<String>), String> {
+/// The dump, and its error lines: those of functions that call a function with no MIR, and those of
+/// statics that can't be laid out. The error lines are also part of the dump.
+pub fn program(units: &[Unit], limits: CompilationConfig, name: &str) -> Result<(String, Vec<String>), String> {
     let functions = program::index(units);
     let main = program::find_main(&functions, name)?;
     let reached = program::reach(&functions, main);
+    let items = types::items(units, limits);
+    let mut table = Types::new(&items);
+
+    // A declared type is shown by its name.
+    let mut type_names = BTreeMap::new();
+    for unit in units {
+        for it in unit.declarations() {
+            type_names.insert(it.id(), String::from(it.name().as_str()));
+        }
+    }
 
     // A callee is shown by its number and name.
     let mut names = BTreeMap::new();
@@ -31,7 +47,7 @@ pub fn program(units: &[Unit], name: &str) -> Result<(String, Vec<String>), Stri
         let function = it.item().get();
         let mut parameters = Vec::new();
         let mut local = 0u32;
-        for ty in function.parameters {
+        for ty in function.parameters.clone() {
             parameters.push(format!("_{local}: {}", self::ty(ty)));
             local += 1;
         }
@@ -44,25 +60,186 @@ pub fn program(units: &[Unit], name: &str) -> Result<(String, Vec<String>), Stri
         if function.generics.parameter_count != 0 {
             out.push_str(&format!("  generic parameters: {}\n", function.generics.parameter_count));
         }
-        for term in function.generics.terms {
+        for term in function.generics.terms.clone() {
             out.push_str(&format!("  term {term:?}\n"));
         }
+        let environment = match types::environment(&mut table, &function.generics) {
+            Ok(environment) => {
+                let count = function.generics.terms.len() as u32;
+                layouts(&mut out, &mut table, &environment, count, &type_names);
+                Some(environment)
+            }
+            Err(what) => {
+                out.push_str(&format!("  no layouts: {what}\n"));
+                None
+            }
+        };
         if !matches!(function.entry, mir::Entry::Start) {
             out.push_str("  entry: resumes\n");
         }
-        for ty in function.variables {
+        for ty in function.variables.clone() {
             out.push_str(&format!("  let _{local}: {}\n", self::ty(ty)));
             local += 1;
+        }
+        if let Some(environment) = &environment {
+            frame_lines(&mut out, &mut table, environment, &function);
         }
         body(&mut out, &names, function.body, 1);
         out.push('\n');
     }
     let mut errors = Vec::new();
-    for line in reached.missing {
+    for line in &reached.missing {
         out.push_str(&format!("{line}\n"));
-        errors.push(line);
+        errors.push(line.clone());
+    }
+    // The reached statics, in address order.
+    match statics::lay_out(units, &reached, &mut table) {
+        Ok(laid_out) => {
+            for (name, id) in &laid_out.order {
+                let Some(&(address, size)) = laid_out.addresses.get(id) else {
+                    continue;
+                };
+                let start = (address - STATICS_BASE) as usize;
+                let mut hex = Vec::new();
+                for i in 0..size as usize {
+                    if let Some(byte) = laid_out.data.get(start + i) {
+                        hex.push(format!("{byte:02x}"));
+                    }
+                }
+                out.push_str(&format!("static {name} at {address}, {size} bytes: {}\n", hex.join(" ")));
+            }
+        }
+        Err(lines) => {
+            for line in lines {
+                out.push_str(&format!("{line}\n"));
+                errors.push(line);
+            }
+        }
     }
     Ok((out, errors))
+}
+
+/// The slot of each aggregate local and each `WithStorage`, and the frame's size.
+fn frame_lines(out: &mut String, table: &mut Types<'_>, environment: &Environment, function: &mir::Function<'_>) {
+    let mut classes = Vec::new();
+    for ty in function.parameters.clone() {
+        classes.push(types::class(table, environment, ty));
+    }
+    for ty in function.variables.clone() {
+        classes.push(types::class(table, environment, ty));
+    }
+    match frame::plan(table, environment, &classes, function.body.clone()) {
+        Ok(plan) => {
+            for (local, slot) in plan.local_slots.iter().enumerate() {
+                if let Some(offset) = slot {
+                    out.push_str(&format!("  slot of _{local} at {offset}\n"));
+                }
+            }
+            for (index, offset) in plan.storage.iter().enumerate() {
+                out.push_str(&format!("  slot of WithStorage {index} at {offset}\n"));
+            }
+            out.push_str(&format!("  frame size {}\n", plan.size));
+        }
+        Err(what) => out.push_str(&format!("  no frame: {what}\n")),
+    }
+}
+
+/// For each term that names a type: its class, and the layout and shape of an aggregate.
+fn layouts(
+    out: &mut String,
+    table: &mut Types<'_>,
+    environment: &Environment,
+    count: u32,
+    names: &BTreeMap<ItemId, String>,
+) {
+    let first = environment.len().saturating_sub(count);
+    for index in 0..count {
+        let Ok(concrete) = environment.lookup(first + index) else {
+            out.push_str(&format!("  term {index}: no value\n"));
+            continue;
+        };
+        if !table.owns(concrete) || matches!(table.try_view(concrete), Some(View::Const(_) | View::Witness(_))) {
+            continue;
+        }
+        let shown = concrete_name(table, names, concrete, 0);
+        match types::class_of(table, concrete) {
+            Ok(Class::Memory(aggregate)) => {
+                out.push_str(&format!(
+                    "  term {index} = {shown}: Memory, size {}, align {}",
+                    aggregate.size, aggregate.align
+                ));
+                out.push_str(&shape(table, names, aggregate));
+                out.push('\n');
+            }
+            Ok(class) => out.push_str(&format!("  term {index} = {shown}: {class:?}\n")),
+            Err(what) => out.push_str(&format!("  term {index} = {shown}: refused: {what}\n")),
+        }
+    }
+}
+
+/// The variants, tags and fields of an aggregate, or the stride of an array.
+pub fn shape(table: &mut Types<'_>, names: &BTreeMap<ItemId, String>, aggregate: types::Aggregate) -> String {
+    let mut text = String::new();
+    if let Some((element, count)) = types::array(table, aggregate.ty) {
+        // The stride is the element's size, also when there are no elements.
+        let stride = match types::class_of(table, element) {
+            Ok(class) => frame::size_and_align(class).0.to_string(),
+            Err(what) => format!("unknown: {what}"),
+        };
+        return format!(
+            "; {count} elements of {}, stride {stride}",
+            concrete_name(table, names, element, 0)
+        );
+    }
+    let tags = match types::tags(table, aggregate) {
+        Ok(tags) => tags,
+        Err(what) => return format!("; {what}"),
+    };
+    if tags.size != 0 {
+        text.push_str(&format!("; tag at {}, {} bytes", tags.offset, tags.size));
+    }
+    if let Some(untagged) = tags.untagged {
+        text.push_str(&format!("; untagged variant {untagged}"));
+    }
+    let variants = types::variant_count(table, aggregate).unwrap_or(0);
+    for variant in 0..variants {
+        let number = tags.numbers.iter().find(|pair| pair.0 == variant).map(|pair| pair.1);
+        match number {
+            Some(number) => text.push_str(&format!("; variant {variant}: tag {number}")),
+            None => text.push_str(&format!("; variant {variant}: tag none")),
+        }
+        let fields = types::field_count(table, aggregate, variant).unwrap_or(0);
+        for index in 0..fields {
+            match types::field(table, aggregate, variant, index) {
+                Ok((offset, ty)) => text.push_str(&format!(
+                    "; field {index} at {offset}: {}",
+                    concrete_name(table, names, ty, 0)
+                )),
+                Err(what) => text.push_str(&format!("; field {index}: {what}")),
+            }
+        }
+    }
+    text
+}
+
+/// A type's name, as far as it can be told.
+pub fn concrete_name(table: &Types<'_>, names: &BTreeMap<ItemId, String>, concrete: Concrete, depth: u32) -> String {
+    if depth > 8 || !table.owns(concrete) {
+        return String::from("..");
+    }
+    match table.try_view(concrete) {
+        Some(View::Scalar(scalar)) => ty(scalar),
+        Some(View::Array(element, count)) => {
+            format!("[{}; {count}]", concrete_name(table, names, element, depth + 1))
+        }
+        Some(View::Instance(id)) => match names.get(&id) {
+            Some(name) => name.clone(),
+            None => format!("{id:?}"),
+        },
+        Some(View::Const(n)) => format!("{n}"),
+        Some(other) => format!("{other:?}"),
+        None => String::from("?"),
+    }
 }
 
 pub fn int_ty(ty: IntTy) -> &'static str {
