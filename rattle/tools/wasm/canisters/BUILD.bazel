@@ -1,0 +1,107 @@
+# Copyright 2026 Anthropic PBC
+# SPDX-License-Identifier: Apache-2.0
+
+# Canisters for the Internet Computer, compiled by `mir_to_wasm canister` and played against PocketIC by `check.sh`.
+
+load("//bazel:rules.bzl", "rattle_library")
+load("//tools/wasm:defs.bzl", "canister_module", "canister_refusal_test", "crate_mir")
+
+rattle_library(
+    name = "hello",
+    srcs = ["hello.rt"],
+    proved = False,
+    root = "hello.rt",
+    rust_deps = [],
+)
+
+rattle_library(
+    name = "ic0",
+    srcs = ["ic0.rt"],
+    proved = False,
+    root = "ic0.rt",
+    rust_deps = [],
+)
+
+rattle_library(
+    name = "echo",
+    srcs = ["echo.rt"],
+    proved = False,
+    root = "echo.rt",
+    deps = [":ic0"],
+)
+
+rattle_library(
+    name = "counter",
+    srcs = ["counter.rt"],
+    const_eval = True,
+    proved = False,
+    root = "counter.rt",
+    deps = [":ic0"],
+)
+
+rattle_library(
+    name = "library",
+    srcs = ["library.rt"],
+    proved = False,
+    root = "library.rt",
+    deps = [":ic0"],
+)
+
+[
+    canister_module(
+        name = name + "_wasm",
+        canister = ":" + name,
+    )
+    for name in ["hello", "echo", "counter", "library"]
+]
+
+crate_mir(
+    name = "hello_mir",
+    crate = ":hello",
+)
+
+# Section 9.5 of `SPEC-step-4.md`: crates that `mir_to_wasm canister` refuses, each with one whole line of its error.
+REFUSED = [
+    ("refuses_no_method", "error: no canister method is exported"),
+    (
+        "refuses_entry",
+        "error: refuses_entry::canister_heartbeat: the export canister_heartbeat is not an entry point that this tool knows",
+    ),
+    ("refuses_parameter", "error: refuses_parameter::bad: an entry point takes no parameters and returns nothing"),
+    (
+        "refuses_import",
+        "error: refuses_import::no_such_function: the import ic0_no_such_function is not in the table of the system API",
+    ),
+    (
+        "refuses_signature",
+        "error: refuses_signature::msg_reply: the import ic0_msg_reply has another signature than the table's",
+    ),
+    (
+        "refuses_aggregate",
+        "error: refuses_aggregate::append: the import ic0_msg_reply_data_append has another signature than the table's",
+    ),
+    (
+        "refuses_aggregate_result",
+        "error: refuses_aggregate_result::size: the import ic0_msg_arg_data_size has another signature than the table's",
+    ),
+]
+
+[
+    rattle_library(
+        name = name,
+        srcs = [name + ".rt"],
+        proved = False,
+        root = name + ".rt",
+        rust_deps = [],
+    )
+    for name, _ in REFUSED
+]
+
+[
+    canister_refusal_test(
+        name = name + "_test",
+        canister = ":" + name,
+        error = error,
+    )
+    for name, error in REFUSED
+]

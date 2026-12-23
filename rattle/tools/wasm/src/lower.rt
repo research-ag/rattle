@@ -20,7 +20,7 @@ use mir::{
     Statement, Ty, UnaryOp,
 };
 use std::collections::{BTreeMap, HashMap};
-use wasm_encoder::{Code, Function, Memory, ValType, module, op};
+use wasm_encoder::{Code, Export, Function, Import, Memory, ValType, module_with, op};
 
 /// The memory map of section 8.3 of `SPEC-step-2.md`. Below `STACK_LIMIT` nothing lives. The stack grows down
 /// from `STACK_TOP` to `STACK_LIMIT`. The statics start at `STATICS_BASE`.
@@ -43,13 +43,48 @@ pub fn program(units: &[Unit], limits: CompilationConfig, name: &str) -> Result<
     let mut types = Types::new(&items);
     let names = crate::dump::declared_names(units);
     let reached = program::instances(&functions, main, &mut types, &names);
+    let exports = vec![Export { name: String::from("main"), function: 0 }];
+    module_of(units, &mut types, &reached, &Linking::program(), &exports)
+}
 
+/// How a module's functions reach outside it. A program's module has no import; a canister's has those of
+/// section 8.4 of `SPEC-step-4.md`.
+pub struct Linking {
+    /// The import functions, and the row that each fits.
+    pub functions: program::Imports,
+    /// The rows of the table that the module imports, in the order of the import section.
+    pub imports: Vec<Import>,
+    /// By row that the module imports: its index in the import section, and its signature.
+    pub rows: BTreeMap<u32, (u32, Signature)>,
+    /// Whether `SystemCall(report)` calls `ic0.trap`, which is import 0.
+    pub canister: bool,
+}
+
+impl Linking {
+    pub fn program() -> Linking {
+        Linking { functions: BTreeMap::new(), imports: Vec::new(), rows: BTreeMap::new(), canister: false }
+    }
+
+    /// K: the number of imports, and so the index of instance 0.
+    pub fn offset(&self) -> u32 {
+        self.imports.len() as u32
+    }
+}
+
+/// The module of the instances that the walk reached, or every error.
+pub fn module_of(
+    units: &[Unit],
+    types: &mut Types<'_>,
+    reached: &program::Instances<'_>,
+    linking: &Linking,
+    exports: &[Export],
+) -> Result<Vec<u8>, String> {
     // Section 8.13 of `SPEC-step-3.md`: past the limit, that is the only error.
     if reached.too_many {
         return Err(reached.errors.join("\n"));
     }
     let mut errors = reached.errors.clone();
-    let laid_out = statics::lay_out(units, &reached.functions(), &mut types);
+    let laid_out = statics::lay_out(units, &reached.functions(), types);
     let statics = match laid_out {
         Ok(statics) => statics,
         Err(found) => {
@@ -61,8 +96,8 @@ pub fn program(units: &[Unit], limits: CompilationConfig, name: &str) -> Result<
     // Every signature first, so that a call can be checked against its callee's.
     let mut signatures = Vec::new();
     for it in &reached.order {
-        let found = program::environment(&mut types, it)
-            .and_then(|environment| signature(&mut types, &environment, &it.function.item().get()));
+        let found = program::environment(types, it)
+            .and_then(|environment| signature(types, &environment, &it.function.item().get()));
         match found {
             Ok(found) => signatures.push(Some(found)),
             Err(what) => {
@@ -77,8 +112,13 @@ pub fn program(units: &[Unit], limits: CompilationConfig, name: &str) -> Result<
         if found.is_none() {
             continue;
         }
-        let context = Context { numbers: &reached.numbers, signatures: &signatures, statics: &statics.addresses };
-        match lower(it, &context, &mut types) {
+        let context = Context {
+            numbers: &reached.numbers,
+            signatures: &signatures,
+            statics: &statics.addresses,
+            linking,
+        };
+        match lower(it, &context, types) {
             Ok(function) => lowered.push(function),
             Err(what) => errors.push(format!("error: {}: unsupported MIR: {what}", it.name)),
         }
@@ -87,7 +127,7 @@ pub fn program(units: &[Unit], limits: CompilationConfig, name: &str) -> Result<
         return Err(errors.join("\n"));
     }
     let memory = Memory { stack_top: STACK_TOP as i64, data_base: STATICS_BASE, data: statics.data };
-    match module(&lowered, "main", &memory) {
+    match module_with(&linking.imports, &lowered, exports, &memory) {
         Some(bytes) => Ok(bytes),
         None => Err(String::from("error: the module is too large")),
     }
@@ -100,6 +140,7 @@ struct Context<'c> {
     signatures: &'c [Option<Signature>],
     /// By static: its address and its size.
     statics: &'c BTreeMap<ItemId, (u64, u64)>,
+    linking: &'c Linking,
 }
 
 /// The Wasm type of a function, by section 8.5: an aggregate result is written through a hidden first
@@ -1211,14 +1252,28 @@ impl<'c, 't, 'a> Lowering<'c, 't, 'a> {
     // ---- Calls and returns (section 8.5)
 
     fn call(&mut self, target: u32, callee: FunctionRef<'_>, arguments: List<'_, Operand>) -> Result<(), String> {
-        let key = program::callee(self.table, &self.environment, callee)?;
-        let Some(number) = self.context.numbers.get(&key).copied() else {
-            return Err(String::from("a call to a function that has no MIR"));
+        let linking = self.context.linking;
+        let (callee_index, signature) = match program::resolve(self.table, &self.environment, &linking.functions, callee)? {
+            program::Target::Instance(key) => {
+                let Some(number) = self.context.numbers.get(&key).copied() else {
+                    return Err(String::from("a call to a function that has no MIR"));
+                };
+                let Some(Some(signature)) = self.context.signatures.get(number as usize) else {
+                    return Err(String::from("a call to a function that has no signature"));
+                };
+                (linking.offset() + number, signature.clone())
+            }
+            // The walk reports an import function that fits no row.
+            program::Target::Import(id) => {
+                let Some(Ok(row)) = linking.functions.get(&id) else {
+                    return Err(String::from("a call to an import that fits no row of the table"));
+                };
+                let Some((index, signature)) = linking.rows.get(row) else {
+                    return Err(String::from("internal error: a row that the module doesn't import"));
+                };
+                (*index, signature.clone())
+            }
         };
-        let Some(Some(signature)) = self.context.signatures.get(number as usize) else {
-            return Err(String::from("a call to a function that has no signature"));
-        };
-        let signature = signature.clone();
 
         let (class, index) = self.local(target)?;
         let mut pushed = Vec::new();
@@ -1248,7 +1303,7 @@ impl<'c, 't, 'a> Lowering<'c, 't, 'a> {
         if results != signature.results {
             return Err(String::from("a call whose result doesn't fit its callee"));
         }
-        self.code.call(number);
+        self.code.call(callee_index);
         if let Some(index) = index {
             self.code.local_set(index);
         }
@@ -1459,6 +1514,23 @@ impl<'c, 't, 'a> Lowering<'c, 't, 'a> {
                     _ => return Err(format!("a Transmute from {from_class:?} to {to_class:?}")),
                 }
                 Ok(to_class)
+            }
+            // Section 8.7 of `SPEC-step-4.md`: a program's module drops the text, and a canister's calls `ic0.trap`,
+            // which is import 0, with it. The result's value is never used: an `Abort` follows.
+            Intrinsic::SystemCall(call) if call.name() == "report".as_bytes() => {
+                let [start, size] = list.as_slice() else {
+                    return Err(String::from("SystemCall(report) without two operands"));
+                };
+                self.operand_of(Class::Pointer, *start)?;
+                self.operand_of(Class::Int(IntTy::U64), *size)?;
+                if self.context.linking.canister {
+                    self.code.call(0);
+                } else {
+                    self.code.op(op::DROP);
+                    self.code.op(op::DROP);
+                }
+                self.code.i64_const(0);
+                Ok(Class::Int(IntTy::I64))
             }
             other => Err(format!("the intrinsic {other:?}")),
         }

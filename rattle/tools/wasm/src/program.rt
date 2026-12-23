@@ -1,7 +1,8 @@
 // Copyright 2026 Anthropic PBC
 // SPDX-License-Identifier: Apache-2.0
 
-//! The instances that `main` reaches, and their numbers, by section 8.2 of `SPEC-step-3.md`.
+//! The instances that `main` reaches, and their numbers, by section 8.2 of `SPEC-step-3.md`. In a canister, the
+//! instances that its entry points reach, by section 8.5 of `SPEC-step-4.md`.
 
 use crate::owned;
 use base::ItemId;
@@ -66,6 +67,8 @@ pub struct Instances<'u> {
     /// For lookups only. Never iterate it.
     pub numbers: HashMap<Key, u32>,
     pub errors: Vec<String>,
+    /// The rows of the table of the system API that the walk reached through an import function.
+    pub rows: BTreeSet<u32>,
     /// Whether the walk stopped at `MAX_INSTANCES`. Then its error is the program's only one.
     pub too_many: bool,
 }
@@ -84,9 +87,35 @@ impl<'u> Instances<'u> {
     }
 }
 
-/// The instance that a call names, under the caller's environment. The walk and the lowering both use
-/// this, and nothing else.
-pub fn callee(types: &mut Types<'_>, environment: &Environment, target: FunctionRef<'_>) -> Result<Key, String> {
+/// The import functions of a canister, by id: the row of the table of the system API that each fits, or the
+/// error that the walk reports when it reaches one. A program has none.
+pub type Imports = BTreeMap<ItemId, Result<u32, String>>;
+
+/// What a call names.
+pub enum Target {
+    Instance(Key),
+    /// An import function, which is no instance: its body is never read.
+    Import(ItemId),
+}
+
+/// What a call names, under the caller's environment: an instance, or an import function (rule R14 of
+/// `SPEC-step-4.md`). The walk, the lowering and the dump use this, and nothing else.
+pub fn resolve(
+    types: &mut Types<'_>,
+    environment: &Environment,
+    imports: &Imports,
+    target: FunctionRef<'_>,
+) -> Result<Target, String> {
+    let key = callee(types, environment, target)?;
+    if imports.contains_key(&key.id) {
+        Ok(Target::Import(key.id))
+    } else {
+        Ok(Target::Instance(key))
+    }
+}
+
+/// The instance that a call names, under the caller's environment, whether or not it is an import function.
+fn callee(types: &mut Types<'_>, environment: &Environment, target: FunctionRef<'_>) -> Result<Key, String> {
     match target {
         FunctionRef::Function(id, arguments) => Ok(Key { id, arguments: known(environment, arguments)? }),
         FunctionRef::Method(source, trait_id, index, own) => {
@@ -128,18 +157,45 @@ pub fn environment(types: &mut Types<'_>, it: &Instance<'_>) -> Result<Environme
         .map_err(|error| format!("its generic arguments: {error:?}"))
 }
 
-/// Walks from `main`, which gets number 0. A callee gets the next number when it is first seen, with a
-/// body read in statement order and nested bodies in place.
+/// Walks from `main`, which gets number 0.
 pub fn instances<'u>(
     functions: &Functions<'u>,
     main: &'u Named<PackedFunction>,
     types: &mut Types<'_>,
     names: &BTreeMap<ItemId, String>,
 ) -> Instances<'u> {
-    let key = Key { id: main.id(), arguments: Vec::new() };
-    let mut found = Instances { order: Vec::new(), numbers: HashMap::new(), errors: Vec::new(), too_many: false };
-    found.numbers.insert(key.clone(), 0);
-    found.order.push(Instance { key, function: main, name: String::from(main.name().as_str()) });
+    walk(functions, &[main], &BTreeMap::new(), types, names)
+}
+
+/// Walks from the roots, which get the numbers 0, 1, 2, … in their order and have no generic arguments. A
+/// callee gets the next number when it is first seen, with a body read in statement order and nested bodies in
+/// place. An import function gets no number, and its body is not read.
+pub fn walk<'u>(
+    functions: &Functions<'u>,
+    roots: &[&'u Named<PackedFunction>],
+    imports: &Imports,
+    types: &mut Types<'_>,
+    names: &BTreeMap<ItemId, String>,
+) -> Instances<'u> {
+    let mut found = Instances {
+        order: Vec::new(),
+        numbers: HashMap::new(),
+        errors: Vec::new(),
+        rows: BTreeSet::new(),
+        too_many: false,
+    };
+    for root in roots {
+        if found.order.len() >= MAX_INSTANCES {
+            found.errors = vec![format!("error: more than {MAX_INSTANCES} instances")];
+            found.too_many = true;
+            return found;
+        }
+        let key = Key { id: root.id(), arguments: Vec::new() };
+        found.numbers.insert(key.clone(), found.order.len() as u32);
+        found.order.push(Instance { key, function: *root, name: String::from(root.name().as_str()) });
+    }
+    // Each import function's error is reported once, where the walk first reaches it.
+    let mut seen_imports = BTreeSet::new();
 
     let mut next = 0;
     while next < found.order.len() {
@@ -162,8 +218,21 @@ pub fn instances<'u>(
         let mut lacks = false;
         for target in targets {
             // An error here is reported by the lowering of this instance, which asks the same function.
-            let Ok(key) = callee(types, &environment, target) else {
-                continue;
+            let key = match resolve(types, &environment, imports, target) {
+                Ok(Target::Instance(key)) => key,
+                Ok(Target::Import(id)) => {
+                    if seen_imports.insert(id) {
+                        match imports.get(&id) {
+                            Some(Ok(row)) => {
+                                found.rows.insert(*row);
+                            }
+                            Some(Err(line)) => found.errors.push(line.clone()),
+                            None => {}
+                        }
+                    }
+                    continue;
+                }
+                Err(_) => continue,
             };
             if found.numbers.contains_key(&key) {
                 continue;

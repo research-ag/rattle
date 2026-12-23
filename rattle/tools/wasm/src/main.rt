@@ -1,13 +1,15 @@
 // Copyright 2026 Anthropic PBC
 // SPDX-License-Identifier: Apache-2.0
 
-//! `mir_to_wasm` turns the MIR of a program into a WebAssembly module.
+//! `mir_to_wasm` turns the MIR of a program, or of a canister, into a WebAssembly module.
 //!
 //! `README.md` says what it supports.
 
 #![targets("x86_64-linux")]
 #![dialect(Rust)]
 
+mod canister;
+mod crossings;
 mod dump;
 mod frame;
 mod lower;
@@ -26,7 +28,9 @@ use std::process::ExitCode;
 
 const USAGE: &str = "usage: mir_to_wasm list MIR...
        mir_to_wasm dump CRATE MIR...
-       mir_to_wasm compile CRATE OUTPUT MIR...";
+       mir_to_wasm compile CRATE OUTPUT MIR...
+       mir_to_wasm dump-canister MIR...
+       mir_to_wasm canister OUTPUT MIR...";
 
 fn main() -> ExitCode {
     let Ok(mut arguments) = std::env::try_args() else {
@@ -55,16 +59,11 @@ fn run(words: &[String]) -> Result<(), String> {
         [command, files @ ..] if command.as_str() == "list" && !files.is_empty() => list(files),
         [command, name, files @ ..] if command.as_str() == "dump" && !files.is_empty() => {
             let (units, limits) = read_all(files)?;
-            let (text, errors) = dump::program(&units, limits, name)?;
-            io::stdout()
-                .write_all(text.as_bytes())
-                .map_err(|error| format!("error: can't print the dump: {error}"))?;
-            // The dump shows its errors in place; they also go to standard error, and the status says so.
-            if errors.is_empty() {
-                Ok(())
-            } else {
-                Err(errors.join("\n"))
-            }
+            show(dump::program(&units, limits, name)?)
+        }
+        [command, files @ ..] if command.as_str() == "dump-canister" && !files.is_empty() => {
+            let (units, limits) = read_all(files)?;
+            show(dump::canister(&units, limits)?)
         }
         [command, name, output, files @ ..] if command.as_str() == "compile" && !files.is_empty() => {
             let (units, limits) = read_all(files)?;
@@ -72,7 +71,25 @@ fn run(words: &[String]) -> Result<(), String> {
             fs::write(output.as_str(), &bytes)
                 .map_err(|error| format!("error: can't write {output}: {error}"))
         }
+        [command, output, files @ ..] if command.as_str() == "canister" && !files.is_empty() => {
+            let (units, limits) = read_all(files)?;
+            let bytes = canister::module(&units, limits)?;
+            fs::write(output.as_str(), &bytes)
+                .map_err(|error| format!("error: can't write {output}: {error}"))
+        }
         _ => Err(String::from(USAGE)),
+    }
+}
+
+/// Prints a dump. The dump shows its errors in place; they also go to standard error, and the status says so.
+fn show((text, errors): (String, Vec<String>)) -> Result<(), String> {
+    io::stdout()
+        .write_all(text.as_bytes())
+        .map_err(|error| format!("error: can't print the dump: {error}"))?;
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors.join("\n"))
     }
 }
 
@@ -111,11 +128,11 @@ fn read_all(paths: &[String]) -> Result<(Vec<Unit>, CompilationConfig), String> 
     Ok((units, limits))
 }
 
-/// Each function of each file, and then the file's foreign names. It follows nothing.
+/// Each function of each file, then the file's foreign names, then its crossings. It follows nothing.
 fn list(paths: &[String]) -> Result<(), String> {
     let mut text = String::new();
     for path in paths {
-        let (unit, foreign, _) = read_one(path)?;
+        let (unit, foreign, limits) = read_one(path)?;
         text.push_str(&format!("{path}\n"));
         for it in unit.functions() {
             let function = it.item().get();
@@ -146,6 +163,12 @@ fn list(paths: &[String]) -> Result<(), String> {
         }
         for name in foreign.names() {
             text.push_str(&format!("  foreign {}\n", name.as_str()));
+        }
+        let units = std::slice::from_ref(&unit);
+        let items = types::items(units, limits);
+        let mut table = layout::Types::new(&items);
+        for it in &crossings::read(units, &mut table).all {
+            text.push_str(&crossings::line(it));
         }
     }
     io::stdout()

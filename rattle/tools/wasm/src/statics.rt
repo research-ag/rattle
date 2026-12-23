@@ -128,6 +128,22 @@ pub fn lay_out(units: &[Unit], functions: &[&Named<PackedFunction>], table: &mut
     Ok(statics)
 }
 
+/// The bytes of one static's initial constant, laid out as `lay_out` lays out a static, in a buffer of their own.
+/// The constant may not point to a static.
+pub fn bytes_of(table: &mut Types<'_>, own: Static<'_>) -> Result<Vec<u8>, String> {
+    let environment = environment(table, &own)?;
+    let class = types::class(table, &environment, own.ty)?;
+    let (size, _) = frame::size_and_align(class);
+    if size > u32::MAX as u64 {
+        return Err(String::from("a static of 4 GiB or more"));
+    }
+    let mut data = vec![0u8; size as usize];
+    let addresses = BTreeMap::new();
+    let mut writer = Writer { table, environment: &environment, addresses: &addresses, data: &mut data };
+    writer.constant(own.initial, 0)?;
+    Ok(data)
+}
+
 fn environment(table: &mut Types<'_>, own: &Static<'_>) -> Result<Environment, String> {
     let generics = Generics { parameter_count: 0, terms: own.terms.clone() };
     types::environment(table, &generics)

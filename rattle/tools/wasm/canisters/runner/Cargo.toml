@@ -1,0 +1,16 @@
+# Copyright 2026 Anthropic PBC
+# SPDX-License-Identifier: Apache-2.0
+
+# Plays the cases of `cases.txt` against PocketIC. Built with Cargo, outside Bazel.
+[package]
+name = "runner"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+candid = "0.10.37"
+pocket-ic = "=16.1.0"
+
+# Its own workspace, so that no workspace above it is looked for.
+[workspace]
