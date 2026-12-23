@@ -48,6 +48,22 @@ pub enum Kind {
     Transfer(u64),
 }
 
+/// A request that `classify` accepted, which `carry_out` carries out: its kind, its two keys and its amount. Its
+/// fields are private and only `classify` makes one, so the kind is always the one that `classify` gave for these
+/// keys and this amount.
+#[derive(Drop)]
+pub struct Order {
+    kind: Kind,
+    from: [u8; KEY],
+    to: [u8; KEY],
+    amount: u64,
+}
+
+impl Model for Order {
+    ghost Value = { specs.Order };
+    ghost Order = { λ kind from to amount. record { kind = kind; from = from; to = to; amount = amount } };
+}
+
 /// Why a request is refused.
 #[derive(Drop)]
 pub enum Refused {
@@ -104,10 +120,10 @@ fn same(a: &[u8; KEY], b: &[u8; KEY]) -> bool
     a == b
 }
 
-/// What a request from `from` to `to` is, or why it is refused, given the fee it names if any. It looks at no
-/// balance.
-pub fn classify(rules: &Rules, from: &[u8; KEY], to: &[u8; KEY], amount: u64, fee: Option<u64>) -> Result<Kind, Refused>
-    ensures { result ≡ specs.classify rules.now from.now to.now amount fee }
+/// What a request from `from` to `to` is, or why it is refused, given the fee it names if any: the order to carry
+/// out. It looks at no balance.
+pub fn classify(rules: &Rules, from: &[u8; KEY], to: &[u8; KEY], amount: u64, fee: Option<u64>) -> Result<Order, Refused>
+    ensures { result ≡ specs.ordered (specs.classify rules.now from.now to.now amount fee) from.now to.now amount }
 {
     let minting = same(from, &rules.minter);
     let burning = same(to, &rules.minter);
@@ -123,19 +139,23 @@ pub fn classify(rules: &Rules, from: &[u8; KEY], to: &[u8; KEY], amount: u64, fe
     if burning && amount < rules.fee {
         return Err(Refused::BadBurn(rules.fee));
     }
-    if minting {
-        Ok(Kind::Mint)
+    let kind = if minting {
+        Kind::Mint
     } else if burning {
-        Ok(Kind::Burn)
+        Kind::Burn
     } else {
-        Ok(Kind::Transfer(rules.fee))
-    }
+        Kind::Transfer(rules.fee)
+    };
+    Ok(Order { kind, from: *from, to: *to, amount })
 }
 
-/// Carries out a request of this kind: the only function that changes balances. A refused one changes nothing.
-pub fn carry_out(book: &mut Book, kind: Kind, from: &[u8; KEY], to: &[u8; KEY], amount: u64) -> Result<(), Refused>
-    ensures { specs.Carried book.old book.new kind from.now to.now amount result }
+/// Carries out an order of `classify`: the only function that changes balances. A refused one changes nothing.
+pub fn carry_out(book: &mut Book, order: Order) -> Result<(), Refused>
+    ensures { specs.Carried book.old book.new order.kind order.from order.to order.amount result }
 {
+    let Order { kind, from, to, amount } = order;
+    let from = &from;
+    let to = &to;
     match kind {
         Kind::Mint => {
             let Some(supply) = book.supply.checked_add(amount) else {

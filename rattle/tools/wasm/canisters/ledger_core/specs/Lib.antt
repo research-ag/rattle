@@ -70,6 +70,19 @@ classify rules from to amount fee =
         (cond (burning && ltb amount rules.fee) (Err (BadBurn rules.fee))
           (cond minting (Ok Mint) (cond burning (Ok Burn) (Ok (Transfer rules.fee))))))
 
+-- An order: what `classify` accepted, with the keys and the amount it was given.
+pub record Order : Type 0 where
+  pub kind : Kind
+  pub from : List ℕ
+  pub to : List ℕ
+  pub amount : ℕ
+
+-- What `classify` returns: the order of the kind that `specs.classify` gives, with these keys and this amount, or
+-- the refusal.
+abbrev pub ordered : Result Kind Refused → List ℕ → List ℕ → ℕ → Result Order Refused
+ordered (Ok kind) from to amount = Ok (record { kind = kind; from = from; to = to; amount = amount })
+ordered (Err why) _ _ _ = Err why
+
 -- ---- Carrying a request out
 
 -- A mint: if the supply can take the amount, it and the balance of `to` grow by it.

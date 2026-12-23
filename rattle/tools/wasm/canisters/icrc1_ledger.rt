@@ -58,7 +58,7 @@ use alloc::vec::Vec;
 use candid::{Decoder, Type, Types, Values, field, position};
 use heap::Heap;
 use ic0::State;
-use ledger_core::{Book, Kind, Refused, Rules};
+use ledger_core::{Book, Refused, Rules};
 
 #[global_allocator]
 static HEAP: Heap = Heap;
@@ -561,7 +561,13 @@ fn set_up(ledger: &mut Ledger, built: &Built, values: &Values, init: usize) -> R
         let account = values.item(holding, 0).ok_or(b"init: a malformed balance".as_slice())?;
         let amount = values.item(holding, 1).and_then(|node| values.as_nat(node)).ok_or(b"init: a malformed balance".as_slice())?;
         let key = account_key(types, built.account, values, account).ok_or(b"init: a malformed account".as_slice())?;
-        if ledger_core::carry_out(&mut ledger.book, Kind::Mint, &minter, &key, amount).is_err() {
+        // A mint from the minting account, which the core judges like any other request.
+        let order = match ledger_core::classify(&ledger.rules, &minter, &key, amount, None) {
+            Ok(order) => order,
+            Err(Refused::MinterToItself) => return Err(b"init: the minting account can't have an initial balance"),
+            Err(_) => return Err(b"init: an initial balance that the ledger refuses"),
+        };
+        if ledger_core::carry_out(&mut ledger.book, order).is_err() {
             return Err(b"init: the supply doesn't fit in 64 bits");
         }
         ledger.count += 1;
@@ -794,8 +800,8 @@ fn transfer(ledger: &mut Ledger, request: &Request, now: u64) -> Result<u64, Ref
             return Err(Refusal::CreatedInFuture(now));
         }
     }
-    let kind = match ledger_core::classify(&ledger.rules, &request.from, &request.to, request.amount, request.fee) {
-        Ok(kind) => kind,
+    let order = match ledger_core::classify(&ledger.rules, &request.from, &request.to, request.amount, request.fee) {
+        Ok(order) => order,
         Err(refused) => return Err(refusal(refused)),
     };
     ledger.recent.prune(now);
@@ -804,7 +810,7 @@ fn transfer(ledger: &mut Ledger, request: &Request, now: u64) -> Result<u64, Ref
             return Err(Refusal::Duplicate(index));
         }
     }
-    if let Err(refused) = ledger_core::carry_out(&mut ledger.book, kind, &request.from, &request.to, request.amount) {
+    if let Err(refused) = ledger_core::carry_out(&mut ledger.book, order) {
         return Err(refusal(refused));
     }
     let index = ledger.count;
