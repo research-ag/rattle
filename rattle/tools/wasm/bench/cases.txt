@@ -3,9 +3,14 @@
 
 # The benchmark's calls, for the runner of `canisters/runner`. Each reply is the checksum, the instruction count of
 # the kernel and the bytes allocated, as `run.sh` reads them. A Motoko reply starts with the Candid header of three
-# `nat64`, and a Motoko call takes the empty Candid argument.
+# `nat64`, and a Motoko call takes the empty Candid argument. `r` is Rattle, `u` Rust without overflow checks, `c`
+# Rust with them, `w` Rust on wasm64 without them, `m` Motoko and `s` Motoko's sort actor.
 install r rattle -
+install u rust -
+install c rust_checked -
+install w rust64 -
 install m motoko 4449444c0000
+install s motoko_sort 4449444c0000
 query r empty - reply *
 query r mix - reply *
 query r gcd - reply *
@@ -13,6 +18,46 @@ query r primes - reply *
 query r collatz - reply *
 query r fib - reply *
 query r xorshift - reply *
+query r sort_none - reply *
+query r sort_insertion - reply *
+query u empty - reply *
+query u mix - reply *
+query u gcd - reply *
+query u primes - reply *
+query u collatz - reply *
+query u fib - reply *
+query u xorshift - reply *
+query u sort_none - reply *
+query u sort_insertion - reply *
+query u sort_unstable - reply *
+query u sort_unstable_rising - reply *
+query c empty - reply *
+query c mix - reply *
+query c gcd - reply *
+query c primes - reply *
+query c collatz - reply *
+query c fib - reply *
+query c xorshift - reply *
+query c sort_none - reply *
+query c sort_insertion - reply *
+query c sort_unstable - reply *
+query c sort_unstable_rising - reply *
+query w empty - reply *
+query w mix - reply *
+query w gcd - reply *
+query w primes - reply *
+query w collatz - reply *
+query w fib - reply *
+query w xorshift - reply *
+query w sort_none - reply *
+query w sort_insertion - reply *
+query w sort_unstable - reply *
+query w sort_unstable_rising - reply *
+query s sort_none 4449444c0000 reply *
+query s sort_insertion 4449444c0000 reply *
+query s sort_insertion_generic 4449444c0000 reply *
+query s sort_unstable 4449444c0000 reply *
+query s sort_unstable_rising 4449444c0000 reply *
 query m empty 4449444c0000 reply *
 query m mix_checked 4449444c0000 reply *
 query m mix_wrapping 4449444c0000 reply *

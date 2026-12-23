@@ -1,0 +1,19 @@
+# The Rust side of the benchmark (../README.md): one package for each canister, built for wasm32-unknown-unknown.
+# The toolchain is pinned by rust-toolchain.toml and the crates by Cargo.lock.
+[workspace]
+members = ["bench", "sha256"]
+resolver = "2"
+
+# The number of record: no overflow checks.
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+overflow-checks = false
+debug = false
+
+# The same with overflow checks, as Motoko's plain operators.
+[profile.checked]
+inherits = "release"
+overflow-checks = true

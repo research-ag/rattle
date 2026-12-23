@@ -1,6 +1,6 @@
 {
   "version": 3,
-  "mopsTomlDepsHash": "c5c3b451a60e0bbb9d66ccdce9e91232656e6fc070948e1854360feec2fa9019",
+  "mopsTomlDepsHash": "4b279196711250d6e52977142e624f20ff7191de1707d8c66445a1ec0ae5dce1",
   "deps": {
     "core": "2.7.1",
     "sha2": "0.4.0"
