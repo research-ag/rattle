@@ -30,7 +30,7 @@ here=tools/wasm/canisters
 # and nothing that lets it assume that a trap never happens.
 WASM_OPT_FLAGS=(-O3 --optimize-instructions --enable-memory64 --enable-bulk-memory)
 # The canisters that the tool builds, in the order of cases.txt.
-canisters=(hello echo counter library chain buffer journal buffer_heap journal_heap)
+canisters=(hello echo counter library chain buffer journal buffer_heap journal_heap pool)
 export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$HOME/.cache/rattle-wasm-runner}
 bazel build //tools/wasm:mir_to_wasm //tools/wasm/canisters:all || exit 1
 cargo build --quiet --release --manifest-path "$here/runner/Cargo.toml" || exit 1
@@ -165,8 +165,10 @@ fi
 run_build "$scratch/plain" "plain" "$scratch/cases-plain"
 run_build "$scratch/plain-opt" "plain, wasm-opt" "$scratch/cases-plain-opt"
 
-# A case that takes any reply prints it: the release build's are the plain path's, but for `cost`'s count.
-if diff <(grep -v ' cost ' "$scratch/cases-plain") <(grep -v ' cost ' "$scratch/cases-release") > "$scratch/diff"; then
+# A case that takes any reply prints it: the release build's are the plain path's, but for `cost`'s count and the
+# memory sizes, which take in the size of the code.
+if diff <(grep -v -e ' cost ' -e ': memory ' "$scratch/cases-plain") \
+  <(grep -v -e ' cost ' -e ': memory ' "$scratch/cases-release") > "$scratch/diff"; then
   echo "ok same replies (release, plain)"
 else
   echo "FAILED same replies (release, plain): $(head -n 4 "$scratch/diff" | tr '\n' '|')"

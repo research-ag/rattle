@@ -155,3 +155,23 @@ query jh1 len - reply 0000000000000000
 update jh1 fill 0300000000000000 reply 0300000000000000
 query jh1 read - reply 000102
 query jh2 read - reply 07
+
+# pool: the page runtime of step 7 (BRIEF-step-7.md section 7.2), called as functions. Each query starts from an empty
+# pool.
+install pl pool -
+query pl big - reply 0000000000000000
+query pl big_twice - reply 0000200000000000
+query pl cycle - reply 0100000000000000
+query pl zero - reply 0000000000000000
+query pl part - reply 0100000000000000
+query pl merge - reply 0100000000000000
+query pl wrong - reply 0100000000000000
+query pl too_much - reply 0100000000000000
+query pl overflow - reply 0100000000000000
+query pl cost - reply *
+# churn maps and unmaps 2 MiB a number of times; the memory stays at 64 pages, about 4.2 MB.
+install pc pool -
+update pc churn 6400000000000000 reply -
+memory pc max 6000000
+update pc churn 6400000000000000 reply -
+memory pc max 6000000
