@@ -12,6 +12,7 @@
 //!   profile : (record { name : text; age : nat8; email : opt text; tags : vec text })
 //!     -> (variant { ok : record { greeting : text; tag_count : nat32; contact : bool }; err : text }) query;
 //!   mirror : (Everything) -> (Everything) query;
+//!   endless : (Endless) -> (bool) query;
 //!   bump : (nat64) -> (nat64);
 //!   count : () -> (nat64) query;
 //! }
@@ -19,7 +20,8 @@
 //!
 //! where `Everything` is `record { a : int8; b : int16; c : int32; d : int64; e : nat16; f : nat32; g : null;
 //! h : record { nat8; text }; i : variant { x : null; y : int }; j : opt opt bool; k : reserved }`, which `mirror`
-//! decodes and encodes again.
+//! decodes and encodes again, and `Endless` is `opt Endless`, an option that never ends: `endless` says whether its
+//! argument is other than `null`. Reading a value that isn't optional as an `Endless` fails, as Candid's tests ask.
 //!
 //! A message that isn't Candid of these types is rejected with the decoder's error, and so is a sum that doesn't
 //! fit in 64 bits.
@@ -259,6 +261,23 @@ pub extern "C" fn mirror() {
         return;
     };
     send(&types, &[everything], &values, nodes.as_slice());
+}
+
+#[unsafe(export_name = "canister_query_endless")]
+pub extern "C" fn endless() {
+    let mut types = Types::new();
+    // The first entry of the table, an `opt` of itself.
+    let endless = types.opt(Type::At(0));
+    let mut values = Values::new();
+    let Some(nodes) = read(&types, &[endless], &mut values) else {
+        return;
+    };
+    let present = match values.as_opt(node(nodes.as_slice(), 0)) {
+        Some(Some(_)) => true,
+        _ => false,
+    };
+    let reply = values.boolean(present);
+    send(&types, &[Type::Bool], &values, &[reply]);
 }
 
 #[unsafe(export_name = "canister_update_bump")]
