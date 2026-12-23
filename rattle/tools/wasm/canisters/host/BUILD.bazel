@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 # The host's imports that the proved part of the ICRC-1 ledger needs, each with its contract: the only axioms of the
-# proved part (../ledger_canister/NOTES.md).
+# proved part (../ledger_core/NOTES.md, S3).
 
 load("//bazel:rules.bzl", "rattle_library")
 

@@ -493,9 +493,6 @@ pub extern "C" fn supported_standards() {
 
 #[unsafe(export_name = "canister_query_icrc1_balance_of")]
 pub extern "C" fn balance_of() {
-    if !ready_or_reject() {
-        return;
-    }
     let built = interface();
     let mut values = Values::new();
     let Some(nodes) = read_or_reject(&built.types, &[built.account], &mut values) else {
@@ -591,9 +588,6 @@ fn error_value(built: &Built, values: &mut Values, refusal: &Refusal) -> usize {
 
 #[unsafe(export_name = "canister_update_icrc1_transfer")]
 pub extern "C" fn icrc1_transfer() {
-    if !ready_or_reject() {
-        return;
-    }
     let built = interface();
     let mut values = Values::new();
     let Some(nodes) = read_or_reject(&built.types, &[built.transfer_arg], &mut values) else {

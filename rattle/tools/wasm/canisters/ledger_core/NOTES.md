@@ -505,6 +505,18 @@ message's caller and time are the host's answers rests on the body of `message()
 a `Message`, and on the imports' contracts; nothing models the host further (what the probe's notes call "a model of
 the message" would put the answers in ghost state, and add axioms).
 
+That is one of two places where the claim rests on reading short bodies rather than on a contract. The other is
+the thread local: what is proved of `transfer` and of the queries, which take the state out and put it back, is that
+they are total, nothing more. No contract says that `balance` gives the core's balance of the key, that `supply`
+gives the core's supply, or that `transfer` runs `transfer_at` on the state it took and puts that state back. A
+`transfer` that ran on a fresh ledger and put the old one back, or a `balance` that answered 0, would be accepted.
+A contract can't name the thread local's value today: `access`'s `replace` ensures nothing about the value it gives
+(the macro can't write a contract for the crate that uses it), so a proof sees any `Option<Box<Token>>` come out,
+and a function's contract has no way to speak of what is stored between calls. Closing this needs a thread local
+whose value has a ghost model that contracts can name, before and after a call, and `replace` ensuring that it
+swaps it; that is a change to `library/access` (or a proved cell of the canister's own over it), outside this
+work. Each of the ten bodies is three to six lines: take, one call to the core, put.
+
 The shell's `init`, queries and `icrc1_transfer` call these functions; it no longer has `ic0::State`, reads no caller
 or time, and builds no `Request`. It still uses `ic0` for the argument, the reply, rejects and traps. A caller longer
 than 29 bytes traps with "caller too long", as before.
@@ -569,3 +581,44 @@ burn arm, the build refuses `invariant_of-book` for `carry_out`.
 
 16 more per transfer: the test of the value against 0. None of these transfers empties an account, so no `remove` is
 timed. The release module is 141,533 bytes (137,161 before): `BTreeMap::remove`'s code.
+
+## The three fixes on this branch
+
+The three CodeRabbit fixes of pull request 13 (an empty `vec empty` is a blob; refuse every method after an
+upgrade; no balance of 0 is stored) are carried over from `wasm-backend-icrc1-proved`. The second takes another
+shape here, since the state is `ledger_canister`'s thread local.
+
+**Before the fix, with the thread local empty** (after an upgrade, which replaces the memory and doesn't run
+`canister_init`): `take()` gave a blank token, and `put` stored it, so the first call installed it for good. Every
+query then answered from it: name and symbol empty, decimals 0, fee 0, supply 0, the minting account all zeros, every
+balance 0, the metadata from those. A transfer was judged under a fee of 0 and an all-zero minting account: of an
+amount of 0, it succeeded and took a fresh index; of more, it failed as `InsufficientFunds` with balance 0.
+
+**Now:** `take()` gives `NotReady` for an empty thread local, and stores nothing. Every function of `ledger_canister`
+but `open` answers `NotReady` then and changes nothing: the queries give `Result<_, NotReady>`, `balance` gives
+`Result<Option<u64>, NotReady>`, `mint_initial` gives `InitError::NotReady` and `transfer` gives
+`Transfer::NotReady`. `ready()` says whether the state is there. The shell rejects with "the ledger is not
+initialized: an upgrade clears its state, reinstall it" for each, after decoding the argument for `icrc1_balance_of`
+and `icrc1_transfer`, and before for the queries without arguments, which ask `ready()` first, so that
+`icrc1_supported_standards`, which reads no state, refuses too. The cases upgrade `L2` with its own module and see a
+query, a balance and a transfer refused.
+
+A first version also asked `ready()` before decoding a transfer: that is a second take and put of the state, and it
+cost 2,460 more per transfer, for nothing that the answer of `transfer` doesn't already say. It is gone.
+
+| | 5 accounts | 10,000 accounts |
+|---|---|---|
+| S3 | 256,830 / 258,393 / 260,671 / 260,671 / 258,393 | 260,476 / 263,108 / 266,364 / 266,364 / 263,108 |
+| with the fixes | 257,419 / 258,982 / 261,260 / 261,260 / 258,982 | 261,065 / 263,697 / 266,953 / 266,953 / 263,697 |
+
+| created_at_time | 3 recorded: new / duplicate | 10,000 recorded: new / duplicate |
+|---|---|---|
+| S3 | 302,144 / 290,341 | 322,938 / 309,918 |
+| with the fixes | 302,733 / 290,914 | 323,527 / 310,491 |
+
+589 more per transfer: the test against 0 in `set` and the `Result` that each answer now carries. The release
+module is 166,865 bytes (163,482 at S3), most of it `BTreeMap::remove`. The modules over the crates built without
+proofs are the same bytes on both paths; DFINITY's suite passes 8/8; the 156 ledger lines pass in all four builds.
+
+
+On this tip: `bazel test //tools/wasm/...` 302 pass, `tests/check.sh` 388 ok, `canisters/check.sh` 1631 ok.
