@@ -307,3 +307,22 @@ canister_refusal_test(
     optimized = False,
     with_runtime = False,
 )
+
+# The probe of `NOTES-maps.md`: canisters that keep `std`'s maps. Not in `CANISTERS`: their cases are run by hand.
+rattle_library(
+    name = "maps_btree",
+    srcs = ["maps_btree.rt"],
+    const_eval = True,
+    proved = False,
+    root = "maps_btree.rt",
+    deps = [
+        ":ic0",
+        "//library/alloc",
+        "//library/heap",
+        "//library/std",
+    ],
+)
+
+canister_module(name = "maps_btree_wasm", canister = ":maps_btree")
+
+canister_module(name = "maps_btree_plain_wasm", canister = ":maps_btree", optimized = False)

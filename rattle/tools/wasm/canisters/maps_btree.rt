@@ -1,0 +1,147 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! A probe (`NOTES-maps.md`, Q1): a canister that keeps balances by account in `std`'s `BTreeMap`, with keys of the
+//! ICRC-1 ledger's size. Arguments and replies are raw bytes, numbers `u64` low byte first.
+//!
+//! - `insert` (update): a key and a value; replies the old value, or nothing.
+//! - `get` (query): a key; replies its value, or nothing.
+//! - `add` (update): a key and a number, added to the key's value through `get_mut`; replies the new value, or
+//!   nothing if the key isn't there or the sum doesn't fit.
+//! - `walk` (query): replies the number of entries, the sum of their values, and the first byte of each key in order.
+//! - `fill` (update): a count `n`; inserts the keys 0 to `n - 1` (the number low byte first, then zeros) with the
+//!   value 1 each, and replies the number of entries.
+//! - `cost_get` (query): a key; replies the instructions that one `get` took.
+
+use alloc::vec::Vec;
+use heap::Heap;
+use ic0::State;
+use std::collections::BTreeMap;
+
+#[global_allocator]
+static HEAP: Heap = Heap;
+
+const KEY: usize = 1 + ic0::MAX_PRINCIPAL + 32;
+
+static MAP: State<Option<BTreeMap<[u8; KEY], u64>>> = State::new(None);
+
+/// The key at the start of the argument, and the number after it if `with_number`.
+fn read(with_number: bool) -> ([u8; KEY], u64) {
+    let mut key = [0u8; KEY];
+    let mut number = [0u8; 8];
+    let wanted = if with_number { KEY + 8 } else { KEY };
+    if ic0::argument_size() != wanted {
+        ic0::trap(b"an argument of the wrong size");
+    }
+    ic0::argument_part(0, &mut key);
+    if with_number {
+        ic0::argument_part(KEY, &mut number);
+    }
+    (key, ic0::from_le_bytes(&number))
+}
+
+fn reply_option(value: Option<u64>) {
+    match value {
+        Some(value) => ic0::reply(&ic0::le_bytes(value)),
+        None => ic0::reply(b""),
+    }
+}
+
+fn with_map<R>(work: impl FnOnce(&mut BTreeMap<[u8; KEY], u64>) -> R) -> R {
+    MAP.with(|map| {
+        if map.is_none() {
+            *map = Some(BTreeMap::new());
+        }
+        match map {
+            Some(map) => work(map),
+            None => ic0::trap(b"no map"),
+        }
+    })
+}
+
+#[unsafe(export_name = "canister_update_insert")]
+pub extern "C" fn insert() {
+    let (key, value) = read(true);
+    let old = with_map(|map| map.insert(key, value));
+    reply_option(old);
+}
+
+#[unsafe(export_name = "canister_query_get")]
+pub extern "C" fn get() {
+    let (key, _) = read(false);
+    let value = with_map(|map| map.get(&key).copied());
+    reply_option(value);
+}
+
+#[unsafe(export_name = "canister_update_add")]
+pub extern "C" fn add() {
+    let (key, amount) = read(true);
+    let value = with_map(|map| match map.get_mut(&key) {
+        Some(value) => match value.checked_add(amount) {
+            Some(sum) => {
+                *value = sum;
+                Some(sum)
+            }
+            None => None,
+        },
+        None => None,
+    });
+    reply_option(value);
+}
+
+#[unsafe(export_name = "canister_query_walk")]
+pub extern "C" fn walk() {
+    let bytes = with_map(|map| {
+        let mut count = 0u64;
+        let mut sum = 0u64;
+        let mut firsts = Vec::new();
+        for (key, value) in map.iter() {
+            count += 1;
+            sum = sum.wrapping_add(*value);
+            firsts.push(key[0]);
+        }
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(&ic0::le_bytes(count));
+        bytes.extend_from_slice(&ic0::le_bytes(sum));
+        bytes.extend_from_slice(firsts.as_slice());
+        bytes
+    });
+    ic0::reply(bytes.as_slice());
+}
+
+#[unsafe(export_name = "canister_update_fill")]
+pub extern "C" fn fill() {
+    let mut number = [0u8; 8];
+    if ic0::argument_size() != 8 {
+        ic0::trap(b"an argument of the wrong size");
+    }
+    ic0::argument_part(0, &mut number);
+    let n = ic0::from_le_bytes(&number);
+    let count = with_map(|map| {
+        let mut i = 0u64;
+        while i < n {
+            let mut key = [0u8; KEY];
+            let low = ic0::le_bytes(i);
+            let mut j = 0;
+            while j < 8 {
+                key[j] = low[j];
+                j += 1;
+            }
+            map.insert(key, 1);
+            i += 1;
+        }
+        map.len() as u64
+    });
+    ic0::reply(&ic0::le_bytes(count));
+}
+
+#[unsafe(export_name = "canister_query_cost_get")]
+pub extern "C" fn cost_get() {
+    let (key, _) = read(false);
+    let (cost, _) = with_map(|map| {
+        let before = ic0::performance_counter(0);
+        let found = map.get(&key).copied();
+        (ic0::performance_counter(0) - before, found)
+    });
+    reply_option(Some(cost));
+}
