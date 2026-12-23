@@ -5,6 +5,8 @@
 //! `SPEC-step-4.md`, and safe helpers on them. It is test support for the canisters of this package, and holds only
 //! what they use.
 
+use core::cell::RefCell;
+
 unsafe extern "C" {
     #[link_name = "ic0_trap"]
     fn ic0_trap(start: *const u8, size: usize);
@@ -40,6 +42,21 @@ pub fn argument(buffer: &mut [u8]) -> usize {
         ic0_msg_arg_data_copy(buffer.as_mut_ptr(), 0, size);
     }
     size
+}
+
+/// Copies the argument's bytes from `offset` on to the start of `buffer`, as many as fit, and gives their number:
+/// 0 for an offset at or past the argument's end.
+pub fn argument_part(offset: usize, buffer: &mut [u8]) -> usize {
+    let size = argument_size();
+    let rest = if offset < size { size - offset } else { 0 };
+    let count = if rest < buffer.len() { rest } else { buffer.len() };
+    // The system traps when `offset + count` is past the end, also for a count of 0.
+    if count > 0 {
+        unsafe {
+            ic0_msg_arg_data_copy(buffer.as_mut_ptr(), offset, count);
+        }
+    }
+    count
 }
 
 /// Replies with these bytes. Call it once in a message.
@@ -97,4 +114,21 @@ pub fn from_le_bytes(bytes: &[u8; 8]) -> u64 {
         value = (value << 8) | bytes[i] as u64;
     }
     value
+}
+
+/// A value that a canister keeps from one message to the next. A canister runs one message at a time, on one
+/// thread, so sharing it needs no lock. The `RefCell` still counts the borrows: a second `with` inside the first
+/// panics, and the message traps.
+pub struct State<T>(RefCell<T>);
+
+unsafe impl<T> Sync for State<T> {}
+
+impl<T> State<T> {
+    pub const fn new(value: T) -> State<T> {
+        State(RefCell::new(value))
+    }
+
+    pub fn with<R>(&self, work: impl FnOnce(&mut T) -> R) -> R {
+        work(&mut *self.0.borrow_mut())
+    }
 }

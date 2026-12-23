@@ -20,7 +20,7 @@ use mir::{
     Statement, Ty, UnaryOp,
 };
 use std::collections::{BTreeMap, HashMap};
-use wasm_encoder::{Code, Export, Function, Import, Memory, ValType, module_with, op};
+use wasm_encoder::{Code, Export, Function, Import, Memory, ValType, module_with_table, op};
 
 /// The memory map of section 8.3 of `SPEC-step-2.md`. Below `STACK_LIMIT` nothing lives. The stack grows down
 /// from `STACK_TOP` to `STACK_LIMIT`. The statics start at `STATICS_BASE`.
@@ -97,7 +97,7 @@ pub fn module_of(
         Ok(statics) => statics,
         Err(found) => {
             errors.extend(found);
-            statics::Statics { addresses: BTreeMap::new(), order: Vec::new(), data: Vec::new() }
+            statics::Statics::empty()
         }
     };
 
@@ -122,8 +122,10 @@ pub fn module_of(
         }
         let context = Context {
             numbers: &reached.numbers,
+            table: &reached.table,
             signatures: &signatures,
             statics: &statics.addresses,
+            thread_locals: &statics.thread_locals,
             linking,
         };
         match lower(it, &context, types) {
@@ -135,7 +137,12 @@ pub fn module_of(
         return Err(errors.join("\n"));
     }
     let memory = Memory { stack_top: STACK_TOP as i64, data_base: STATICS_BASE, data: statics.data };
-    match module_with(&linking.imports, &lowered, exports, &memory) {
+    // The table's entries are Wasm function indices, which count the imports first.
+    let mut table = Vec::new();
+    for &number in &reached.table {
+        table.push(linking.offset() + number);
+    }
+    match module_with_table(&linking.imports, &lowered, &table, exports, &memory) {
         Some(bytes) => Ok(bytes),
         None => Err(String::from("error: the module is too large")),
     }
@@ -144,10 +151,14 @@ pub fn module_of(
 /// What every function's lowering shares.
 struct Context<'c> {
     numbers: &'c HashMap<program::Key, u32>,
+    /// The instances that function pointers name, by number: a pointer's value is its position here.
+    table: &'c [u32],
     /// By function number.
     signatures: &'c [Option<Signature>],
     /// By static: its address and its size.
     statics: &'c BTreeMap<ItemId, (u64, u64)>,
+    /// By thread local: its address and its size.
+    thread_locals: &'c BTreeMap<ItemId, (u64, u64)>,
     linking: &'c Linking,
 }
 
@@ -276,6 +287,9 @@ fn lower(it: &program::Instance<'_>, context: &Context<'_>, table: &mut Types<'_
         fp,
         t32,
         t64,
+        bulk_locals: None,
+        spare: t64 + 1,
+        extra: Vec::new(),
         result_pointer,
         context,
         code: Code::new(),
@@ -297,6 +311,7 @@ fn lower(it: &program::Instance<'_>, context: &Context<'_>, table: &mut Types<'_
         return Err(String::from("internal error: the frame's plan and the body disagree"));
     }
     lowering.code.op(op::UNREACHABLE);
+    variables.extend(lowering.extra.iter().copied());
     Ok(Function {
         parameters: signature.parameters,
         results: signature.results,
@@ -322,6 +337,12 @@ struct Lowering<'c, 't, 'a> {
     fp: u32,
     t32: u32,
     t64: u32,
+    /// The Wasm locals of a `Bulk` copy or fill whose size may be 0: its two `i64` pointers, or its target and its
+    /// `i32` byte. They come after all others, in a function that has such a `Bulk`, and are added on its first.
+    bulk_locals: Option<(u32, u32, u32)>,
+    /// The Wasm local that the next of those gets, and their types.
+    spare: u32,
+    extra: Vec<ValType>,
     /// The Wasm local that holds the address for an aggregate result.
     result_pointer: Option<u32>,
     context: &'c Context<'c>,
@@ -329,6 +350,14 @@ struct Lowering<'c, 't, 'a> {
     /// One entry for each open `block`, `loop` and `if`: whether it is a MIR `Block` or `Loop`.
     frames: Vec<bool>,
     result: Class,
+}
+
+/// Whether an operand is a constant other than 0, such as the size of a `Bulk` that needs no guard.
+fn is_positive_constant(operand: Operand) -> bool {
+    match operand {
+        Operand::Constant(_, bits) => bits != 0,
+        _ => false,
+    }
 }
 
 /// The name of an operator, and of its mode if it has one.
@@ -415,8 +444,11 @@ impl<'c, 't, 'a> Lowering<'c, 't, 'a> {
                 Ok(())
             }
             Class::Bool => Err(String::from("a Bool constant that isn't 0 or 1")),
-            // No test program has a pointer constant (rule R12).
-            Class::Pointer => Err(String::from("a constant of a pointer type")),
+            // Section 8.1 of `SPEC-step-6.md`: a pointer constant is its bits. WebAssembly has no provenance.
+            Class::Pointer => {
+                self.code.i64_const(bits as u64 as i64);
+                Ok(())
+            }
             Class::Memory(_) => Err(String::from("a constant of an aggregate type")),
             Class::Int(it) => {
                 let value = canonical(it, bits);
@@ -658,8 +690,12 @@ impl<'c, 't, 'a> Lowering<'c, 't, 'a> {
                 self.code.i64_const(as_i64(layout.size())?);
                 Ok(Class::Int(IntTy::U64))
             }
-            // No test program reaches it, so it stays refused (rule R12).
-            Rvalue::AlignOf(_) => Err(String::from("AlignOf")),
+            // Section 8.2 of `SPEC-step-6.md`: the layout's alignment, as `SizeOf` gives the size.
+            Rvalue::AlignOf(ty) => {
+                let layout = self.layout(ty)?;
+                self.code.i64_const(as_i64(layout.align())?);
+                Ok(Class::Int(IntTy::U64))
+            }
             Rvalue::ConstValue(term) => {
                 let concrete = self
                     .environment
@@ -689,11 +725,43 @@ impl<'c, 't, 'a> Lowering<'c, 't, 'a> {
             Rvalue::SizeFrom(..) => Err(String::from("SizeFrom")),
             Rvalue::AlignFrom(..) => Err(String::from("AlignFrom")),
             Rvalue::IsSame(..) => Err(String::from("IsSame")),
-            Rvalue::FunctionPointer(..) => Err(String::from("FunctionPointer")),
+            // Task T10 of step 6: a function pointer is the index of its instance's entry in the module's one table,
+            // which the walk fills from entry 1 on: a pointer is never null. Calls through a pointer stay refused, so
+            // nothing reads the table yet.
+            Rvalue::FunctionPointer(target) => {
+                let linking = self.context.linking;
+                match program::resolve(self.table, &self.environment, &linking.functions, target)? {
+                    program::Target::Instance(key) => {
+                        let Some(number) = self.context.numbers.get(&key).copied() else {
+                            return Err(String::from("a pointer to a function that has no MIR"));
+                        };
+                        let Some(index) = self.context.table.iter().position(|&it| it == number) else {
+                            return Err(String::from("internal error: a function pointer that the walk missed"));
+                        };
+                        self.code.i64_const(index as i64 + 1);
+                        Ok(Class::Pointer)
+                    }
+                    program::Target::Import(_) => Err(String::from("a pointer to an import function")),
+                }
+            }
             Rvalue::CFunctionPointer(..) => Err(String::from("CFunctionPointer")),
             Rvalue::TablePointer(..) => Err(String::from("TablePointer")),
-            Rvalue::ThreadLocalPointer(..) => Err(String::from("ThreadLocalPointer")),
+            // Section 8.5 of `SPEC-step-6.md`: one thread, so the thread local's one copy, after the statics.
+            Rvalue::ThreadLocalPointer(id) => {
+                let Some(&(address, _)) = self.context.thread_locals.get(&id) else {
+                    return Err(String::from("a pointer to a thread local that has no address"));
+                };
+                self.code.i64_const(as_i64(address)?);
+                Ok(Class::Pointer)
+            }
         }
+    }
+
+    /// Evaluates an operand that has to have this type, and leaves nothing on the stack.
+    fn drop_operand(&mut self, scalar: Class, operand: Operand) -> Result<(), String> {
+        self.operand_of(scalar, operand)?;
+        self.code.op(op::DROP);
+        Ok(())
     }
 
     /// Pushes an operand that has to have this type.
@@ -720,6 +788,16 @@ impl<'c, 't, 'a> Lowering<'c, 't, 'a> {
                 self.number(scalar, -1);
                 self.code.op(if scalar.is_wide() { op::I64_XOR } else { op::I32_XOR });
                 self.normalize(scalar);
+            }
+            // Section 8.9 of `SPEC-step-3.md`, under rule R21: `TrailingZeros` on the widths that `library/heap` uses
+            // (task T10 of step 6). The result has the operand's type, and the count of 0 is the width.
+            (UnaryOp::TrailingZeros, Class::Int(IntTy::U32)) => {
+                self.operand_of(scalar, a)?;
+                self.code.op(op::I32_CTZ);
+            }
+            (UnaryOp::TrailingZeros, Class::Int(IntTy::U64)) => {
+                self.operand_of(scalar, a)?;
+                self.code.op(op::I64_CTZ);
             }
             (UnaryOp::Neg, Class::Int(_)) => {
                 self.number(scalar, 0);
@@ -808,8 +886,7 @@ impl<'c, 't, 'a> Lowering<'c, 't, 'a> {
                 false,
                 Class::Bool,
             ),
-            // Section 8.8 of `SPEC-step-3.md`: Min is `if b < a { b } else { a }`. No test program reaches
-            // `Max`, so it stays refused (rule R12).
+            // Section 8.8 of `SPEC-step-3.md`: Min is `if b < a { b } else { a }`.
             BinaryOp::Min(Mode::Strict) if is_int => {
                 let lt = pick_signed(op::I32_LT_S, op::I32_LT_U, op::I64_LT_S, op::I64_LT_U);
                 self.operand_of(scalar, b)?;
@@ -817,6 +894,64 @@ impl<'c, 't, 'a> Lowering<'c, 't, 'a> {
                 self.operand_of(scalar, b)?;
                 self.operand_of(scalar, a)?;
                 self.code.op(lt);
+                self.code.op(op::SELECT);
+                return Ok(scalar);
+            }
+            // Section 8.9 of `SPEC-step-3.md`, under rule R21 of `SPEC-step-6.md`: unsigned saturating Add, only on
+            // `U64`, which `Vec::try_reserve` reaches (rule R12). s = a + b; if s < a then all ones.
+            BinaryOp::Add(Mode::Saturating) if matches!(scalar, Class::Int(IntTy::U64)) => {
+                self.code.i64_const(-1);
+                self.operand_of(scalar, a)?;
+                self.operand_of(scalar, b)?;
+                self.code.op(op::I64_ADD);
+                self.code.local_tee(self.t64);
+                self.code.local_get(self.t64);
+                self.operand_of(scalar, a)?;
+                self.code.op(op::I64_LT_U);
+                self.code.op(op::SELECT);
+                return Ok(scalar);
+            }
+            // Section 8.9 of `SPEC-step-3.md`, under rule R21 (task T10 of step 6): unsigned saturating Sub on `U64`.
+            // If a < b then 0.
+            BinaryOp::Sub(Mode::Saturating) if matches!(scalar, Class::Int(IntTy::U64)) => {
+                self.code.i64_const(0);
+                self.operand_of(scalar, a)?;
+                self.operand_of(scalar, b)?;
+                self.code.op(op::I64_SUB);
+                self.operand_of(scalar, a)?;
+                self.operand_of(scalar, b)?;
+                self.code.op(op::I64_LT_U);
+                self.code.op(op::SELECT);
+                return Ok(scalar);
+            }
+            // Task T10 of step 6: unsigned saturating Mul on `U64`, which no earlier document designs. The product
+            // overflows exactly when b != 0 and a > MAX / b; the divisor is b + (b == 0), so that b = 0 divides by 1
+            // and the comparison is false. All ones if it overflows, else a * b.
+            BinaryOp::Mul(Mode::Saturating) if matches!(scalar, Class::Int(IntTy::U64)) => {
+                self.code.i64_const(-1);
+                self.operand_of(scalar, a)?;
+                self.operand_of(scalar, b)?;
+                self.code.op(op::I64_MUL);
+                self.operand_of(scalar, a)?;
+                self.code.i64_const(-1);
+                self.operand_of(scalar, b)?;
+                self.operand_of(scalar, b)?;
+                self.code.op(op::I64_EQZ);
+                self.code.op(op::I64_EXTEND_I32_U);
+                self.code.op(op::I64_ADD);
+                self.code.op(op::I64_DIV_U);
+                self.code.op(op::I64_GT_U);
+                self.code.op(op::SELECT);
+                return Ok(scalar);
+            }
+            // Section 8.3 of `SPEC-step-6.md`: Max is `if b > a { b } else { a }`.
+            BinaryOp::Max(Mode::Strict) if is_int => {
+                let gt = pick_signed(op::I32_GT_S, op::I32_GT_U, op::I64_GT_S, op::I64_GT_U);
+                self.operand_of(scalar, b)?;
+                self.operand_of(scalar, a)?;
+                self.operand_of(scalar, b)?;
+                self.operand_of(scalar, a)?;
+                self.code.op(gt);
                 self.code.op(op::SELECT);
                 return Ok(scalar);
             }
@@ -1110,7 +1245,6 @@ impl<'c, 't, 'a> Lowering<'c, 't, 'a> {
                     }
                     Operand::Constant(..) => match class {
                         Class::Never => Err(String::from("a constant of an empty type")),
-                        Class::Pointer => Err(String::from("a constant of a pointer type")),
                         Class::Memory(_) => Err(String::from("a constant of an aggregate type")),
                         _ => Ok(()),
                     },
@@ -1418,6 +1552,54 @@ impl<'c, 't, 'a> Lowering<'c, 't, 'a> {
                 self.operand_of(Class::Int(IntTy::U64), *address)?;
                 Ok(Class::Pointer)
             }
+            // Section 8.6 of `SPEC-step-6.md`, with the code of `SPEC-step-3.md` section 8.10: `memory.grow` by
+            // whole pages. A size too large to round up asks for a page count that can never be granted. The
+            // block starts at a multiple of 65,536, and its bytes are zero.
+            Intrinsic::MapPages => {
+                let [size] = list.as_slice() else {
+                    return Err(String::from("MapPages without one operand"));
+                };
+                self.code.i64_const(0x1000000000000);
+                self.operand_of(Class::Int(IntTy::U64), *size)?;
+                self.code.i64_const(65535);
+                self.code.op(op::I64_ADD);
+                self.code.i64_const(16);
+                self.code.op(op::I64_SHR_U);
+                self.operand_of(Class::Int(IntTy::U64), *size)?;
+                self.code.i64_const(0xFFFFFFFF0000);
+                self.code.op(op::I64_GT_U);
+                self.code.op(op::SELECT);
+                self.code.memory_grow();
+                self.code.local_tee(self.t64);
+                self.code.i64_const(16);
+                self.code.op(op::I64_SHL);
+                self.code.i64_const(0);
+                self.code.local_get(self.t64);
+                self.code.i64_const(-1);
+                self.code.op(op::I64_NE);
+                self.code.op(op::SELECT);
+                Ok(Class::Pointer)
+            }
+            // Decision 3 of `SPEC-step-6.md`: nothing is given back. No correct program touches unmapped memory.
+            Intrinsic::UnmapPages => {
+                let [pointer, size] = list.as_slice() else {
+                    return Err(String::from("UnmapPages without two operands"));
+                };
+                self.drop_operand(Class::Pointer, *pointer)?;
+                self.drop_operand(Class::Int(IntTy::U64), *size)?;
+                Ok(Class::Unit)
+            }
+            // Decision 3: the null pointer, which `remap_pages` may give at any time, and then nothing changes.
+            Intrinsic::RemapPages => {
+                let [pointer, size, new_size] = list.as_slice() else {
+                    return Err(String::from("RemapPages without three operands"));
+                };
+                self.drop_operand(Class::Pointer, *pointer)?;
+                self.drop_operand(Class::Int(IntTy::U64), *size)?;
+                self.drop_operand(Class::Int(IntTy::U64), *new_size)?;
+                self.code.i64_const(0);
+                Ok(Class::Pointer)
+            }
             Intrinsic::AtomicLoad(_, ty) => {
                 let class = self.atomic_class(ty)?;
                 let [pointer] = list.as_slice() else {
@@ -1592,7 +1774,8 @@ impl<'c, 't, 'a> Lowering<'c, 't, 'a> {
         Ok(())
     }
 
-    /// `Bulk`: only `FillBytes` has a test, so only it is lowered. Its local receives a unit.
+    /// `Bulk`: `FillBytes`, `CopyNonoverlapping` and `CompareBytes` have tests, so only they are lowered. The
+    /// local of the first two receives a unit.
     fn bulk(&mut self, target: u32, bulk: BulkOp, operands: List<'_, Operand>) -> Result<(), String> {
         let (class, index) = self.local(target)?;
         let mut list = Vec::new();
@@ -1606,18 +1789,89 @@ impl<'c, 't, 'a> Lowering<'c, 't, 'a> {
             return Err(format!("Bulk into a local of {class:?}"));
         }
         match bulk {
+            // Wasm checks the range of `memory.fill` and `memory.copy` also for a size of 0, and traps if it is past
+            // the memory, while a `Bulk` of 0 bytes asks nothing of its pointers. So unless the size is a constant
+            // above 0, the operands go to locals, in their order, and the instruction runs only for a size above 0.
             BulkOp::FillBytes => {
                 let [to, byte, size] = list.as_slice() else {
                     return Err(String::from("Bulk FillBytes without three operands"));
                 };
+                if is_positive_constant(*size) {
+                    self.operand_of(Class::Pointer, *to)?;
+                    self.operand_of(Class::Int(IntTy::U8), *byte)?;
+                    self.operand_of(Class::Int(IntTy::U64), *size)?;
+                    self.code.memory_fill();
+                    return Ok(());
+                }
+                let (target, _, value) = self.bulk_locals();
                 self.operand_of(Class::Pointer, *to)?;
+                self.code.local_set(target);
                 self.operand_of(Class::Int(IntTy::U8), *byte)?;
+                self.code.local_set(value);
                 self.operand_of(Class::Int(IntTy::U64), *size)?;
+                self.code.local_set(self.t64);
+                self.skip_if_empty();
+                self.code.local_get(target);
+                self.code.local_get(value);
+                self.code.local_get(self.t64);
                 self.code.memory_fill();
+                self.code.op(op::END);
+                Ok(())
+            }
+            // Section 8.4 of `SPEC-step-6.md`: the target first, then the source and the size in bytes, as the
+            // interpreter has them. `memory.copy` also allows ranges that overlap.
+            // Section 8.4 of `SPEC-step-6.md`, and under rule R21 for `CopyBytes` (task T10): `memory.copy` copies as
+            // if through a buffer, so it is right for ranges that overlap too.
+            BulkOp::CopyNonoverlapping | BulkOp::CopyBytes => {
+                let [to, from, size] = list.as_slice() else {
+                    return Err(format!("Bulk {bulk:?} without three operands"));
+                };
+                if is_positive_constant(*size) {
+                    self.operand_of(Class::Pointer, *to)?;
+                    self.operand_of(Class::Pointer, *from)?;
+                    self.operand_of(Class::Int(IntTy::U64), *size)?;
+                    self.code.memory_copy();
+                    return Ok(());
+                }
+                let (target, source, _) = self.bulk_locals();
+                self.operand_of(Class::Pointer, *to)?;
+                self.code.local_set(target);
+                self.operand_of(Class::Pointer, *from)?;
+                self.code.local_set(source);
+                self.operand_of(Class::Int(IntTy::U64), *size)?;
+                self.code.local_set(self.t64);
+                self.skip_if_empty();
+                self.code.local_get(target);
+                self.code.local_get(source);
+                self.code.local_get(self.t64);
+                self.code.memory_copy();
+                self.code.op(op::END);
                 Ok(())
             }
             other => Err(format!("Bulk {other:?}")),
         }
+    }
+
+    /// The locals of a `Bulk` whose size may be 0, added to the function on its first.
+    fn bulk_locals(&mut self) -> (u32, u32, u32) {
+        if let Some(locals) = self.bulk_locals {
+            return locals;
+        }
+        let locals = (self.spare, self.spare + 1, self.spare + 2);
+        self.spare += 3;
+        self.extra.push(ValType::I64);
+        self.extra.push(ValType::I64);
+        self.extra.push(ValType::I32);
+        self.bulk_locals = Some(locals);
+        locals
+    }
+
+    /// Opens a `block` that is left at once when the size in `t64` is 0. The caller ends it.
+    fn skip_if_empty(&mut self) {
+        self.code.begin(op::BLOCK);
+        self.code.local_get(self.t64);
+        self.code.op(op::I64_EQZ);
+        self.code.br_if(0);
     }
 
     /// The class of an atomic's value: a `Bool`, an integer or a pointer.

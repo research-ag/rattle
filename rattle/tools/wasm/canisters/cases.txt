@@ -29,6 +29,11 @@ query e echo 000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202
 query e size 0102030405 reply 0500000000000000
 query e size - reply 0000000000000000
 query e refuse - reject 4 no
+query e part 01aabb reply aabb
+query e part 02aabb reply bb
+query e part 03aabb reply -
+query e part 04aabb reply -
+query e part ffaabb reply -
 
 # counter
 install c counter 0a00000000000000
@@ -68,3 +73,85 @@ update n bump - reply 0100000000000000
 update n bump_twice - reply 0300000000000000
 query n get - reply 0300000000000000
 update n bump - reply 0400000000000000
+
+# buffer: a heap that lives for one message (section 9.2 of SPEC-step-6.md)
+install b1 buffer -
+update b1 collect 0a0b0c reply 03000000000000000a0b0c
+query b1 reversed 0a0b0c reply 03000000000000000c0b0a
+query b1 collect - reply 0000000000000000
+query b1 squares e803000000000000 reply dca2d61300000000
+query b1 squares 0000000000000000 reply 0000000000000000
+update b1 boxes 6400000000000000 reply 5613000000000000
+query b1 zeros 400d030000000000 reply 0000000000000000
+query b1 sorted 0504030201 reply 05000000000000000102030405
+
+# journal: a heap that lives as long as the canister, in an ic0::State (section 9.2 of SPEC-step-6.md)
+install j1 journal -
+query j1 len - reply 0000000000000000
+update j1 append 010203 reply 0300000000000000
+query j1 read - reply 010203
+update j1 fill 0a00000000000000 reply 0d00000000000000
+query j1 read - reply 010203030405060708090a0b0c
+query j1 fill_in_query 0500000000000000 reply 1200000000000000
+query j1 len - reply 0d00000000000000
+update j1 fill_then_trap 0500000000000000 reject 5 *
+query j1 len - reply 0d00000000000000
+update j1 fill a086010000000000 reply ad86010000000000
+query j1 sum - reply f0a3be0000000000
+update j1 try_grow 0000000000000400 reply 00
+update j1 try_grow 0010000000000000 reply 01
+update j1 grow 0000000000000400 reject 5 *
+query j1 len - reply ad86010000000000
+query j1 sum - reply f0a3be0000000000
+update j1 append ff reply ae86010000000000
+query j1 sum - reply efa4be0000000000
+install j2 journal -
+query j2 len - reply 0000000000000000
+update j2 append 07 reply 0100000000000000
+query j1 len - reply ae86010000000000
+update j1 clear - reply 0000000000000000
+query j1 len - reply 0000000000000000
+update j1 fill 0300000000000000 reply 0300000000000000
+query j1 read - reply 000102
+query j2 read - reply 07
+
+# buffer_heap: buffer with library/heap (task T10 of step 6)
+install bh1 buffer_heap -
+update bh1 collect 0a0b0c reply 03000000000000000a0b0c
+query bh1 reversed 0a0b0c reply 03000000000000000c0b0a
+query bh1 collect - reply 0000000000000000
+query bh1 squares e803000000000000 reply dca2d61300000000
+query bh1 squares 0000000000000000 reply 0000000000000000
+update bh1 boxes 6400000000000000 reply 5613000000000000
+query bh1 zeros 400d030000000000 reply 0000000000000000
+query bh1 sorted 0504030201 reply 05000000000000000102030405
+
+# journal_heap: journal with library/heap (task T10 of step 6)
+install jh1 journal_heap -
+query jh1 len - reply 0000000000000000
+update jh1 append 010203 reply 0300000000000000
+query jh1 read - reply 010203
+update jh1 fill 0a00000000000000 reply 0d00000000000000
+query jh1 read - reply 010203030405060708090a0b0c
+query jh1 fill_in_query 0500000000000000 reply 1200000000000000
+query jh1 len - reply 0d00000000000000
+update jh1 fill_then_trap 0500000000000000 reject 5 *
+query jh1 len - reply 0d00000000000000
+update jh1 fill a086010000000000 reply ad86010000000000
+query jh1 sum - reply f0a3be0000000000
+update jh1 try_grow 0000000000000400 reply 00
+update jh1 try_grow 0010000000000000 reply 01
+update jh1 grow 0000000000000400 reject 5 *
+query jh1 len - reply ad86010000000000
+query jh1 sum - reply f0a3be0000000000
+update jh1 append ff reply ae86010000000000
+query jh1 sum - reply efa4be0000000000
+install jh2 journal_heap -
+query jh2 len - reply 0000000000000000
+update jh2 append 07 reply 0100000000000000
+query jh1 len - reply ae86010000000000
+update jh1 clear - reply 0000000000000000
+query jh1 len - reply 0000000000000000
+update jh1 fill 0300000000000000 reply 0300000000000000
+query jh1 read - reply 000102
+query jh2 read - reply 07

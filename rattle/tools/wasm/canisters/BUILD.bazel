@@ -56,12 +56,70 @@ rattle_library(
     deps = [":ic0"],
 )
 
+# Step 6: canisters with a heap, from `bump` (rule R29 of `SPEC-step-6.md`).
+rattle_library(
+    name = "buffer",
+    srcs = ["buffer.rt"],
+    proved = False,
+    root = "buffer.rt",
+    deps = [
+        ":ic0",
+        "//library/alloc",
+        "//library/bump",
+    ],
+)
+
+rattle_library(
+    name = "journal",
+    srcs = ["journal.rt"],
+    const_eval = True,
+    proved = False,
+    root = "journal.rt",
+    deps = [
+        ":ic0",
+        "//library/alloc",
+        "//library/bump",
+    ],
+)
+
+# Section 9.4 of `SPEC-step-6.md`: the deps of a heap, without rule R29's line.
+rattle_library(
+    name = "refuses_no_allocator",
+    srcs = ["refuses_no_allocator.rt"],
+    proved = False,
+    root = "refuses_no_allocator.rt",
+    deps = [
+        ":ic0",
+        "//library/alloc",
+        "//library/bump",
+    ],
+)
+
+# Task T10 of step 6: the same two with `library/heap`, the library's allocator that reuses memory.
+[
+    rattle_library(
+        name = name + "_heap",
+        srcs = [name + "_heap.rt"],
+        const_eval = name == "journal",
+        proved = False,
+        root = name + "_heap.rt",
+        deps = [
+            ":ic0",
+            "//library/alloc",
+            "//library/heap",
+        ],
+    )
+    for name in ["buffer", "journal"]
+]
+
+CANISTERS = ["hello", "echo", "counter", "library", "chain", "buffer", "journal", "buffer_heap", "journal_heap"]
+
 [
     canister_module(
         name = name + "_wasm",
         canister = ":" + name,
     )
-    for name in ["hello", "echo", "counter", "library", "chain"]
+    for name in CANISTERS
 ]
 
 # The plain path (section 0 of `SPEC-step-5.md`): `canister-plain`, without the compiler's MIR optimizer.
@@ -71,7 +129,7 @@ rattle_library(
         canister = ":" + name,
         optimized = False,
     )
-    for name in ["hello", "echo", "counter", "library", "chain"]
+    for name in CANISTERS
 ]
 
 # The canister of `measure.sh`, which counts the instructions of `library`'s generic code on both paths. It isn't
@@ -156,3 +214,19 @@ REFUSED = [
     )
     for name, error in REFUSED
 ]
+
+# Section 9.4 of `SPEC-step-6.md`: both paths refuse it, by the first line that each prints. The functions that
+# `global::allocate`, `deallocate` and `reallocate` would be have no MIR, and the optimizer inlines the library's
+# callers of them into `push`.
+canister_refusal_test(
+    name = "refuses_no_allocator_test",
+    canister = ":refuses_no_allocator",
+    error = "error: refuses_no_allocator::push: calls a function that has no MIR",
+)
+
+canister_refusal_test(
+    name = "refuses_no_allocator_plain",
+    canister = ":refuses_no_allocator",
+    error = "error: alloc::alloc::give_back: calls a function that has no MIR",
+    optimized = False,
+)

@@ -8,7 +8,7 @@ use crate::owned;
 use base::ItemId;
 use codegen::{Named, Unit};
 use layout::{Concrete, Environment, Types};
-use mir::{Body, FunctionRef, GenericArg, List, PackedFunction, Statement};
+use mir::{Body, FunctionRef, GenericArg, List, PackedFunction, Rvalue, Statement};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 pub type Functions<'u> = BTreeMap<ItemId, &'u Named<PackedFunction>>;
@@ -71,6 +71,9 @@ pub struct Instances<'u> {
     pub rows: BTreeSet<u32>,
     /// Whether the walk stopped at `MAX_INSTANCES`. Then its error is the program's only one.
     pub too_many: bool,
+    /// The instances that a `FunctionPointer` names, by number, in the order the walk first meets them: the Wasm
+    /// table's entries. A function pointer's value is its position here (task T10 of step 6).
+    pub table: Vec<u32>,
 }
 
 impl<'u> Instances<'u> {
@@ -183,6 +186,7 @@ pub fn walk<'u>(
         errors: Vec::new(),
         rows: BTreeSet::new(),
         too_many: false,
+        table: Vec::new(),
     };
     for root in roots {
         if found.order.len() >= MAX_INSTANCES {
@@ -214,9 +218,9 @@ pub fn walk<'u>(
         };
 
         let mut targets = Vec::new();
-        calls(function.item().get().body, &mut targets);
+        reached(function.item().get().body, &mut targets);
         let mut lacks = false;
-        for target in targets {
+        for (target, pointer) in targets {
             // An error here is reported by the lowering of this instance, which asks the same function.
             let key = match resolve(types, &environment, imports, target) {
                 Ok(Target::Instance(key)) => key,
@@ -234,7 +238,10 @@ pub fn walk<'u>(
                 }
                 Err(_) => continue,
             };
-            if found.numbers.contains_key(&key) {
+            if let Some(&number) = found.numbers.get(&key) {
+                if pointer && !found.table.contains(&number) {
+                    found.table.push(number);
+                }
                 continue;
             }
             let Some(callee) = functions.get(&key.id).copied() else {
@@ -247,8 +254,12 @@ pub fn walk<'u>(
                 return found;
             }
             let name = instance_name(types, names, callee, &key.arguments);
-            found.numbers.insert(key.clone(), found.order.len() as u32);
+            let number = found.order.len() as u32;
+            found.numbers.insert(key.clone(), number);
             found.order.push(Instance { key, function: callee, name });
+            if pointer {
+                found.table.push(number);
+            }
         }
         if lacks {
             found.errors.push(format!("error: {name}: calls a function that has no MIR"));
@@ -273,6 +284,32 @@ pub fn instance_name(
         words.push(crate::dump::concrete_name(types, names, *argument, 0));
     }
     format!("{name} with [{}]", words.join(", "))
+}
+
+/// The targets of calls and of `FunctionPointer`s, in statement order, each with whether it is a pointer's. A body
+/// without a `FunctionPointer` gives the targets of [`calls`], in the same order.
+pub fn reached<'b>(body: Body<'b>, out: &mut Vec<(FunctionRef<'b>, bool)>) {
+    for statement in body {
+        match statement {
+            Statement::Call(_, target, _) => out.push((target, false)),
+            Statement::Assign(_, Rvalue::FunctionPointer(target)) => out.push((target, true)),
+            Statement::WithStorage(_, _, inner)
+            | Statement::WithWitness(_, _, _, _, inner)
+            | Statement::Block(inner)
+            | Statement::Loop(inner) => reached(inner, out),
+            Statement::Cond(_, on_true, on_false) => {
+                reached(on_true, out);
+                reached(on_false, out);
+            }
+            Statement::Switch(_, arms, otherwise) => {
+                for mir::Arm { keys: _, body } in arms {
+                    reached(body, out);
+                }
+                reached(otherwise, out);
+            }
+            _ => {}
+        }
+    }
 }
 
 /// The targets of calls, in statement order.

@@ -1,7 +1,7 @@
 // Copyright 2026 Anthropic PBC
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::{Code, Export, Function, Import, Memory, ValType, length, module, module_with, op, signed, unsigned};
+use crate::{Code, Export, Function, Import, Memory, ValType, length, module, module_with, module_with_table, op, signed, unsigned};
 
 fn constant32(n: i32) -> Vec<u8> {
     let mut code = Code::new();
@@ -227,4 +227,34 @@ fn lengths_fit_32_bits() {
     let mut out = Vec::new();
     assert!(length(&mut out, u32::MAX as usize + 1).is_none());
     assert!(out.is_empty());
+}
+
+/// Task T10 of step 6: a table of function references. Without entries the bytes are those of `module_with`. With
+/// entries there is a table section after the function section, of one more entry than given, and an element section
+/// after the export section that fills it from entry 1.
+#[test]
+fn table_of_functions() {
+    let function = || {
+        let mut code = Code::new();
+        code.i32_const(7);
+        Function { parameters: Vec::new(), results: vec![ValType::I32], locals: Vec::new(), code }
+    };
+    let functions = [function(), function()];
+    let export = || vec![Export { name: String::from("main"), function: 0 }];
+    let plain = module_with(&[], &functions, &export(), &no_data());
+    assert!(module_with_table(&[], &functions, &[], &export(), &no_data()) == plain);
+
+    let bytes = module_with_table(&[], &functions, &[1, 0], &export(), &no_data()).unwrap();
+    // Section 4: one table, funcref, no maximum, 3 entries.
+    let table = [0x04, 0x04, 0x01, 0x70, 0x00, 0x03];
+    // Section 9: one active segment in table 0 at i32.const 1, with functions 1 and 0.
+    let elements = [0x09, 0x08, 0x01, 0x00, 0x41, 0x01, 0x0b, 0x02, 0x01, 0x00];
+    let find = |part: &[u8]| bytes.windows(part.len()).position(|window| window == part);
+    let (Some(at_table), Some(at_elements)) = (find(&table), find(&elements)) else {
+        panic!("no table or no element section");
+    };
+    // The table comes before the memory section (5), and the elements before the code section (10).
+    let at_memory = find(&[0x05, 0x03, 0x01, 0x04]).unwrap();
+    assert!(at_table < at_memory && at_memory < at_elements);
+    assert!(bytes.len() == plain.unwrap().len() + table.len() + elements.len());
 }

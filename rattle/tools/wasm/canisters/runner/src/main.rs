@@ -11,10 +11,13 @@
 //! update ID METHOD ARGUMENT reply BYTES
 //! query ID METHOD ARGUMENT reject CODE TEXT
 //! update ID METHOD ARGUMENT reject CODE TEXT
+//! memory ID max BYTES
 //! ```
 //!
 //! `ARGUMENT` and `BYTES` are lower-case hexadecimal, or `-` for no bytes; `BYTES` may be `*`, any reply.
-//! `TEXT` is the rest of the line, which the reject message has to contain; `*` alone is any message.
+//! `TEXT` is the rest of the line, which the reject message has to contain; `*` alone is any message. A `memory`
+//! case passes when the memory size that PocketIC reports for the canister is at most `BYTES`, a decimal number, and
+//! prints the size it read (section 8.9 of `SPEC-step-6.md`).
 
 use candid::Principal;
 use pocket_ic::{PocketIc, RejectResponse};
@@ -111,6 +114,18 @@ fn run(
                 pic.update_call(canister, sender, method, argument)
             };
             judge(outcome, expected, line)
+        }
+        ["memory", id, "max", bound] => {
+            let canister = match canisters.get(*id) {
+                Some(Some(canister)) => *canister,
+                Some(None) => return Err(format!("the canister {id} was not installed")),
+                None => return Err(format!("no canister {id}")),
+            };
+            let bound: u128 = bound.parse().map_err(|_| format!("the bound {bound} is no number"))?;
+            // The anonymous principal created the canister, so it is a controller and may ask.
+            let status = pic.canister_status(canister, None).map_err(|reject| format!("no status: {reject:?}"))?;
+            let size: u128 = status.memory_size.0.to_string().parse().map_err(|_| String::from("a huge memory size"))?;
+            if size <= bound { Ok(Some(size.to_string())) } else { Err(size.to_string()) }
         }
         _ => Err(String::from("a line that is no case")),
     }
