@@ -45,15 +45,20 @@
 //! subaccount exactly 32. Amounts, balances and the supply are `u64`s: a `nat` that doesn't fit is rejected, and a
 //! mint that would make the supply overflow is a `GenericError`.
 //!
-//! The ledger keeps its accounts and the transfers that a duplicate is looked for among in its heap, so an upgrade
-//! loses them: this backend has no stable memory yet. Accounts are found through a hash table, and so are the
-//! transfers with a `created_at_time`, which are kept in the order they were made and dropped from the front once
-//! out of the window, so that a lookup takes about the same time however many there are.
+//! The balances, the supply and the rules of a transfer are the proved crate `ledger_core`'s: it says what a request
+//! is or why it is refused, and it is the only code that changes a balance. This file reads requests, keeps the
+//! state, looks for duplicates and answers.
+//!
+//! The ledger keeps its balances and the transfers that a duplicate is looked for among in its heap, so an upgrade
+//! loses them: this backend has no stable memory yet. The transfers with a `created_at_time` are found through a
+//! hash table; they are kept in the order they were made and dropped from the front once out of the window, so that
+//! a lookup takes about the same time however many there are.
 
 use alloc::vec::Vec;
 use candid::{Decoder, Type, Types, Values, field, position};
 use heap::Heap;
 use ic0::State;
+use ledger_core::{Book, Kind, Refused, Rules};
 
 #[global_allocator]
 static HEAP: Heap = Heap;
@@ -72,10 +77,8 @@ struct Ledger {
     name: Vec<u8>,
     symbol: Vec<u8>,
     decimals: u64,
-    fee: u64,
-    minter: [u8; KEY],
-    accounts: Accounts,
-    supply: u64,
+    rules: Rules,
+    book: Book,
     /// The number of transactions so far, the initial mints included: the next one's index.
     count: u64,
     recent: Recent,
@@ -87,21 +90,11 @@ impl Ledger {
             name: Vec::new(),
             symbol: Vec::new(),
             decimals: 0,
-            fee: 0,
-            minter: [0u8; KEY],
-            accounts: Accounts::empty(),
-            supply: 0,
+            rules: Rules { fee: 0, minter: [0u8; KEY] },
+            book: Book::empty(),
             count: 0,
             recent: Recent::empty(),
         }
-    }
-
-    fn balance(&self, key: &[u8; KEY]) -> u64 {
-        self.accounts.balance(key)
-    }
-
-    fn set_balance(&mut self, key: &[u8; KEY], balance: u64) {
-        self.accounts.set(key, balance)
     }
 }
 
@@ -154,84 +147,6 @@ fn place(slots: &mut Vec<usize>, h: u64, entry: usize) {
             }
             Some(_) => i = (i + 1) & mask,
             None => return,
-        }
-    }
-}
-
-/// The accounts that have had a balance: `KEY` bytes and a balance each, found through a hash table whose slots
-/// hold an account's position plus one, or 0 when empty.
-#[derive(Drop)]
-struct Accounts {
-    keys: Vec<u8>,
-    balances: Vec<u64>,
-    slots: Vec<usize>,
-}
-
-impl Accounts {
-    const fn empty() -> Accounts {
-        Accounts { keys: Vec::new(), balances: Vec::new(), slots: Vec::new() }
-    }
-
-    fn same(&self, index: usize, key: &[u8; KEY]) -> bool {
-        let mut i = 0;
-        while i < KEY {
-            if self.keys.get(index * KEY + i) != key.get(i) {
-                return false;
-            }
-            i += 1;
-        }
-        true
-    }
-
-    /// The position of an account, if it has had a balance.
-    fn find(&self, key: &[u8; KEY]) -> Option<usize> {
-        if self.slots.is_empty() {
-            return None;
-        }
-        let mask = self.slots.len() - 1;
-        let mut i = (hash(key) as usize) & mask;
-        loop {
-            match self.slots.get(i) {
-                Some(slot) if *slot != 0 => {
-                    if self.same(*slot - 1, key) {
-                        return Some(*slot - 1);
-                    }
-                    i = (i + 1) & mask;
-                }
-                _ => return None,
-            }
-        }
-    }
-
-    fn balance(&self, key: &[u8; KEY]) -> u64 {
-        match self.find(key) {
-            Some(index) => *self.balances.get(index).unwrap_or(&0),
-            None => 0,
-        }
-    }
-
-    fn set(&mut self, key: &[u8; KEY], balance: u64) {
-        if let Some(index) = self.find(key) {
-            if let Some(slot) = self.balances.get_mut(index) {
-                *slot = balance;
-            }
-            return;
-        }
-        let index = self.balances.len();
-        copy_append(&mut self.keys, key);
-        self.balances.push(balance);
-        if too_full(index, self.slots.len()) {
-            self.slots = empty_slots(index + 1);
-            let mut k = 0;
-            while k <= index {
-                let start = k * KEY;
-                if let Some(bytes) = self.keys.get(start..start + KEY) {
-                    place(&mut self.slots, hash(bytes), k);
-                }
-                k += 1;
-            }
-        } else {
-            place(&mut self.slots, hash(key), index);
         }
     }
 }
@@ -637,8 +552,8 @@ fn set_up(ledger: &mut Ledger, built: &Built, values: &Values, init: usize) -> R
     copy_into(&mut ledger.name, name);
     copy_into(&mut ledger.symbol, symbol);
     ledger.decimals = decimals.unwrap_or(0);
-    ledger.fee = fee.unwrap_or(0);
-    ledger.minter = minter;
+    ledger.rules.fee = fee.unwrap_or(0);
+    ledger.rules.minter = minter;
     let count = values.count(holdings).unwrap_or(0);
     let mut k = 0;
     while k < count {
@@ -646,13 +561,9 @@ fn set_up(ledger: &mut Ledger, built: &Built, values: &Values, init: usize) -> R
         let account = values.item(holding, 0).ok_or(b"init: a malformed balance".as_slice())?;
         let amount = values.item(holding, 1).and_then(|node| values.as_nat(node)).ok_or(b"init: a malformed balance".as_slice())?;
         let key = account_key(types, built.account, values, account).ok_or(b"init: a malformed account".as_slice())?;
-        let Some(supply) = ledger.supply.checked_add(amount) else {
+        if ledger_core::carry_out(&mut ledger.book, Kind::Mint, &minter, &key, amount).is_err() {
             return Err(b"init: the supply doesn't fit in 64 bits");
-        };
-        ledger.supply = supply;
-        // A balance is at most the supply, which took this amount without an overflow.
-        let balance = ledger.balance(&key);
-        ledger.set_balance(&key, balance + amount);
+        }
         ledger.count += 1;
         k += 1;
     }
@@ -712,7 +623,7 @@ pub extern "C" fn fee() {
     let Some((built, mut values)) = no_arguments() else {
         return;
     };
-    let node = LEDGER.with(|ledger| values.nat(ledger.fee));
+    let node = LEDGER.with(|ledger| values.nat(ledger.rules.fee));
     send(&built.types, Type::Nat, &values, node);
 }
 
@@ -721,7 +632,7 @@ pub extern "C" fn total_supply() {
     let Some((built, mut values)) = no_arguments() else {
         return;
     };
-    let node = LEDGER.with(|ledger| values.nat(ledger.supply));
+    let node = LEDGER.with(|ledger| values.nat(ledger_core::supply(&ledger.book)));
     send(&built.types, Type::Nat, &values, node);
 }
 
@@ -730,7 +641,7 @@ pub extern "C" fn minting_account() {
     let Some((built, mut values)) = no_arguments() else {
         return;
     };
-    let minter = LEDGER.with(|ledger| ledger.minter);
+    let minter = LEDGER.with(|ledger| ledger.rules.minter);
     let account = account_value(&built, &mut values, &minter);
     let node = values.some(account);
     send(&built.types, built.maybe_account, &values, node);
@@ -753,7 +664,7 @@ pub extern "C" fn metadata() {
         let name = values.text(ledger.name.as_slice());
         let symbol = values.text(ledger.symbol.as_slice());
         let decimals = values.nat(ledger.decimals);
-        let fee = values.nat(ledger.fee);
+        let fee = values.nat(ledger.rules.fee);
         (name, symbol, decimals, fee)
     });
     let entries = [
@@ -792,7 +703,7 @@ pub extern "C" fn balance_of() {
     let Some(key) = account_key(&built.types, built.account, &values, first(nodes.as_slice())) else {
         return ic0::reject(b"icrc1_balance_of: a subaccount has to be 32 bytes");
     };
-    let balance = LEDGER.with(|ledger| ledger.balance(&key));
+    let balance = LEDGER.with(|ledger| ledger_core::balance(&ledger.book, &key));
     let node = values.nat(balance);
     send(&built.types, Type::Nat, &values, node);
 }
@@ -859,6 +770,17 @@ fn copy_append(out: &mut Vec<u8>, bytes: &[u8]) {
     }
 }
 
+/// The refusal that the core's answer is in the interface.
+fn refusal(refused: Refused) -> Refusal {
+    match refused {
+        Refused::MinterToItself => Refusal::Generic(2, b"the minting account can't send to itself"),
+        Refused::BadFee(expected) => Refusal::BadFee(expected),
+        Refused::BadBurn(least) => Refusal::BadBurn(least),
+        Refused::InsufficientFunds(balance) => Refusal::InsufficientFunds(balance),
+        Refused::SupplyOverflow => Refusal::Generic(3, b"the supply would not fit in 64 bits"),
+    }
+}
+
 /// Carries out a transfer, and gives its index.
 fn transfer(ledger: &mut Ledger, request: &Request, now: u64) -> Result<u64, Refusal> {
     if request.memo_too_long {
@@ -872,50 +794,18 @@ fn transfer(ledger: &mut Ledger, request: &Request, now: u64) -> Result<u64, Ref
             return Err(Refusal::CreatedInFuture(now));
         }
     }
-    let minting = request.from == ledger.minter;
-    let burning = request.to == ledger.minter;
-    if minting && burning {
-        return Err(Refusal::Generic(2, b"the minting account can't send to itself"));
-    }
-    let expected_fee = if minting || burning { 0 } else { ledger.fee };
-    if let Some(fee) = request.fee {
-        if fee != expected_fee {
-            return Err(Refusal::BadFee(expected_fee));
-        }
-    }
-    if burning && request.amount < ledger.fee {
-        return Err(Refusal::BadBurn(ledger.fee));
-    }
+    let kind = match ledger_core::classify(&ledger.rules, &request.from, &request.to, request.amount, request.fee) {
+        Ok(kind) => kind,
+        Err(refused) => return Err(refusal(refused)),
+    };
     ledger.recent.prune(now);
     if request.created_at_time.is_some() {
         if let Some(index) = ledger.recent.duplicate(request.fields.as_slice(), now) {
             return Err(Refusal::Duplicate(index));
         }
     }
-    if minting {
-        let Some(supply) = ledger.supply.checked_add(request.amount) else {
-            return Err(Refusal::Generic(3, b"the supply would not fit in 64 bits"));
-        };
-        ledger.supply = supply;
-        // A balance is at most the supply, which took this amount without an overflow.
-        let balance = ledger.balance(&request.to);
-        ledger.set_balance(&request.to, balance + request.amount);
-    } else {
-        // The amount and the fee, which no balance has if their sum doesn't fit in 64 bits.
-        let balance = ledger.balance(&request.from);
-        let Some(left) = request.amount.checked_add(expected_fee).and_then(|cost| balance.checked_sub(cost)) else {
-            return Err(Refusal::InsufficientFunds(balance));
-        };
-        ledger.set_balance(&request.from, left);
-        // What was taken from the supply is the fee, and on a burn the amount too. The balances sum to the supply, so
-        // neither subtraction can go below 0, and the receiver's balance with the amount is at most the supply.
-        if burning {
-            ledger.supply -= request.amount;
-        } else {
-            let to = ledger.balance(&request.to);
-            ledger.set_balance(&request.to, to + request.amount);
-            ledger.supply -= expected_fee;
-        }
+    if let Err(refused) = ledger_core::carry_out(&mut ledger.book, kind, &request.from, &request.to, request.amount) {
+        return Err(refusal(refused));
     }
     let index = ledger.count;
     ledger.count += 1;

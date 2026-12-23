@@ -170,6 +170,7 @@ rattle_library(
         ":ic0",
         "//library/alloc",
         "//library/heap",
+        "//tools/wasm/canisters/ledger_core",
     ],
 )
 
