@@ -158,6 +158,17 @@ UNPROVED = [
     "pointer_constant",
     "static_repeat",
     "heap_align",
+    # These came after the proofs were written (steps 7 and 8), and no proof has been tried for them yet.
+    # Raw pointers, and the empty range read through an atomic static: as `copy_bulk` and `atomics` above.
+    "copy_empty",
+    "fill_empty",
+    # Raw pointers from the page intrinsics.
+    "page_reuse",
+    # `Vec`s on `heap::Heap`: not tried.
+    "heap_program",
+    # Not tried. No raw pointers.
+    "rotates",
+    "repeat_fill",
 ]
 
 # The programs whose proofs need specs of their own, in `proved/NAME/specs/`.
