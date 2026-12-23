@@ -213,3 +213,16 @@ calls to `classify` and `carry_out`, and `same` and `held`. It stays 9,000 to 15
 
 On the tip of this task: `bazel test //tools/wasm/...` 302 pass, `tests/check.sh` 388 ok, `canisters/check.sh`
 1547 ok (1411 before, plus the 34 lines of `L2` in four builds).
+
+## A thread local, tried and dropped
+
+The ledger keeps its state in `ic0::State`. Keeping it in an `access::thread_local!` instead was tried, as the
+proved-canister probe's q3a did. The cell held `Option<Ledger>`, and each entry point took the ledger out with
+`replace(None)`, ran on `&mut Ledger` and put it back. An empty cell trapped with a text.
+- All 1,547 lines of `../check.sh` passed with it.
+- On PocketIC 15.0.0 it cost 13,906 to 13,913 more instructions per transfer, the same at 5 and 10,000 accounts.
+- It made the release module 4,343 bytes larger (140,255 against 135,912).
+
+It was dropped because the shell is unproved, so the thread local buys nothing there, and `State` is cheaper. It
+becomes relevant again when the shell is to be proved: `State` holds a `RefCell` in an `unsafe impl Sync`, which a
+proved crate can't use.
