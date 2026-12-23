@@ -3,7 +3,8 @@
 
 //! The proved part of the ICRC-1 ledger canister: its state and one function for each method, all total. The state
 //! is in a thread local of `access`, which is the canister's state since a canister runs on one thread; nothing here
-//! relies on that. The unproved file around it, `../icrc1_ledger.rt`, reads a call's Candid, calls one function
+//! relies on that. Until `open` has put a state there, which after an upgrade it hasn't, every function but `open`
+//! answers `NotReady` and changes nothing. The unproved file around it, `../icrc1_ledger.rt`, reads a call's Candid, calls one function
 //! here, and writes the answer.
 //!
 //! A transfer takes a `Message` from `host`, the caller and the time as the host gave them, which no code outside
@@ -40,23 +41,16 @@ thread_local! {
     static STATE: Option<Box<Token>> = None;
 }
 
-/// A token with no name, no balances and a fee of 0, before `init`.
-fn blank() -> Box<Token> {
-    Box::new(Token {
-        name: Vec::new(),
-        symbol: Vec::new(),
-        decimals: 0,
-        minter_owner: Vec::new(),
-        minter_subaccount: None,
-        core: Ledger::empty(),
-    })
-}
+/// The ledger isn't set up: `init` hasn't run, which after an upgrade it hasn't, since an upgrade replaces the
+/// memory and doesn't run it. Every function but `open` gives this then, and changes nothing.
+#[derive(Drop)]
+pub struct NotReady;
 
-/// Takes the state out of the thread local, or a blank one before `init`.
-fn take() -> Box<Token> {
+/// Takes the state out of the thread local, or `NotReady` if it holds none.
+fn take() -> Result<Box<Token>, NotReady> {
     match STATE.replace(None) {
-        Some(token) => token,
-        None => blank(),
+        Some(token) => Ok(token),
+        None => Err(NotReady),
     }
 }
 
@@ -93,6 +87,8 @@ pub enum InitError {
     SupplyOverflow,
     /// The core refuses an initial balance otherwise.
     Refused,
+    /// `open` hasn't run.
+    NotReady,
 }
 
 /// Sets the token up, with no balances, or gives `NoKey` if the minting account has none.
@@ -116,7 +112,9 @@ pub fn open(
 /// Mints an initial balance: a transfer from the minting account without a time, at time 0, which the core judges
 /// like any other.
 pub fn mint_initial(owner: Vec<u8>, subaccount: Option<Vec<u8>>, amount: u64) -> Result<(), InitError> {
-    let mut token = take();
+    let Ok(mut token) = take() else {
+        return Err(InitError::NotReady);
+    };
     let request = Request::new(
         copied(token.minter_owner.as_slice()),
         copied_opt(&token.minter_subaccount),
@@ -142,61 +140,74 @@ pub fn mint_initial(owner: Vec<u8>, subaccount: Option<Vec<u8>>, amount: u64) ->
 
 // ---- Queries
 
+/// Whether the ledger is set up.
+pub fn ready() -> bool {
+    match take() {
+        Ok(token) => {
+            put(token);
+            true
+        }
+        Err(NotReady) => false,
+    }
+}
+
 /// The token's name.
-pub fn name() -> Vec<u8> {
-    let token = take();
+pub fn name() -> Result<Vec<u8>, NotReady> {
+    let token = take()?;
     let name = copied(token.name.as_slice());
     put(token);
-    name
+    Ok(name)
 }
 
 /// The token's symbol.
-pub fn symbol() -> Vec<u8> {
-    let token = take();
+pub fn symbol() -> Result<Vec<u8>, NotReady> {
+    let token = take()?;
     let symbol = copied(token.symbol.as_slice());
     put(token);
-    symbol
+    Ok(symbol)
 }
 
 /// The token's decimals.
-pub fn decimals() -> u64 {
-    let token = take();
+pub fn decimals() -> Result<u64, NotReady> {
+    let token = take()?;
     let decimals = token.decimals;
     put(token);
-    decimals
+    Ok(decimals)
 }
 
 /// The fee of a transfer.
-pub fn fee() -> u64 {
-    let token = take();
+pub fn fee() -> Result<u64, NotReady> {
+    let token = take()?;
     let fee = ledger_core::fee_in(&token.core);
     put(token);
-    fee
+    Ok(fee)
 }
 
 /// The supply.
-pub fn supply() -> u64 {
-    let token = take();
+pub fn supply() -> Result<u64, NotReady> {
+    let token = take()?;
     let supply = ledger_core::supply_in(&token.core);
     put(token);
-    supply
+    Ok(supply)
 }
 
 /// The minting account's owner and subaccount, as the core gives them back from its key.
-pub fn minter() -> (Vec<u8>, Vec<u8>) {
-    let token = take();
+pub fn minter() -> Result<(Vec<u8>, Vec<u8>), NotReady> {
+    let token = take()?;
     let minter = ledger_core::minter_in(&token.core);
     put(token);
-    ledger_core::account_of(&minter)
+    Ok(ledger_core::account_of(&minter))
 }
 
 /// The balance of an account, or `None` if it has no key.
-pub fn balance(owner: &[u8], subaccount: &Option<Vec<u8>>) -> Option<u64> {
-    let key = ledger_core::key_of(owner, subaccount)?;
-    let token = take();
-    let balance = ledger_core::balance_in(&token.core, &key);
+pub fn balance(owner: &[u8], subaccount: &Option<Vec<u8>>) -> Result<Option<u64>, NotReady> {
+    let token = take()?;
+    let balance = match ledger_core::key_of(owner, subaccount) {
+        Some(key) => Some(ledger_core::balance_in(&token.core, &key)),
+        None => None,
+    };
     put(token);
-    Some(balance)
+    Ok(balance)
 }
 
 // ---- Transfers
@@ -210,6 +221,8 @@ pub enum Transfer {
     NoKey,
     /// The host gave a caller longer than 29 bytes, which no principal is.
     NoCaller,
+    /// `open` hasn't run.
+    NotReady,
 }
 
 /// Hands the core the request of the message's caller with these fields, at the message's time: none, and the
@@ -250,7 +263,9 @@ pub fn transfer(
         Some(message) => message,
         None => return Transfer::NoCaller,
     };
-    let mut token = take();
+    let Ok(mut token) = take() else {
+        return Transfer::NotReady;
+    };
     let outcome = transfer_at(
         &mut token.core,
         message,
