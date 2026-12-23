@@ -283,6 +283,21 @@ Run it from `rattle/`, with `mops` on the `PATH` as well as the tools of `run.sh
 POCKET_IC_BIN=/path/to/pocket-ic tools/wasm/bench/sha256.sh
 ```
 
+## On step 8
+
+The numbers above were measured at `180f621a5`, on the rotate and `memory.fill` branch at `ca954797f` (step 5). The branch was rebased onto step 8 (`486e8f695`) and both scripts run again there, at `f023e9e03`, with the same tools: Motoko compiler 2.3.1, `sha2` 0.4.0, `wasm-opt` version 133, PocketIC server 15.0.0. Two runs gave the same output.
+
+| | At `180f621a5` (step 5) | At `f023e9e03` (step 8) |
+|---|---|---|
+| The table of results: every count of every task, both paths, both Motoko rows | as above | the same |
+| Module sizes, Rattle and plain, raw and after `wasm-opt` | 2,051 / 1,186; 2,476 / 1,332 | the same |
+| SHA-256: every count of every message | as above | the same |
+| SHA-256 module sizes | 39,643 / 13,306; 39,835 / 13,009 | the same |
+| The probes `statics` and `order`, raw, optimised and plain | 216, 200; 131,336 and 131,320, 216 | the same |
+| Motoko's counts, allocations and module sizes | as above | the same |
+
+Every checksum and digest is right. Steps 6 to 8 changed nothing that these kernels reach: they allocate nothing, so neither `heap`, function pointers as table indices, nor step 7's page runtime is in their modules, and step 8's lowering of rotates and of `memory.fill` was already in the base they were measured on.
+
 ## Running it
 
 From `rattle/`, with `moc`, `wasm-opt`, `wasm-tools` and Cargo on the `PATH`:
