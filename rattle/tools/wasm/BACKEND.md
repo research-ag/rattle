@@ -1,0 +1,982 @@
+# The WebAssembly backend for Rattle
+
+Specification of the whole backend, as it stands after step 6.
+
+## 0. About this document
+
+**What it is.** One document that says what holds now for the whole backend. It describes the tool in `rattle/tools/wasm/` of the fork `research-ag/rattle` at commit `9b6589e33` (branch `wasm-backend-step-6`).
+
+**Status on 2026-12-23.** Steps 1 to 5 are merged into the permanent branch `wasm-backend`. Step 6 (the heap) is on its own branch and under review. What exists only since step 6 is marked "(step 6)". Step 7 (the page runtime) has a task brief, `BRIEF-step-7.md`, and is not built; this document does not describe it yet.
+
+**The step documents stay.** `SPEC.md` (step 1), `SPEC-step-2.md` to `SPEC-step-6.md` and the `NOTES` files are history. They say why a thing was decided and in which order, and they hold the task lists, the probes and the real dumps. The code cites them by section number, so they are neither edited nor renumbered. Section 19 maps this document to them.
+
+**Which one is right.**
+
+- Where this document and a step document disagree, this document is right.
+- Where this document and the code disagree, one of the two has a mistake. Find out which; do not assume.
+- The interpreter is the definition of MIR. PocketIC is the definition of the Internet Computer. Where this document disagrees with either, they are right.
+
+**How it changes.** A later step is a short task brief plus a change to this document, in the same pull request.
+
+**Name in the repository.** `rattle/tools/wasm/BACKEND.md`. `SPEC.md` is step 1's specification and the code cites it, so that name was not reused. A step's task brief is `BRIEF-step-N.md`.
+
+**Words.**
+
+| Word | Meaning |
+|---|---|
+| the tool | The program `mir_to_wasm` |
+| program | A crate with a `main`; its module exports `main` |
+| canister | A library crate with entry points for the Internet Computer |
+| instance | A function together with closed generic arguments; one Wasm function |
+| default path | The MIR optimizer runs before the lowering |
+| plain path | The MIR is lowered as the compiler wrote it |
+| release build | Default path, then `wasm-opt`; the build that counts |
+| class | How a MIR type is represented in Wasm (section 4) |
+| slot | The place of an aggregate in a function's frame |
+| refused | The tool ends with an error and writes no file |
+
+MIR type names such as `U64` are written as MIR writes them. `K` is the number of imports of a module. `SP` is global 0, the stack pointer.
+
+## 1. What the backend is
+
+```
+Rattle source ── compiler (unchanged) ──► one MIR file per crate
+MIR files ── mir_to_wasm ──► module.wasm
+module.wasm ── wasm-opt -O3 ... ──► the release build
+```
+
+Inside the tool:
+
+```
+read the MIR files
+  → check entry points and imports        (canisters only)
+  → run the compiler's MIR optimizer      (default path only)
+  → walk from the roots and number the instances
+  → lay out the statics
+  → lower each instance to a Wasm function
+  → encode the module
+```
+
+The decisions that shape it:
+
+| Decision | Reason |
+|---|---|
+| The backend starts from MIR | MIR has structured control flow (`Block`, `Loop`, `Exit` by depth, `Cond`, `Switch`) and typed locals, which map almost one to one onto Wasm |
+| It is a separate tool, not a step of the compiler | The compiler does not change. Nothing outside `rattle/tools/wasm/` changes. A rebuild of the tool takes seconds, one of the compiler most of an hour |
+| The tool is written in Rattle and links the compiler's crates | No second MIR decoder; the layouts are the compiler's own |
+| The tool is unproved, in the Rust dialect | A proved backend is a research project. In the Rust dialect a mistake of the tool panics instead of corrupting memory |
+| `usize` and pointers are 64 bits; one 64-bit memory | MIR fixes 8-byte pointers and the layouts are those of x86-64, so MIR is used unchanged. The Internet Computer runs 64-bit memories |
+| Aggregates always live in memory | One representation for locals, arguments, results, fields and statics; a copy is a `memory.copy` |
+| A shadow stack with one fixed frame per function | `WithStorage` needs addressable memory; a fixed frame makes `Exit` and `Return` simple |
+| One Wasm function per instance | No tables at run time; the compiler's own bootstrap backend does the same |
+| What the tool does not support, it refuses | It never guesses and never writes a module that it knows to be wrong |
+| The same input gives the same bytes | Builds can be compared and cached |
+| A canister is a library crate; entry points and imports are `extern "C"` items | No new attribute and no change of the front end |
+| The optimizer in front is the compiler's, run once | Its work on MIR, where types and generics are known, cannot be done by `wasm-opt` |
+| `wasm-opt` runs after the tool, outside it | The tool stays small; the scripts run it |
+| The library's allocators are used as they are | No allocator is written for this backend |
+
+## 2. Using the tool
+
+### 2.1 Commands
+
+| Command | Arguments | What it does |
+|---|---|---|
+| `list` | `MIR...` | Prints what each file holds. Follows nothing |
+| `dump` | `CRATE MIR...` | Prints every reached instance of a program, default path |
+| `dump-plain` | `CRATE MIR...` | The same, plain path |
+| `compile` | `CRATE OUTPUT MIR...` | Writes the module of a program, default path |
+| `compile-plain` | `CRATE OUTPUT MIR...` | The same, plain path |
+| `dump-canister` | `MIR...` | Prints every reached instance of a canister, default path |
+| `dump-canister-plain` | `MIR...` | The same, plain path |
+| `canister` | `OUTPUT MIR...` | Writes the module of a canister, default path |
+| `canister-plain` | `OUTPUT MIR...` | The same, plain path |
+
+- `CRATE` is the name of the crate whose `main` is the program's root. A canister needs no crate name: its roots are found in the files.
+- `MIR...` is the MIR file of the crate and of every crate below it. Every command needs at least one.
+- Anything else prints the usage text of nine lines.
+
+### 2.2 Output and errors
+
+- The exit status is success or failure, nothing else.
+- All errors go to standard error, one per line. An unsupported form reads `error: {instance}: unsupported MIR: {text}`.
+- Errors are collected and reported together, in this order: the walk's, the statics', the signatures', the lowerings'. The one exception is `error: more than 50000 instances`, which stands alone.
+- An output file is written only when nothing failed. There is no fallback from the default path to the plain path.
+- A dump command prints its dump even with errors. The error lines are in the dump and on standard error, and the status is failure. A dump does not lower, so it shows no lowering errors.
+
+Messages about files:
+
+- `error: can't read the arguments as UTF-8`
+- `error: can't read {path}: {error}`
+- `error: {path} is damaged, or is the wrong kind of file`
+- `error: {path} was built with other limits than the files before it`
+- `error: can't write {output}: {error}`
+- `error: the module is too large`
+
+`list` prints the path and then, indented by two: `fn {name}[ generic] ({types}) -> {type}`, `type`, `impl`, `thread local` or `static` with a name, `foreign {name}`, and the crossings as `export {symbol} by {name}`, `import {symbol} by {name}` or `crossing {role} by {name}`.
+
+A dump starts with `instances: {n} of {m} functions`. For a canister the imports and exports follow: `imports: 3`, `  import 0 ic0.trap`, `exports: 1`, `  export {export name} = fn {number} {name}`. Then each instance comes with its generic arguments, terms, locals, slots, frame size and body, and at the end the statics, thread locals and table entries.
+
+### 2.3 Bazel rules
+
+Bazel commands run from `rattle/`. The rules are in `rattle/tools/wasm/defs.bzl`.
+
+| Rule | Attributes | Result |
+|---|---|---|
+| `wasm_module` | `program`, `optimized` (default `True`) | `{name}.wasm`, by `compile` or `compile-plain`. The crate name is the target's name up to the first `.` |
+| `canister_module` | `canister`, `optimized` (default `True`) | `{name}.wasm`, by `canister` or `canister-plain` |
+| `wasm_refusal_test` | `program`, `error`, `optimized` | A test: the tool fails, writes no file, and `error` is one whole line of standard error |
+| `canister_refusal_test` | `canister`, `error`, `optimized` | The same for a canister |
+| `crate_mir` | `crate` | The MIR files of the crate and of those below it |
+
+Names: `{name}_wasm` is a module of the default path and `{name}_plain_wasm` one of the plain path. `{name}_test` is a refusal test on the default path and `{name}_plain` one on the plain path.
+
+### 2.4 The four builds
+
+| Mark in the scripts | MIR optimizer | `wasm-opt` |
+|---|---|---|
+| none: **the release build** | yes | yes |
+| `no wasm-opt` | yes | no |
+| `plain` | no | no |
+| `plain, wasm-opt` | no | yes |
+
+The `wasm-opt` call is the same everywhere:
+
+```
+wasm-opt -O3 --optimize-instructions --enable-memory64 --enable-bulk-memory
+```
+
+`--optimize-instructions` has to be on the same command line as `-O3`. Given as a second call it runs at a lower level and makes some modules worse.
+
+The release build is what a user gets. Every test, count and benchmark runs on it. The plain path stays as the reference and is tested too (rule R24), because no theorem covers the optimizer and because the optimizer folds most test programs into `main`, so only the plain path exercises the tool's own generics, calls and value passing.
+
+### 2.5 What is needed to build and test
+
+- An x86-64 Linux machine. The compiler builds and runs nowhere else. A first build of the compiler takes four to six hours; the release `rattle-build-3237c14` of the fork holds a built one.
+- The tools below. No script checks a version; these are the ones the counts were taken with. The one pin is the runner's `pocket-ic = "=15.0.0"`.
+
+| Tool | Version | Used by |
+|---|---|---|
+| `wasm-tools` | 1.264.0 | validation, `handmade.wat` |
+| `wasmtime` | 51.0.2 | running programs |
+| `wasm-opt` (Binaryen) | 133 | the release build |
+| PocketIC server | 15.0.0 | running canisters; path in `POCKET_IC_BIN` |
+| Cargo | 1.97.0 | the runner |
+
+Every module passes `wasm-tools validate` without flags.
+
+## 3. The tool's parts
+
+All paths are under `rattle/tools/wasm/`.
+
+| File | Holds |
+|---|---|
+| `src/main.rt` | The commands, reading files, `list` |
+| `src/types.rt` | Types and their classes. Every question about a type goes through an `Environment` and the one `layout::Types` table |
+| `src/owned.rt` | Wrappers over `Types` that give an error for a handle the table does not own |
+| `src/frame.rt` | The frame plan of a function |
+| `src/program.rt` | The walk: instances, their numbers, the one resolver of calls |
+| `src/lower.rt` | MIR to Wasm |
+| `src/statics.rt` | Layout and bytes of statics and thread locals |
+| `src/crossings.rt` | Reading the records of `extern "C"` exports and imports |
+| `src/canister.rt` | Entry points, the system API table, imports and exports |
+| `src/optimize.rt` | The one call into the compiler's optimizer |
+| `src/dump.rt` | The text of a dump, and the type names used in errors |
+| `encoder/` | The crate `wasm_encoder`: sections, instructions, LEB128 |
+| `defs.bzl`, `BUILD.bazel` | The rules of 2.3 and the tool's target |
+| `tests/` | Test programs, their lists and `check.sh` |
+| `canisters/` | Test canisters, `ic0.rt`, `cases.txt`, the runner, `check.sh`, `measure.sh` |
+
+The tool is `rattle_binary(mir_to_wasm, proved = False, const_eval = True, logic = "//compiler:backend_logic")`. It links these crates of the compiler: `foreign`, `layout`, `mir_library`, `backend`, `mir_optimizer`, `apply`, `codegen`, `base`, `file_header`, `encoding`, `goal_lemmas`, `limits`, `mir`, `pool`; and `//library/std` and `wasm_encoder`.
+
+A MIR file is read as: file header, versions, limits, then the encoded pair of a `codegen::Unit` and a `mir_library::Foreign`. All files of one run must have been built with the same limits.
+
+## 4. Types and classes
+
+Every MIR type has a class. The class says how a value is held.
+
+| MIR type | Class | Wasm type | Size, alignment |
+|---|---|---|---|
+| `Unit` | `Unit` | none | 0, 1 |
+| A declared type without variants, such as `!` | `Never` | none | 0, 1 |
+| `Bool` | `Bool` | `i32`, 0 or 1 | 1, 1 |
+| `U8`, `I8` | `Int` | `i32` | 1, 1 |
+| `U16`, `I16` | `Int` | `i32` | 2, 2 |
+| `U32`, `I32` | `Int` | `i32` | 4, 4 |
+| `U64`, `I64`, `Usize`, `Isize` | `Int` | `i64` | 8, 8 |
+| `RawPointer`, `NonNull` | `Pointer` | `i64`, the address | 8, 8 |
+| Struct, tuple, enum, array | `Memory` | none; it lives in memory | from the compiler's layout |
+| `MaybeUninit<T>` | The class of `T`; if that is `Memory`, the layout of the `MaybeUninit` itself | | |
+| `U128`, `I128`, floats, SIMD | refused | | |
+
+Rules:
+
+- **Canonical form.** A narrow integer is held in an `i32` in canonical form at all times: zero-extended if unsigned, sign-extended if signed. Every operation that can leave that form normalizes its result. This keeps comparisons, divisions and shifts of narrow types right.
+- **Layouts come from the compiler.** Sizes, field offsets, field order, padding, tags and niches are those of `//compiler/backend/abi/layout`, the same as the interpreter and the x86-64 backend use. A tag has 0, 1, 2, 4 or 8 bytes.
+- **Alignment.** An aggregate aligned to more than 16 bytes is refused (`MAX_ALIGN`), as a local and as a parameter. Memory from an allocator can have any alignment.
+- **Zero-sized aggregates** are `Memory` of size 0. They have a slot address, and a copy of one emits no copy.
+- **Wide references** such as slices are aggregates of two words.
+- **Function pointers** are of class `Pointer` and hold a table index (section 10.4).
+- **A type is asked for through the instance's environment**, never by looking at a function's terms directly (rule R13). The same `Term(0)` is `U8` in one instance and a struct in the next.
+
+## 5. Memory
+
+A module has one memory, memory 0, with 64-bit addresses and no maximum. The Internet Computer allows a canister only this one.
+
+| Addresses | Use |
+|---|---|
+| 0 to 65,535 | Nothing. No object ever has an address here |
+| 65,536 to 1,114,111 | The stack: 1 MiB, growing down. `SP` starts at 1,114,112 |
+| from 1,114,112 | The statics, then the thread locals (section 9) |
+| the pages after those | The heap. These pages exist only after a `memory.grow` |
+
+Constants:
+
+| Name | Value | Meaning |
+|---|---|---|
+| `STACK_LIMIT` | 65,536 | Lowest address of the stack |
+| `STACK_TOP` | 1,114,112 | First value of `SP` |
+| `STATICS_BASE` | 1,114,112 | Address of the first static and of the data segment |
+| `MAX_FRAME` | 1,048,576 | Largest frame |
+| `FRAME_ALIGN` | 16 | Frame sizes are rounded up to it |
+| `MAX_ALIGN` | 16 | Largest alignment of an aggregate |
+| `MAX_INSTANCES` | 50,000 | Most instances of a module |
+| `PAGE` | 65,536 | A Wasm page |
+
+- The memory's first size is the pages up to the end of the data, at least up to the stack's top: 17 pages for a module without statics.
+- Only `MapPages` grows the memory (section 13). Nothing shrinks it; Wasm has no way to.
+- There is one global, `SP`, a mutable `i64`.
+
+## 6. Functions
+
+### 6.1 Locals
+
+The Wasm locals of a function, in order:
+
+1. The result pointer, an `i64`, only if the result is of class `Memory`. It is local 0.
+2. The parameters in order: an `i32` or `i64` by class; an `i64` address for `Memory`; none for `Unit` and `Never`.
+3. The MIR variables that have a value, in order. Variables of class `Memory`, `Unit` and `Never` get no Wasm local.
+4. `fp` (`i64`), `t32` (`i32`), `t64` (`i64`): the frame pointer and two scratch locals. Always all three.
+5. Three more, `i64`, `i64`, `i32`, only in a function with a guarded fill or copy (section 7.9). (step 6)
+
+A variable of an unsupported type is an error only where it is used. Its layout has to exist all the same: at entry the tool checks that every term of the environment has a value and that the result, each parameter and each variable has a layout, even in a branch that never runs. The interpreter does the same.
+
+### 6.2 The frame
+
+A function's frame has one slot for each MIR local of class `Memory`, parameters included, in order, and then one for each `WithStorage`, in the order in which the body names them. Each slot starts at its type's alignment. No slot is shared or reused. The size is rounded up to 16. A function with any slot, even of size 0, has a frame of at least 16 bytes, so that a zero-sized slot has a real address. A frame above `MAX_FRAME` is refused.
+
+A slot's address is `local.get fp`, followed by `i64.const offset ; i64.add` unless the offset is 0.
+
+Prologue, for a frame of `F` bytes; nothing if `F` is 0:
+
+```
+global.get 0 ; i64.const F+65536 ; i64.lt_u ; if ; unreachable ; end
+global.get 0 ; i64.const F ; i64.sub ; local.tee fp ; global.set 0
+```
+
+So a function with a frame checks the stack on entry and traps with `unreachable` when it would pass `STACK_LIMIT`. A function without a frame has no check.
+
+After the prologue each `Memory` parameter of a size above 0 is copied into its slot: slot address, `local.get parameter`, `i64.const size`, `memory.copy`.
+
+Epilogue, before each `return`; nothing if `F` is 0:
+
+```
+local.get fp ; i64.const F ; i64.add ; global.set 0
+```
+
+Every body ends with an `unreachable` after its last statement.
+
+### 6.3 The calling convention
+
+| Class | As a parameter | As a result |
+|---|---|---|
+| `Unit`, `Never` | Not passed | No result |
+| `Bool`, integers, pointers | By value, one Wasm value | One Wasm value |
+| `Memory` | The `i64` address of the caller's slot. The callee copies it into its own slot on entry, so the caller's value never changes | A hidden first parameter: the `i64` address of the caller's target slot. The callee writes it at `Return`. No Wasm result |
+
+- A Wasm function has at most one result. Multi-value is not used.
+- A call pushes the target address if there is one, then the arguments in order, then `call`, then a `local.set` if the target has a value.
+- The Wasm function index of instance `j` is `K + j`. An import has its own index below `K`.
+- There are no wrappers. A program's instance 0 is `main` itself, exported as `main`; `main` has no generic parameters, no parameters and the result `U8`, so the export has type `() -> i32`. A canister's entry points are exported as they are, with type `() -> ()`.
+
+## 7. Lowering
+
+An instance is lowered as it is: the tool merges no instances, removes no branches and inlines nothing (rule R17). Code that can never run for an instance's types is lowered like any other, and a refused form in it refuses the instance.
+
+In the tables `[x]` is the code that pushes operand `x`, and `w` stands for `i32` or `i64` by class.
+
+### 7.1 Statements
+
+| Statement | Wasm |
+|---|---|
+| `Assign(local, rvalue)` to a value | The rvalue, then `local.set`. Nothing is set for `Unit` |
+| `Assign` to a `Memory` local | The rvalue writes into the slot (7.5) |
+| `Store(place, operand)` | The place's address, then `[operand]` and a store; a `memory.copy` for an aggregate |
+| `Call` | Section 6.3 |
+| `WithStorage(local, _, body)` | The slot's address, `local.set local`, the body. No code at its end |
+| `Cond(test, a, b)` | `[test] ; if ; a ; else ; b ; end` |
+| `Switch(test, arms, otherwise)` | A chain of `if`s, one per arm. An arm's test is `[test] ; const key ; w.eq` for each key, joined by `i32.or`. `otherwise` is innermost. No `br_table` |
+| `Block(body)` | `block ; body ; end` |
+| `Loop(body)` | `loop ; body ; br 0 ; end` |
+| `Exit(depth)` | `br n`. `depth` counts MIR blocks and loops only; `n` counts every open Wasm frame |
+| `Return(value)` | The value, or a copy to the result pointer (none for size 0); the epilogue; `return` |
+| `Abort(_)`, `Unreachable` | `unreachable` |
+| `Bulk` | Section 7.9 |
+
+Every `block`, `loop` and `if` has the empty block type.
+
+### 7.2 Operands
+
+- `Copy(local)`: `local.get`. A `Memory` local is never pushed as a value.
+- `Constant(ty, bits)`: `i32.const` or `i64.const` of the canonical value. `Unit` emits nothing. A constant of a pointer type is its bits. (step 6)
+
+### 7.3 Places, loads and stores
+
+A place is `[pointer]` followed by its projections:
+
+- `Field(variant, i)` adds the field's offset, unless that is 0.
+- `Element(i)` and `Further(i)` add `[i] * size`. The multiplication is left out for size 1. The arithmetic wraps and nothing checks a bound. The index is a 64-bit integer.
+- `Unaligned` emits nothing.
+
+| Class | Load | Store |
+|---|---|---|
+| `Bool`, `U8` | `i32.load8_u` | `i32.store8` |
+| `I8` | `i32.load8_s` | `i32.store8` |
+| `U16` | `i32.load16_u` | `i32.store16` |
+| `I16` | `i32.load16_s` | `i32.store16` |
+| `U32`, `I32` | `i32.load` | `i32.store` |
+| 64-bit integers, pointers | `i64.load` | `i64.store` |
+| `Unit`, `Never` | `drop` | `drop` |
+
+The alignment hint and the offset of every load and store are 0.
+
+### 7.4 Rvalues into a value
+
+| Rvalue | Wasm |
+|---|---|
+| `Operand` | `[a]` |
+| `Unary`, `Binary`, `Cast`, `TruncatingCast` | Sections 7.6 and 7.7 |
+| `Extract(local, variant, i)` | The slot's address, the offset, a load |
+| `VariantOf(local)`, `VariantAt(place)` | The address, then the tag is read and turned into the variant's number (below). Result `U32` |
+| `Load(place)` | The address, a load |
+| `AddressOf(place)` | The address |
+| `SizeOf(ty)`, `AlignOf(ty)` | `i64.const` from the layout |
+| `ConstValue(term)` | `i64.const` |
+| `StaticPointer(id)`, `ThreadLocalPointer(id)` | `i64.const address` |
+| `FunctionPointer(target)` | `i64.const` of the target's table index (section 10.4) |
+| `Intrinsic` | Section 7.8 |
+
+Reading a variant: if the type has no tagged variant, the address is dropped and the result is the constant of the untagged variant. Otherwise the tag is loaded into `t64` (`i64.load8_u`, `i64.load16_u`, `i64.load32_u` or `i64.load`). The result starts as the untagged variant, or the first tagged one if there is none, and for each tagged variant a `select` replaces it when the tag equals that variant's number.
+
+### 7.5 Rvalues into an aggregate
+
+- `Operand(Copy)`: a `memory.copy` from slot to slot. Nothing if source and target are the same or the size is 0.
+- `Construct(ty, variant, operands)`: each field is written at its offset, in order, then the tag if the variant has one. No temporary is used.
+- `Extract`, `Load`: a `memory.copy` into the slot.
+- `Intrinsic Repeat`: `t64` counts from the length down to 0 and each round writes one element.
+- A copy needs equal sizes on both sides.
+
+### 7.6 Operators
+
+Operands are `Bool` or integers of the class of the operator's type.
+
+| Operator | Modes and types | Wasm |
+|---|---|---|
+| `Not` | `Bool`; integers | `i32.eqz`; xor with -1, then normalize |
+| `Neg` | integers | `0 - a`, then normalize |
+| `TrailingZeros` | `U32`, `U64` only | `i32.ctz`, `i64.ctz` (step 6) |
+| `Add`, `Sub`, `Mul` | `Strict`, `Wrapping`; integers | `w.add`, `w.sub`, `w.mul`, then normalize |
+| `Div` | `Strict`: integers. `Wrapping`: all but `I32`, `I64` | `w.div_s` or `w.div_u`, then normalize |
+| `Rem` | `Strict`, `Wrapping`; integers | `w.rem_s` or `w.rem_u` |
+| `BitAnd`, `BitOr`, `BitXor` | `Bool`, integers | `w.and`, `w.or`, `w.xor` |
+| `Shl`, `Shr` | `Strict`, `Wrapping`; integers | The amount is converted to the value's Wasm type and masked with 7 or 15 for 8 and 16 bits. `w.shl` then normalize; `w.shr_s` or `w.shr_u` |
+| `Eq`, `Ne`, `Lt`, `Le`, `Gt`, `Ge` | `Bool`, integers | The signed or unsigned comparison. Result `Bool` |
+| `ThreeWay` | integers | `(a > b) - (a < b)`. Result `I8` |
+| `Min`, `Max` | `Strict`; integers | `[b][a][b][a]`, a comparison, `select` |
+| `Add` | `Saturating`; `U64` only | `-1`, `a+b` kept in `t64`, `t64 <u a`, `select` (step 6) |
+| `Sub` | `Saturating`; `U64` only | `0`, `a-b`, `a <u b`, `select` (step 6) |
+| `Mul` | `Saturating`; `U64` only | `-1`, `a*b`, `a >u (-1 /u (b + (b == 0)))`, `select` (step 6) |
+
+- **`Strict` mode has no check.** An overflow that the interpreter calls a fault wraps here. The same holds for an index out of range. A correct program has no faults; the two paths, and this backend and the interpreter, agree only for code without them.
+- A division by zero traps through Wasm's own trap.
+- Operators on pointers are refused. `usize` counts as `U64`.
+
+### 7.7 Casts
+
+`Cast` and `TruncatingCast` are the same code, from `Bool` or an integer to an integer:
+
+| From, to | Wasm |
+|---|---|
+| 32 bits to 32 bits | Normalize to the target |
+| 32 bits to 64 bits | `i64.extend_i32_s` for a signed source, else `i64.extend_i32_u` |
+| 64 bits to 32 bits | `i32.wrap_i64`, then normalize |
+| 64 bits to 64 bits | Nothing |
+
+Casts to `Bool` and casts to or from pointers are refused.
+
+### 7.8 Intrinsics
+
+| Intrinsic | Wasm |
+|---|---|
+| `Addr` | The pointer itself, as `U64` |
+| `WithAddr` | The second operand, the address |
+| `AtomicLoad`, `AtomicStore` | A plain load or store. The ordering is ignored |
+| `Swap` | Load into a scratch local, store, the old value |
+| `CompareExchange` | Load the old value, store the new one if the old equals the expected, the old value |
+| `Fetch` | Only `Add(Wrapping)` on integers: load, add, store, the old value |
+| `Transmute(from, to)` | Only from an aggregate to a value of the same size: a load from its slot |
+| `MapPages(size)` | Section 13.2 (step 6) |
+| `UnmapPages(pointer, size)` | Both operands are evaluated and dropped (step 6) |
+| `RemapPages(pointer, size, new)` | All operands are evaluated and dropped; the result is 0, null (step 6) |
+| `SystemCall` named `report` | Section 11.6 |
+
+Atomics take `Bool`, integers and pointers. They are plain accesses because a Wasm instance and a canister have one thread.
+
+### 7.9 Bulk operations
+
+Operands are a target, a source or a byte, and a size.
+
+- `FillBytes`, `CopyNonoverlapping`, `CopyBytes`: if the size is a constant above 0, the three operands and then `memory.fill` or `memory.copy`. Otherwise the operands go into the three extra locals of 6.1 and the size into `t64`, and the operation is guarded:
+
+  ```
+  block ; local.get t64 ; i64.eqz ; br_if 0 ; get ; get ; get ; memory.fill or memory.copy ; end
+  ```
+
+  The guard is needed because Wasm checks the range of a bulk operation even for a size of 0, while Rattle allows any pointer there. (step 6)
+- `CompareBytes` into an `I8` local: a loop over the bytes with the index in `t64` and `(a > b) - (a < b)`, unsigned, in `t32`. It stops at the first difference. Equal ranges give 0.
+
+## 8. Refused forms
+
+Each line is the text after `unsupported MIR: `. A form enters this backend only with a test that reaches it (rule R12), so much of this list is forms that no test program has needed yet.
+
+**Types.** `the type U128`, `the type I128`, `the type Float(Binary64)` and other scalars; `a SIMD type`; `an alignment of {n} bytes`; `a type without a layout: {error}`.
+
+**Statements.** `Vector`, `ReadConstant`, `WithWitness`, `Label`.
+
+**Rvalues.** `MulAdd`, `SaturatingCast`, `BitCast`, `RoundingCast`, `ChooseBits`, `SizeFrom`, `AlignFrom`, `IsSame`, `CFunctionPointer`, `TablePointer`, `a Construct into a value`.
+
+**Operands.** `WideConstant`; `an aggregate operand`; `a constant of an aggregate type`.
+
+**Operators.** `Unary {op} on {class}`, `Binary {name} in {mode} mode on {class}`, `a cast from {class} to {class}`, `a shift by a {class}`. In words: every comparison and operator on pointers; `Div` in `Wrapping` mode on `I32` and `I64`; checked modes; saturating forms other than unsigned 64-bit; leading-zero and population counts; every operator on 128-bit integers and floats.
+
+**Intrinsics.** `the intrinsic {name}` for all not in 7.8, among them every system call but `report`, `Offset` and `Distance`; `Fetch with {operator}` for all but a wrapping add; `a Transmute from {class} to {class}` for all but aggregate to value.
+
+**Calls.** `an indirect call`; `an indirect C call`; `a method call through a table`; `a generic argument that comes from a table`; `a call to a function that has no MIR`; `a call to an import that fits no row of the table`.
+
+**Function pointers.** `a pointer to a function that has no MIR`; `a pointer to an import function`.
+
+**Functions.** `a coroutine's entry`; `a frame above the stack's size`.
+
+**Statics.** `a static with a function pointer`; `a static with a table pointer`; `statics of 4 GiB or more`.
+
+**The program as a whole.** `error: more than 50000 instances`; `error: {crate}::main isn't a function that can be main`; `error: {name}: calls a function that has no MIR`.
+
+The tool has more refusal texts for MIR that does not fit its own types, such as `a condition that isn't a Bool`. Correct MIR does not reach them. Seven texts start with `internal error:`; they mean a mistake in the tool.
+
+Canisters add the refusals of section 11.
+
+## 9. Statics and thread locals
+
+**Which.** The statics that a reached function names through `StaticPointer`, in the order in which the functions are numbered and the statements stand, and then the statics that their constants point to. A static that nothing reaches is not in the module.
+
+**Where.** In that order from `STATICS_BASE`, each at its alignment. A zero-sized static gets an address and takes no room.
+
+**Thread locals.** There is one thread, so a thread local is one writable static of zeros. They follow the last static, in the order in which functions first name them. Only the type of a thread local is read; its bytes are zeros. (step 6)
+
+**Data.** One buffer from `STATICS_BASE` to the last end, little-endian, written as one active data segment. Statics are in place when the module is instantiated; no instruction writes them. Nothing protects a read-only static.
+
+**Constants** that a static can hold: scalars up to 64 bits and pointers; aggregates, with fields, tag and zero padding; repeated elements; and a pointer to another static plus an offset, written as that static's address.
+
+Refused: a static with a function pointer or a table pointer; statics and thread locals of 4 GiB or more in all; a static without a declaration.
+
+A canister's statics are its state between messages (section 11.7).
+
+## 10. Instances, generic code and the walk
+
+### 10.1 Instances
+
+A generic function has no single Wasm function. An **instance** is a function id with its generic arguments, each a closed type, number or witness, held as a handle of the compiler's `Types` table. Each instance becomes one Wasm function. A function without generic parameters has exactly one instance.
+
+- Nothing is cached by function alone (rule R15). A class, a layout, a signature, a frame plan, a field offset and a number each belong to an instance.
+- Instances with equal code are not merged. `swap` for `U8` and for `I8` are two functions.
+- `&T` as a generic argument is a plain pointer, so `keep::<&u8>` and `keep::<&u64>` are one instance.
+- An instance's name in errors and dumps is the function's name, followed by ` with [{arguments}]` if it has any, for example `core::mem::swap with [U32]`. Deep type names are cut at depth 8, so two names can print alike; the numbers stay distinct.
+
+### 10.2 The walk
+
+The roots are `main` for a program and the entry points for a canister, in the order of their export names. Roots have no generic arguments and get the numbers 0, 1, 2 and so on.
+
+The walk takes the instances in number order. For each it reads the body in statement order, nested bodies in place, and resolves every `Call` and every `FunctionPointer` under the instance's environment. A callee not seen before gets the next number. So the number of an instance is fixed by the program alone, and no hash map's order decides anything (rule R6).
+
+Before an instance is added the count is compared with `MAX_INSTANCES`. At the limit the walk stops with the one line `error: more than 50000 instances`. The Internet Computer refuses a module with more functions, and a program with endless instances has to end in an error.
+
+### 10.3 Resolving a call
+
+One function, `program::resolve`, turns a call's target into a callee. The walk, the lowering and the dump all ask it, and nothing else does (rule R14). It also says whether the callee is an import (section 11.4).
+
+| Target | Result |
+|---|---|
+| `Function(id, arguments)` | That function with the values of the arguments |
+| `Method(source, trait, index, own)` with a known witness | The compiler's `Types::method` gives the implementing function and its arguments; the call's own arguments are added after them |
+| `Method` with a witness from a table | Refused: `a method call through a table` |
+| `Indirect`, `IndirectC` | Refused |
+
+- A generic argument has to be known in the caller. One that comes from a table is refused.
+- A trait method on a known type is therefore a direct call. No table exists at run time.
+- A closure is a type of its own with an implementation of `Fn`, so calling one is a `Method` call like any other.
+- **Dropping needs no special code.** In MIR a drop is an ordinary call: a direct call where the type is known, a `Method` call of the `Drop` trait in generic code.
+
+### 10.4 Function pointers (step 6)
+
+A `FunctionPointer` makes its target an instance like a callee. The module gets one function table. Its entries are the instances that some reached code takes a pointer to, each once, in the order first met. Entry 0 stays null and the entries start at 1, so that the value of a pointer is never 0 and `Option<fn>` keeps working.
+
+A pointer can be made, stored and passed, and an `Option` of one can be tested. **It cannot be called**: an indirect call is refused, and nothing reads the table yet. A pointer to an import function is refused.
+
+## 11. Canisters
+
+### 11.1 What a canister is
+
+Nothing in the language or the compiler is specific to canisters. A canister is a library crate:
+
+- An **entry point** is a `pub extern "C"` function with an export name, for example `#[unsafe(export_name = "canister_query_greet")]`.
+- A **system call of the Internet Computer** is an import declared in an `unsafe extern "C"` block with a link name, for example `#[link_name = "ic0_msg_reply"]`. A crate with such a block needs `rust_deps = []` in its `rattle_library`.
+
+Only the tool's `canister` commands give these names a meaning. A canister cannot run natively or in the interpreter, because nothing there provides the imports. Canisters are tested in PocketIC only. Logic that should also run natively belongs in ordinary functions, with the entry points as thin wrappers.
+
+### 11.2 Crossings
+
+For each `extern "C"` function and each import the front end adds a static with the id `{function id}.child("extern-crossing")`. Its bytes are a `foreign::Crossing`: the function, its path, a role and the linker symbol. Before the walk the tool reads these statics. It ignores one that cannot be read or that names another function. It uses the roles `Entry` and `Import`.
+
+### 11.3 Entry points
+
+A crossing with the role `Entry` and a symbol that starts with `canister_` is an entry point.
+
+| Symbol | Export name |
+|---|---|
+| `canister_init` | `canister_init` |
+| `canister_update_` and a name of at least one byte | `canister_update ` and the name |
+| `canister_query_` and a name of at least one byte | `canister_query ` and the name |
+| any other symbol that starts with `canister_` | refused |
+
+- Only the first underscore after `canister_update` or `canister_query` becomes the space: `canister_query_get_count` is the query `get_count`.
+- An entry point has no generic parameters, no parameters and the result `Unit`.
+- There is at least one entry point, and no two have the same export name.
+- Entry points are sorted by export name, bytewise. That is their order as roots and as exports.
+- An exported symbol that does not start with `canister_` is an ordinary function: compiled only if called, never exported.
+
+### 11.4 The system API
+
+The table is closed (rule R19). The import's module is `ic0` and its name is the symbol without `ic0_`.
+
+| Row | Symbol | Signature |
+|---|---|---|
+| 0 | `ic0_trap` | `(i64, i64) -> ()` |
+| 1 | `ic0_msg_arg_data_size` | `() -> i64` |
+| 2 | `ic0_msg_arg_data_copy` | `(i64, i64, i64) -> ()` |
+| 3 | `ic0_msg_reply_data_append` | `(i64, i64) -> ()` |
+| 4 | `ic0_msg_reply` | `() -> ()` |
+| 5 | `ic0_msg_reject` | `(i64, i64) -> ()` |
+| 6 | `ic0_debug_print` | `(i64, i64) -> ()` |
+| 7 | `ic0_performance_counter` | `(i32) -> i64` |
+
+- **An import function is the import.** A call of it becomes a `call` of the Wasm import with the row's signature. Its MIR body is never lowered.
+- An import function fits its row if no parameter and no result is an aggregate and its Wasm signature is the row's.
+- A module imports row 0 always, as import 0, and then only the rows that the walk reached, in the table's order. Every canister can reach a panic, and a fixed place for `ic0.trap` keeps the numbering simple.
+- On the default path the optimizer inlines an import function's body, which is one call of an adapter without MIR. So every function that an import function's body calls directly gets the same row. The one resolver of 10.3 then says "import" for both.
+
+### 11.5 A canister's module
+
+- Imports: only functions of `ic0`, as above.
+- Exports: each entry point in order, as function `K + j`, and then `memory`. No `main` and no other function.
+- Everything else is as for a program.
+
+What the Internet Computer asks of a module, as far as it matters here: entry points have type `() -> ()` and a name with exactly one space; no other export may start with `canister_`; imports come only from its list; there is at most one memory. It may refuse a module with more than 50,000 functions, 1,000 globals, 1,000 exported methods or 200 imports.
+
+### 11.6 Panics and traps
+
+`core::panicking::report` is the one system call this backend lowers. It gets the text of a panic.
+
+| | In a canister | In a program |
+|---|---|---|
+| `SystemCall report(pointer, size)` | `[pointer] [size] call 0`, that is `ic0.trap`; then `i64.const 0` | `[pointer] drop [size] drop`; then `i64.const 0` |
+| `Abort(_)` of any kind | `unreachable` | `unreachable` |
+
+What a caller of a canister sees, always with reject code 5:
+
+- A panic: the text, starting with `panicked: `, inside PocketIC's sentence about `ic0.trap`.
+- `ic0::trap(text)`: the text, in the same sentence.
+- Any other abort, such as running out of memory or stack: `Canister trapped: unreachable`.
+
+A program's module prints no panic text; it only traps. That is a known difference from the native program.
+
+### 11.7 State and messages
+
+These properties of the Internet Computer are what the cases check:
+
+- Memory, its size and the globals persist from one message to the next. So statics and the heap are the canister's state.
+- A message that traps loses all its changes, memory growth included. A query's changes are dropped.
+- `memory.grow` gives -1 when the canister cannot have the pages.
+- A canister pays for its memory by size, also for pages it grew and does not use.
+- An upgrade starts with fresh memory. **Heap and statics are lost when the code changes.**
+- A query method can also be called as an update.
+- `msg_reply` can be called at most once in a message.
+
+State is held in statics: an atomic for a scalar, an `ic0::State<T>` for a value with heap memory.
+
+### 11.8 The library `ic0`
+
+`canisters/ic0.rt` is test support for the canisters of this folder, not a published library. It declares the eight imports and offers:
+
+| Item | What it does |
+|---|---|
+| `argument_size() -> usize` | Size of the message's argument |
+| `argument(buffer: &mut [u8]) -> usize` | Copies the whole argument and gives its size. Traps with `argument too long` if it does not fit |
+| `argument_part(offset: usize, buffer: &mut [u8]) -> usize` | Copies from `offset` as much as fits and gives the count; 0 at or past the end. It calls the system only for a count above 0, since the system rejects an offset past the end even for no bytes (step 6) |
+| `reply(bytes: &[u8])` | `msg_reply_data_append`, then `msg_reply`. Once per message |
+| `reject(text: &[u8])` | `msg_reject`; the caller sees code 4 and the text |
+| `print(text: &[u8])` | `debug_print` |
+| `performance_counter(kind: u32) -> u64` | Kind 0: instructions of the message so far |
+| `trap(text: &[u8]) -> !` | `ic0.trap` |
+| `le_bytes`, `from_le_bytes` | A `u64` to and from eight little-endian bytes |
+| `State<T>` with `new` (`const`) and `with` | A value kept between messages in a static, behind a `RefCell`. A `with` inside a `with` panics instead of aliasing (step 6) |
+
+Arguments and replies are raw bytes. There is no Candid.
+
+### 11.9 Refusals
+
+- `error: no canister method is exported`
+- `error: {name}: the export {symbol} is not an entry point that this tool knows`
+- `error: {name}: an entry point takes no parameters and returns nothing`
+- `error: two functions are exported as {export name}`
+- `error: {name}: the import {symbol} is not in the table of the system API` (only if the walk reaches it)
+- `error: {name}: the import {symbol} has another signature than the table's` (only if the walk reaches it)
+- `error: the optimizer dropped the entry point {export name}`
+
+The first four are found before the walk and before the optimizer, so both paths refuse with the same lines.
+
+## 12. The optimizer in front, and `wasm-opt` behind
+
+### 12.1 What runs
+
+On the default path the tool makes one call into the compiler's optimizer, the one of `-O3`, through public items only:
+
+1. All functions and declarations of all units are handed over as one crate.
+2. `backend::rewrite_crate(ItemId::root("the entry points"), ..., Budget::large(), pool)` with a pool of one thread, so that the same input gives the same bytes (rule R26).
+3. `apply::apply` gives the units back: a crate with what the optimizer wrote, then the units as given without the functions it changed.
+
+The lowering that follows is the plain path's, on these units.
+
+### 12.2 What does not run
+
+None of the compiler's whole-program passes run: no pruning, no folding or emptying of statics, no hints, no profile. They assume one `main`: they keep what one `main` reaches and fold a static's loads as if `main` were the only code. A canister has many entry points that share statics across messages.
+
+`Budget::large()` is used unchanged. In it the optimizer does not assume that it sees all calls, so every function of the crates is kept, also an entry point that the canister calls itself.
+
+### 12.3 Order of the steps
+
+- **A program.** `main` is found on the units as given, so its error is the plain path's. The optimizer runs with `main` as the root. `main` is found again by its id and is instance 0.
+- **A canister.** Entry points and imports are checked on the units as given. The adapters are added to the imports. The optimizer runs with the entry points as roots. Each entry point is found again by its id. Then the walk, the linking and the exports are the plain path's, with the same export names in the same order.
+
+Errors of this stage: `error: there is no crate to optimize` and `error: the optimizer's result does not fit the crates: {misfit}`.
+
+### 12.4 What to know about it
+
+- The optimizer may assume that code has no faults: an unchecked index is in range and a strict operator does not overflow.
+- Optimized MIR needed no form that plain MIR lacks.
+- Copies of a function that only a descriptor leads to are not added. A call of one is refused with `calls a function that has no MIR`. This matters once `dyn` comes in.
+- The two paths can differ in what they refuse. `refuses_dyn` is refused on the plain path; on the default path the optimizer resolves its calls and the module is valid and right.
+- Replies of a canister are the same on both paths. Instance counts and module sizes are not.
+- A `canister` run takes about 0.5 s, a `canister-plain` run 0.02 s.
+
+### 12.5 `wasm-opt`
+
+The scripts run `wasm-opt` with the flags of 2.4; the tool never calls it. It works on the module alone and knows nothing of types or generics. It removes an import that nothing calls, so a release build may lack the `ic0.trap` that the tool always writes as import 0.
+
+## 13. Allocators and pages (step 6)
+
+### 13.1 Allocators
+
+`Box` and `Vec` reach four functions of the crate `global`: `allocate`, `allocate_zeroed`, `deallocate` and `reallocate`. A crate defines them with one line. **Each program and canister that allocates names one of the library's allocators** (rule R29). Without the line the functions have no MIR and the tool refuses the crate.
+
+| Allocator | Line | Behaviour |
+|---|---|---|
+| `bump::PerThread` | `#[global_allocator] static HEAP: PerThread = PerThread;` | Cuts blocks from 64 KiB chunks. Never frees: a canister with it grows with every message that allocates and commits |
+| `heap::Heap` | `#[global_allocator] static HEAP: Heap = Heap;` | Reuses freed blocks. The allocator to use for a canister that lives long |
+
+Both come with Rattle and are used as they are (rule R28). No allocator is written for this backend and none is copied into the tool's folder.
+
+`heap` is modelled on mimalloc. It takes memory from the host in segments of 2 MiB, each at a multiple of 2 MiB. A segment is cut into pages of 64 KiB, 512 KiB or the whole segment, and a page serves blocks of one size. A block above about 252 KiB gets a mapping of its own, in multiples of 512 KiB; freed, such a block is kept for reuse in one of a fixed number of slots.
+
+### 13.2 Pages
+
+The page operations are MIR intrinsics. They are not calls to the host: `memory.grow` is a Wasm instruction, and the Internet Computer has no call that takes a page back.
+
+| Intrinsic | Lowering |
+|---|---|
+| `MapPages(size)` | `pages = size > 0xFFFFFFFF0000 ? 0x1000000000000 : (size + 65535) >> 16`; `memory.grow`; the result is the old size in bytes, or 0 (null) if the grow gave -1 |
+| `UnmapPages(pointer, size)` | Nothing. The operands are evaluated and dropped |
+| `RemapPages(pointer, size, new)` | Nothing; the result is null, which the caller answers by copying |
+
+New pages are zeros and start at a multiple of 64 KiB, which meets what `MapPages` promises.
+
+### 13.3 Running out of memory
+
+When the host refuses, `MapPages` gives null and the allocator gives an error. The `try_` functions of `Vec` pass it on, so a method can answer. Everything else aborts, which is `unreachable`: the caller gets reject code 5 without a readable text, and the message's changes are rolled back.
+
+### 13.4 Limit: unmapped pages are lost
+
+Because `UnmapPages` does nothing and `MapPages` always grows, every range that an allocator unmaps is lost for good. `bump` never unmaps. `heap` does, in these places:
+
+| Place | When |
+|---|---|
+| `vacant::map_aligned`, `vacant::map` | At each new segment whose first mapping is not at a multiple of 2 MiB. This is the ordinary path here |
+| `kept::keep` | When the slots for a freed large block's size are full; the oldest kept block goes |
+| `heap::trim()` | When a program calls it |
+| `Alloc::map` | When the host refuses memory: kept blocks are unmapped and the heap trimmed before one more try. An update that then replies commits the loss |
+
+What still works: blocks that `heap` keeps are reused. `measure.sh` checks that the memory of `journal_heap` is the same after the third round of filling and clearing as after the first.
+
+The cost at a new segment, **calculated from `heap/src/vacant.rt` and not measured**: `heap` maps 2 MiB; if the address is not aligned it unmaps and maps again, longer by the excess, expecting a host that puts a new mapping right below the last. `memory.grow` appends above, so that try is misaligned too. `heap` repeats this once behind a filler and then maps 4 MiB and keeps all of it. From a memory of 18 pages the first segment ends at 264 pages, about 17.3 MB: 182 pages are unmapped and lost, and 64 are kept for a segment of 32. This is in line with `journal_heap`, whose memory is 1.29 MB after install and 27.3 MB after its first fill.
+
+Section 18 has the proposed fix.
+
+## 14. The module
+
+The encoder writes these sections, in this order, and no others:
+
+| Id | Section | Contents |
+|---|---|---|
+| 1 | type | One type per import, then one per function. Equal types are not merged |
+| 2 | import | Only with imports. All are functions |
+| 3 | function | Function `j` has type `K + j` |
+| 4 | table | Only with entries. One `funcref` table, minimum entries + 1, no maximum |
+| 5 | memory | One 64-bit memory without maximum; minimum as in section 5 |
+| 6 | global | One mutable `i64`, first value 1,114,112 |
+| 7 | export | The exports, then `memory` |
+| 9 | element | Only with a table. One active segment at index 1 |
+| 10 | code | Each local is declared on its own |
+| 11 | data | Only with data. One active segment at 1,114,112 |
+
+- There is no start section, no data-count section and no custom section: no names, no canister metadata.
+- Beyond Wasm 1.0 the modules use memory64, bulk memory (`memory.copy`, `memory.fill`) and sign extension. They use no multi-value, no SIMD, no threads and no `call_indirect`.
+- The encoder gives up, and the tool reports `the module is too large`, when a section, a body, a name or the data is longer than 4 GiB.
+- The encoder is a crate of its own, `wasm_encoder`, with unit tests that hold golden modules byte for byte.
+
+## 15. Rules
+
+The numbers are those of the step documents, because the code cites them. "Product" rules bind the backend. "Task" rules say how a step is worked.
+
+| Rule | Kind | Text as it stands |
+|---|---|---|
+| R1, R23 | task | Nothing outside `rattle/tools/wasm/` changes: not a source file of the compiler, not one of its build files. If a step cannot be done that way, stop and report |
+| R2 | task | Work on the step's branch. Commit in small steps. Push only when told to. Open or merge a pull request only when asked |
+| R3 | product | Every crate here is built with `proved = False`. No specs, no proofs, no axioms |
+| R4 | product | Write defensively: `.get(i)` and handle `None`; checked arithmetic for every offset, size and address; refuse on overflow |
+| R5 | product | Refuse what is not supported. No output file is written when anything is refused |
+| R6, R26 | product | The same input gives the same bytes, on both paths. No hash map's order decides anything; the optimizer's pool has one thread |
+| R7 | task | Do not run the whole test suite; run `//tools/wasm/...` |
+| R8 | task | Upstream is not maintained. No issues or pull requests against `anthropics/rattle` |
+| R9 | task | A command that takes more than two minutes runs in the background with a log |
+| R10 | product | Respect `requires`: pass the layout crate only handles that its table owns. Use the wrappers of `owned.rt` |
+| R11 | task | Dump before you lower. Where a real dump and a document differ, the dump is right |
+| R12 | product | No lowering without a test. A form comes in only with a program or a case that reaches it; otherwise it stays refused |
+| R13 | product | Never look at a function's terms directly; ask the environment |
+| R14 | product | One function resolves a call, for the walk, the lowering and the dump. It also says whether the callee is an import |
+| R15 | product | Nothing is cached by function alone; everything belongs to an instance |
+| R16 | product | Count instances in the walk and refuse more than 50,000 |
+| R17 | product | The tool does not optimise: no merging of instances, no removal of branches, no inlining |
+| R18 | task | A step does not change a module that exists. Keep every module and dump before the first task and compare the bytes at the end. A step's document may name an exception |
+| R19 | product | The table of the system API is closed. A function enters it only with a canister that calls it and a case that passes |
+| R20 | product | PocketIC decides. Validation, `wasmtime` or reading a module do not show that a canister works |
+| R21 | task | A form that `SPEC-step-3.md` designed in its sections 8.6 to 8.9 and left refused may come in when a program or canister of the step reaches it. Use that design |
+| R22 | product | Nothing of a download is committed: not the PocketIC server, not the runner's build output |
+| R24 | product | All four builds, always. Where two builds give different results, do not change an expectation: find out which is wrong. A test that pins what the tool itself instantiates stays on the plain path and says so |
+| R25 | product | The count of record is the release build's. Every instruction count and memory size says which build and which PocketIC it is from |
+| R27 | task | Done with step 5: code was copied from the spike, not merged |
+| R28 | product | The library is used as it is. No allocator is copied or written |
+| R29 | product | Each program and canister that allocates names one of the library's allocators |
+| R30 | product | A test program's status does not depend on its host: natively, in the interpreter and in `wasmtime` it is the same. No test of an exact address, of a page size beyond 4,096 or of whether `remap_pages` succeeds |
+
+Standing decisions without a number:
+
+- The default path is the tool's default, and `wasm-opt` is the last stage of every build that counts.
+- A new feature has to work on the release build and is tested and measured there. Whether it also has to work on the plain path is decided in that step's brief.
+- Measurements are taken on PocketIC 15.0.0 (section 17).
+
+## 16. Tests and checks
+
+### 16.1 Programs
+
+The test programs are in `tests/programs/`, their lists in `tests/BUILD.bazel`.
+
+| List | Count | Meaning |
+|---|---|---|
+| `PROGRAMS` | 81 | Name and expected status. Each runs natively and in the interpreter |
+| `WASM` | 81 | The names compiled to Wasm, on both paths |
+| `TRAPS` | 2 | `overflow`, `heap_abort`: must trap with `unreachable` |
+| `HEAP` | 9 | Programs that also depend on `//library/alloc` and `//library/bump` |
+| `CONST_EVAL` | 12 | Programs whose statics a `const fn` builds |
+| `INSTANCES` | 4 | Programs whose number of instances on the plain path is pinned |
+| `REFUSED` | 4 | `refuses_float`, `refuses_four_gib`, `refuses_dyn`, `refuses_endless` |
+
+A program's result is the `U8` that `main` returns. It is the process status natively and the number `wasmtime` prints. A program passes when all hosts and all four builds give the expected number.
+
+### 16.2 Canisters
+
+| Canister | Shows |
+|---|---|
+| `handmade` (`handmade.wat`, not made by the tool) | What PocketIC accepts; the runner itself |
+| `hello` | The smallest canister, with its own `extern` block |
+| `echo` | Arguments and replies; `argument_part`; reject |
+| `counter` | State in an atomic; init; rollback after a panic and after a trap |
+| `library` | Generic library code: `sum`, `sort`, `max`; `cost` for measuring |
+| `chain` | Entry points that call each other |
+| `buffer`, `buffer_heap` | A heap that lives for one message: `Vec`, `Box`, sorting |
+| `journal`, `journal_heap` | A `Vec<u8>` kept between messages: persistence, rollback, out of memory, reuse |
+| `generic` | Only for `measure.sh` |
+
+`buffer` and `journal` use `bump`; the `_heap` copies use `heap`. The test programs of 16.1 that allocate use `bump`, so `heap` is tested through these two canisters only. Eight more crates are refused by the tool and test its refusals, among them `refuses_no_allocator`.
+
+### 16.3 The case file and the runner
+
+`canisters/cases.txt` is read by `canisters/runner`, a Rust program on the `pocket-ic` crate. Fields are split at single spaces; empty lines and lines that start with `#` are skipped.
+
+```
+install ID MODULE ARGUMENT
+query|update ID METHOD ARGUMENT reply BYTES
+query|update ID METHOD ARGUMENT reject CODE TEXT
+memory ID max BYTES
+```
+
+- `ARGUMENT` and `BYTES` are lower-case hex, or `-` for none. `reply *` takes any reply and prints it.
+- `CODE` is the reject code. `TEXT` is the rest of the line; the reject message has to contain it. `*` takes any message.
+- `memory` passes if the canister's memory size is at most the bound, and prints the size. (step 6)
+- The runner prints `ok {line number}: {line}` or `FAILED {line number}: {line} got {what came}`. Its status is 0, 1 for a failed case, 2 for bad arguments.
+
+### 16.4 The scripts
+
+All three run from `rattle/`, outside Bazel's sandbox, and go on after a failure. Each fails when a module that it should test is missing.
+
+| Script | What it checks |
+|---|---|
+| `tests/check.sh` | Each program and trap in all four builds: validation, the run in `wasmtime`, the number or the trap. The pinned instance counts. That two runs give the same bytes. That the crate name comes from the target's name |
+| `canisters/check.sh` | Each module valid in all four builds. Every case in all four builds. The same bytes from two runs. Three dumps. That the release build and the plain build give the same replies |
+| `canisters/measure.sh` | Prints the tables of section 17 and `ok measure`. Fails unless the release sort takes at most a fifth of the plain build after `wasm-opt`, and unless the memory of `journal_heap` stays the same from round to round |
+
+### 16.5 Counts at `9b6589e33`
+
+| Check | Count | Made of |
+|---|---|---|
+| `bazel test //tools/wasm/...` | 267 tests | |
+| `tests/check.sh` | 344 `ok` lines | 83 names in 4 builds, 4 instance counts, 6 determinism, 2 crate name |
+| `canisters/check.sh` | 594 `ok` lines | 10 modules and 135 cases in 4 builds, 10 determinism, 3 dumps, 1 same replies |
+| `canisters/measure.sh` | `ok measure` | |
+
+## 17. Measuring
+
+**Rules.**
+
+- A count is taken on the release build. Every count says which build it is from.
+- A count is taken on **PocketIC 15.0.0**. A count from another version says so.
+- The count of record is the release build's sort of 64 descending bytes in the canister `generic`, the kernel alone: **186,778** instructions.
+
+**Why 15.0.0.** PocketIC 16.1.0 charges 80,000 instructions for each Wasm page that a message touches first. That is 5,000 for each 4 KiB page of the host. Version 15.0.0 charges 16. The charge is real on the Internet Computer, but it dominates small methods and is hard to predict, so it hides what the code itself costs. A count from a charging server can be compared after subtracting 80,000 for each new page, or by comparing warm runs.
+
+**Numbers**, PocketIC 15.0.0, whole message up to the reply unless "kernel":
+
+| Measurement | plain | plain, `wasm-opt` | no `wasm-opt` | release |
+|---|---|---|---|---|
+| `generic` `sort`, 64 descending bytes, kernel | 2,925,377 | 1,943,026 | 273,918 | **186,778** |
+| `library` `cost`, the same sort | 2,928,918 | 1,939,469 | 277,253 | 189,300 |
+| `buffer` `sorted`, the same bytes | 2,992,667 | 1,974,241 | 290,828 | 187,083 |
+| `buffer` `boxes`, 1,001 boxes | 1,728,339 | 1,095,038 | 270,485 | 111,965 |
+| `buffer` `squares`, 100,000 numbers | 64,478,664 | 49,672,792 | 7,162,883 | 6,160,861 |
+| `journal` `fill`, 100,000 bytes (`bump`) | 14,357,917 | 7,152,044 | 7,943,389 | 4,841,326 |
+| `journal_heap` `fill`, first round (`heap`) | 14,446,858 | 7,204,055 | 8,010,438 | 4,890,372 |
+| `journal_heap` `fill`, later rounds | 14,204,173 | 7,003,293 | 7,802,019 | 4,701,751 |
+
+Memory in bytes, release build:
+
+| Canister | After install | After the first fill | After later rounds |
+|---|---|---|---|
+| `journal` (`bump`), fill 100,000 | 1,199,498 | 1,723,786 | the same after ten rounds of fill and clear; each churn of a 100,000-byte vector adds two pages |
+| `journal_heap` (`heap`), fill 100,000 and clear | 1,292,117 | 27,309,909 | 27,309,909 |
+
+Read from these: the MIR optimizer is worth a factor of about ten on generic code, `wasm-opt` another third; `heap` costs 1 % more instructions than `bump` on the first fill and less afterwards; `heap` takes far more memory at the start (section 13.4).
+
+`NOTES-step-6.md` has all rows, the counts on 16.1.0 and what a single page touch costs.
+
+## 18. Limits, and what later steps add
+
+### 18.1 Limits
+
+| Limit | Detail |
+|---|---|
+| No calls through pointers, no `dyn` | A function pointer can be made but not called; a method call through a table is refused |
+| Unmapped pages are lost | Section 13.4 |
+| Upgrades lose all state | No stable memory, no upgrade hooks among the entry points |
+| No calls to other canisters | No `ic0.call_*` rows; this includes the management canister |
+| System API of eight rows | No caller, time, cycles, certified data or stable memory |
+| Entry points | `canister_init`, updates and queries only |
+| No Candid | Arguments and replies are raw bytes |
+| No 128-bit integers, no floats, no SIMD | Refused |
+| Alignment at most 16 | In frames and as parameters |
+| No checks of faults | Strict overflow wraps; an index out of range reads or writes memory |
+| Stack | 1 MiB; a frame of at most 1 MiB; only functions with a frame check it |
+| One thread | Atomics are plain accesses; a thread local is one static |
+| No slot reuse | Each aggregate local has its own slot for the whole function |
+| 50,000 instances, less than 4 GiB of statics | |
+| A program's module prints no panic text | Only a canister shows it |
+| No theorem | Neither path is proved to keep a program's meaning |
+
+### 18.2 What later steps are expected to add
+
+The order is not decided.
+
+**The page runtime: step 7.** Its task brief is written; nothing of it is built. Two functions of a small runtime inside the module stand behind `MapPages` and `UnmapPages`:
+
+- `UnmapPages` puts the range into a pool of free ranges; neighbours merge.
+- `MapPages` takes a fitting range from the pool, and clears it if it was used before, since it promises zeros. Only if none fits does it grow the memory.
+- A request for a multiple of 2 MiB gets an address that is a multiple of 2 MiB, and the pages skipped for that go into the pool. Then `heap`'s first mapping of a segment is aligned and it unmaps nothing. A pool without this rule would still waste 2 MiB for each segment.
+- The pool's table is a static, so a trap or a query rolls it back together with the memory.
+- The runtime is written in Rattle in the tool's folder. The tool lowers the two intrinsics to calls of it, and keeps the plain `memory.grow` in the instances that the runtime itself reaches. Library and compiler stay unchanged.
+
+A simulation of `heap`'s code gives 64 pages of memory after the first segment in place of 264, and 32 more for each further segment.
+
+**Calls through pointers, and `dyn`.** `call_indirect` through the table that already exists; `TablePointer`, `Method` through a table, `SizeFrom`, `AlignFrom`, `IsSame`, tables and function pointers in statics. The default path has to keep the copies that a descriptor leads to (12.4). Calls to other canisters need this, because a reply arrives at a function named by its table index.
+
+**The Internet Computer.** Upgrades and stable memory; calls to other canisters; more rows of the system API; other entry points; Candid; a canister library in `rattle/library` in place of `ic0.rt`.
+
+**The language.** 128-bit integers, floats, frames aligned above 16, the bit counts and saturating forms that step 3 designed.
+
+**Cost.** Reuse of frame slots, small aggregates in Wasm locals, merging equal instances, a 32-bit memory variant.
+
+### 18.3 Not covered here
+
+Side branches of the fork hold work that is not part of this document: proofs of the test programs, a Candid decoder and encoder, an ICRC-1 ledger with three more system API rows, changes to the lowering of rotates and fills, and the benchmarks against Motoko.
+
+## 19. The step documents
+
+| Step | What it added | Documents |
+|---|---|---|
+| 1 | The tool, the encoder, scalars, calls, control flow | `SPEC.md`, `NOTES.md` |
+| 2 | Memory: aggregates, the stack, statics, enums, atomics | `SPEC-step-2.md`, `NOTES-step-2.md` |
+| 3 | Generic code: instances, the walk, trait methods | `SPEC-step-3.md`, `NOTES-step-3.md` |
+| 4 | Canisters: entry points, the system API, PocketIC, `wasm-opt` | `SPEC-step-4.md`, `NOTES-step-4.md` |
+| 5 | The MIR optimizer in front; the release build as the default | `SPEC-step-5.md`, `NOTES-step-5.md` |
+| 6 | The heap: allocators, pages, thread locals, function pointer values | `SPEC-step-6.md`, `NOTES-step-6.md` |
+| 7 | The page runtime. Not built yet | `BRIEF-step-7.md` |
+
+Each step's spec holds the reasons, the alternatives that were not taken, the task list and the stop conditions. Each step's notes hold what was built differently, the real dumps and every measured number. `SPEC-step-3.md` sections 8.6 to 8.10 hold designs that are not built yet; rule R21 points there.
+
+What the code's citations mean:
+
+| Cited in the code | Meaning | Here |
+|---|---|---|
+| R12 | No lowering without a test | 8, 15 |
+| R14 | One function resolves a call | 10.3 |
+| R18 | A step does not change a module that exists | 15 |
+| R21 | Forms that step 3 designed | 15 |
+| R29 | The allocator line | 13.1 |
+| decision 3 of `SPEC-step-4.md` | An import function is the import | 11.4 |
+| task T10 of `SPEC-step-6.md` | The allocator `heap`, and with it function pointer values and saturating multiplication | 13.1, 10.4, 7.6 |
