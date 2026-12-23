@@ -17,7 +17,7 @@ use layout::{Concrete, Environment, Types};
 use limits::CompilationConfig;
 use mir::{
     Arm, BinaryOp, Body, BulkOp, Entry, FunctionRef, IntTy, Intrinsic, List, Mode, Operand, Place, Projection, Rvalue,
-    Statement, Ty, UnaryOp,
+    Statement, Ty, UnaryOp, WideOp,
 };
 use std::collections::{BTreeMap, HashMap};
 use wasm_encoder::{Code, Export, Function, Import, Memory, ValType, module_with_table, op};
@@ -296,6 +296,7 @@ fn lower(it: &program::Instance<'_>, context: &Context<'_>, table: &mut Types<'_
         t32,
         t64,
         bulk_locals: None,
+        high_locals: None,
         spare: t64 + 1,
         extra: Vec::new(),
         result_pointer,
@@ -348,6 +349,8 @@ struct Lowering<'c, 't, 'a> {
     /// The Wasm locals of a `Bulk` copy or fill whose size may be 0: its two `i64` pointers, or its target and its
     /// `i32` byte. They come after all others, in a function that has such a `Bulk`, and are added on its first.
     bulk_locals: Option<(u32, u32, u32)>,
+    /// The two `i64` locals of a 64-bit product's high half, added like those of a `Bulk` (step 9).
+    high_locals: Option<(u32, u32)>,
     /// The Wasm local that the next of those gets, and their types.
     spare: u32,
     extra: Vec<ValType>,
@@ -1098,9 +1101,9 @@ impl<'c, 't, 'a> Lowering<'c, 't, 'a> {
                 self.code.op(op::SELECT);
                 return Ok(scalar);
             }
-            // Section 6.6 of `BRIEF-step-9.md`: saturating arithmetic on the other types, but for `I64` multiplication.
+            // Section 6.6 of `BRIEF-step-9.md`: saturating arithmetic on the other types.
             BinaryOp::Add(Mode::Saturating) | BinaryOp::Sub(Mode::Saturating) | BinaryOp::Mul(Mode::Saturating)
-                if is_int && !matches!((op, scalar), (BinaryOp::Mul(_), Class::Int(IntTy::I64))) =>
+                if is_int =>
             {
                 self.saturating(op, scalar, a, b)?;
                 return Ok(scalar);
@@ -1282,6 +1285,30 @@ impl<'c, 't, 'a> Lowering<'c, 't, 'a> {
                 self.code.op(op::I64_AND);
                 self.code.i64_const(0);
                 self.code.op(op::I64_LT_S);
+                self.code.op(op::SELECT);
+            }
+            // I64 mul: the bound has the sign of the product, and it overflows when the high half of the signed
+            // product isn't the sign of the low half.
+            (IntTy::I64, _) => {
+                let (x1, _) = self.high(scalar, a, b)?;
+                self.signed_high(scalar, a, b)?;
+                self.operand_of(scalar, a)?;
+                self.operand_of(scalar, b)?;
+                self.code.op(op::I64_XOR);
+                self.code.i64_const(63);
+                self.code.op(op::I64_SHR_S);
+                self.code.i64_const(i64::MAX);
+                self.code.op(op::I64_XOR);
+                self.operand_of(scalar, a)?;
+                self.operand_of(scalar, b)?;
+                self.code.op(op::I64_MUL);
+                self.code.local_get(x1);
+                self.operand_of(scalar, a)?;
+                self.operand_of(scalar, b)?;
+                self.code.op(op::I64_MUL);
+                self.code.i64_const(63);
+                self.code.op(op::I64_SHR_S);
+                self.code.op(op::I64_NE);
                 self.code.op(op::SELECT);
             }
             _ => return Err(format!("{} on {scalar:?}", op_name(binary))),
@@ -1747,9 +1774,237 @@ impl<'c, 't, 'a> Lowering<'c, 't, 'a> {
                 self.finish_copy(aggregate.size)
             }
             Rvalue::Intrinsic(Intrinsic::Repeat(ty), operands) => self.repeat(target, aggregate, ty, operands),
+            Rvalue::Intrinsic(Intrinsic::Wide(wide, pair), operands) => {
+                self.wide(target, aggregate, wide, pair, operands)
+            }
             Rvalue::Intrinsic(intrinsic, _) => Err(format!("the intrinsic {intrinsic:?} into an aggregate")),
             other => Err(format!("{} into an aggregate", rvalue_name(&other))),
         }
+    }
+
+    /// An intrinsic with two results, which writes a pair into an aggregate local (section 6.1 of `BRIEF-step-9.md`).
+    /// The first operand gives the integer type; the pair's fields are its result and a flag, or the low and the high
+    /// half. Forms that no program reaches keep the refusal they had.
+    fn wide(&mut self, target: u32, aggregate: Aggregate, wide: WideOp, pair: Ty, operands: List<'_, Operand>) -> Result<(), String> {
+        let refused = format!("the intrinsic {:?} into an aggregate", Intrinsic::Wide(wide, pair));
+        let mut list = Vec::new();
+        for operand in operands {
+            list.push(operand);
+        }
+        let Some(&first) = list.first() else {
+            return Err(refused);
+        };
+        let scalar = self.operand_type(first)?;
+        let Class::Int(it) = scalar else {
+            return Err(refused);
+        };
+        let supported = match wide {
+            WideOp::OverflowingMul => list.len() == 2,
+            _ => false,
+        };
+        if !supported {
+            return Err(refused);
+        }
+        for &operand in &list[1..] {
+            let found = self.operand_type(operand)?;
+            if found != scalar {
+                return Err(format!("an operand of {found:?} in a Wide of {scalar:?}"));
+            }
+        }
+        // The pair: two fields of variant 0, of the target's size.
+        let Class::Memory(built) = self.class(pair)? else {
+            return Err(String::from("a Wide into a type that isn't an aggregate"));
+        };
+        if built.size != aggregate.size || types::field_count(self.table, built, 0)? != 2 {
+            return Err(String::from("a Wide into an aggregate that isn't a pair of the target's size"));
+        }
+        let (offset_0, field_0) = types::field(self.table, built, 0, 0)?;
+        let (offset_1, field_1) = types::field(self.table, built, 0, 1)?;
+        let (class_0, class_1) = (types::class_of(self.table, field_0)?, types::class_of(self.table, field_1)?);
+        if class_0 != scalar || class_1 != Class::Bool {
+            return Err(format!("a Wide into a pair of {class_0:?} and {class_1:?}"));
+        }
+        let (a, b) = (list[0], list[1]);
+        match int_bits(it) {
+            // Section 6.2: the exact product fits a wider Wasm type, and the flag says whether it differs from the
+            // wrapped value.
+            8 | 16 => {
+                self.field_address(target, offset_0)?;
+                self.operand_of(scalar, a)?;
+                self.operand_of(scalar, b)?;
+                self.code.op(op::I32_MUL);
+                self.code.local_tee(self.t32);
+                self.normalize(scalar);
+                self.store_value(scalar)?;
+                self.field_address(target, offset_1)?;
+                self.code.local_get(self.t32);
+                if it.is_signed() {
+                    self.code.local_get(self.t32);
+                    self.normalize(scalar);
+                    self.code.op(op::I32_NE);
+                } else {
+                    self.code.i32_const(if int_bits(it) == 8 { 255 } else { 65535 });
+                    self.code.op(op::I32_GT_U);
+                }
+                self.store_value(Class::Bool)?;
+            }
+            32 => {
+                let extend = if it.is_signed() { op::I64_EXTEND_I32_S } else { op::I64_EXTEND_I32_U };
+                self.field_address(target, offset_0)?;
+                self.operand_of(scalar, a)?;
+                self.code.op(extend);
+                self.operand_of(scalar, b)?;
+                self.code.op(extend);
+                self.code.op(op::I64_MUL);
+                self.code.local_tee(self.t64);
+                self.code.op(op::I32_WRAP_I64);
+                self.store_value(scalar)?;
+                self.field_address(target, offset_1)?;
+                self.code.local_get(self.t64);
+                if it.is_signed() {
+                    self.code.local_get(self.t64);
+                    self.code.op(op::I32_WRAP_I64);
+                    self.code.op(op::I64_EXTEND_I32_S);
+                    self.code.op(op::I64_NE);
+                } else {
+                    self.code.i64_const(0xffffffff);
+                    self.code.op(op::I64_GT_U);
+                }
+                self.store_value(Class::Bool)?;
+            }
+            // Section 6.3: the product overflows when its high half isn't the sign of the low half (0 if unsigned).
+            _ => {
+                let (x1, _) = self.high(scalar, a, b)?;
+                if it.is_signed() {
+                    self.signed_high(scalar, a, b)?;
+                }
+                self.field_address(target, offset_0)?;
+                self.operand_of(scalar, a)?;
+                self.operand_of(scalar, b)?;
+                self.code.op(op::I64_MUL);
+                self.store_value(scalar)?;
+                self.field_address(target, offset_1)?;
+                self.code.local_get(x1);
+                if it.is_signed() {
+                    self.operand_of(scalar, a)?;
+                    self.operand_of(scalar, b)?;
+                    self.code.op(op::I64_MUL);
+                    self.code.i64_const(63);
+                    self.code.op(op::I64_SHR_S);
+                } else {
+                    self.code.i64_const(0);
+                }
+                self.code.op(op::I64_NE);
+                self.store_value(Class::Bool)?;
+            }
+        }
+        self.write_tag(target, built, 0)
+    }
+
+    /// Pushes the address of a field of an aggregate local.
+    fn field_address(&mut self, local: u32, offset: u64) -> Result<(), String> {
+        self.local_address(local)?;
+        self.add_offset(offset)
+    }
+
+    /// The two `i64` locals of a 64-bit product's high half, `X1` and `X2` of section 6.3 of `BRIEF-step-9.md`. They
+    /// come after all the locals that the function has by then, and are added on first use.
+    fn high_locals(&mut self) -> (u32, u32) {
+        if let Some(locals) = self.high_locals {
+            return locals;
+        }
+        let locals = (self.spare, self.spare + 1);
+        self.spare += 2;
+        self.extra.push(ValType::I64);
+        self.extra.push(ValType::I64);
+        self.high_locals = Some(locals);
+        locals
+    }
+
+    /// `HIGH(a, b)` of section 6.3: leaves the high half of the unsigned 128-bit product in `X1`, from four products
+    /// of 32-bit halves. Uses `t64` and `X2`. Gives `(X1, X2)`.
+    fn high(&mut self, scalar: Class, a: Operand, b: Operand) -> Result<(u32, u32), String> {
+        let (x1, x2) = self.high_locals();
+        let low = 0xffffffffi64;
+        // The two cross products.
+        self.operand_of(scalar, a)?;
+        self.code.i64_const(low);
+        self.code.op(op::I64_AND);
+        self.operand_of(scalar, b)?;
+        self.code.i64_const(32);
+        self.code.op(op::I64_SHR_U);
+        self.code.op(op::I64_MUL);
+        self.code.local_set(x1);
+        self.operand_of(scalar, a)?;
+        self.code.i64_const(32);
+        self.code.op(op::I64_SHR_U);
+        self.operand_of(scalar, b)?;
+        self.code.i64_const(low);
+        self.code.op(op::I64_AND);
+        self.code.op(op::I64_MUL);
+        self.code.local_set(x2);
+        // The carry out of the low half.
+        self.operand_of(scalar, a)?;
+        self.code.i64_const(low);
+        self.code.op(op::I64_AND);
+        self.operand_of(scalar, b)?;
+        self.code.i64_const(low);
+        self.code.op(op::I64_AND);
+        self.code.op(op::I64_MUL);
+        self.code.i64_const(32);
+        self.code.op(op::I64_SHR_U);
+        self.code.local_get(x1);
+        self.code.i64_const(low);
+        self.code.op(op::I64_AND);
+        self.code.op(op::I64_ADD);
+        self.code.local_get(x2);
+        self.code.i64_const(low);
+        self.code.op(op::I64_AND);
+        self.code.op(op::I64_ADD);
+        self.code.local_set(self.t64);
+        // The high product, the high halves of the cross products, and the carry.
+        self.operand_of(scalar, a)?;
+        self.code.i64_const(32);
+        self.code.op(op::I64_SHR_U);
+        self.operand_of(scalar, b)?;
+        self.code.i64_const(32);
+        self.code.op(op::I64_SHR_U);
+        self.code.op(op::I64_MUL);
+        self.code.local_get(x1);
+        self.code.i64_const(32);
+        self.code.op(op::I64_SHR_U);
+        self.code.op(op::I64_ADD);
+        self.code.local_get(x2);
+        self.code.i64_const(32);
+        self.code.op(op::I64_SHR_U);
+        self.code.op(op::I64_ADD);
+        self.code.local_get(self.t64);
+        self.code.i64_const(32);
+        self.code.op(op::I64_SHR_U);
+        self.code.op(op::I64_ADD);
+        self.code.local_set(x1);
+        Ok((x1, x2))
+    }
+
+    /// `SIGNED(a, b)` of section 6.3: turns `X1` into the high half of the signed product, by taking away `b` if `a`
+    /// is negative and `a` if `b` is.
+    fn signed_high(&mut self, scalar: Class, a: Operand, b: Operand) -> Result<(), String> {
+        let (x1, _) = self.high_locals();
+        self.code.local_get(x1);
+        self.operand_of(scalar, a)?;
+        self.code.i64_const(63);
+        self.code.op(op::I64_SHR_S);
+        self.operand_of(scalar, b)?;
+        self.code.op(op::I64_AND);
+        self.code.op(op::I64_SUB);
+        self.operand_of(scalar, b)?;
+        self.code.i64_const(63);
+        self.code.op(op::I64_SHR_S);
+        self.operand_of(scalar, a)?;
+        self.code.op(op::I64_AND);
+        self.code.op(op::I64_SUB);
+        self.code.local_set(x1);
+        Ok(())
     }
 
     /// Writes the tag of a variant into an aggregate local, after its fields.
