@@ -277,3 +277,29 @@ proved-canister probe's q3a did. The cell held `Option<Ledger>`, and each entry 
 It was dropped because the shell is unproved, so the thread local buys nothing there, and `State` is cheaper. It
 becomes relevant again when the shell is to be proved: `State` holds a `RefCell` in an `unsafe impl Sync`, which a
 proved crate can't use.
+
+## No balance of 0 is stored
+
+`carry_out` stored every balance it computed, so an emptied account kept an entry, and with a fee of 0 a caller
+without funds could add entries for nothing. It now sets each balance through `set`, which inserts a value other than
+0 and removes the entry for 0: a credit of 0 to an account without an entry adds none, and that covers mints,
+burns, transfers, a transfer to oneself and the initial balances.
+
+It is a proved fact, not a habit: `Book` has a second invariant beside `sums`, `positive: specs.NoZero balances`, that
+every stored balance is at least 1. `set` ensures `specs.Puts old new key value`: the total changes by the new
+balance less the old, the key has the new balance, every other key keeps its own, and `NoZero old → NoZero new`.
+No contract of `carry_out` changed: `balance_of` reads a missing key as 0, so `Minted`, `Burned` and `Moved` say what
+they said, and `carry_out`'s proof takes `set`'s `Puts` where it took `insert`'s `Alters`.
+
+Lemma lines: 56 in `Sums.antt` (`total-removed`, `nonzero-put`, `nonzero-removed` and their steps), 58 for
+`set`'s proof in `Set.antt` (what a `remove` leaves: the total, the key's 0, the others), and `Carry.antt` and
+`CarryOut.antt` changed in place (34 and 14 lines of the diff, fewer than before). Bite: with `insert` back in the
+burn arm, the build refuses `invariant_of-book` for `carry_out`.
+
+| | 5 accounts | 10,000 accounts | 3 recorded: new / duplicate | 10,000 recorded |
+|---|---|---|---|---|
+| before | 257,567 / 259,137 / 262,098 / 262,098 / 259,137 | 261,217 / 263,856 / 267,795 / 267,795 / 263,856 | 303,800 / 290,431 | 307,176 / 295,925 |
+| after | 257,583 / 259,153 / 262,114 / 262,114 / 259,153 | 261,233 / 263,872 / 267,811 / 267,811 / 263,872 | 303,816 / 290,431 | 307,192 / 295,925 |
+
+16 more per transfer: the test of the value against 0. None of these transfers empties an account, so no `remove` is
+timed. The release module is 141,533 bytes (137,161 before): `BTreeMap::remove`'s code.

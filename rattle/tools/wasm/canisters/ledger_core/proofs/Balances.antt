@@ -31,7 +31,7 @@ key-itself key = list_cmp_itself nat_cmp key nat-itself
 pub key-same : (a b : List ℕ) → key_cmp a b ≡ Equal → a ≡ b
 key-same a b e = same_if_list_cmp nat_cmp a b e nat-same
 
-not-equal : (o : Ordering) → (o ≡ Equal → ⊥) → is_eq o ≡ false
+pub not-equal : (o : Ordering) → (o ≡ Equal → ⊥) → is_eq o ≡ false
 not-equal Less _ = refl
 not-equal Equal never = absurd (never refl)
 not-equal Greater _ = refl

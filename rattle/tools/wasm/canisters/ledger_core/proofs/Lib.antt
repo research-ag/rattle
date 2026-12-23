@@ -12,5 +12,6 @@ pub mod Sums
 pub mod Balances
 pub mod Carry
 pub mod CarryOut
+pub mod Set
 
 pub ruleset default_tactic = (auto, balance-le-total, balance-put-same, total-put)

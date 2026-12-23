@@ -29,6 +29,11 @@ or_zero (Some value) = value
 abbrev pub key_cmp : List ℕ → List ℕ → Ordering
 key_cmp = list_cmp nat_cmp
 
+-- No stored balance is 0: an account without funds has no entry.
+abbrev pub NoZero : {A : Type 0} → List (A × ℕ) → Type 0
+NoZero [] = ⊤
+NoZero (first ∷ rest) = (1 ≤ first.1) × NoZero rest
+
 -- The balance of a key, 0 if it has none.
 abbrev pub balance_of : List ℕ → List (List ℕ × ℕ) → ℕ
 balance_of key balances = or_zero (lookup (key_cmp key) balances)
@@ -47,6 +52,13 @@ pub record Book : Type 0 where
   pub rules : Rules
 
 -- Every key other than `a` and `b` has the balance that it had.
+-- The balance of one key set to `value`, and no other: what `set` ensures, by an `insert` or, for 0, a `remove`.
+abbrev pub Puts : List (List ℕ × ℕ) → List (List ℕ × ℕ) → List ℕ → ℕ → Type 0
+Puts old new key value =
+    (total new + balance_of key old ≡ total old + value) × (balance_of key new ≡ value)
+    × ((other : List ℕ) → other ≢ key → balance_of other new ≡ balance_of other old)
+    × (NoZero old → NoZero new)
+
 abbrev pub Others : Book → Book → List ℕ → List ℕ → Type 0
 Others old new a b =
     (key : List ℕ) → key ≢ a → key ≢ b → balance_of key new.balances ≡ balance_of key old.balances
