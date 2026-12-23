@@ -44,13 +44,17 @@ pub fn argument(buffer: &mut [u8]) -> usize {
     size
 }
 
-/// Copies the argument's bytes from `offset` on to the start of `buffer`, as many as fit, and gives their number.
+/// Copies the argument's bytes from `offset` on to the start of `buffer`, as many as fit, and gives their number:
+/// 0 for an offset at or past the argument's end.
 pub fn argument_part(offset: usize, buffer: &mut [u8]) -> usize {
     let size = argument_size();
     let rest = if offset < size { size - offset } else { 0 };
     let count = if rest < buffer.len() { rest } else { buffer.len() };
-    unsafe {
-        ic0_msg_arg_data_copy(buffer.as_mut_ptr(), offset, count);
+    // The system traps when `offset + count` is past the end, also for a count of 0.
+    if count > 0 {
+        unsafe {
+            ic0_msg_arg_data_copy(buffer.as_mut_ptr(), offset, count);
+        }
     }
     count
 }

@@ -29,6 +29,11 @@ query e echo 000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202
 query e size 0102030405 reply 0500000000000000
 query e size - reply 0000000000000000
 query e refuse - reject 4 no
+query e part 01aabb reply aabb
+query e part 02aabb reply bb
+query e part 03aabb reply -
+query e part 04aabb reply -
+query e part ffaabb reply -
 
 # counter
 install c counter 0a00000000000000
