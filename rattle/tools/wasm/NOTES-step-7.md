@@ -132,3 +132,20 @@ The runtime adds about 1.2 to 1.5 KB to a release module (`buffer_heap`: +1,510)
 - The runtime's instances are marked by what they reach. A future runtime function that is also reached from outside, and that holds a page intrinsic, would keep `memory.grow` for its outside callers too.
 - `RemapPages` still gives null.
 - Measured on PocketIC 15.0.0 only. On 16.1.0 and the Internet Computer, a message is charged 80,000 for each page it touches first, so reusing pages saves more there than these counts show.
+
+## 6. After the review of PR 10: a full table lost the host's new pages
+
+**The finding** (CodeRabbit, on `runtime/pages.rt`; the user asked for it to be fixed). When no free range fitted, `map_pages` grew the memory, inserted the new range into the table and then took from the table. With the table full (64 ranges), the new range merging with none and not larger than every range there, `insert` dropped it. `take` then found nothing, `map_pages` gave null although the host had given the memory, and `top` had moved, so every further call lost its growth the same way. It was a hole in the algorithm of section 3.4 of the brief.
+
+**The fix.** After the first `take` fails, the block is cut out of the host's new pages, together with the last free range if that one ends at `top`, before anything is inserted. The last range is removed first, so the block never depends on a free slot. Only the part of the block that lay in that old range is cleared if the range wasn't clean: the rest is fresh. Then what is left below the block and what is left above it are inserted. With a full table those two can still be dropped, which is the documented limit (the table stays at 64). The block always reaches past the old `top`: otherwise it would lie inside the last range, and the first `take` would have found it. A host whose new pages don't start at the old `top`, which Wasm never is, keeps the old path.
+
+**The test.** `pool`'s `full`, and `i_full`, the same through the intrinsics: map 64 ranges of 4 MiB; unmap the 2 MiB from 1 MiB on in each, which leaves 64 free ranges of 2 MiB, no two touching and none holding an aligned 2 MiB; then map 2 MiB three times. Reply 1 if all three are non-null and aligned to 2 MiB.
+
+| | Default path | Plain path |
+|---|---|---|
+| On the pushed runtime (`94f883a86`) | `full` 0, `i_full` 0 | `full` 0, `i_full` 0 |
+| After the fix | 1, 1 | 1, 1 |
+
+(A first version passed the two map and unmap functions as function pointers; the plain path refuses that as "an indirect call", so it takes a flag.)
+
+**Checks**, all exit 0: `bazel test //tools/wasm/...` 275; `tests/check.sh` 352 `ok`; `canisters/check.sh` 716 `ok` (708 and the two new cases in four builds); `measure.sh` `ok measure`. Against the files at `db6e32fc5`, the modules and dumps that changed are exactly those that hold the runtime: the nine `HEAP` programs, `pages`, `page_reuse`, `heap_program`, and `buffer`, `journal`, `buffer_heap`, `journal_heap` and `pool`, both paths. The count of record is 186,778. Release build: `buffer` `boxes` 1 3,871 → 3,670, `journal` `fill` 4,843,250 → 4,842,647, `journal_heap` `fill` round 1 4,889,619 → 4,889,180, since the new path inserts and takes once less; `journal_heap` memory after the first `fill` 6,341,316 → 6,341,571 and after `spread` 20 18,399,940 → 18,400,195 in all three rounds, a few hundred bytes more code.

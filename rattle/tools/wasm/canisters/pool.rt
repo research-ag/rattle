@@ -172,6 +172,46 @@ pub extern "C" fn overflow() {
     reply_bool(cycles());
 }
 
+/// 64 ranges of 4 MiB, each with its 2 MiB from 1 MiB on given back: 64 free ranges of 2 MiB, no two touching and
+/// none holding an aligned 2 MiB, so the table is full. Then three requests for 2 MiB, which the host has to meet.
+/// 1 if all three are non-null and aligned to 2 MiB.
+fn full_with(intrinsic: bool) -> bool {
+    let get = |size: usize| if intrinsic { i_map(size) } else { map(size) };
+    let mut i = 0;
+    while i < 64 {
+        let start = get(2 * MIB_2);
+        if start == 0 {
+            return false;
+        }
+        if intrinsic {
+            i_unmap(start + MIB_1, MIB_2);
+        } else {
+            unmap(start + MIB_1, MIB_2);
+        }
+        i += 1;
+    }
+    let mut good = true;
+    let mut k = 0;
+    while k < 3 {
+        let start = get(MIB_2);
+        if start == 0 || start % MIB_2 != 0 {
+            good = false;
+        }
+        k += 1;
+    }
+    good
+}
+
+#[unsafe(export_name = "canister_query_full")]
+pub extern "C" fn full() {
+    reply_bool(full_with(false));
+}
+
+#[unsafe(export_name = "canister_query_i_full")]
+pub extern "C" fn i_full() {
+    reply_bool(full_with(true));
+}
+
 #[unsafe(export_name = "canister_update_churn")]
 pub extern "C" fn churn() {
     let mut rounds = argument_u64();
