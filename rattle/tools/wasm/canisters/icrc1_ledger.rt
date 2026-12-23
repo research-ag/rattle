@@ -65,9 +65,8 @@ use ledger_core::{Refused, Request, Rules};
 #[global_allocator]
 static HEAP: Heap = Heap;
 
-const SUBACCOUNT: usize = 32;
-/// An account as a key: the owner's size, its bytes padded to 29, and the subaccount, zeros if there is none.
-const KEY: usize = 1 + ic0::MAX_PRINCIPAL + SUBACCOUNT;
+/// An account as a key, as the core makes it.
+const KEY: usize = ledger_core::KEY;
 
 #[derive(Drop)]
 struct Ledger {
@@ -245,47 +244,6 @@ fn first(nodes: &[usize]) -> usize {
     }
 }
 
-/// The key of an account, from its owner and its subaccount, or `None` if the owner is too long or the
-/// subaccount isn't 32 bytes.
-fn key_of(owner: &[u8], subaccount: Option<&[u8]>) -> Option<[u8; KEY]> {
-    if owner.len() > ic0::MAX_PRINCIPAL {
-        return None;
-    }
-    let mut key = [0u8; KEY];
-    if let Some(size) = key.get_mut(0) {
-        *size = owner.len() as u8;
-    }
-    let mut i = 0;
-    while i < owner.len() {
-        if let (Some(slot), Some(byte)) = (key.get_mut(1 + i), owner.get(i)) {
-            *slot = *byte;
-        }
-        i += 1;
-    }
-    if let Some(bytes) = subaccount {
-        if bytes.len() != SUBACCOUNT {
-            return None;
-        }
-        let mut i = 0;
-        while i < SUBACCOUNT {
-            if let (Some(slot), Some(byte)) = (key.get_mut(1 + ic0::MAX_PRINCIPAL + i), bytes.get(i)) {
-                *slot = *byte;
-            }
-            i += 1;
-        }
-    }
-    Some(key)
-}
-
-/// The key of an `opt blob` subaccount of this owner.
-fn key_with(values: &Values, owner: &[u8], subaccount: usize) -> Option<[u8; KEY]> {
-    match values.as_opt(subaccount) {
-        Some(None) => key_of(owner, None),
-        Some(Some(blob)) => key_of(owner, Some(values.as_bytes(blob)?)),
-        None => None,
-    }
-}
-
 /// The owner and the subaccount of an `Account` value, as they came.
 fn account_parts<'v>(types: &Types, account_type: Type, values: &'v Values, node: usize) -> Option<(&'v [u8], Option<&'v [u8]>)> {
     let owner = values.field(types, account_type, node, b"owner")?;
@@ -312,23 +270,17 @@ fn owned_opt(bytes: Option<&[u8]>) -> Option<Vec<u8>> {
     }
 }
 
-/// The key of an `Account` value.
+/// The key of an `Account` value, made by the core.
 fn account_key(types: &Types, account_type: Type, values: &Values, node: usize) -> Option<[u8; KEY]> {
-    let owner = values.field(types, account_type, node, b"owner")?;
-    let subaccount = values.field(types, account_type, node, b"subaccount")?;
-    key_with(values, values.as_bytes(owner)?, subaccount)
+    let (owner, subaccount) = account_parts(types, account_type, values, node)?;
+    ledger_core::key_of(owner, &owned_opt(subaccount))
 }
 
-/// An `Account` value of a key.
+/// An `Account` value of a key: its owner and subaccount, as the core gives them back, without a subaccount of
+/// zeros.
 fn account_value(built: &Built, values: &mut Values, key: &[u8; KEY]) -> usize {
-    let size = match key.first() {
-        Some(size) => *size as usize,
-        None => 0,
-    };
-    let (_, rest) = key.split_at(1);
-    let (owner_and_padding, sub) = rest.split_at(ic0::MAX_PRINCIPAL);
-    let (owner, _) = owner_and_padding.split_at(if size <= ic0::MAX_PRINCIPAL { size } else { 0 });
-    let owner = values.principal(owner);
+    let (owner, sub) = ledger_core::account_of(key);
+    let owner = values.principal(owner.as_slice());
     let mut zero = true;
     let mut i = 0;
     while i < sub.len() {
@@ -340,7 +292,7 @@ fn account_value(built: &Built, values: &mut Values, key: &[u8; KEY]) -> usize {
     let subaccount = if zero {
         values.none()
     } else {
-        let blob = values.blob(sub);
+        let blob = values.blob(sub.as_slice());
         values.some(blob)
     };
     let named: [(&[u8], usize); 2] = [(b"owner", owner), (b"subaccount", subaccount)];
@@ -386,21 +338,19 @@ fn set_up(ledger: &mut Ledger, built: &Built, values: &Values, init: usize) -> R
         let holding = values.item(holdings, k).ok_or(b"init: a malformed balance".as_slice())?;
         let account = values.item(holding, 0).ok_or(b"init: a malformed balance".as_slice())?;
         let amount = values.item(holding, 1).and_then(|node| values.as_nat(node)).ok_or(b"init: a malformed balance".as_slice())?;
-        let key = account_key(types, built.account, values, account).ok_or(b"init: a malformed account".as_slice())?;
         let (owner, subaccount) = account_parts(types, built.account, values, account).ok_or(b"init: a malformed account".as_slice())?;
         // A mint from the minting account without a time, which the core judges like any other transfer.
-        let request = Request {
-            caller: owned(minter_owner),
-            from_subaccount: owned_opt(minter_subaccount),
-            from: minter,
-            to_owner: owned(owner),
-            to_subaccount: owned_opt(subaccount),
-            to: key,
+        let request = Request::new(
+            owned(minter_owner),
+            owned_opt(minter_subaccount),
+            owned(owner),
+            owned_opt(subaccount),
             amount,
-            fee: None,
-            memo: None,
-            created_at_time: None,
-        };
+            None,
+            None,
+            None,
+        )
+        .ok_or(b"init: a malformed account".as_slice())?;
         match ledger_core::transfer(&mut ledger.core, &request, 0) {
             Ok(_) => {}
             Err(Refused::MinterToItself) => return Err(b"init: the minting account can't have an initial balance"),
@@ -640,14 +590,15 @@ pub extern "C" fn icrc1_transfer() {
     let (caller, _) = owner.split_at(size);
     let from_node = values.field(types, ty, arg, b"from_subaccount");
     let to_node = values.field(types, ty, arg, b"to");
-    let from = from_node.and_then(|node| key_with(&values, caller, node));
-    let to = to_node.and_then(|node| account_key(types, built.account, &values, node));
     let from_subaccount = match from_node.and_then(|node| values.as_opt(node)) {
-        Some(Some(blob)) => values.as_bytes(blob),
-        _ => None,
+        Some(Some(blob)) => match values.as_bytes(blob) {
+            Some(bytes) => Some(bytes),
+            None => return ic0::reject(b"icrc1_transfer: a subaccount has to be 32 bytes"),
+        },
+        Some(None) => None,
+        None => return ic0::reject(b"icrc1_transfer: a subaccount has to be 32 bytes"),
     };
-    let to_parts = to_node.and_then(|node| account_parts(types, built.account, &values, node));
-    let (Some(from), Some(to), Some((to_owner, to_subaccount))) = (from, to, to_parts) else {
+    let Some((to_owner, to_subaccount)) = to_node.and_then(|node| account_parts(types, built.account, &values, node)) else {
         return ic0::reject(b"icrc1_transfer: a subaccount has to be 32 bytes");
     };
     let amount = values.field(types, ty, arg, b"amount").and_then(|node| values.as_nat(node)).unwrap_or(0);
@@ -663,17 +614,18 @@ pub extern "C" fn icrc1_transfer() {
         Some(Some(time)) => values.as_nat(time),
         _ => None,
     };
-    let request = Request {
-        caller: owned(caller),
-        from_subaccount: owned_opt(from_subaccount),
-        from,
-        to_owner: owned(to_owner),
-        to_subaccount: owned_opt(to_subaccount),
-        to,
+    // The core makes both keys from the fields, so that they belong to them.
+    let Some(request) = Request::new(
+        owned(caller),
+        owned_opt(from_subaccount),
+        owned(to_owner),
+        owned_opt(to_subaccount),
         amount,
         fee,
         memo,
         created_at_time,
+    ) else {
+        return ic0::reject(b"icrc1_transfer: a subaccount has to be 32 bytes");
     };
     let now = ic0::time();
     let outcome = LEDGER.with(|ledger| ledger_core::transfer(&mut ledger.core, &request, now));

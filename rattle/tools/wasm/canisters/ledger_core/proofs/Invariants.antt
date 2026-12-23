@@ -1,16 +1,17 @@
 -- Copyright 2026 Anthropic PBC
 -- SPDX-License-Identifier: Apache-2.0
 
--- The loop of `prune`: every record in the window at entry is still there; each turn drops one.
+-- The loop of `prune`: every record in the window at entry is still there, and every record was there at entry; each
+-- turn drops one.
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Rattle.ledger_core.crate.given use prune-given
-from Rattle.ledger_core.specs use Kept
+from Rattle.ledger_core.specs use Pruned
 from RattleGenerated.Prelude use length
 
 abbrev pub prune {𝓁} : prune-given {𝓁, _}
 prune = record {
-  loop-recent = λ now. Kept now.now now.args.recent.old now.recent.old;
+  loop-recent = λ now. Pruned now.now now.args.recent.old now.recent.old;
   loop-recent-measure = λ now. length now.recent;
 }

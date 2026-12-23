@@ -11,6 +11,7 @@ from RattleGenerated.Prelude use
 from Rattle.core.specs.Traits.Cmp use Ordering, is_eq, list_cmp, list_eq, nat_cmp
 from Rattle.std.specs.Collections.BTree use lookup
 from Rattle.core.specs.Numbers.Bits use big_endian
+from native.List use replicate
 from Rattle.ledger_core.types use
     BadBurn, BadFee, Burn, CreatedInFuture, Duplicate, InsufficientFunds, Kind, MemoTooLong, Mint, MinterToItself,
     NoIndexLeft, Refused, SupplyOverflow, TooOld, Transfer
@@ -188,13 +189,29 @@ optional_number (Some number) = 1 ∷ big_endian 8 number
 -- The identity of a request made at `time`: the time, the caller, and the argument's fields as they came.
 abbrev pub identity : Request → ℕ → List ℕ
 identity request time =
-    big_endian 8 time ++ field request.caller ++ optional request.from_subaccount ++ field request.to_owner
-      ++ optional request.to_subaccount ++ big_endian 8 request.amount ++ optional_number request.fee
-      ++ optional request.memo
+    big_endian 8 time ++ (field request.caller ++ (optional request.from_subaccount ++ (field request.to_owner
+      ++ (optional request.to_subaccount ++ (big_endian 8 request.amount ++ (optional_number request.fee
+      ++ optional request.memo))))))
 
 -- The time and the index recorded under an identity.
 abbrev pub record_of : List ℕ → List (List ℕ × (ℕ × ℕ)) → Option (ℕ × ℕ)
 record_of id recent = lookup (key_cmp id) recent
+
+-- What the identity's encoding needs to be read back: every number and every length below 2^64, as they are in
+-- a `Request`.
+abbrev pub small_bytes : Option (List ℕ) → Type 0
+small_bytes None = ⊤
+small_bytes (Some bytes) = length bytes < 2 ^ 64
+
+abbrev pub small_number : Option ℕ → Type 0
+small_number None = ⊤
+small_number (Some n) = n < 2 ^ 64
+
+abbrev pub Fits : Request → ℕ → Type 0
+Fits request time =
+    (time < 2 ^ 64) × (length request.caller < 2 ^ 64) × small_bytes request.from_subaccount
+    × (length request.to_owner < 2 ^ 64) × small_bytes request.to_subaccount × (request.amount < 2 ^ 64)
+    × small_number request.fee × small_bytes request.memo
 
 -- A record that is still in the window gives its index.
 abbrev pub live : Option (ℕ × ℕ) → ℕ → Option ℕ
@@ -214,6 +231,14 @@ KeptAt now old new key =
 abbrev pub Kept : ℕ → List (List ℕ × (ℕ × ℕ)) → List (List ℕ × (ℕ × ℕ)) → Type 0
 Kept now old new = (key : List ℕ) → KeptAt now old new key
 
+-- A record that is there at `key` was there before, with the same time and index.
+abbrev pub CameAt : List (List ℕ × (ℕ × ℕ)) → List (List ℕ × (ℕ × ℕ)) → List ℕ → Type 0
+CameAt old new key = (entry : ℕ × ℕ) → lookup (key_cmp key) new ≡ Some entry → lookup (key_cmp key) old ≡ Some entry
+
+-- Pruned: every record in the window stays, and none appears.
+abbrev pub Pruned : ℕ → List (List ℕ × (ℕ × ℕ)) → List (List ℕ × (ℕ × ℕ)) → Type 0
+Pruned now old new = Kept now old new × ((key : List ℕ) → CameAt old new key)
+
 -- The index of an earlier transfer that this one duplicates, if it has a time.
 abbrev pub found : Option ℕ → Request → List (List ℕ × (ℕ × ℕ)) → ℕ → Option ℕ
 found None _ _ _ = None
@@ -223,7 +248,7 @@ abbrev pub Recorded : ℕ → List (List ℕ × (ℕ × ℕ)) → List (List ℕ
 Recorded _ old new None _ _ = new ≡ old
 Recorded now old new (Some time) request index =
     (lookup (key_cmp (identity request time)) new ≡ Some (time, index))
-    × ((key : List ℕ) → key ≢ identity request time → KeptAt now old new key)
+    × ((key : List ℕ) → key ≢ identity request time → KeptAt now old new key × CameAt old new key)
 
 abbrev pub Booked : Ledger → Ledger → Request → ℕ → Result ⊤ Refused → Result ℕ Refused → Type 0
 Booked old new _ _ (Err why) result = (result ≡ Err why) × (new.count ≡ old.count) × (new.recent ≡ old.recent)
@@ -252,3 +277,51 @@ Decided old new request now (Ok kind) result =
 -- then a full count; then the book carries it out, and if it does, it gets the next index and is recorded.
 abbrev pub Transferred : Ledger → Ledger → Request → ℕ → Result ℕ Refused → Type 0
 Transferred old new request now result = Decided old new request now (screen old.book.rules request now) result
+
+-- ---- Keys
+
+-- The subaccount's bytes in a key: 32 zeros if there is none, none if it isn't 32 bytes.
+abbrev pub subaccount_bytes : Option (List ℕ) → Option (List ℕ)
+subaccount_bytes None = Some (replicate 32 0)
+subaccount_bytes (Some sub) = cond (eqb (length sub) 32) (Some sub) None
+
+-- The owner's size, its bytes, zeros up to 29 bytes, then the subaccount's.
+abbrev pub packed : List ℕ → List ℕ → List ℕ
+packed owner sub = length owner ∷ (owner ++ replicate (29 - length owner) 0 ++ sub)
+
+abbrev pub key_with : List ℕ → Option (List ℕ) → Option (List ℕ)
+key_with _ None = None
+key_with owner (Some sub) = Some (packed owner sub)
+
+-- The key of an account, none if the owner is longer than 29 bytes or the subaccount isn't 32.
+abbrev pub key_of : List ℕ → Option (List ℕ) → Option (List ℕ)
+key_of owner sub = cond (ltb 29 (length owner)) None (key_with owner (subaccount_bytes sub))
+
+abbrev pub first_or_zero : List ℕ → ℕ
+first_or_zero [] = 0
+first_or_zero (x ∷ _) = x
+
+-- The owner and the subaccount that a key holds.
+abbrev pub account_of : List ℕ → List ℕ × List ℕ
+account_of key = (take (min (first_or_zero key) 29) (drop 1 key), drop 30 key)
+
+-- A missing subaccount is 32 zeros.
+abbrev pub or_zeros : Option (List ℕ) → List ℕ
+or_zeros None = replicate 32 0
+or_zeros (Some sub) = sub
+
+abbrev pub made : List ℕ → Option (List ℕ) → List ℕ → Option (List ℕ) → ℕ → Option ℕ → Option (List ℕ)
+    → Option ℕ → Option (List ℕ) → Option (List ℕ) → Option Request
+made _ _ _ _ _ _ _ _ None _ = None
+made _ _ _ _ _ _ _ _ (Some _) None = None
+made caller from_subaccount to_owner to_subaccount amount fee memo time (Some from) (Some to) =
+    Some (record {
+      caller = caller; from_subaccount = from_subaccount; from = from; to_owner = to_owner;
+      to_subaccount = to_subaccount; to = to; amount = amount; fee = fee; memo = memo; created_at_time = time })
+
+-- A request with the two accounts' keys, none if either has none.
+abbrev pub request_of : List ℕ → Option (List ℕ) → List ℕ → Option (List ℕ) → ℕ → Option ℕ → Option (List ℕ)
+    → Option ℕ → Option Request
+request_of caller from_subaccount to_owner to_subaccount amount fee memo time =
+    made caller from_subaccount to_owner to_subaccount amount fee memo time
+      (key_of caller from_subaccount) (key_of to_owner to_subaccount)

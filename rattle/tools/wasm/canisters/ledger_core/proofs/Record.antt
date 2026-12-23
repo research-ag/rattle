@@ -4,13 +4,14 @@
 -- After pruning and an insert, the new record is found under its identity, and every other record that was in
 -- the window is still there.
 from RattleGenerated.Prelude use
-    Bool, List, None, Option, Some, cond, false, refl, true, ℕ, ⊤, ◌≡◌, ◌≢◌
-from Rattle.core.specs.Lemmas.Traits.Cmp use text_total
+    Bool, List, None, Option, Some, [], cond, false, refl, true, ℕ, ⊤, ◌≡◌, ◌≢◌, ◌∷◌
+from Rattle.core.specs.Lemmas.Traits.Cmp use less_of_at_most, text_total
+from Rattle.core.specs.Traits.Iterator use YieldsFirst
 from Rattle.core.specs.Traits.Cmp use Equal, Greater, Less, Ordering, is_eq
-from Rattle.std.specs.Collections.BTree use Alters, lookup
+from Rattle.std.specs.Collections.BTree use Alters, Ascends, Each, lookup
 from Rattle.std.specs.Lemmas.Ordered use lookup-inserted
 from Rattle.ledger_core.crate.proofs.Balances use key-itself, key-same
-from Rattle.ledger_core.specs use Kept, KeptAt, expired, key_cmp
+from Rattle.ledger_core.specs use CameAt, Kept, KeptAt, Pruned, expired, key_cmp, stale_first
 
 not-equal : (o : Ordering) → (o ≡ Equal → ⊥) → is_eq o ≡ false
 not-equal Less _ = refl
@@ -18,16 +19,68 @@ not-equal Equal never = absurd (never refl)
 not-equal Greater _ = refl
 
 pub recorded : (now : ℕ) (old pruned new : List (List ℕ × (ℕ × ℕ))) (id : List ℕ) (entry : ℕ × ℕ)
-    → Kept now old pruned
+    → Pruned now old pruned
     → Alters key_cmp pruned new (key_cmp id) (Some (id, entry)) (Some entry)
-    → (lookup (key_cmp id) new ≡ Some entry) × ((key : List ℕ) → key ≢ id → KeptAt now old new key)
+    → (lookup (key_cmp id) new ≡ Some entry)
+      × ((key : List ℕ) → key ≢ id → KeptAt now old new key × CameAt old new key)
 recorded now old pruned new id entry kept alters =
     let found : (sought : List ℕ)
           → lookup (key_cmp sought) new ≡ cond (is_eq (key_cmp sought id)) (Some entry) (lookup (key_cmp sought) pruned) =
       λ sought. rw alters.1 (lookup-inserted text_total id entry sought pruned alters.0.0.ascends) in
     let itself : lookup (key_cmp id) new ≡ Some entry = grind_qf only (found id, key-itself id) in
-    let others : (key : List ℕ) → key ≢ id → KeptAt now old new key =
-      λ key apart e was fresh.
+    let others : (key : List ℕ) → key ≢ id → KeptAt now old new key × CameAt old new key =
+      λ key apart.
         let differ : is_eq (key_cmp key id) ≡ false = not-equal (key_cmp key id) (λ eq. apart (key-same key id eq)) in
-        grind_qf only (found key, differ, kept key e was fresh) in
+        let same : lookup (key_cmp key) new ≡ lookup (key_cmp key) pruned = grind_qf only (found key, differ) in
+        (λ e was fresh. grind_qf only (same, kept.0 key e was fresh), λ e is. kept.1 key e (grind_qf only (same, is))) in
     (itself, others)
+
+-- Below every key of a list that ascends from a greater key, a look-up finds nothing.
+none-below : (key low : List ℕ) (list : List (List ℕ × (ℕ × ℕ)))
+    → (key_cmp key low ≡ Greater → ⊥)
+    → Each (λ (it : List ℕ × (ℕ × ℕ)). key_cmp low it.0 ≡ Less) list
+    → lookup (key_cmp key) list ≡ None
+none-below _ _ [] _ _ = refl
+none-below key low (first ∷ rest) at_most above =
+    let less : key_cmp key first.0 ≡ Less = less_of_at_most text_total key low first.0 at_most above.0 in
+    grind (less)
+
+-- Popping the first of a list whose keys ascend: what the rest has, the list had.
+came-pop : (key : List ℕ) (first : List ℕ × (ℕ × ℕ)) (rest : List (List ℕ × (ℕ × ℕ))) (entry : ℕ × ℕ)
+    → Ascends key_cmp (first ∷ rest)
+    → lookup (key_cmp key) rest ≡ Some entry
+    → lookup (key_cmp key) (first ∷ rest) ≡ Some entry
+came-pop key first rest entry ascends found = by_place (key_cmp key first.0) refl
+  where
+    by_place : (place : Ordering) → key_cmp key first.0 ≡ place → lookup (key_cmp key) (first ∷ rest) ≡ Some entry
+    by_place Greater is = grind (is, found)
+    by_place Less is =
+        absurd (grind (found, none-below key first.0 rest (λ g. grind (is, g)) ascends.0))
+    by_place Equal is =
+        absurd (grind (found, none-below key first.0 rest (λ g. grind (is, g)) ascends.0))
+
+-- One turn of `prune`'s loop keeps what its invariant says.
+pub pruned-step : (now : ℕ) (start current next : List (List ℕ × (ℕ × ℕ)))
+    (popped : Option (List ℕ × (ℕ × ℕ)))
+    → Pruned now start current
+    → Ascends key_cmp current
+    → stale_first now current ≡ true
+    → YieldsFirst current popped next
+    → Pruned now start next
+pruned-step now start current next None _ _ stale yields = absurd (grind (stale, yields))
+pruned-step now start current next (Some first) inv ascends stale yields =
+    let kept : Kept now start next =
+      λ key entry was fresh.
+        let there = inv.0 key entry was fresh in
+        by_place key entry (key_cmp key first.0) refl there fresh in
+    let came : (key : List ℕ) → CameAt start next key =
+      λ key entry is.
+        inv.1 key entry (grind (yields, came-pop key first next entry (grind (yields, ascends)) is)) in
+    (kept, came)
+  where
+    by_place : (key : List ℕ) (entry : ℕ × ℕ) (place : Ordering) → key_cmp key first.0 ≡ place
+        → lookup (key_cmp key) current ≡ Some entry → expired entry.0 now ≡ false
+        → lookup (key_cmp key) next ≡ Some entry
+    by_place key entry Greater is there _ = grind (yields, is, there)
+    by_place key entry Less is there _ = absurd (grind (yields, is, there))
+    by_place key entry Equal is there fresh = absurd (grind (yields, is, there, fresh, stale))

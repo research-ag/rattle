@@ -16,6 +16,9 @@ use std::vec::Vec;
 
 /// The size of an account's key: the owner's size, its bytes padded to 29, and the subaccount.
 pub const KEY: usize = 62;
+/// The longest owner, in bytes (a principal), and the size of a subaccount.
+pub const MAX_OWNER: usize = 29;
+pub const SUBACCOUNT: usize = 32;
 /// How long, in nanoseconds, a transfer with `created_at_time` is looked for among others, and how far clocks may
 /// differ.
 pub const WINDOW: u64 = 24 * 60 * 60 * 1_000_000_000;
@@ -99,20 +102,21 @@ pub enum Refused {
 }
 
 /// A transfer as it was asked for: the caller and the argument's fields as they came, with the keys of the two
-/// accounts. Two requests are the same transfer when all the fields that came are equal (`specs.identity`), so
-/// that a subaccount left out and one of 32 zeros differ there, though their keys are the same.
+/// accounts, which only `Request::new` makes, from those fields. Two requests are the same transfer when all the
+/// fields that came are equal (`specs.identity`), so that a subaccount left out and one of 32 zeros differ there,
+/// though their keys are the same.
 #[derive(Drop)]
 pub struct Request {
-    pub caller: Vec<u8>,
-    pub from_subaccount: Option<Vec<u8>>,
-    pub from: [u8; KEY],
-    pub to_owner: Vec<u8>,
-    pub to_subaccount: Option<Vec<u8>>,
-    pub to: [u8; KEY],
-    pub amount: u64,
-    pub fee: Option<u64>,
-    pub memo: Option<Vec<u8>>,
-    pub created_at_time: Option<u64>,
+    caller: Vec<u8>,
+    from_subaccount: Option<Vec<u8>>,
+    from: [u8; KEY],
+    to_owner: Vec<u8>,
+    to_subaccount: Option<Vec<u8>>,
+    to: [u8; KEY],
+    amount: u64,
+    fee: Option<u64>,
+    memo: Option<Vec<u8>>,
+    created_at_time: Option<u64>,
 }
 
 impl Model for Request {
@@ -125,6 +129,79 @@ impl Model for Request {
             created_at_time = created_at_time
         }
     };
+}
+
+impl Request {
+    /// The request of a caller with these fields, or `None` if an account has no key: an owner longer than 29
+    /// bytes, or a subaccount that isn't 32.
+    pub fn new(
+        caller: Vec<u8>,
+        from_subaccount: Option<Vec<u8>>,
+        to_owner: Vec<u8>,
+        to_subaccount: Option<Vec<u8>>,
+        amount: u64,
+        fee: Option<u64>,
+        memo: Option<Vec<u8>>,
+        created_at_time: Option<u64>,
+    ) -> Option<Request>
+        ensures {
+            result
+            ≡ specs.request_of caller from_subaccount to_owner to_subaccount amount fee memo created_at_time
+        }
+    {
+        let from = match key_of(caller.as_slice(), &from_subaccount) {
+            Some(key) => key,
+            None => return None,
+        };
+        let to = match key_of(to_owner.as_slice(), &to_subaccount) {
+            Some(key) => key,
+            None => return None,
+        };
+        Some(Request { caller, from_subaccount, from, to_owner, to_subaccount, to, amount, fee, memo, created_at_time })
+    }
+}
+
+/// The key of an account: the owner's size, its bytes, zeros up to 29 bytes, then the subaccount, or 32 zeros if
+/// there is none. `None` if the owner is longer than 29 bytes or the subaccount isn't 32.
+pub fn key_of(owner: &[u8], subaccount: &Option<Vec<u8>>) -> Option<[u8; KEY]>
+    ensures { result ≡ specs.key_of owner.now subaccount.now }
+{
+    if owner.len() > MAX_OWNER {
+        return None;
+    }
+    let mut out = Vec::new();
+    out.push(owner.len() as u8);
+    out.extend_from_bytes(owner);
+    out.extend_from_bytes(Vec::zeroed(MAX_OWNER - owner.len()).as_slice());
+    match subaccount {
+        Some(bytes) => {
+            if bytes.len() != SUBACCOUNT {
+                return None;
+            }
+            out.extend_from_bytes(bytes.as_slice());
+        }
+        None => out.extend_from_bytes(Vec::zeroed(SUBACCOUNT).as_slice()),
+    }
+    match <[u8; KEY]>::try_from(out.as_slice()) {
+        Ok(key) => Some(key),
+        Err(_) => None,
+    }
+}
+
+/// The owner and the subaccount of a key: the reverse of `key_of`, with 32 zeros for a missing subaccount.
+pub fn account_of(key: &[u8; KEY]) -> (Vec<u8>, Vec<u8>)
+    ensures { (result.0 ≡ (specs.account_of key.now).0) × (result.1 ≡ (specs.account_of key.now).1) }
+{
+    let size = key[0] as usize;
+    let size = if size > MAX_OWNER { MAX_OWNER } else { size };
+    let (_, rest) = key.as_slice().split_at(1);
+    let (owner_bytes, _) = rest.split_at(size);
+    let (_, sub_bytes) = key.as_slice().split_at(1 + MAX_OWNER);
+    let mut owner = Vec::new();
+    owner.extend_from_bytes(owner_bytes);
+    let mut sub = Vec::new();
+    sub.extend_from_bytes(sub_bytes);
+    (owner, sub)
 }
 
 /// The ledger: the book, the number of transactions so far (the next one's index), and the transfers with a
@@ -144,7 +221,10 @@ impl Model for Ledger {
 impl Ledger {
     /// An empty book under an all-zero minting account and a fee of 0, as a placeholder for a static.
     pub const fn empty() -> Ledger
-        ensures { (result.count ≡ 0) × (result.recent ≡ []) × (result.book.supply ≡ 0) }
+        ensures {
+            (result.count ≡ 0) × (result.recent ≡ []) × (result.book.supply ≡ 0)
+            × ((key : List ℕ) → specs.balance_of key result.book.balances ≡ 0)
+        }
     {
         Ledger { book: Book::empty(), count: 0, recent: BTreeMap::new() }
     }
@@ -451,9 +531,11 @@ fn stale_first(recent: &BTreeMap<BoxSlice<u8>, (u64, u64)>, now: u64) -> bool
 
 /// Drops recorded transfers from the front while they are out of the window. A record in the window stays.
 fn prune(recent: &mut BTreeMap<BoxSlice<u8>, (u64, u64)>, now: u64)
-    ensures { specs.Kept now recent.old recent.new }
+    ensures { specs.Pruned now recent.old recent.new }
 {
     while stale_first(recent, now) {
+        // What `len` ensures says that the keys ascend, which the proof that no record appears needs.
+        let _ = recent.len();
         let _ = recent.pop_first();
     }
 }
