@@ -53,3 +53,88 @@ compile` or `compile-plain` printed; each run stops at it.
 - **Saturating `Add` on `U64`** was built in step 6 too, for `Vec::try_reserve`, beside `Sub` and `Mul`. The brief names
   only those two; nothing is rewritten.
 - `usize` is `Usize` in the dumps, which the tool takes as `U64`.
+
+## T1 to T4: what was built
+
+| Task | Forms | Programs that pass in all four builds |
+|---|---|---|
+| T1 | The opcodes `i32.clz` 0x67, `i32.popcnt` 0x69, `i64.clz` 0x79, `i64.popcnt` 0x7b. `LeadingZeros` and `CountOnes` on all eight types, `TrailingZeros` on the six that step 6 left, `SwapBytes` and `ReverseBits` on all eight, `Abs(Wrapping)` on `I8`, `I16`, `I32`, `I64` | `bit_counts`, `byte_order`, `signed_edges` |
+| T2 | Saturating `Add`, `Sub` and `Mul` on every type but `U64`, and but `Mul` on `I64`; `RotateLeft` and `RotateRight` on `U8`, `I8`, `U16`, `I16` | `rotates_narrow`; `saturating_all` with its nine `i64` products made true |
+| T3 | `Wide` into an aggregate; `OverflowingMul` on all eight types; the two locals, `HIGH` and `SIGNED`; saturating `Mul` on `I64` | `checked_mul`, `saturating_all` |
+| T4 | `OverflowingAdd` and `OverflowingSub` with a carry on `U64`; `WideningMul` with four operands on `U8`, `U16`, `U32`, `U64` | `carrying` |
+
+Every program gave its number the first time it was compiled. To check that the cases test the sequences, `SIGNED` was
+broken on purpose (its second subtraction left out): `checked_mul` then gave 108 and `saturating_all` 120 in all four
+builds, the release build too, and both gave their numbers again once it was restored.
+
+In the release build `wasm-opt` evaluates much of each program at compile time, since the default path hands it
+constants: `saturating_all`, `bit_counts`, `rotates_narrow` and `signed_edges` become a `main` that returns the number,
+in 52 bytes. It evaluates the tool's sequences to get there, which is why the broken `SIGNED` failed the release build.
+The other three builds run the sequences.
+
+### Where the code differs from the brief
+
+- **Saturating `Add` on `U64`** already had an arm, from step 6. It is kept, as are those of `Sub` and `Mul` on `U64` and
+  of `TrailingZeros` on `U32` and `U64`; the new arms take only the types that were refused.
+- **The 8- and 16-bit products of `OverflowingMul`** mask or extend with the tool's `normalize`, which is the brief's
+  `i32.const MAX i32.and` or `EXT`.
+- **`Wide`** writes the pair's tag after its fields, as `Construct` does. A pair of two fields has none, so it writes
+  nothing. It also checks that the third operand of `OverflowingAdd` and `OverflowingSub` is a `Bool` and the others
+  have the first one's class.
+- **`ReverseBits` and `SwapBytes`** follow the sequences of section 6.8. The 32-bit byte swap that ends `ReverseBits`
+  reads `T32` twice, and the one of `SwapBytes` pushes the operand twice, as the brief writes them.
+- Every form that stays refused keeps the text it had. A `Wide` that section 3 doesn't list, such as `WideningMul` with
+  two operands, is refused as `the intrinsic Wide(..) into an aggregate`, as before.
+
+## T5: checks and numbers
+
+### Nothing that existed changed
+
+All 200 modules and 192 dumps of the baseline are the same bytes after T4. The step adds 14 modules and 14 dumps: those
+of the seven programs, on both paths. The dumps of the seven are the same as at T0, so the counts of the table in T0
+hold. `measure.sh` prints the same lines as before the step, byte for byte.
+
+### What to measure (section 9 of the brief)
+
+| Measurement | Number |
+|---|---|
+| The count of record: `generic` `sort`, 64 descending bytes, kernel | 186,778, unchanged |
+| Every other row of `measure.sh` | Unchanged: its output is the same, byte for byte |
+| One `checked_mul` on `u64`, plain module | 118 instructions in the function `impl-u64::checked_mul`: `HIGH` is 54 of them, and the whole `Wide`, with the two stores, 72 |
+| The same after `wasm-opt`, plain path | 98 instructions; all five products stay |
+| The same in the release module | None: `main` passes constants, and `wasm-opt` folds every product (the module has no `i64.mul`) |
+| `bazel test //tools/wasm/...` | 302 pass, 21 more than step 8's 281: each new program natively, from the baseline generator and under the interpreter |
+| `tests/check.sh` | 388 `ok`, 28 more than 360: seven programs in four builds |
+| `canisters/check.sh` | 793 `ok`, unchanged |
+
+The size of each new module, in bytes:
+
+| Program | Release | No `wasm-opt` | Plain | Plain, `wasm-opt` |
+|---|---|---|---|---|
+| `checked_mul` | 7,525 | 22,927 | 26,713 | 10,357 |
+| `carrying` | 2,555 | 7,087 | 8,619 | 4,318 |
+| `saturating_all` | 52 | 11,476 | 12,787 | 489 |
+| `bit_counts` | 52 | 5,065 | 7,343 | 361 |
+| `byte_order` | 1,817 | 11,987 | 12,159 | 4,245 |
+| `rotates_narrow` | 52 | 2,437 | 3,836 | 691 |
+| `signed_edges` | 52 | 3,498 | 13,467 | 6,272 |
+
+## What stays refused
+
+Forms and types of section 3 of the brief that no program reaches, so that they keep their refusal (rule R12):
+
+- `Div(Wrapping)` on `I32` and `I64` (section 6.11): `wrapping_div` compares the divisor with -1 and calls
+  `wrapping_neg`, so it reaches `Div(Strict)`, which the tool has.
+- `Abs(Strict)` (section 6.9): `abs` is `checked_abs` and a panic.
+- `WideningMul` with two operands (section 6.5): `carrying_mul` passes a constant 0 as the fourth.
+- `Transmute` from a `Bool` or an integer to an aggregate (section 6.13): `to_le_bytes` and `to_be_bytes` don't reach it.
+
+No method of section 7 left its program: none reached a form of section 4 of the brief, and none reached `Wide` with a
+type or a number of operands that section 3 doesn't list. Nothing of section 10 happened.
+
+## Open
+
+- `BACKEND.md` sections 0, 6.1, 7.5, 7.6, 7.8, 8, 16.1, 16.5, 17, 18.1, 18.2 and 19, as section 11 of the brief lists,
+  with the numbers above. Section 8's "checked modes" goes.
+- The four forms above, once a program reaches them.
+- The branch `wasm-backend-icrc1` may use `checked_` methods now; that is its work.
