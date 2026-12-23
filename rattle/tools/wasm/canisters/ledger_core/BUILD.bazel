@@ -1,0 +1,23 @@
+# Copyright 2026 Anthropic PBC
+# SPDX-License-Identifier: Apache-2.0
+
+# The core of the ICRC-1 ledger (NOTES.md): its balances, its supply and the rules of a transfer, proved.
+
+load("//bazel:rules.bzl", "rattle_library")
+
+rattle_library(
+    name = "ledger_core",
+    const_eval = True,
+    visibility = ["//tools/wasm/canisters:__pkg__"],
+    deps = ["//library/std"],
+)
+
+# The same source without proofs, to compare the modules.
+rattle_library(
+    name = "ledger_core.unproved",
+    const_eval = True,
+    proofs = [],
+    proved = False,
+    visibility = ["//tools/wasm/canisters:__pkg__"],
+    deps = ["//library/std"],
+)

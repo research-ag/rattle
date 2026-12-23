@@ -1,0 +1,16 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.ledger_core.crate.proofs.Balances use
+    balance-le-total, balance-put-other, balance-put-same, key-itself, key-same, total-put
+
+pub mod Sums
+pub mod Balances
+pub mod Carry
+pub mod CarryOut
+
+pub ruleset default_tactic = (auto, balance-le-total, balance-put-same, total-put)

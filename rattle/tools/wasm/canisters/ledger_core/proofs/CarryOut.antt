@@ -1,0 +1,37 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The one goal of `carry_out` that the tactic leaves: what it ensures when it succeeds, by the kind.
+from RattleGenerated.Prelude use ThisTarget
+mod CarryOut ⦃this_target : ThisTarget⦄ where
+
+from Rattle.ledger_core.crate.needs use carry_out-returns-goal
+from Rattle.ledger_core.crate.proofs.Carry use burned, minted, moved
+from RattleGenerated.Prelude use inl, inr, refl, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌^◌
+from Rattle.core.specs.Lemmas.Auto use auto
+
+pub carry_out-returns {𝓁} : carry_out-returns-goal {𝓁}
+carry_out-returns known = elim known.match-kind.branch [
+    inl way ↦
+      let sum : way.in-Some.field-0 ≡ known.fields_of-book.supply + known.args.amount =
+        grind (auto, way.checked_add-supply.ensures.value, way.in-Some.is, way.ranges-supply.supply) in
+      rw (way.in-Mint.is, known.fields_of-book.is, known.end-book, way.book-balances-is, way.book-supply-is, sum)
+        (minted known.fields_of-book.balances way.borrow-insert.new known.fields_of-book.supply known.args.to.now
+          known.args.amount way.held-funds.result known.invariant_of-book.sums (grind (sum, way.ranges-supply.supply))
+          way.held-funds.ensures.value way.insert.ensures.value.1)
+  | inr rest ↦ elim rest [
+      inl way ↦
+        rw (way.in-Burn.is, known.fields_of-book.is, known.end-book, way.book-balances-is, way.book-supply-is)
+          (burned known.fields_of-book.balances way.borrow-insert-in-Burn.new known.fields_of-book.supply
+            known.args.from.now known.args.amount way.held-funds-in-Burn.result known.invariant_of-book.sums
+            way.held-funds-in-Burn.ensures.value way.if-funds-amount.is way.insert-in-Burn.ensures.value.1)
+    | inr way ↦
+        let cost-is : way.in-Some-checked_add.field-0 ≡ known.args.amount + way.in-Transfer.field-0 =
+          grind (auto, way.checked_add-cost.ensures.value, way.in-Some-checked_add.is, way.ranges-cost.cost) in
+        rw (way.in-Transfer.is, known.fields_of-book.is, known.end-book, way.book-balances-is, way.book-supply-is)
+          (moved known.fields_of-book.balances way.borrow-insert-in-Transfer.new way.borrow-insert-in-Transfer-2.new
+            known.fields_of-book.supply known.args.from.now known.args.to.now known.args.amount
+            way.in-Transfer.field-0 way.in-Some-checked_add.field-0 way.held-funds-in-Transfer.result
+            way.held-received.result known.invariant_of-book.sums cost-is way.ranges-cost.cost
+            way.held-funds-in-Transfer.ensures.value way.if-funds-cost.is way.insert-in-Transfer.ensures.value.1
+            way.held-received.ensures.value way.insert-in-Transfer-2.ensures.value.1) ] ]

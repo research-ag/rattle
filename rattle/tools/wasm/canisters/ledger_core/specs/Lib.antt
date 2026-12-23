@@ -1,0 +1,107 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- What the ledger's core promises. A contract speaks of the supply and of the balance of each key, never of the
+-- entries that the map holds.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Traits.Cmp use Ordering, is_eq, list_cmp, list_eq, nat_cmp
+from Rattle.std.specs.Collections.BTree use lookup
+from Rattle.ledger_core.types use
+    BadBurn, BadFee, Burn, InsufficientFunds, Kind, Mint, MinterToItself, Refused, SupplyOverflow, Transfer
+
+-- ---- Balances
+
+-- The sum of the values of a map's entries.
+abbrev pub total : {A : Type 0} → List (A × ℕ) → ℕ
+total [] = 0
+total (first ∷ rest) = first.1 + total rest
+
+-- A value, or 0 if there is none.
+abbrev pub or_zero : Option ℕ → ℕ
+or_zero None = 0
+or_zero (Some value) = value
+
+-- The order of keys, that of `[u8; N]`.
+abbrev pub key_cmp : List ℕ → List ℕ → Ordering
+key_cmp = list_cmp nat_cmp
+
+-- The balance of a key, 0 if it has none.
+abbrev pub balance_of : List ℕ → List (List ℕ × ℕ) → ℕ
+balance_of key balances = or_zero (lookup (key_cmp key) balances)
+
+-- Whether two keys are the same, as `==` on `[u8; N]` says.
+abbrev pub same : List ℕ → List ℕ → Bool
+same a b = list_eq (λ x y. is_eq (nat_cmp x y)) a b
+
+pub record Book : Type 0 where
+  pub balances : List (List ℕ × ℕ)
+  pub supply : ℕ
+
+pub record Rules : Type 0 where
+  pub fee : ℕ
+  pub minter : List ℕ
+
+-- Every key other than `a` and `b` has the balance that it had.
+abbrev pub Others : Book → Book → List ℕ → List ℕ → Type 0
+Others old new a b =
+    (key : List ℕ) → key ≢ a → key ≢ b → balance_of key new.balances ≡ balance_of key old.balances
+
+-- ---- Classifying a request
+
+-- A fee that the request names, if any, is the one expected.
+abbrev pub fee_fits : Option ℕ → ℕ → Bool
+fee_fits None _ = true
+fee_fits (Some fee) expected = eqb fee expected
+
+-- From the minter and to it: refused. A fee named that isn't the expected one: BadFee, with the expected one,
+-- which is 0 for a mint or a burn. A burn below the rules' fee: BadBurn. Then from the minter, a mint; to it, a
+-- burn; otherwise a transfer with the rules' fee.
+abbrev pub classify : Rules → List ℕ → List ℕ → ℕ → Option ℕ → Result Kind Refused
+classify rules from to amount fee =
+    let minting = same from rules.minter in
+    let burning = same to rules.minter in
+    let expected = cond (minting || burning) 0 rules.fee in
+    cond (minting && burning) (Err MinterToItself)
+      (cond (not (fee_fits fee expected)) (Err (BadFee expected))
+        (cond (burning && ltb amount rules.fee) (Err (BadBurn rules.fee))
+          (cond minting (Ok Mint) (cond burning (Ok Burn) (Ok (Transfer rules.fee))))))
+
+-- ---- Carrying a request out
+
+-- A mint: if the supply can take the amount, it and the balance of `to` grow by it.
+abbrev pub Minted : Book → Book → List ℕ → ℕ → Result ⊤ Refused → Type 0
+Minted old new to amount result =
+    cond (ltb (old.supply + amount) (2 ^ 64))
+      ((result ≡ Ok tt) × (new.supply ≡ old.supply + amount)
+        × (balance_of to new.balances ≡ balance_of to old.balances + amount) × Others old new to to)
+      ((result ≡ Err SupplyOverflow) × (new ≡ old))
+
+-- A burn: if `from` has the amount, it and the supply shrink by it.
+abbrev pub Burned : Book → Book → List ℕ → ℕ → Result ⊤ Refused → Type 0
+Burned old new from amount result =
+    cond (leb amount (balance_of from old.balances))
+      ((result ≡ Ok tt) × (new.supply ≡ old.supply - amount)
+        × (balance_of from new.balances ≡ balance_of from old.balances - amount) × Others old new from from)
+      ((result ≡ Err (InsufficientFunds (balance_of from old.balances))) × (new ≡ old))
+
+-- A transfer with fee `fee`: if the amount and the fee fit in 64 bits and `from` has both, the supply shrinks by
+-- the fee; `from` loses both and `to` gains the amount, or a transfer to oneself loses the fee.
+abbrev pub Moved : Book → Book → List ℕ → List ℕ → ℕ → ℕ → Result ⊤ Refused → Type 0
+Moved old new from to amount fee result =
+    cond (ltb (amount + fee) (2 ^ 64) && leb (amount + fee) (balance_of from old.balances))
+      ((result ≡ Ok tt) × (new.supply ≡ old.supply - fee)
+        × (from ≢ to
+           → (balance_of from new.balances ≡ balance_of from old.balances - (amount + fee))
+             × (balance_of to new.balances ≡ balance_of to old.balances + amount))
+        × (from ≡ to → balance_of from new.balances ≡ balance_of from old.balances - fee)
+        × Others old new from to)
+      ((result ≡ Err (InsufficientFunds (balance_of from old.balances))) × (new ≡ old))
+
+abbrev pub Carried : Book → Book → Kind → List ℕ → List ℕ → ℕ → Result ⊤ Refused → Type 0
+Carried old new Mint _ to amount result = Minted old new to amount result
+Carried old new Burn from _ amount result = Burned old new from amount result
+Carried old new (Transfer fee) from to amount result = Moved old new from to amount fee result

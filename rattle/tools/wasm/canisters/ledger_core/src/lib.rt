@@ -1,0 +1,174 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! The core of the ICRC-1 ledger: the balances and the supply, and the rules of a transfer. The canister around it
+//! (`../icrc1_ledger.rt`) reads requests, keeps the state and answers; this crate decides and changes balances.
+//!
+//! What a contract says of a `Book` is its supply and the balance of each key, 0 for a key that has none
+//! (`specs.balance_of`). The supply is always the sum of the balances.
+
+#![total]
+
+use core::marker::Model;
+use std::collections::BTreeMap;
+
+/// The size of an account's key: the owner's size, its bytes padded to 29, and the subaccount.
+pub const KEY: usize = 62;
+
+/// The balances by key, and the supply.
+#[derive(Drop)]
+pub struct Book {
+    balances: BTreeMap<[u8; KEY], u64>,
+    supply: u64,
+    ghost sums: { specs.total balances ≡ supply },
+}
+
+impl Model for Book {
+    ghost Value = { specs.Book };
+    ghost Book = { λ balances supply. record { balances = balances; supply = supply } };
+}
+
+/// The fee of a transfer, and the minting account's key.
+#[derive(Drop)]
+pub struct Rules {
+    pub fee: u64,
+    pub minter: [u8; KEY],
+}
+
+impl Model for Rules {
+    ghost Value = { specs.Rules };
+    ghost Rules = { λ fee minter. record { fee = fee; minter = minter } };
+}
+
+/// What a request is: a mint, a burn, or a transfer with its fee.
+#[derive(Drop)]
+pub enum Kind {
+    Mint,
+    Burn,
+    Transfer(u64),
+}
+
+/// Why a request is refused.
+#[derive(Drop)]
+pub enum Refused {
+    /// From the minting account to itself.
+    MinterToItself,
+    /// The fee that was expected.
+    BadFee(u64),
+    /// The least a burn may be: the fee.
+    BadBurn(u64),
+    /// The balance that was too small.
+    InsufficientFunds(u64),
+    /// A mint after which the supply would not fit in 64 bits.
+    SupplyOverflow,
+}
+
+impl Book {
+    /// No balances, and a supply of 0.
+    pub const fn empty() -> Book
+        ensures { (result.supply ≡ 0) × ((key : List ℕ) → specs.balance_of key result.balances ≡ 0) }
+    {
+        Book { balances: BTreeMap::new(), supply: 0 }
+    }
+}
+
+/// The balance of `key`, 0 if it has none.
+pub fn balance(book: &Book, key: &[u8; KEY]) -> u64
+    ensures { result ≡ specs.balance_of key.now book.now.balances }
+{
+    held(&book.balances, key)
+}
+
+/// The value of `key` in the map, 0 if it has none. It takes the map alone, so that `carry_out` can read it while
+/// the supply has yet to follow a change.
+fn held(balances: &BTreeMap<[u8; KEY], u64>, key: &[u8; KEY]) -> u64
+    ensures { result ≡ specs.balance_of key.now balances.now }
+{
+    match balances.get(key) {
+        Some(balance) => *balance,
+        None => 0,
+    }
+}
+
+/// The sum of the balances.
+pub fn supply(book: &Book) -> u64
+    ensures { result ≡ book.now.supply }
+{
+    book.supply
+}
+
+/// Whether two keys are the same.
+fn same(a: &[u8; KEY], b: &[u8; KEY]) -> bool
+    ensures { result ≡ specs.same a.now b.now }
+{
+    a == b
+}
+
+/// What a request from `from` to `to` is, or why it is refused, given the fee it names if any. It looks at no
+/// balance.
+pub fn classify(rules: &Rules, from: &[u8; KEY], to: &[u8; KEY], amount: u64, fee: Option<u64>) -> Result<Kind, Refused>
+    ensures { result ≡ specs.classify rules.now from.now to.now amount fee }
+{
+    let minting = same(from, &rules.minter);
+    let burning = same(to, &rules.minter);
+    if minting && burning {
+        return Err(Refused::MinterToItself);
+    }
+    let expected = if minting || burning { 0 } else { rules.fee };
+    if let Some(fee) = fee {
+        if fee != expected {
+            return Err(Refused::BadFee(expected));
+        }
+    }
+    if burning && amount < rules.fee {
+        return Err(Refused::BadBurn(rules.fee));
+    }
+    if minting {
+        Ok(Kind::Mint)
+    } else if burning {
+        Ok(Kind::Burn)
+    } else {
+        Ok(Kind::Transfer(rules.fee))
+    }
+}
+
+/// Carries out a request of this kind: the only function that changes balances. A refused one changes nothing.
+pub fn carry_out(book: &mut Book, kind: Kind, from: &[u8; KEY], to: &[u8; KEY], amount: u64) -> Result<(), Refused>
+    ensures { specs.Carried book.old book.new kind from.now to.now amount result }
+{
+    match kind {
+        Kind::Mint => {
+            let Some(supply) = book.supply.checked_add(amount) else {
+                return Err(Refused::SupplyOverflow);
+            };
+            let funds = held(&book.balances, to);
+            book.balances.insert(*to, funds + amount);
+            book.supply = supply;
+            Ok(())
+        }
+        Kind::Burn => {
+            let funds = held(&book.balances, from);
+            if funds < amount {
+                return Err(Refused::InsufficientFunds(funds));
+            }
+            book.balances.insert(*from, funds - amount);
+            book.supply -= amount;
+            Ok(())
+        }
+        Kind::Transfer(fee) => {
+            let funds = held(&book.balances, from);
+            let Some(cost) = amount.checked_add(fee) else {
+                return Err(Refused::InsufficientFunds(funds));
+            };
+            if funds < cost {
+                return Err(Refused::InsufficientFunds(funds));
+            }
+            book.balances.insert(*from, funds - cost);
+            // Read after the payer's balance changed, so that a transfer to oneself loses only the fee.
+            let received = held(&book.balances, to);
+            book.balances.insert(*to, received + amount);
+            book.supply -= fee;
+            Ok(())
+        }
+    }
+}

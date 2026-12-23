@@ -1,0 +1,76 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Balances by key: none is more than the total, a put changes the total by the new balance less the old one, and
+-- after a put the key has the new balance and every other key the one that it had.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Traits.Cmp use text_total
+from Rattle.core.specs.Lemmas.Traits.CmpLists use list_cmp_itself, same_if_list_cmp
+from Rattle.core.specs.Traits.Cmp use Equal, Greater, Less, Ordering, is_eq, list_cmp, nat_cmp
+from Rattle.std.specs.Collections.BTree use Alters, Ascends, altered, lookup
+from Rattle.std.specs.Lemmas.Ordered use lookup-inserted
+from Rattle.ledger_core.crate.proofs.Sums use lookup-altered, lookup-le-total, total-altered
+from Rattle.ledger_core.specs use balance_of, key_cmp, or_zero, total
+from std.Path use ap, subst, sym, ◌∙◌
+
+nat-itself : (x : ℕ) → nat_cmp x x ≡ Equal
+unfolding nat_cmp
+nat-itself x = grind
+
+nat-same : (x y : ℕ) → nat_cmp x y ≡ Equal → x ≡ y
+unfolding nat_cmp
+nat-same x y e = grind
+
+pub key-itself : (key : List ℕ) → key_cmp key key ≡ Equal
+key-itself key = list_cmp_itself nat_cmp key nat-itself
+
+pub key-same : (a b : List ℕ) → key_cmp a b ≡ Equal → a ≡ b
+key-same a b e = same_if_list_cmp nat_cmp a b e nat-same
+
+not-equal : (o : Ordering) → (o ≡ Equal → ⊥) → is_eq o ≡ false
+not-equal Less _ = refl
+not-equal Equal never = absurd (never refl)
+not-equal Greater _ = refl
+
+pub balance-le-total : (key : List ℕ) (entries : List (List ℕ × ℕ)) → balance_of key entries ≤ total entries
+balance-le-total key entries = go (lookup (key_cmp key) entries) refl
+  where
+    go : (found : Option ℕ) → lookup (key_cmp key) entries ≡ found → balance_of key entries ≤ total entries
+    go None e = grind (e)
+    go (Some b) e = let it = lookup-le-total (key_cmp key) entries b e in grind (e, it)
+
+pub total-put : (key : List ℕ) (value : ℕ) (entries : List (List ℕ × ℕ))
+    → total (altered (key_cmp key) (Some (key, value)) (Some value) entries) + balance_of key entries
+      ≡ total entries + value
+total-put key value entries = total-altered (key_cmp key) key value entries
+
+pub balance-put-same : (key : List ℕ) (value : ℕ) (entries : List (List ℕ × ℕ))
+    → balance_of key (altered (key_cmp key) (Some (key, value)) (Some value) entries) ≡ value
+balance-put-same key value entries =
+    let found = lookup-altered (key_cmp key) key value entries (key-itself key) in grind (found)
+
+pub balance-put-other : (key other : List ℕ) (value : ℕ) (entries : List (List ℕ × ℕ))
+    → other ≢ key
+    → Ascends key_cmp entries
+    → balance_of other (altered (key_cmp key) (Some (key, value)) (Some value) entries) ≡ balance_of other entries
+balance-put-other key other value entries apart ascends =
+    let found = lookup-inserted text_total key value other entries ascends in
+    let differ : is_eq (key_cmp other key) ≡ false =
+      not-equal (key_cmp other key) (λ e. apart (key-same other key e)) in
+    grind (found, differ)
+
+-- The same, from what `insert` ensures.
+mod _ (key : List ℕ) (value : ℕ) (old new : List (List ℕ × ℕ))
+    (alters : Alters key_cmp old new (key_cmp key) (Some (key, value)) (Some value)) where
+  pub put-total : total new + balance_of key old ≡ total old + value
+  put-total = rw alters.1 (total-put key value old)
+
+  pub put-same : balance_of key new ≡ value
+  put-same = rw alters.1 (balance-put-same key value old)
+
+  pub put-other : (other : List ℕ) → other ≢ key → balance_of other new ≡ balance_of other old
+  put-other other apart = rw alters.1 (balance-put-other key other value old apart alters.0.0.ascends)
