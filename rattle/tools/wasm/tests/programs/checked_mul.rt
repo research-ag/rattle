@@ -3,7 +3,7 @@
 
 //! Step 9: `overflowing_mul` and `checked_mul` on every integer type, and `checked_add` and `checked_sub` on
 //! `u64` and `i64`. Each case is a function of its operands, which `main` passes as constants, so that the optimizer of the
-//! default path keeps the operation. `main` gives the number of the first case that fails, or 71.
+//! default path keeps the operation. `main` gives the number of the first case that fails, plus one from case 71 on, or 71.
 
 /// `u8`: 255 times 0
 fn case_1(a: u8, b: u8) -> bool {

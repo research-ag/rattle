@@ -3,7 +3,7 @@
 
 //! Step 9: `saturating_add`, `saturating_sub` and `saturating_mul` on the eight integer types, one step below, at
 //! and above each bound. Each case is a function of its operands, which `main` passes as constants, so that the optimizer of the
-//! default path keeps the operation. `main` gives the number of the first case that fails, or 73.
+//! default path keeps the operation. `main` gives the number of the first case that fails, plus one from case 73 on, or 73.
 
 /// `u8`: 253 saturating add 1
 fn case_1(a: u8, b: u8) -> bool {
