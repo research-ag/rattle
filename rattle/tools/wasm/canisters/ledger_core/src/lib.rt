@@ -10,10 +10,18 @@
 #![total]
 
 use core::marker::Model;
+use std::boxed::BoxSlice;
 use std::collections::BTreeMap;
+use std::vec::Vec;
 
 /// The size of an account's key: the owner's size, its bytes padded to 29, and the subaccount.
 pub const KEY: usize = 62;
+/// How long, in nanoseconds, a transfer with `created_at_time` is looked for among others, and how far clocks may
+/// differ.
+pub const WINDOW: u64 = 24 * 60 * 60 * 1_000_000_000;
+pub const DRIFT: u64 = 60 * 1_000_000_000;
+/// The longest memo, in bytes.
+pub const MAX_MEMO: usize = 32;
 
 /// The balances by key, the supply, and the rules under which requests are judged, which no function changes.
 #[derive(Drop)]
@@ -43,7 +51,7 @@ impl Model for Rules {
 
 /// What a request is: a mint, a burn, or a transfer with its fee.
 #[derive(Drop)]
-pub enum Kind {
+enum Kind {
     Mint,
     Burn,
     Transfer(u64),
@@ -53,7 +61,7 @@ pub enum Kind {
 /// fields are private and only `classify` makes one, so the kind is always the one that `classify` gave for these
 /// keys and this amount.
 #[derive(Drop)]
-pub struct Order {
+struct Order {
     kind: Kind,
     from: [u8; KEY],
     to: [u8; KEY],
@@ -78,6 +86,107 @@ pub enum Refused {
     InsufficientFunds(u64),
     /// A mint after which the supply would not fit in 64 bits.
     SupplyOverflow,
+    /// A memo longer than `MAX_MEMO`.
+    MemoTooLong,
+    /// A `created_at_time` more than `WINDOW + DRIFT` before the ledger's time.
+    TooOld,
+    /// A `created_at_time` more than `DRIFT` after the ledger's time, which it gives.
+    CreatedInFuture(u64),
+    /// The same transfer, by the same caller, within the window: the index of the first.
+    Duplicate(u64),
+    /// No index is left for another transaction: the count is at its largest.
+    NoIndexLeft,
+}
+
+/// A transfer as it was asked for: the caller and the argument's fields as they came, with the keys of the two
+/// accounts. Two requests are the same transfer when all the fields that came are equal (`specs.identity`), so
+/// that a subaccount left out and one of 32 zeros differ there, though their keys are the same.
+#[derive(Drop)]
+pub struct Request {
+    pub caller: Vec<u8>,
+    pub from_subaccount: Option<Vec<u8>>,
+    pub from: [u8; KEY],
+    pub to_owner: Vec<u8>,
+    pub to_subaccount: Option<Vec<u8>>,
+    pub to: [u8; KEY],
+    pub amount: u64,
+    pub fee: Option<u64>,
+    pub memo: Option<Vec<u8>>,
+    pub created_at_time: Option<u64>,
+}
+
+impl Model for Request {
+    ghost Value = { specs.Request };
+    ghost Request = {
+        λ caller from_subaccount from to_owner to_subaccount to amount fee memo created_at_time.
+        record {
+            caller = caller; from_subaccount = from_subaccount; from = from; to_owner = to_owner;
+            to_subaccount = to_subaccount; to = to; amount = amount; fee = fee; memo = memo;
+            created_at_time = created_at_time
+        }
+    };
+}
+
+/// The ledger: the book, the number of transactions so far (the next one's index), and the transfers with a
+/// `created_at_time`, by their identity, with that time and their index.
+#[derive(Drop)]
+pub struct Ledger {
+    book: Book,
+    count: u64,
+    recent: BTreeMap<BoxSlice<u8>, (u64, u64)>,
+}
+
+impl Model for Ledger {
+    ghost Value = { specs.Ledger };
+    ghost Ledger = { λ book count recent. record { book = book; count = count; recent = recent } };
+}
+
+impl Ledger {
+    /// An empty book under an all-zero minting account and a fee of 0, as a placeholder for a static.
+    pub const fn empty() -> Ledger
+        ensures { (result.count ≡ 0) × (result.recent ≡ []) × (result.book.supply ≡ 0) }
+    {
+        Ledger { book: Book::empty(), count: 0, recent: BTreeMap::new() }
+    }
+
+    /// No balances, no transactions, under these rules.
+    pub fn open(rules: Rules) -> Ledger
+        ensures {
+            (result.book.rules ≡ rules) × (result.book.supply ≡ 0)
+            × ((key : List ℕ) → specs.balance_of key result.book.balances ≡ 0)
+            × (result.count ≡ 0) × (result.recent ≡ [])
+        }
+    {
+        Ledger { book: Book::open(rules), count: 0, recent: BTreeMap::new() }
+    }
+}
+
+/// The balance of `key` in the ledger.
+pub fn balance_in(ledger: &Ledger, key: &[u8; KEY]) -> u64
+    ensures { result ≡ specs.balance_of key.now ledger.now.book.balances }
+{
+    balance(&ledger.book, key)
+}
+
+/// The supply of the ledger.
+pub fn supply_in(ledger: &Ledger) -> u64
+    ensures { result ≡ ledger.now.book.supply }
+{
+    supply(&ledger.book)
+}
+
+/// The fee of a transfer in the ledger.
+pub fn fee_in(ledger: &Ledger) -> u64
+    ensures { result ≡ ledger.now.book.rules.fee }
+{
+    fee(&ledger.book)
+}
+
+/// The minting account's key in the ledger.
+pub fn minter_in(ledger: &Ledger) -> [u8; KEY]
+    ensures { result ≡ ledger.now.book.rules.minter }
+{
+    minter(&ledger.book)
 }
 
 impl Book {
@@ -100,7 +209,7 @@ impl Book {
 }
 
 /// The balance of `key`, 0 if it has none.
-pub fn balance(book: &Book, key: &[u8; KEY]) -> u64
+fn balance(book: &Book, key: &[u8; KEY]) -> u64
     ensures { result ≡ specs.balance_of key.now book.now.balances }
 {
     held(&book.balances, key)
@@ -118,21 +227,21 @@ fn held(balances: &BTreeMap<[u8; KEY], u64>, key: &[u8; KEY]) -> u64
 }
 
 /// The fee of a transfer, under the book's rules.
-pub fn fee(book: &Book) -> u64
+fn fee(book: &Book) -> u64
     ensures { result ≡ book.now.rules.fee }
 {
     book.rules.fee
 }
 
 /// The minting account's key, under the book's rules.
-pub fn minter(book: &Book) -> [u8; KEY]
+fn minter(book: &Book) -> [u8; KEY]
     ensures { result ≡ book.now.rules.minter }
 {
     book.rules.minter
 }
 
 /// The sum of the balances.
-pub fn supply(book: &Book) -> u64
+fn supply(book: &Book) -> u64
     ensures { result ≡ book.now.supply }
 {
     book.supply
@@ -147,7 +256,7 @@ fn same(a: &[u8; KEY], b: &[u8; KEY]) -> bool
 
 /// What a request from `from` to `to` is, or why it is refused, given the fee it names if any: the order to carry
 /// out, under the book's rules. It looks at no balance.
-pub fn classify(book: &Book, from: &[u8; KEY], to: &[u8; KEY], amount: u64, fee: Option<u64>) -> Result<Order, Refused>
+fn classify(book: &Book, from: &[u8; KEY], to: &[u8; KEY], amount: u64, fee: Option<u64>) -> Result<Order, Refused>
     ensures { result ≡ specs.ordered (specs.classify book.now.rules from.now to.now amount fee) from.now to.now amount }
 {
     let rules = &book.rules;
@@ -177,7 +286,7 @@ pub fn classify(book: &Book, from: &[u8; KEY], to: &[u8; KEY], amount: u64, fee:
 
 /// Carries out an order of `classify`: the only function that changes balances. A refused one changes nothing, and
 /// the rules stay as they were.
-pub fn carry_out(book: &mut Book, order: Order) -> Result<(), Refused>
+fn carry_out(book: &mut Book, order: Order) -> Result<(), Refused>
     ensures {
         specs.Carried book.old book.new order.kind order.from order.to order.amount result
             × (book.new.rules ≡ book.old.rules)
@@ -221,4 +330,166 @@ pub fn carry_out(book: &mut Book, order: Order) -> Result<(), Refused>
             Ok(())
         }
     }
+}
+
+// ---- A whole transfer
+
+/// Whether a transfer made at `time` is out of the window at `now`.
+fn expired(time: u64, now: u64) -> bool
+    ensures { result ≡ specs.expired time now }
+{
+    time < now && now - time > WINDOW + DRIFT
+}
+
+/// Whether a transfer made at `time` is too far ahead of `now`.
+fn ahead(time: u64, now: u64) -> bool
+    ensures { result ≡ specs.ahead time now }
+{
+    time > now && time - now > DRIFT
+}
+
+/// What the memo, the time and the rules say of a request: its order, or why it is refused.
+fn screen(book: &Book, request: &Request, now: u64) -> Result<Order, Refused>
+    ensures {
+        result
+        ≡ specs.ordered (specs.screen book.now.rules request.now now) request.now.from request.now.to
+            request.now.amount
+    }
+{
+    if let Some(memo) = &request.memo {
+        if memo.len() > MAX_MEMO {
+            return Err(Refused::MemoTooLong);
+        }
+    }
+    if let Some(time) = request.created_at_time {
+        if expired(time, now) {
+            return Err(Refused::TooOld);
+        }
+        if ahead(time, now) {
+            return Err(Refused::CreatedInFuture(now));
+        }
+    }
+    classify(book, &request.from, &request.to, request.amount, request.fee)
+}
+
+/// Appends a field of bytes: its length in 8 bytes, big-endian, then the bytes.
+fn field(out: &mut Vec<u8>, bytes: &[u8])
+    ensures { out.new ≡ out.old ++ specs.field bytes.now }
+{
+    out.extend_from_bytes(&bytes.len().to_be_bytes());
+    out.extend_from_bytes(bytes);
+}
+
+/// Appends an optional field of bytes: 0 if there is none, else 1 and the field.
+fn optional(out: &mut Vec<u8>, bytes: &Option<Vec<u8>>)
+    ensures { out.new ≡ out.old ++ specs.optional bytes.now }
+{
+    match bytes {
+        Some(bytes) => {
+            out.push(1);
+            field(out, bytes.as_slice());
+        }
+        None => out.push(0),
+    }
+}
+
+/// Appends an optional number: 0 if there is none, else 1 and its 8 bytes, big-endian.
+fn optional_number(out: &mut Vec<u8>, number: Option<u64>)
+    ensures { out.new ≡ out.old ++ specs.optional_number number }
+{
+    match number {
+        Some(number) => {
+            out.push(1);
+            out.extend_from_bytes(&number.to_be_bytes());
+        }
+        None => out.push(0),
+    }
+}
+
+/// The identity of a request made at `time`: the time, then every field as it came, so that the keys of
+/// `recent` are in the order of their times.
+fn identity(request: &Request, time: u64) -> BoxSlice<u8>
+    ensures { result ≡ specs.identity request.now time }
+{
+    let mut out = Vec::new();
+    out.extend_from_bytes(&time.to_be_bytes());
+    field(&mut out, request.caller.as_slice());
+    optional(&mut out, &request.from_subaccount);
+    field(&mut out, request.to_owner.as_slice());
+    optional(&mut out, &request.to_subaccount);
+    out.extend_from_bytes(&request.amount.to_be_bytes());
+    optional_number(&mut out, request.fee);
+    optional(&mut out, &request.memo);
+    out.into_boxed_slice()
+}
+
+/// The index of a transfer with this identity that is still in the window, if there is one.
+fn duplicate(recent: &BTreeMap<BoxSlice<u8>, (u64, u64)>, id: &BoxSlice<u8>, now: u64) -> Option<u64>
+    ensures { result ≡ specs.live (specs.record_of id.now recent.now) now }
+{
+    match recent.get(id) {
+        Some(record) => {
+            if expired(record.0, now) {
+                None
+            } else {
+                Some(record.1)
+            }
+        }
+        None => None,
+    }
+}
+
+/// Whether the first of the recorded transfers is out of the window.
+fn stale_first(recent: &BTreeMap<BoxSlice<u8>, (u64, u64)>, now: u64) -> bool
+    ensures { result ≡ specs.stale_first now recent.now }
+{
+    match recent.first_key_value() {
+        Some((_, record)) => expired(record.0, now),
+        None => false,
+    }
+}
+
+/// Drops recorded transfers from the front while they are out of the window. A record in the window stays.
+fn prune(recent: &mut BTreeMap<BoxSlice<u8>, (u64, u64)>, now: u64)
+    ensures { specs.Kept now recent.old recent.new }
+{
+    while stale_first(recent, now) {
+        let _ = recent.pop_first();
+    }
+}
+
+/// Decides a transfer and carries it out: the only function that changes the ledger. The refusals come in this
+/// order: the memo, `TooOld`, `CreatedInFuture`, those of the rules, `Duplicate`, `NoIndexLeft`, then those of the
+/// balances. A refused transfer changes nothing. One that is carried out gets the next index, and is recorded if it
+/// has a `created_at_time`; then the records out of the window may be dropped.
+pub fn transfer(ledger: &mut Ledger, request: &Request, now: u64) -> Result<u64, Refused>
+    ensures { specs.Transferred ledger.old ledger.new request.now now result }
+{
+    let order = match screen(&ledger.book, request, now) {
+        Ok(order) => order,
+        Err(why) => return Err(why),
+    };
+    let record = match request.created_at_time {
+        Some(time) => {
+            let id = identity(request, time);
+            if let Some(index) = duplicate(&ledger.recent, &id, now) {
+                return Err(Refused::Duplicate(index));
+            }
+            Some((id, time))
+        }
+        None => None,
+    };
+    if ledger.count == u64::MAX {
+        return Err(Refused::NoIndexLeft);
+    }
+    if let Err(why) = carry_out(&mut ledger.book, order) {
+        return Err(why);
+    }
+    let index = ledger.count;
+    ledger.count += 1;
+    if let Some((id, time)) = record {
+        prune(&mut ledger.recent, now);
+        let _ = ledger.recent.insert(id, (time, index));
+    }
+    Ok(index)
 }

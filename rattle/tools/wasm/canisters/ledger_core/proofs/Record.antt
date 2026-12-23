@@ -1,0 +1,33 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- After pruning and an insert, the new record is found under its identity, and every other record that was in
+-- the window is still there.
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, cond, false, refl, true, ℕ, ⊤, ◌≡◌, ◌≢◌
+from Rattle.core.specs.Lemmas.Traits.Cmp use text_total
+from Rattle.core.specs.Traits.Cmp use Equal, Greater, Less, Ordering, is_eq
+from Rattle.std.specs.Collections.BTree use Alters, lookup
+from Rattle.std.specs.Lemmas.Ordered use lookup-inserted
+from Rattle.ledger_core.crate.proofs.Balances use key-itself, key-same
+from Rattle.ledger_core.specs use Kept, KeptAt, expired, key_cmp
+
+not-equal : (o : Ordering) → (o ≡ Equal → ⊥) → is_eq o ≡ false
+not-equal Less _ = refl
+not-equal Equal never = absurd (never refl)
+not-equal Greater _ = refl
+
+pub recorded : (now : ℕ) (old pruned new : List (List ℕ × (ℕ × ℕ))) (id : List ℕ) (entry : ℕ × ℕ)
+    → Kept now old pruned
+    → Alters key_cmp pruned new (key_cmp id) (Some (id, entry)) (Some entry)
+    → (lookup (key_cmp id) new ≡ Some entry) × ((key : List ℕ) → key ≢ id → KeptAt now old new key)
+recorded now old pruned new id entry kept alters =
+    let found : (sought : List ℕ)
+          → lookup (key_cmp sought) new ≡ cond (is_eq (key_cmp sought id)) (Some entry) (lookup (key_cmp sought) pruned) =
+      λ sought. rw alters.1 (lookup-inserted text_total id entry sought pruned alters.0.0.ascends) in
+    let itself : lookup (key_cmp id) new ≡ Some entry = grind_qf only (found id, key-itself id) in
+    let others : (key : List ℕ) → key ≢ id → KeptAt now old new key =
+      λ key apart e was fresh.
+        let differ : is_eq (key_cmp key id) ≡ false = not-equal (key_cmp key id) (λ eq. apart (key-same key id eq)) in
+        grind_qf only (found key, differ, kept key e was fresh) in
+    (itself, others)

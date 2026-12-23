@@ -1,19 +1,31 @@
 # The ICRC-1 ledger's core
 
 `ledger_core` is the part of the ICRC-1 ledger (`../icrc1_ledger.rt`) that keeps the balances and decides
-requests. It is proved to keep the ledger's rules: the supply is the sum of the balances, a request moves exactly
-the amount and the fee, every other balance stays as it was, and a refused request changes nothing. A request is
-judged under the rules that the book was opened with, and the kind that it is carried out as is the one that this
-judgement gave. The canister
-around it reads Candid, keeps the state in a static, looks for duplicates and answers, and isn't proved.
+transfers. It is proved to keep the ledger's rules: the supply is the sum of the balances, a transfer moves exactly
+the amount and the fee, every other balance stays as it was, and a refused transfer changes nothing. Since S1 (see
+"A whole transfer") one function, `transfer`, decides a transfer whole, in the order of the shell before it: the
+memo, the time, the rules, a duplicate, then the balances; and it gives the index and records the transfer. The
+canister around it reads Candid, keeps the state in a static, gives the core the caller and the time, and answers,
+and isn't proved.
 
 The crate is proved (the default), `#![total]`, with `//library/std` as its only dep. It has no `unsafe`, no axiom
 and no unproved module. It keeps the balances in `std::collections::BTreeMap<[u8; 62], u64>`, as the probe of
-`../NOTES-maps.md` chose.
+`../NOTES-maps.md` chose, and the recent transfers in a `BTreeMap<BoxSlice<u8>, (u64, u64)>`.
 
 ## What it offers
 
-| Item | What |
+Since S1 the public surface is this; the rest of the table below is private, and `Order`, `Kind`, `classify` and
+`carry_out` are what `transfer` is built of.
+
+| Public item | What |
+|---|---|
+| `Ledger` | The book, the number of transactions so far, and the recorded transfers. `Ledger::empty()` is `const`, for the shell's static; `Ledger::open(rules)` has no balances and no transactions. |
+| `Request` | A transfer as it was asked for: the caller, `from_subaccount`, `to`'s owner and subaccount, the amount, the fee, the memo and `created_at_time` as they came, and the keys of the two accounts (`from`, `to`). |
+| `transfer(ledger, request, now)` | The index of the transfer, or why it is refused (`Refused`). The only function that changes a `Ledger`. |
+| `balance_in`, `supply_in`, `fee_in`, `minter_in` | A key's balance, the supply, the fee and the minting account's key. |
+| `Rules`, `Refused`, `KEY`, `WINDOW`, `DRIFT`, `MAX_MEMO` | The argument of `open`; the refusals; the size of a key, the window and the drift in nanoseconds, the longest memo. |
+
+| Item (private since S1) | What |
 |---|---|
 | `Book` | The balances, the supply and the rules, under the invariant `specs.total balances ≡ supply`. `Book::open(rules)` gives an empty book under these rules; `Book::empty()` is `const`, for the shell's static, with a fee of 0 and an all-zero minting account. No function changes a book's rules. |
 | `Rules` | The fee and the minting account's key, the argument of `Book::open`. |
@@ -190,6 +202,9 @@ Each of these wrong bodies is refused by the build:
 
 ## The shell
 
+This section is the shell as it was before S1. Since S1 it calls only `Ledger::empty`, `Ledger::open`, `transfer`
+and the four reads, and `init` mints through `transfer`.
+
 `../icrc1_ledger.rt` holds a `Book` in place of its accounts table, supply, fee and minting account. `init` opens
 it with the install argument's rules, `Book::open(Rules { fee, minter })`, then mints each initial balance as a
 request from the minting account: `classify(book, minter, key, amount, None)`, then `carry_out`. A transfer keeps its
@@ -277,3 +292,89 @@ proved-canister probe's q3a did. The cell held `Option<Ledger>`, and each entry 
 It was dropped because the shell is unproved, so the thread local buys nothing there, and `State` is cheaper. It
 becomes relevant again when the shell is to be proved: `State` holds a `RefCell` in an `unsafe impl Sync`, which a
 proved crate can't use.
+
+## A whole transfer (S1)
+
+`transfer(ledger: &mut Ledger, request: &Request, now: u64) -> Result<u64, Refused>` decides a transfer and carries
+it out. Its contract is `specs.Transferred ledger.old ledger.new request now result`, which says, in this order:
+
+1. `screen`: a memo longer than 32 bytes is `MemoTooLong`; then, with a `created_at_time`, `TooOld` if it is
+   before `now` by more than `WINDOW + DRIFT`, `CreatedInFuture(now)` if it is after `now` by more than `DRIFT`;
+   then the refusals of `classify`, under the book's rules. Any of these leaves the ledger as it was (`new ≡ old`).
+2. With a `created_at_time`, a transfer whose identity (below) is recorded with a time still in the window is
+   `Duplicate(index)`, with the recorded index, and the ledger is as it was.
+3. `NoIndexLeft` if the count is already `2^64 - 1`, and the ledger is as it was. This is new: the count's `+ 1`
+   needs the bound, and the shell before it would have trapped there. It can't happen in practice. The shell answers
+   it as `GenericError` 4.
+4. The book carries the order out (`specs.Carried`, as before), with the rules unchanged. If it refuses
+   (`InsufficientFunds`, `SupplyOverflow`), the count and the records are as they were; the book is as `Carried`
+   says, which for a refusal is unchanged.
+5. Otherwise the result is `Ok(count)`, the count is one higher, and, with a `created_at_time`, the record of the
+   identity is `(time, index)`, and every other record that was in the window at `now` is still there.
+
+Pruning: only a transfer that is carried out with a `created_at_time` prunes, and it drops records from the front,
+the oldest first, while they are out of the window. The contract promises that every record in the window stays
+with its time and index (`specs.Kept`); it says nothing of records out of the window, which may or may not be
+dropped. A refused transfer changes nothing at all, so the contract is stronger here than "except pruning".
+
+The identity of a transfer (`specs.identity`) is the bytes of: `created_at_time`, 8 bytes big-endian; the caller;
+`from_subaccount`; `to.owner`; `to.subaccount`; the amount; the fee; the memo, each as it came. A field of bytes is
+its length in 8 bytes then the bytes, an optional one 0 or 1 and the field, an optional number 0 or 1 and 8 bytes.
+The time comes first so that the map's order is the order of the times, and pruning from the front drops the
+oldest. A missing subaccount and one of 32 zeros differ here, though the accounts' keys are the same: this is the
+fix of D1 (`../NOTES-deploy.md`), where the shell compared the normalized keys and DFINITY's suite failed
+`icrc1:tx_deduplication`. Balances keep the normalized keys. That the identity is injective is S2's.
+
+A duplicate's record has the same identity, so the same time, which passed `TooOld`: it is always in the window,
+and pruning never hides one.
+
+The initial balances are mints through `transfer`, without a time, from the minting account's owner and subaccount
+as the caller, at `now = 0`, so they take indices 0 to n-1 as before.
+
+Proofs: the tactic proves `screen`, the identity, the lookup and the loop of `prune` (invariant: `Kept` from entry
+to now; measure: the number of records) with `append-nil` and `append_assoc` added to the rule set. Two pieces are
+by hand: `proofs/Record.antt` (after pruning and an insert, the identity has the new record and every other record
+in the window is kept; from `lookup-inserted`, `text_total`, `key-same`) and `transfer-returns` in
+`proofs/Lib.antt` (a split on whether there is a record). No axiom, no unproved module.
+
+### The proofs bite (S1)
+
+Each of these, built as the only change, is refused:
+
+| Change | Refused at |
+|---|---|
+| The duplicate check after the balances changed | `transfer`'s `returns` (and its proof) |
+| The count not raised | the hand proof of `transfer-returns` |
+| Pruning before the transfer is decided | `transfer`'s `returns`: a refused transfer would change the records |
+| The memo checked after the time | `screen`'s `returns`, in the two time branches |
+
+The two time checks swapped is not a bite: one needs `time < now`, the other `time > now`, so at most one holds and
+the order can't be seen. The build accepts it, as it should.
+
+### Numbers (S1)
+
+Release, PocketIC 15.0.0, instructions per transfer, the same five transfers as before:
+
+| | 5 accounts | 10,000 accounts |
+|---|---|---|
+| Before (G2) | 256,944 / 258,514 / 261,475 / 261,475 / 258,514 | 260,594 / 263,233 / 267,172 / 267,172 / 263,233 |
+| S1 | 251,105 / 252,675 / 256,422 / 256,422 / 252,675 | 254,755 / 257,394 / 262,119 / 262,119 / 257,394 |
+
+A transfer without a time no longer builds the fields' bytes nor prunes: 5,000 to 5,800 fewer.
+
+A transfer with a `created_at_time`, after few and after 10,000 others with one in the window (each with its own
+memo), then the same transfer again, a duplicate:
+
+| | 3 recorded: new / duplicate | 10,000 recorded: new / duplicate |
+|---|---|---|
+| Before (hash table) | 303,177 / 289,808 | 306,553 / 295,302 |
+| S1 (map) | 296,777 / 285,023 | 317,563 / 304,592 |
+
+The map costs about 11,000 more at 10,000 records, where the table stayed flat; it is cheaper with few.
+
+Release module: 157,840 bytes (137,084 before): the map of boxed slices and the identity's code.
+
+On the tip of S1: `bazel test //tools/wasm/...` 302 pass, `tests/check.sh` 388 ok, `canisters/check.sh` 1567 ok
+(1547 and the 5 new lines in four builds), DFINITY's suite 8/8 on the release module. The 143 ledger lines that
+were there pass unchanged in all four builds. Of the 5 new ones, 4 fail on the module before S1, as D1 did; the
+first, a plain transfer with a time, passes on both.

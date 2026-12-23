@@ -10,8 +10,10 @@ from RattleGenerated.Prelude use
     ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
 from Rattle.core.specs.Traits.Cmp use Ordering, is_eq, list_cmp, list_eq, nat_cmp
 from Rattle.std.specs.Collections.BTree use lookup
+from Rattle.core.specs.Numbers.Bits use big_endian
 from Rattle.ledger_core.types use
-    BadBurn, BadFee, Burn, InsufficientFunds, Kind, Mint, MinterToItself, Refused, SupplyOverflow, Transfer
+    BadBurn, BadFee, Burn, CreatedInFuture, Duplicate, InsufficientFunds, Kind, MemoTooLong, Mint, MinterToItself,
+    NoIndexLeft, Refused, SupplyOverflow, TooOld, Transfer
 
 -- ---- Balances
 
@@ -119,3 +121,134 @@ abbrev pub Carried : Book → Book → Kind → List ℕ → List ℕ → ℕ �
 Carried old new Mint _ to amount result = Minted old new to amount result
 Carried old new Burn from _ amount result = Burned old new from amount result
 Carried old new (Transfer fee) from to amount result = Moved old new from to amount fee result
+
+-- ---- A whole transfer
+
+-- A transfer as it was asked for: the caller and the argument's fields as they came, and the two accounts' keys.
+pub record Request : Type 0 where
+  pub caller : List ℕ
+  pub from_subaccount : Option (List ℕ)
+  pub from : List ℕ
+  pub to_owner : List ℕ
+  pub to_subaccount : Option (List ℕ)
+  pub to : List ℕ
+  pub amount : ℕ
+  pub fee : Option ℕ
+  pub memo : Option (List ℕ)
+  pub created_at_time : Option ℕ
+
+-- The ledger: the book, the number of transactions so far, and the recorded transfers: identity, then the time
+-- and the index.
+pub record Ledger : Type 0 where
+  pub book : Book
+  pub count : ℕ
+  pub recent : List (List ℕ × (ℕ × ℕ))
+
+-- Out of the window: more than a day and a minute (`WINDOW + DRIFT`, in nanoseconds) before `now`.
+abbrev pub expired : ℕ → ℕ → Bool
+expired time now = ltb time now && ltb 86460000000000 (now - time)
+
+-- More than a minute (`DRIFT`) after `now`.
+abbrev pub ahead : ℕ → ℕ → Bool
+ahead time now = ltb now time && ltb 60000000000 (time - now)
+
+-- A memo longer than 32 bytes.
+abbrev pub memo_long : Option (List ℕ) → Bool
+memo_long None = false
+memo_long (Some memo) = ltb 32 (length memo)
+
+-- What the time says: `TooOld`, `CreatedInFuture`, or nothing; nothing without a time.
+abbrev pub timely : Option ℕ → ℕ → Option Refused
+timely None _ = None
+timely (Some time) now = cond (expired time now) (Some TooOld) (cond (ahead time now) (Some (CreatedInFuture now)) None)
+
+abbrev pub unless : Option Refused → Result Kind Refused → Result Kind Refused
+unless None decided = decided
+unless (Some why) _ = Err why
+
+-- The memo, then the time, then the rules.
+abbrev pub screen : Rules → Request → ℕ → Result Kind Refused
+screen rules request now =
+    cond (memo_long request.memo) (Err MemoTooLong)
+      (unless (timely request.created_at_time now)
+        (classify rules request.from request.to request.amount request.fee))
+
+-- A field of bytes: its length in 8 bytes, big-endian, then the bytes.
+abbrev pub field : List ℕ → List ℕ
+field bytes = big_endian 8 (length bytes) ++ bytes
+
+abbrev pub optional : Option (List ℕ) → List ℕ
+optional None = [ 0 ]
+optional (Some bytes) = 1 ∷ field bytes
+
+abbrev pub optional_number : Option ℕ → List ℕ
+optional_number None = [ 0 ]
+optional_number (Some number) = 1 ∷ big_endian 8 number
+
+-- The identity of a request made at `time`: the time, the caller, and the argument's fields as they came.
+abbrev pub identity : Request → ℕ → List ℕ
+identity request time =
+    big_endian 8 time ++ field request.caller ++ optional request.from_subaccount ++ field request.to_owner
+      ++ optional request.to_subaccount ++ big_endian 8 request.amount ++ optional_number request.fee
+      ++ optional request.memo
+
+-- The time and the index recorded under an identity.
+abbrev pub record_of : List ℕ → List (List ℕ × (ℕ × ℕ)) → Option (ℕ × ℕ)
+record_of id recent = lookup (key_cmp id) recent
+
+-- A record that is still in the window gives its index.
+abbrev pub live : Option (ℕ × ℕ) → ℕ → Option ℕ
+live None _ = None
+live (Some entry) now = cond (expired entry.0 now) None (Some entry.1)
+
+abbrev pub stale_first : ℕ → List (List ℕ × (ℕ × ℕ)) → Bool
+stale_first _ [] = false
+stale_first now (first ∷ _) = expired first.1.0 now
+
+-- A record that was there at `key` and is in the window is still there.
+abbrev pub KeptAt : ℕ → List (List ℕ × (ℕ × ℕ)) → List (List ℕ × (ℕ × ℕ)) → List ℕ → Type 0
+KeptAt now old new key =
+    (entry : ℕ × ℕ) → lookup (key_cmp key) old ≡ Some entry → expired entry.0 now ≡ false
+    → lookup (key_cmp key) new ≡ Some entry
+
+abbrev pub Kept : ℕ → List (List ℕ × (ℕ × ℕ)) → List (List ℕ × (ℕ × ℕ)) → Type 0
+Kept now old new = (key : List ℕ) → KeptAt now old new key
+
+-- The index of an earlier transfer that this one duplicates, if it has a time.
+abbrev pub found : Option ℕ → Request → List (List ℕ × (ℕ × ℕ)) → ℕ → Option ℕ
+found None _ _ _ = None
+found (Some time) request recent now = live (record_of (identity request time) recent) now
+
+abbrev pub Recorded : ℕ → List (List ℕ × (ℕ × ℕ)) → List (List ℕ × (ℕ × ℕ)) → Option ℕ → Request → ℕ → Type 0
+Recorded _ old new None _ _ = new ≡ old
+Recorded now old new (Some time) request index =
+    (lookup (key_cmp (identity request time)) new ≡ Some (time, index))
+    × ((key : List ℕ) → key ≢ identity request time → KeptAt now old new key)
+
+abbrev pub Booked : Ledger → Ledger → Request → ℕ → Result ⊤ Refused → Result ℕ Refused → Type 0
+Booked old new _ _ (Err why) result = (result ≡ Err why) × (new.count ≡ old.count) × (new.recent ≡ old.recent)
+Booked old new request now (Ok _) result =
+    (result ≡ Ok old.count) × (new.count ≡ old.count + 1)
+    × Recorded now old.recent new.recent request.created_at_time request old.count
+
+abbrev pub Counted : Ledger → Ledger → Request → ℕ → Kind → Result ℕ Refused → Type 0
+Counted old new request now kind result =
+    (carried : Result ⊤ Refused)
+    × Carried old.book new.book kind request.from request.to request.amount carried
+    × (new.book.rules ≡ old.book.rules) × Booked old new request now carried result
+
+abbrev pub Deduped : Ledger → Ledger → Request → ℕ → Kind → Option ℕ → Result ℕ Refused → Type 0
+Deduped old new _ _ _ (Some index) result = (result ≡ Err (Duplicate index)) × (new ≡ old)
+Deduped old new request now kind None result =
+    cond (ltb old.count (2 ^ 64 - 1)) (Counted old new request now kind result)
+      ((result ≡ Err NoIndexLeft) × (new ≡ old))
+
+abbrev pub Decided : Ledger → Ledger → Request → ℕ → Result Kind Refused → Result ℕ Refused → Type 0
+Decided old new _ _ (Err why) result = (result ≡ Err why) × (new ≡ old)
+Decided old new request now (Ok kind) result =
+    Deduped old new request now kind (found request.created_at_time request old.recent now) result
+
+-- What a transfer does: the memo, the time and the rules decide whether it goes on; then a duplicate is refused,
+-- then a full count; then the book carries it out, and if it does, it gets the next index and is recorded.
+abbrev pub Transferred : Ledger → Ledger → Request → ℕ → Result ℕ Refused → Type 0
+Transferred old new request now result = Decided old new request now (screen old.book.rules request now) result
