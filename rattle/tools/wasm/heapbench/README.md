@@ -29,7 +29,7 @@ What each side does:
 
 ## Results
 
-Instructions, and memory in bytes. Two runs gave the same numbers.
+Instructions, and memory in bytes. Two runs gave the same numbers. Measured at `bcd8896d5`, on step 6 (`d35a7c5b1`); the numbers on step 8 follow in the next section.
 
 | Canister | Grow 1 | Shrink 1 | Grow 2 | Shrink 2 | Memory: install | after grow 1 | after shrink 1 | after grow 2 | after shrink 2 |
 |---|---|---|---|---|---|---|---|---|---|
@@ -46,6 +46,27 @@ Instructions, and memory in bytes. Two runs gave the same numbers.
 - **Motoko's memory starts larger and grows more slowly.** 5.5 MB after install, 0.79 MB more after the first `grow`, 0.07 MB more after the first `shrink`, and 7.2 MB after the second `grow`, where it stays after the second `shrink`. How much of that the collector could give back for reuse was not measured.
 - **The element type explains little of the difference.** With `Nat64` and wrapping arithmetic Motoko's `grow` falls by 3,900,014 instructions, 39 an element, 9 %, from the checked `Nat` counter; its `shrink` by exactly 1,000,000, 10 an element, 3 %, from `natToNat64`. Rattle on `heap` still takes an eighth to a tenth of Motoko's `grow` and a twelfth of its `shrink`. The rest is in `List.add` and `List.removeLast` themselves and in what Motoko does around a write into a mutable array.
 - `wasm-opt` saves Motoko 10 % on `grow` and 17 % on `shrink`, with either element type.
+
+## On step 8
+
+The same benchmark, rebased onto step 8 (`486e8f695`) and run there (the branch's commit `a5e20c997`, whose benchmark is that of `bcd8896d5`), with the same tools: Motoko compiler 2.3.1, `core` 2.7.1, `wasm-opt` version 133, PocketIC server 15.0.0. Two runs gave the same numbers. Every size and checksum is right, and every Motoko count and memory size is the same as on step 6, so only Rattle's rows are shown, step 6 beside step 8.
+
+| Rattle | `heap::Heap`, step 6 | `heap::Heap`, step 8 | `bump`, step 6 | `bump`, step 8 |
+|---|---|---|---|---|
+| Grow 1 | 4,820,964 | 4,819,596 | 4,759,751 | 4,761,973 |
+| Shrink 1 | 3,200,511 + 499 | 3,200,511 + 499 | 3,200,511 + 298 | 3,200,511 + 298 |
+| Grow 2 | 3,972,917 | 3,972,995 | 4,759,783 | 4,761,607 |
+| Shrink 2 | 3,200,511 + 499 | 3,200,511 + 499 | 3,200,511 + 298 | 3,200,511 + 298 |
+| Memory: install | 1,290,039 | 1,291,559 | 1,197,755 | 1,199,068 |
+| after grow 1 | 30,453,559 | 8,959,271 | 3,753,659 | 3,427,292 |
+| after shrink 1 | 30,453,559 | 8,959,271 | 3,753,659 | 3,427,292 |
+| after grow 2 | 30,453,559 | 8,959,271 | 6,309,563 | 5,589,980 |
+| after shrink 2 | 30,453,559 | 8,959,271 | 6,309,563 | 5,589,980 |
+
+- **`heap` needs 9.0 MB, not 30.5 MB.** This is step 7's page runtime (`../NOTES-step-7.md`), the change this benchmark had not seen. Before it `MapPages` was `memory.grow`, which gives no alignment, and `UnmapPages` did nothing. So when `heap`'s `map_aligned` found a mapping that wasn't aligned to 2 MiB, it released it, which lost it, and mapped a larger one; and every range it released later was lost too. Now a request for a multiple of 2 MiB comes back aligned, and a range released goes into the pool and is used again. As before, the memory stays where the first `grow` leaves it.
+- **`bump` grows by 2,162,688 bytes a round, not 2,555,904**, 33 Wasm pages instead of 39. `bump` never gives memory back, so this comes from how a mapping is rounded: `memory.grow` gave whole 64 KiB pages and the rest of the last one was lost, while the page runtime rounds a mapping to 4,096 and keeps the rest of the 64 KiB unit for the next mapping. That accounts for the direction; the six pages were not counted out one by one.
+- **The counts barely move**, by at most 2,222 of 4.8 million (0.05 %). `bump`'s `grow` costs about 2,000 more in both rounds: each of its mappings is now a call of the page runtime, not one `memory.grow`; per mapping that was not taken apart. `heap`'s first `grow` costs 1,368 less, which fits its mapping fewer times; its second `grow` costs 78 more: unexplained. The `shrink` counts are the same.
+- **Memory after install** is 1,520 bytes more with `heap` and 1,313 more with `bump`, likely the page runtime's code in the module and its static, the pool; not taken apart.
 
 ## Running it
 
