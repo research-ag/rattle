@@ -125,7 +125,17 @@ rattle_library(
     ],
 )
 
-CANISTERS = ["hello", "echo", "counter", "library", "chain", "buffer", "journal", "buffer_heap", "journal_heap", "pool"]
+# Step 8: who sent the message, and the time.
+rattle_library(
+    name = "context",
+    srcs = ["context.rt"],
+    const_eval = True,
+    proved = False,
+    root = "context.rt",
+    deps = [":ic0"],
+)
+
+CANISTERS = ["hello", "echo", "counter", "library", "chain", "buffer", "journal", "buffer_heap", "journal_heap", "pool", "context"]
 
 [
     canister_module(

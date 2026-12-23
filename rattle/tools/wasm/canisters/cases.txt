@@ -192,3 +192,28 @@ update pi i_churn 6400000000000000 reply -
 memory pi max 6000000
 update pi i_churn 6400000000000000 reply -
 memory pi max 6000000
+
+# context stays the last section: all cases share one PocketIC, and this section moves its clock on by more than a
+# day, so a section after it that writes times relative to the runner's start would find them out of date. A new
+# section goes before it.
+# context: the caller and the time (step 8). Without a sender the caller is the anonymous principal, 04; the
+# management canister aaaaa-aa has no bytes; rrkah-fqaaa-aaaaa-aaaaq-cai is 00000000000000010101.
+install cx context -
+query cx caller - reply 04
+query@aaaaa-aa cx caller - reply -
+query@rrkah-fqaaa-aaaaa-aaaaq-cai cx caller - reply 00000000000000010101
+update@rrkah-fqaaa-aaaaa-aaaaq-cai cx caller - reply 00000000000000010101
+# The time is a clock, not 0; it moves with `advance`, and by that much.
+query cx recent - reply 01
+query cx minute - reply 00
+update cx stamp - reply -
+query cx minute - reply 00
+advance 60
+query cx minute - reply 01
+advance 86400
+query cx minute - reply 00
+update cx stamp - reply -
+advance 59
+query cx minute - reply 00
+advance 1
+query cx minute - reply 01

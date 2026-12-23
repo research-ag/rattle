@@ -38,6 +38,11 @@ pub fn table() -> Vec<Row> {
         row("ic0_msg_reject", vec![ValType::I64, ValType::I64], vec![]),
         row("ic0_debug_print", vec![ValType::I64, ValType::I64], vec![]),
         row("ic0_performance_counter", vec![ValType::I32], vec![ValType::I64]),
+        // For a ledger: who sent the message, and the time. After the first eight, so that a module that calls
+        // none of them keeps its import section.
+        row("ic0_msg_caller_size", vec![], vec![ValType::I64]),
+        row("ic0_msg_caller_copy", vec![ValType::I64, ValType::I64, ValType::I64], vec![]),
+        row("ic0_time", vec![], vec![ValType::I64]),
     ]
 }
 

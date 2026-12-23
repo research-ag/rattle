@@ -24,6 +24,32 @@ unsafe extern "C" {
     fn ic0_debug_print(start: *const u8, size: usize);
     #[link_name = "ic0_performance_counter"]
     fn ic0_performance_counter(kind: u32) -> u64;
+    #[link_name = "ic0_msg_caller_size"]
+    fn ic0_msg_caller_size() -> usize;
+    #[link_name = "ic0_msg_caller_copy"]
+    fn ic0_msg_caller_copy(target: *mut u8, offset: usize, size: usize);
+    #[link_name = "ic0_time"]
+    fn ic0_time() -> u64;
+}
+
+/// The longest principal, in bytes.
+pub const MAX_PRINCIPAL: usize = 29;
+
+/// Copies the principal that sent the message to the start of `buffer`, and gives its size.
+pub fn caller(buffer: &mut [u8; MAX_PRINCIPAL]) -> usize {
+    let size = unsafe { ic0_msg_caller_size() };
+    if size > MAX_PRINCIPAL {
+        trap(b"caller too long");
+    }
+    unsafe {
+        ic0_msg_caller_copy(buffer.as_mut_ptr(), 0, size);
+    }
+    size
+}
+
+/// The time, in nanoseconds since 1970.
+pub fn time() -> u64 {
+    unsafe { ic0_time() }
 }
 
 /// The size of the message's argument.
