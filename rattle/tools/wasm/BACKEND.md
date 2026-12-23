@@ -1,12 +1,12 @@
 # The WebAssembly backend for Rattle
 
-Specification of the whole backend, as it stands after step 8.
+Specification of the whole backend, as it stands after step 9.
 
 ## 0. About this document
 
-**What it is.** One document that says what holds now for the whole backend. It describes the tool in `rattle/tools/wasm/` of the fork `research-ag/rattle` at commit `373896376` (branch `wasm-backend-step-8`). The counts and numbers of sections 16 and 17 were taken at `e47b7d39b`; the two commits after it changed only the notes and the README.
+**What it is.** One document that says what holds now for the whole backend. It describes the tool in `rattle/tools/wasm/` of the fork `research-ag/rattle` at commit `3d82f5dc8` (branch `wasm-backend-step-9`). The counts of section 16 were taken there. The numbers of section 17 were taken at `e47b7d39b`, in step 8; step 9 changed no module that existed, so they hold.
 
-**Status on 2026-12-23.** Steps 1 to 6 are merged into the permanent branch `wasm-backend`. Step 7 (the page runtime) is built and reviewed on its own branch. Step 8 (rotates, a constant array as one fill, the caller and the time) is built on top of step 7 and is not reviewed. Neither is merged. What exists only since a step is marked with it, "(step 6)" to "(step 8)".
+**Status on 2026-12-23.** Steps 1 to 8 are merged into the permanent branch `wasm-backend`. Step 9 (integer arithmetic that reports or bounds its result) is built on its own branch and is neither reviewed nor merged. What exists only since a step is marked with it, "(step 6)" to "(step 9)".
 
 **The step documents stay.** `SPEC.md` (step 1), `SPEC-step-2.md` to `SPEC-step-6.md` and the `NOTES` files are history. They say why a thing was decided and in which order, and they hold the task lists, the probes and the real dumps. The code cites them by section number, so they are neither edited nor renumbered. Section 19 maps this document to them.
 
@@ -263,6 +263,9 @@ The Wasm locals of a function, in order:
 3. The MIR variables that have a value, in order. Variables of class `Memory`, `Unit` and `Never` get no Wasm local.
 4. `fp` (`i64`), `t32` (`i32`), `t64` (`i64`): the frame pointer and two scratch locals. Always all three.
 5. Three more, `i64`, `i64`, `i32`, only in a function with a guarded fill or copy (section 7.9). (step 6)
+6. Two more, `i64`, `i64`, only in a function with a `Wide` on a 64-bit type (section 7.8): for the high half of a product, or for the first sum of a carry form. (step 9)
+
+The locals of 5 and 6 are added where the function first needs them, so the group that is needed first comes first.
 
 A variable of an unsupported type is an error only where it is used. Its layout has to exist all the same: at entry the tool checks that every term of the environment has a value and that the result, each parameter and each variable has a layout, even in a branch that never runs. The interpreter does the same.
 
@@ -382,6 +385,7 @@ Reading a variant: if the type has no tagged variant, the address is dropped and
   - If the value is a constant of class `Bool` or an integer of at most 8 bytes, and all bytes of the element are the same, the whole array is one fill: `[address of the slot] ; i32.const byte ; i64.const count * size ; memory.fill`. Examples are `[0u8; 64]`, `[0u64; 5]`, `[-1i32; 3]` and `[true; 2]`. A count of 0 gives a fill of 0 bytes. (step 8)
   - Otherwise `t64` counts from the length down to 0 and each round writes one element. Examples are `[0x0102u16; 3]`, whose bytes differ, an array of aggregates, and a value that is not a constant.
   - An element of size 0 writes nothing.
+- `Intrinsic Wide(op, pair)`, integer arithmetic with two results: both are computed, and then each is stored into its field of the pair. Section 7.8 has the forms. (step 9)
 - A copy needs equal sizes on both sides.
 
 ### 7.6 Operators
@@ -392,23 +396,52 @@ Operands are `Bool` or integers of the class of the operator's type.
 |---|---|---|
 | `Not` | `Bool`; integers | `i32.eqz`; xor with -1, then normalize |
 | `Neg` | integers | `0 - a`, then normalize |
-| `TrailingZeros` | `U32`, `U64` only | `i32.ctz`, `i64.ctz` (step 6) |
+| `LeadingZeros`, `TrailingZeros`, `CountOnes` | integers | `w.clz`, `w.ctz`, `w.popcnt`; for 8 and 16 bits see below. The result has the operand's type, and the count of 0 is the width (step 6: `TrailingZeros` on `U32` and `U64`; step 9: the rest) |
+| `SwapBytes`, `ReverseBits` | integers | Below (step 9) |
+| `Abs` | `Wrapping`; signed integers | With `s = a >> (width - 1)`, an arithmetic shift: `(a xor s) - s`, then normalize. The smallest value stays itself (step 9) |
 | `Add`, `Sub`, `Mul` | `Strict`, `Wrapping`; integers | `w.add`, `w.sub`, `w.mul`, then normalize |
 | `Div` | `Strict`: integers. `Wrapping`: all but `I32`, `I64` | `w.div_s` or `w.div_u`, then normalize |
 | `Rem` | `Strict`, `Wrapping`; integers | `w.rem_s` or `w.rem_u` |
 | `BitAnd`, `BitOr`, `BitXor` | `Bool`, integers | `w.and`, `w.or`, `w.xor` |
 | `Shl`, `Shr` | `Strict`, `Wrapping`; integers | The amount is converted to the value's Wasm type and masked with 7 or 15 for 8 and 16 bits. `w.shl` then normalize; `w.shr_s` or `w.shr_u` |
-| `RotateLeft`, `RotateRight` | `U32`, `I32`, `U64`, `I64` only | The amount is converted as for a shift. `w.rotl`, `w.rotr`. Wasm takes the amount modulo the width, as the specification of `rotate_right` does, so nothing is masked (step 8) |
+| `RotateLeft`, `RotateRight` | integers | The amount is converted as for a shift. On 32 and 64 bits: `w.rotl`, `w.rotr`. Wasm takes the amount modulo the width, as the specification of `rotate_right` does, so nothing is masked (step 8). On 8 and 16 bits the value is masked to its width and multiplied by `0x01010101` or `0x00010001`, which repeats its bits across the `i32`; then `i32.rotl` or `i32.rotr`, then normalize (step 9) |
 | `Eq`, `Ne`, `Lt`, `Le`, `Gt`, `Ge` | `Bool`, integers | The signed or unsigned comparison. Result `Bool` |
 | `ThreeWay` | integers | `(a > b) - (a < b)`. Result `I8` |
 | `Min`, `Max` | `Strict`; integers | `[b][a][b][a]`, a comparison, `select` |
 | `Add` | `Saturating`; `U64` only | `-1`, `a+b` kept in `t64`, `t64 <u a`, `select` (step 6) |
 | `Sub` | `Saturating`; `U64` only | `0`, `a-b`, `a <u b`, `select` (step 6) |
 | `Mul` | `Saturating`; `U64` only | `-1`, `a*b`, `a >u (-1 /u (b + (b == 0)))`, `select` (step 6) |
+| `Add`, `Sub`, `Mul` | `Saturating`; every other integer type | Below (step 9) |
 
 - **`Strict` mode has no check.** An overflow that the interpreter calls a fault wraps here. The same holds for an index out of range. A correct program has no faults; the two paths, and this backend and the interpreter, agree only for code without them.
 - A division by zero traps through Wasm's own trap.
+- `Div` in `Wrapping` mode on `I32` and `I64` stays refused: the smallest value divided by -1 traps in Wasm. The library's `wrapping_div` does not reach it, because it compares the divisor with -1 itself. Section 6.11 of `BRIEF-step-9.md` has a sequence for it.
 - Operators on pointers are refused. `usize` counts as `U64`.
+
+**Bit counts on 8 and 16 bits (step 9).** The masks make them right for signed types, whose canonical form has the sign in the upper bits.
+
+| Width | `TrailingZeros` | `LeadingZeros` | `CountOnes` |
+|---|---|---|---|
+| 8 | `a or 256`, `i32.ctz` | `a and 255`, `i32.clz`, minus 24 | `a and 255`, `i32.popcnt` |
+| 16 | `a or 65536`, `i32.ctz` | `a and 65535`, `i32.clz`, minus 16 | `a and 65535`, `i32.popcnt` |
+
+**`SwapBytes` (step 9).** On 8 bits it is the operand. On 16 bits: `(a << 8) or ((a and 65535) >> 8)`, then normalize. On 32 bits: `(rotl(a, 8) and 0x00ff00ff) or (rotr(a, 8) and 0xff00ff00)`. On 64 bits the bytes are swapped in pairs and then the pairs in fours, with the masks `0x00ff00ff00ff00ff` and `0x0000ffff0000ffff`, and the result is rotated by 32.
+
+**`ReverseBits` (step 9).** Three rounds swap neighbouring bits, then pairs of bits, then the halves of each byte, with masks of the patterns `0x55`, `0x33` and `0x0f`. Then the bytes are swapped as above. On 8 and 16 bits the 32-bit sequence runs on the `i32`, and its result is shifted right by 24 or 16 and normalized.
+
+**Saturating arithmetic on the other types (step 9).** `MAX` and `MIN` are the type's largest and smallest value.
+
+| Types | `Add` | `Sub` | `Mul` |
+|---|---|---|---|
+| `U8`, `U16` | The exact sum in the `i32`; `MAX` if it is above `MAX` | 0 if `a <u b` | As `Add`, with the product |
+| `U32` | All ones if the sum is below `a` | 0 if `a <u b` | The product in an `i64`; all ones if it is above `0xffffffff` |
+| `I8`, `I16` | The exact result in the `i32`, bounded from above by `MAX` and then from below by `MIN`, each with a `select` | The same | The same |
+| `I32` | The same in an `i64`, on the sign-extended operands, then `i32.wrap_i64` | The same | The same |
+| `I64` | With `s = a + b`: it overflows if `((a xor s) and (b xor s)) < 0` | With `d = a - b`: it overflows if `((a xor b) and (a xor d)) < 0` | It overflows if the signed high half of the product differs from the sign of its low half (section 7.8) |
+
+On `I64` an overflow gives the bound on the side of the exact result: `(a >> 63) xor MAX` for `Add` and `Sub`, and `((a xor b) >> 63) xor MAX` for `Mul`. The results on narrow types are canonical, so nothing is normalized after them.
+
+The sequences, instruction by instruction, are in section 6 of `BRIEF-step-9.md`, and the code follows them. They were run in an engine against a reference in big integers before the step was built, and the step's programs give the same numbers natively, in the interpreter and in Wasm.
 
 ### 7.7 Casts
 
@@ -434,12 +467,32 @@ Casts to `Bool` and casts to or from pointers are refused.
 | `CompareExchange` | Load the old value, store the new one if the old equals the expected, the old value |
 | `Fetch` | Only `Add(Wrapping)` on integers: load, add, store, the old value |
 | `Transmute(from, to)` | Only from an aggregate to a value of the same size: a load from its slot |
+| `Wide(op, pair)` | Only into an aggregate: two results, stored into the two fields of the pair (below) (step 9) |
 | `MapPages(size)` | `[size] ; call` of the page runtime's `map_pages`. In an instance of the page runtime itself: `memory.grow` (section 13.2) (step 7) |
 | `UnmapPages(pointer, size)` | `[pointer] [size] ; call` of the page runtime's `unmap_pages`. In an instance of the page runtime itself: both operands are evaluated and dropped (step 7) |
 | `RemapPages(pointer, size, new)` | All operands are evaluated and dropped; the result is 0, null (step 6) |
 | `SystemCall` named `report` | Section 11.6 |
 
 Atomics take `Bool`, integers and pointers. They are plain accesses because a Wasm instance and a canister have one thread.
+
+**`Wide`: arithmetic with two results (step 9).** MIR has no checked mode. The library's `checked_` and `overflowing_` methods are a comparison and a plain operator, or this intrinsic. Its first operand gives the integer type `T`. `pair` is a type of two fields and of the target's size; the fields' classes are checked, and their offsets come from the layout. Both results are computed into scratch locals, and then each is stored.
+
+| Form | Types | The pair | How |
+|---|---|---|---|
+| `OverflowingMul(a, b)` | All eight integer types | The wrapped product; whether the exact product does not fit | 8 and 16 bits: the exact product in an `i32`. 32 bits: in an `i64`. The flag compares it with the wrapped value. 64 bits: the high half, below; `U64` overflows if it is not 0, `I64` if it differs from the sign of the low half |
+| `OverflowingAdd(a, b, carry)`, `OverflowingSub(a, b, borrow)` | `U64`; the third operand is a `Bool` | `a + b + carry` or `a - b - borrow`, wrapped; whether it does not fit | Two additions, and a carry out of either sets the flag: `(a + b <u a) or (sum <u a + b)`. For the difference: `(a <u b) or (a - b <u borrow)` |
+| `WideningMul(a, b, c, d)` | `U8`, `U16`, `U32`, `U64` | The low half of `a * b + c + d`; the high half | 8 and 16 bits: in an `i32`. 32 bits: in an `i64`. 64 bits: the high half, below, plus the carry out of each of the two additions to the low half |
+
+**The high half of a 64-bit product (step 9).** Wasm's instructions for it cannot be used: the Internet Computer switches the wide-arithmetic proposal off. So it is built from four products of 32-bit halves. With `a = a1 * 2^32 + a0`, and `b` likewise:
+
+```
+mid  = ((a0 * b0) >> 32) + ((a0 * b1) and 0xffffffff) + ((a1 * b0) and 0xffffffff)
+high = a1 * b1 + ((a0 * b1) >> 32) + ((a1 * b0) >> 32) + (mid >> 32)
+```
+
+That is the unsigned high half. The signed one is `high - ((a >> 63) and b) - ((b >> 63) and a)`, with arithmetic shifts. The low half is `a * b`. The two cross products and the high half are kept in two more `i64` locals (section 6.1), and `mid` in `t64`. The carry forms keep `a + b` or `a - b` in the first of the two. The sequence is 54 instructions. One `checked_mul` on `u64` is 118 instructions on the plain path and 98 after `wasm-opt`, which keeps all five multiplications.
+
+Every other `Wide` is refused: `WideningCarrylessMul`; `WideningMul` on a signed type or with two operands; `OverflowingAdd` and `OverflowingSub` on another type than `U64` or without a carry. No program of step 9 reached one of them.
 
 ### 7.9 Bulk operations
 
@@ -466,9 +519,9 @@ Each line is the text after `unsupported MIR: `. A form enters this backend only
 
 **Operands.** `WideConstant`; `an aggregate operand`; `a constant of an aggregate type`.
 
-**Operators.** `Unary {op} on {class}`, `Binary {name} in {mode} mode on {class}`, `a cast from {class} to {class}`, `a shift by a {class}`. In words: every comparison and operator on pointers; `Div` in `Wrapping` mode on `I32` and `I64`; checked modes; saturating forms other than unsigned 64-bit; leading-zero and population counts; rotates of 8 and 16 bits, because Wasm rotates only 32 and 64; every operator on 128-bit integers and floats.
+**Operators.** `Unary {op} on {class}`, `Binary {name} in {mode} mode on {class}`, `a cast from {class} to {class}`, `a shift by a {class}`. In words: every comparison and operator on pointers; `Div` in `Wrapping` mode on `I32` and `I64`, and `Div` in `Saturating` mode; `Abs` in `Strict` and `Saturating` mode, and on an unsigned type; `BitNand`, `BitDeposit`, `BitExtract` and `CarrylessMul`; every operator on 128-bit integers and floats. MIR has no checked mode: the library's `checked_` methods are comparisons, or the intrinsic `Wide` (section 7.8).
 
-**Intrinsics.** `the intrinsic {name}` for all not in 7.8, among them every system call but `report`, `Offset` and `Distance`; `Fetch with {operator}` for all but a wrapping add; `a Transmute from {class} to {class}` for all but aggregate to value.
+**Intrinsics.** `the intrinsic {name}` for all not in 7.8, among them every system call but `report`, `Offset` and `Distance`; `Fetch with {operator}` for all but a wrapping add; `a Transmute from {class} to {class}` for all but aggregate to value; `the intrinsic Wide(..) into an aggregate` for every `Wide` that section 7.8 does not list. `FunnelShl`, `FunnelShr` and `Select` are among those not in 7.8.
 
 **Calls.** `an indirect call`; `an indirect C call`; `a method call through a table`; `a generic argument that comes from a table`; `a call to a function that has no MIR`; `a call to an import that fits no row of the table`.
 
@@ -942,8 +995,8 @@ The test programs are in `tests/programs/`, their lists in `tests/BUILD.bazel`.
 
 | List | Count | Meaning |
 |---|---|---|
-| `PROGRAMS` | 85 | Name and expected status. Each runs natively and in the interpreter |
-| `WASM` | 85 | The names compiled to Wasm, on both paths |
+| `PROGRAMS` | 92 | Name and expected status. Each runs natively and in the interpreter |
+| `WASM` | 92 | The names compiled to Wasm, on both paths |
 | `TRAPS` | 2 | `overflow`, `heap_abort`: must trap with `unreachable` |
 | `HEAP` | 9 | Programs that also depend on `//library/alloc` and `//library/bump` |
 | `HEAP_LIBRARY` | 1 | `heap_program`, which depends on `//library/alloc` and `//library/heap` (step 7) |
@@ -956,6 +1009,20 @@ A program's result is the `U8` that `main` returns. It is the process status nat
 Two programs test the page runtime on all three hosts (step 7). `page_reuse` maps, unmaps and maps again through the intrinsics, also a part of a mapping, and checks that a reused range is zeros and that its neighbours keep their bytes. `heap_program` has `heap::Heap` as its allocator: it makes and drops vectors of many sizes, more large ones at a time than `heap` keeps, and calls `heap::trim()`. On a host that never reuses pages both still pass: they show that reuse is right, and the canister `pool` and the memory bounds show that it happens.
 
 Two programs came with step 8. `rotates` rotates 32- and 64-bit integers, signed and unsigned, and a `usize`, by amounts below, at and above the width. `repeat_fill` makes eight arrays and reads all of them only after all are made, so that a fill of the wrong length shows as a changed neighbour. Seven of its `Repeat`s become a `memory.fill`, one of them of 0 bytes; two stay loops, a constant whose bytes differ and an array of arrays.
+
+Seven programs came with step 9. Each calls library methods with operands at the edges of each type and compares every result with a constant that was computed in big integers.
+
+| Program | Methods |
+|---|---|
+| `checked_mul` | `overflowing_mul` and `checked_mul` on every integer type; `checked_add` and `checked_sub` on `u64` and `i64` |
+| `carrying` | `carrying_add` and `borrowing_sub` on `u64`; `carrying_mul` and `carrying_mul_add` on the unsigned types; a sum and a product of numbers of three `u64` limbs |
+| `saturating_all` | `saturating_add`, `saturating_sub`, `saturating_mul` on every integer type |
+| `bit_counts` | `leading_zeros`, `trailing_zeros`, `count_ones` on every integer type |
+| `byte_order` | `swap_bytes` and `reverse_bits` on every integer type; `to_be`, `from_be`, `to_be_bytes`, `from_be_bytes`, `to_le_bytes` |
+| `rotates_narrow` | `rotate_left` and `rotate_right` on `u8`, `i8`, `u16`, `i16`, by amounts up to 255 |
+| `signed_edges` | `wrapping_abs`, `unsigned_abs` and `abs` on the signed types; `wrapping_div` and `wrapping_rem` on `i32` and `i64` |
+
+Each case is a function of its operands, and `main` passes them as constants. On the default path the optimizer inlines every case into `main` and keeps every form. In the release build `wasm-opt` then computes much of each program at compile time: four of the seven become a `main` of 52 bytes that returns the number. It evaluates the tool's sequences to get there, so a wrong sequence fails that build too; this was tried with a sequence broken on purpose. The other three builds run the sequences.
 
 ### 16.2 Canisters
 
@@ -1005,16 +1072,16 @@ All three run from `rattle/`, outside Bazel's sandbox, and go on after a failure
 | `canisters/check.sh` | Each module valid in all four builds. Every case in all four builds. The same bytes from two runs. Four dumps, one of them `journal_heap`'s with the two `page runtime:` lines. That the release build and the plain build give the same replies; counts of `cost` and memory sizes are left out, because both depend on the code |
 | `canisters/measure.sh` | Prints the tables of section 17 and `ok measure`. Fails unless the release sort takes at most a fifth of the plain build after `wasm-opt`; unless the memory of `journal_heap` is the same after the third round as after the first, for fill and clear, for `churn` and for `spread`; and unless its memory after the first fill is at most `MEMORY_HEAP_FILLED`, 8,600,932 bytes, in every build |
 
-### 16.5 Counts at `e47b7d39b`
+### 16.5 Counts at `3d82f5dc8`
 
 | Check | Count | Made of |
 |---|---|---|
-| `bazel test //tools/wasm/...` | 281 tests | |
-| `tests/check.sh` | 360 `ok` lines | 87 names in 4 builds, 4 instance counts, 6 determinism, 2 crate name |
+| `bazel test //tools/wasm/...` | 302 tests | |
+| `tests/check.sh` | 388 `ok` lines | 94 names in 4 builds, 4 instance counts, 6 determinism, 2 crate name |
 | `canisters/check.sh` | 793 `ok` lines | 12 modules and 182 case lines in 4 builds, 12 determinism, 4 dumps, 1 same replies |
 | `canisters/measure.sh` | `ok measure` | |
 
-At `9b6589e33`, the end of step 6, the counts were 267, 344 and 594. At `304655e8a`, the end of step 7, they were 275, 352 and 716.
+At `9b6589e33`, the end of step 6, the counts were 267, 344 and 594. At `304655e8a`, the end of step 7, they were 275, 352 and 716. At `e47b7d39b`, the end of step 8, they were 281, 360 and 793. Each program of step 9 adds three tests to the first count: natively, in the interpreter, and from the compiler's baseline generator.
 
 ## 17. Measuring
 
@@ -1091,6 +1158,20 @@ Read from these: the MIR optimizer is worth a factor of about ten on generic cod
 
 `NOTES-step-6.md` has all rows of step 6, the counts on 16.1.0 and what a single page touch costs. `NOTES-step-7.md` has the rows that step 7 changed, in all four builds where it measured them, and what the new checks gave on the tool of step 6. `NOTES-step-8.md` has the rows that step 8 changed, the fill counts of every module that changed, and in part 8 the release rows at its tip. `NOTES-rotate-fill.md` has what rotates and fills gave on the benchmark's SHA-256.
 
+Step 9 at `3d82f5dc8` changed no module that existed: `measure.sh` prints the same lines as before it, so every number above holds. Its seven programs are new modules, in bytes:
+
+| Program | Release | No `wasm-opt` | Plain | Plain, `wasm-opt` |
+|---|---|---|---|---|
+| `checked_mul` | 7,525 | 22,927 | 26,713 | 10,357 |
+| `carrying` | 2,555 | 7,087 | 8,619 | 4,318 |
+| `saturating_all` | 52 | 11,476 | 12,787 | 489 |
+| `bit_counts` | 52 | 5,065 | 7,343 | 361 |
+| `byte_order` | 1,817 | 11,987 | 12,159 | 4,245 |
+| `rotates_narrow` | 52 | 2,437 | 3,836 | 691 |
+| `signed_edges` | 52 | 3,498 | 13,467 | 6,272 |
+
+`NOTES-step-9.md` has, for each program and path, what step 8's tool printed and how many of each new form the dump holds.
+
 ## 18. Limits, and what later steps add
 
 ### 18.1 Limits
@@ -1105,6 +1186,7 @@ Read from these: the MIR optimizer is worth a factor of about ten on generic cod
 | Entry points | `canister_init`, updates and queries only |
 | No Candid | Arguments and replies are raw bytes |
 | No 128-bit integers, no floats, no SIMD | Refused |
+| No wide arithmetic from the host | The Internet Computer switches Wasm's wide-arithmetic proposal off, so the high half of a 64-bit product takes 54 instructions (section 7.8) |
 | Alignment at most 16 | In frames and as parameters |
 | No checks of faults | Strict overflow wraps; an index out of range reads or writes memory |
 | Stack | 1 MiB; a frame of at most 1 MiB; only functions with a frame check it |
@@ -1124,15 +1206,15 @@ The order is not decided.
 
 **The Internet Computer.** Upgrades and stable memory; calls to other canisters; more rows of the system API; other entry points; Candid; a canister library in `rattle/library` in place of `ic0.rt`.
 
-**The language.** 128-bit integers, floats, frames aligned above 16, the bit counts and saturating forms that step 3 designed. The checked modes of the arithmetic operators, which a ledger has to work around with comparisons today. Rotates of 8 and 16 bits.
+**The language.** 128-bit integers, floats, frames aligned above 16. Of the integer forms up to 64 bits, those that no program has reached: `Div` in `Wrapping` mode on `I32` and `I64`, `Abs` in `Strict` mode, `WideningMul` with two operands, and a `Transmute` from a value to an aggregate, for which `BRIEF-step-9.md` has sequences in its sections 6.11, 6.9, 6.5 and 6.13; and the forms that section 8 names, which have none.
 
 **Cost.** Reuse of frame slots, small aggregates in Wasm locals, merging equal instances, a 32-bit memory variant.
 
 ### 18.3 Not covered here
 
-Side branches of the fork hold work that is not part of this document: proofs of the test programs, a Candid decoder and encoder with a demo canister, an ICRC-1 ledger, and the benchmarks against Motoko.
+Side branches of the fork hold work that is not part of this document: proofs of the test programs, a small canister built with proofs, a Candid decoder and encoder with a demo canister, an ICRC-1 ledger, and the benchmarks against Motoko.
 
-The branch `wasm-backend-icrc1` holds the Candid crate and the ledger. It is not merged into the line of steps; it is kept on top of the newest step. Step 8 took from it what is general: the three system API rows, `caller` and `time`, and the runner's sender and `advance`. The runner's Candid text for arguments and replies and its `$START` and `$NOW` stay on that branch. The branch with the rotates and fills is part of step 8.
+The branch `wasm-backend-icrc1` holds the Candid crate and the ledger. It is not merged into the line of steps; it is kept on top of the newest step. Step 8 took from it what is general: the three system API rows, `caller` and `time`, and the runner's sender and `advance`. The runner's Candid text for arguments and replies and its `$START` and `$NOW` stay on that branch. The branch with the rotates and fills is part of step 8. Since step 9 the ledger can use the library's `checked_` methods in place of its comparisons; that is that branch's work.
 
 ## 19. The step documents
 
@@ -1146,8 +1228,9 @@ The branch `wasm-backend-icrc1` holds the Candid crate and the ledger. It is not
 | 6 | The heap: allocators, pages, thread locals, function pointer values | `SPEC-step-6.md`, `NOTES-step-6.md` |
 | 7 | The page runtime behind `MapPages` and `UnmapPages` | `BRIEF-step-7.md`, `NOTES-step-7.md` |
 | 8 | Rotates of 32 and 64 bits; a constant array as one `memory.fill`; the caller and the time | `BRIEF-step-8.md`, `NOTES-step-8.md`, `NOTES-rotate-fill.md` |
+| 9 | Arithmetic with two results (`Wide`); saturating arithmetic, bit counts, byte swaps, bit reversal and rotates on every integer type up to 64 bits; `Abs` | `BRIEF-step-9.md`, `NOTES-step-9.md` |
 
-Each step's spec holds the reasons, the alternatives that were not taken, the task list and the stop conditions. From step 7 on a step has a short brief in place of a spec, and this document is changed with it. Each step's notes hold what was built differently, the real dumps and every measured number. `SPEC-step-3.md` sections 8.6 to 8.10 hold designs that are not built yet; rule R21 points there.
+Each step's spec holds the reasons, the alternatives that were not taken, the task list and the stop conditions. From step 7 on a step has a short brief in place of a spec, and this document is changed with it. Each step's notes hold what was built differently, the real dumps and every measured number. `SPEC-step-3.md` sections 8.6 to 8.10 hold designs that are not built yet; rule R21 points there. So do sections 6.5, 6.9, 6.11 and 6.13 of `BRIEF-step-9.md`, for the forms that no program reached.
 
 What the code's citations mean:
 
@@ -1161,5 +1244,6 @@ What the code's citations mean:
 | R31 | Only the page runtime grows the memory | 13.2, 15 |
 | `BRIEF-step-7.md` sections 3, 4.1, 4.2, 4.4 and 4.5 | The page runtime, the walk's part, the lowering, the dump line, the rules' attribute | 13.2, 10.2, 7.8, 2.2, 2.3 |
 | `NOTES-step-7.md` | Why the runtime is never inlined | 12.4 |
+| `BRIEF-step-9.md` sections 3 and 6.1 to 6.10 | The forms of step 9 and their sequences | 7.6, 7.8 |
 | decision 3 of `SPEC-step-4.md` | An import function is the import | 11.4 |
 | task T10 of `SPEC-step-6.md` | The allocator `heap`, and with it function pointer values and saturating multiplication | 13.1, 10.4, 7.6 |
