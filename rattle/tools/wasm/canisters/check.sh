@@ -151,6 +151,15 @@ else
   echo "FAILED dump (counter): it starts with $(head -n 4 <<< "$dump" | tr '\n' '|')"
   failed=1
 fi
+# Step 7 (section 7.4 of `BRIEF-step-7.md`): a canister with `heap` names the page runtime's two functions.
+dump=$("$tool" dump-canister $(mir_of journal_heap) 2> /dev/null)
+if grep -qE '^page runtime: fn [0-9]+ wasm_runtime::map_pages$' <<< "$dump" \
+  && grep -qE '^page runtime: fn [0-9]+ wasm_runtime::unmap_pages$' <<< "$dump"; then
+  echo "ok dump (journal_heap)"
+else
+  echo "FAILED dump (journal_heap): $(grep '^page runtime' <<< "$dump" | tr '\n' '|')"
+  failed=1
+fi
 # A canister with a heap: `ic0.trap` is still import 0 (task T4 of `SPEC-step-6.md`).
 dump=$("$tool" dump-canister $(mir_of buffer) 2> /dev/null)
 if grep -qx '  import 0 ic0.trap' <<< "$dump"; then
