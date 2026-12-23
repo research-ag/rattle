@@ -1,0 +1,81 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! The host's imports that the proved part of the ICRC-1 ledger calls, proved, and `#![total]`. Each import's
+//! declaration is its contract, and the contracts are the proved part's only axioms:
+//!
+//! | Import | Declared as | Contract (an axiom) |
+//! |---|---|---|
+//! | `ic0.msg_caller_size` | `safe fn caller_size() -> usize` | total; any size |
+//! | `ic0.msg_caller_copy` | `safe fn caller_copy(target: &mut [u8; 29], offset: usize, size: usize)` | total at any arguments; writes some 29 bytes to `target` and nothing else |
+//! | `ic0.time` | `safe fn time() -> u64` | total; any time |
+//!
+//! "Total at any arguments" is stronger than the host, which traps when `size` passes the caller's end or the
+//! target's; `message` calls it only with `size` at most 29, the caller's size. No import takes a raw pointer, so
+//! none can write anywhere but where its reference says.
+//!
+//! The imports are private. The crate gives a `Message`, the caller and the time together, which only `message`
+//! makes, from the imports' answers: a function that takes a `Message` gets what the host said, and no one between
+//! can change it.
+
+#![total]
+
+use core::marker::Model;
+use std::vec::Vec;
+
+/// The longest principal, in bytes.
+pub const MAX_PRINCIPAL: usize = 29;
+
+unsafe extern "C" {
+    /// The size of the principal that sent the message.
+    #[link_name = "ic0_msg_caller_size"]
+    #[total]
+    safe fn caller_size() -> usize;
+
+    /// Copies `size` bytes of the caller's principal from `offset` to the start of `target`.
+    #[link_name = "ic0_msg_caller_copy"]
+    #[total]
+    safe fn caller_copy(target: &mut [u8; 29], offset: usize, size: usize);
+
+    /// The time, in nanoseconds since 1970.
+    #[link_name = "ic0_time"]
+    #[total]
+    safe fn time_now() -> u64;
+}
+
+/// What the host says of the message that runs: the caller's principal and the time. Only `message` makes one, from
+/// the two imports' answers, so a `Message` that reaches a function holds what the host gave.
+#[derive(Drop)]
+pub struct Message {
+    caller: Vec<u8>,
+    time: u64,
+}
+
+impl Model for Message {
+    ghost Value = { specs.Message };
+    ghost Message = { λ caller time. record { caller = caller; time = time } };
+}
+
+/// The caller and the time of the message that runs, as the host gives them, or `None` if the caller is longer than
+/// 29 bytes, which a principal never is.
+pub fn message() -> Option<Message>
+    ensures { elim result [ None ↦ ⊤ | Some message ↦ length message.caller ≤ 29 ] }
+{
+    let size = caller_size();
+    if size > MAX_PRINCIPAL {
+        return None;
+    }
+    let mut buffer = [0u8; MAX_PRINCIPAL];
+    caller_copy(&mut buffer, 0, size);
+    let (bytes, _) = buffer.as_slice().split_at(size);
+    let mut caller = Vec::new();
+    caller.extend_from_bytes(bytes);
+    Some(Message { caller, time: time_now() })
+}
+
+/// A message's caller and time.
+pub fn parts(message: Message) -> (Vec<u8>, u64)
+    ensures { (result.0 ≡ message.caller) × (result.1 ≡ message.time) }
+{
+    (message.caller, message.time)
+}

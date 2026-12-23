@@ -1,0 +1,36 @@
+# Copyright 2026 Anthropic PBC
+# SPDX-License-Identifier: Apache-2.0
+
+# The proved part of the ICRC-1 ledger canister (../ledger_core/NOTES.md, S3): its state, kept in a thread local,
+# and one total function for each method, over the core and the host's imports.
+
+load("//bazel:rules.bzl", "rattle_library")
+
+rattle_library(
+    name = "ledger_canister",
+    const_eval = True,
+    visibility = ["//tools/wasm/canisters:__pkg__"],
+    deps = [
+        "//library/access",
+        "//library/os",
+        "//library/std",
+        "//tools/wasm/canisters/host",
+        "//tools/wasm/canisters/ledger_core",
+    ],
+)
+
+# The same source without proofs, over the core and the host without theirs, to compare the modules.
+rattle_library(
+    name = "ledger_canister.unproved",
+    const_eval = True,
+    proofs = [],
+    proved = False,
+    visibility = ["//tools/wasm/canisters:__pkg__"],
+    deps = [
+        "//library/access",
+        "//library/os",
+        "//library/std",
+        "//tools/wasm/canisters/host:host.unproved",
+        "//tools/wasm/canisters/ledger_core:ledger_core.unproved",
+    ],
+)

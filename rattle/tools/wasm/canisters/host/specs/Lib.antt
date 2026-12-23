@@ -1,0 +1,9 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- What the host told the canister of the message it runs: the caller's principal and the time.
+from RattleGenerated.Prelude use List, ℕ
+
+pub record Message : Type 0 where
+  pub caller : List ℕ
+  pub time : ℕ

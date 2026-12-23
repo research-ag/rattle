@@ -295,6 +295,8 @@ It was dropped because the shell is unproved, so the thread local buys nothing t
 becomes relevant again when the shell is to be proved: `State` holds a `RefCell` in an `unsafe impl Sync`, which a
 proved crate can't use.
 
+S3 brings it back, in a box, for about 3,000 instructions instead of 14,000 (below).
+
 ## A whole transfer (S1)
 
 `transfer(ledger: &mut Ledger, request: &Request, now: u64) -> Result<u64, Refused>` decides a transfer and carries
@@ -457,3 +459,87 @@ shell wrote the array in place. Release module: 158,303 bytes (157,840 at S1).
 
 On the tip of S2: `bazel test //tools/wasm/...` 302 pass, `tests/check.sh` 388 ok, `canisters/check.sh` 1567 ok,
 DFINITY's suite 8/8. The 148 ledger lines pass unchanged in all four builds.
+
+## The state and the host, proved (S3)
+
+The canister's state and the host's two answers move into proved crates. What stays unproved is the Candid:
+`../icrc1_ledger.rt` reads a call's argument, calls one function of `ledger_canister`, and writes the reply.
+
+**`../host`** declares the three imports that the proved part calls, privately, each `safe` and `#[total]`, in a
+crate marked `#![total]` with no raw pointer. Their declarations are their contracts, and these are the only axioms:
+
+| Import | Declared as | Contract (an axiom) |
+|---|---|---|
+| `ic0.msg_caller_size` | `safe fn caller_size() -> usize` | total; any size |
+| `ic0.msg_caller_copy` | `safe fn caller_copy(target: &mut [u8; 29], offset: usize, size: usize)` | total at any arguments; writes some 29 bytes to `target`, nothing else |
+| `ic0.time` | `safe fn time_now() -> u64` | total; any time |
+
+The host traps when `size` passes the caller's end or the target's, so "total at any arguments" says more than it
+does; `host` calls `caller_copy` only with `size` at most 29 and at most the caller's size. The crate offers one
+thing, a `Message`: the caller's bytes and the time, in private fields, made only by `message()` from the imports'
+answers, and taken apart only by `parts`, which ensures it gives the two fields. `message()` is `None` if the
+caller is longer than 29 bytes, and ensures that a caller it gives is at most 29.
+
+**`../ledger_canister`** is marked `#![total]` and depends on `access`, `os`, `std`, `host` and the core. Its state,
+`Token` (name, symbol, decimals, the minting account as it came, and the core's `Ledger`), is in an
+`access::thread_local!` as `Option<Box<Token>>`, declared `#[uses(std::alloc::Global)]` because dropping it frees
+memory. Each function takes the box out with `replace(None)`, works on it, and puts it back; before `init` it takes a
+blank token (no name, fee 0, `Ledger::empty`). Its functions, one per method: `open` and `mint_initial` (install),
+`name`, `symbol`, `decimals`, `fee`, `supply`, `minter`, `balance`, and `transfer`. Every one is proved total, with
+the core's and `host`'s, by the default tactic.
+
+`transfer` takes the transfer's fields as they came and gets a `Message` from `host`; it hands both to
+`transfer_at`, whose contract is the stage's claim:
+
+```text
+transfer_at(ledger, message, from_subaccount, to_owner, to_subaccount, amount, fee, memo, created_at_time)
+  ensures specs.Handled ledger.old ledger.new
+            (request_of message.caller from_subaccount to_owner to_subaccount amount fee memo created_at_time)
+            message.time result
+```
+
+`Handled` is none with the ledger unchanged if `request_of` is none (an account without a key), and otherwise the
+core's `Transferred` for that request at `message.time`. So the request reaching the core has `from` the key of the
+message's caller and `from_subaccount`, every other field as handed in, and `now` the message's time. That the
+message's caller and time are the host's answers rests on the body of `message()`, nine lines, which is the only code that makes
+a `Message`, and on the imports' contracts; nothing models the host further (what the probe's notes call "a model of
+the message" would put the answers in ghost state, and add axioms).
+
+The shell's `init`, queries and `icrc1_transfer` call these functions; it no longer has `ic0::State`, reads no caller
+or time, and builds no `Request`. It still uses `ic0` for the argument, the reply, rejects and traps. A caller longer
+than 29 bytes traps with "caller too long", as before.
+
+### The proofs bite (S3)
+
+| Change | Refused at |
+|---|---|
+| `transfer_at` hands the core the time 0 | `transfer_at`'s `returns` |
+| `transfer_at` swaps `from_subaccount` and `to_subaccount` | `transfer_at`'s `returns` |
+| `transfer` unwraps the caller instead of answering `NoCaller` | `unwrap-caller-allowed`, from `#![total]` |
+
+The first version took the caller and the time as two arguments of `transfer_at`, read from `host` by `transfer`,
+which has no contract: a `transfer` that passed 0 for the time would have been accepted (not built; `transfer` says
+nothing a proof could hold it to). That is why the two travel in a `Message` that only `host` makes.
+
+### Numbers (S3)
+
+| | 5 accounts | 10,000 accounts |
+|---|---|---|
+| S2 | 253,874 / 255,444 / 258,499 / 258,499 / 255,444 | 257,524 / 260,163 / 264,196 / 264,196 / 260,163 |
+| S3 | 256,830 / 258,393 / 260,671 / 260,671 / 258,393 | 260,476 / 263,108 / 266,364 / 266,364 / 263,108 |
+
+| created_at_time | 3 recorded: new / duplicate | 10,000 recorded: new / duplicate |
+|---|---|---|
+| S2 | 299,546 / 287,794 | 320,332 / 307,363 |
+| S3 | 302,144 / 290,341 | 322,938 / 309,918 |
+
+About 2,200 to 3,000 more per transfer. A `Token` held in the thread local by value cost about 14,600 more (268,503
+at 5 accounts): moving it in and out copies the whole state, and one extra take and put measured 12,704. In a box,
+the two moves are of a pointer. The release module is 163,482 bytes (157,424 at S2 with the CodeRabbit fixes; 159,374
+with the state unboxed). The modules over the crates built without proofs (`icrc1_ledger.unproved_core`, now over
+`ledger_canister.unproved` and `host.unproved` too) are the same bytes on both paths.
+
+
+On the tip of S3: `bazel test //tools/wasm/...` 302 pass (it builds, and so proves, `host` and `ledger_canister`),
+`tests/check.sh` 388 ok, `canisters/check.sh` 1591 ok, DFINITY's suite 8/8. The 148 ledger lines pass unchanged in
+all four builds.

@@ -1,0 +1,26 @@
+# Copyright 2026 Anthropic PBC
+# SPDX-License-Identifier: Apache-2.0
+
+# The host's imports that the proved part of the ICRC-1 ledger needs, each with its contract: the only axioms of the
+# proved part (../ledger_canister/NOTES.md).
+
+load("//bazel:rules.bzl", "rattle_library")
+
+rattle_library(
+    name = "host",
+    const_eval = True,
+    rust_deps = [],
+    visibility = ["//tools/wasm/canisters:__subpackages__"],
+    deps = ["//library/std"],
+)
+
+# The same source without proofs, to compare the modules.
+rattle_library(
+    name = "host.unproved",
+    const_eval = True,
+    proofs = [],
+    proved = False,
+    rust_deps = [],
+    visibility = ["//tools/wasm/canisters:__subpackages__"],
+    deps = ["//library/std"],
+)
