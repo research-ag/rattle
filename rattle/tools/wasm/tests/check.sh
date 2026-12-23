@@ -148,8 +148,15 @@ run_pass "$scratch/default" " (no wasm-opt)"
 
 tool=bazel-bin/tools/wasm/mir_to_wasm
 
+# A crate's MIR files, and then the page runtime's that are not among them, as the rules of `defs.bzl` pass them.
+crate_mir_files() {
+  bazel cquery --output=starlark --starlark:expr='" ".join([f.path for f in providers(target)["//bazel:rules.bzl%CrateInfo"].mir.to_list()])' "$1" 2> /dev/null
+}
 mir_of() {
-  bazel cquery --output=starlark --starlark:expr='" ".join([f.path for f in providers(target)["//bazel:rules.bzl%CrateInfo"].mir.to_list()])' //tools/wasm/tests:$1 2> /dev/null
+  local own
+  own=$(crate_mir_files //tools/wasm/tests:$1)
+  [ -n "$own" ] || return 0
+  { echo "$own"; crate_mir_files //tools/wasm/runtime:wasm_runtime; } | tr ' ' '\n' | awk 'NF && !seen[$0]++' | tr '\n' ' '
 }
 
 # The first line of a dump counts the instances. They count what this tool instantiates, so they are on the plain path:

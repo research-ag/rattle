@@ -15,14 +15,18 @@ use mir_optimizer::Budget;
 /// functions that it changed. `roots` are the entry points, or `main`. The copies that a descriptor may lead to are
 /// not added: a call of one finds a function without MIR.
 pub fn units(units: &[Unit], roots: Vec<ItemId>, limits: CompilationConfig) -> Result<Vec<Unit>, String> {
+    // The page runtime's two functions are never inlined: a copy in a caller outside the runtime would be no
+    // instance of the runtime, and its own `MapPages` would call the runtime again (`NOTES-step-7.md`).
+    let runtime = [crate::program::runtime_id("map_pages"), crate::program::runtime_id("unmap_pages")];
     let (mut functions, mut declarations) = (Vec::new(), Vec::new());
     for unit in units {
         for named in unit.functions() {
+            let hint = if runtime.contains(&named.id()) { Hint::NEVER } else { Hint::UNMARKED };
             functions.push(Defined {
                 id: named.id(),
                 name: named.name().clone(),
                 header: None,
-                source: Some(Source::new(named.item().clone(), Hint::UNMARKED)),
+                source: Some(Source::new(named.item().clone(), hint)),
             });
         }
         for named in unit.declarations() {
