@@ -230,6 +230,7 @@ WASM = [name for name, _ in PROGRAMS[:17]] + [
     "bit_counts",
     "byte_order",
     "signed_edges",
+    "rotates_narrow",
 ]
 
 [

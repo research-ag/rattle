@@ -990,6 +990,22 @@ impl<'c, 't, 'a> Lowering<'c, 't, 'a> {
                 self.code.op(pick_signed(op::I32_SHR_S, op::I32_SHR_U, op::I64_SHR_S, op::I64_SHR_U));
                 return Ok(scalar);
             }
+            // Section 6.10 of `BRIEF-step-9.md`: a narrow value is repeated across the `i32`, so that a 32-bit rotate by
+            // any amount leaves the right bits at the bottom.
+            BinaryOp::RotateLeft | BinaryOp::RotateRight
+                if matches!(scalar, Class::Int(IntTy::U8 | IntTy::I8 | IntTy::U16 | IntTy::I16)) =>
+            {
+                let narrow = matches!(scalar, Class::Int(IntTy::U8 | IntTy::I8));
+                self.operand_of(scalar, a)?;
+                self.code.i32_const(if narrow { 255 } else { 65535 });
+                self.code.op(op::I32_AND);
+                self.code.i32_const(if narrow { 0x01010101 } else { 0x00010001 });
+                self.code.op(op::I32_MUL);
+                self.shift_amount(scalar, b)?;
+                self.code.op(if matches!(op, BinaryOp::RotateLeft) { op::I32_ROTL } else { op::I32_ROTR });
+                self.normalize(scalar);
+                return Ok(scalar);
+            }
             // Wasm rotates only 32 and 64 bits; both take the amount modulo the width, as `rotate_right` does.
             BinaryOp::RotateLeft | BinaryOp::RotateRight
                 if matches!(scalar, Class::Int(IntTy::U32 | IntTy::I32 | IntTy::U64 | IntTy::I64)) =>
@@ -1082,6 +1098,13 @@ impl<'c, 't, 'a> Lowering<'c, 't, 'a> {
                 self.code.op(op::SELECT);
                 return Ok(scalar);
             }
+            // Section 6.6 of `BRIEF-step-9.md`: saturating arithmetic on the other types, but for `I64` multiplication.
+            BinaryOp::Add(Mode::Saturating) | BinaryOp::Sub(Mode::Saturating) | BinaryOp::Mul(Mode::Saturating)
+                if is_int && !matches!((op, scalar), (BinaryOp::Mul(_), Class::Int(IntTy::I64))) =>
+            {
+                self.saturating(op, scalar, a, b)?;
+                return Ok(scalar);
+            }
             // Section 8.3 of `SPEC-step-6.md`: Max is `if b > a { b } else { a }`.
             BinaryOp::Max(Mode::Strict) if is_int => {
                 let gt = pick_signed(op::I32_GT_S, op::I32_GT_U, op::I64_GT_S, op::I64_GT_U);
@@ -1114,6 +1137,156 @@ impl<'c, 't, 'a> Lowering<'c, 't, 'a> {
             self.normalize(scalar);
         }
         Ok(result)
+    }
+
+    /// Saturating `Add`, `Sub` or `Mul` on a type other than `U64` (section 6.6 of `BRIEF-step-9.md`). `select` gives
+    /// its first operand when the condition is not 0.
+    fn saturating(&mut self, binary: BinaryOp, scalar: Class, a: Operand, b: Operand) -> Result<(), String> {
+        let Class::Int(it) = scalar else {
+            return Err(format!("{} on {scalar:?}", op_name(binary)));
+        };
+        let width = int_bits(it);
+        let (max, min) = if it.is_signed() {
+            (i64::MAX >> (64 - width), !(i64::MAX >> (64 - width)))
+        } else if width == 64 {
+            (-1, 0)
+        } else {
+            ((1i64 << width) - 1, 0)
+        };
+        let narrow_op = match binary {
+            BinaryOp::Add(_) => op::I32_ADD,
+            BinaryOp::Sub(_) => op::I32_SUB,
+            _ => op::I32_MUL,
+        };
+        let long_op = match binary {
+            BinaryOp::Add(_) => op::I64_ADD,
+            BinaryOp::Sub(_) => op::I64_SUB,
+            _ => op::I64_MUL,
+        };
+        match (it, binary) {
+            // U8, U16 add and mul: the exact result fits an i32.
+            (IntTy::U8 | IntTy::U16, BinaryOp::Add(_) | BinaryOp::Mul(_)) => {
+                self.code.i32_const(max as i32);
+                self.operand_of(scalar, a)?;
+                self.operand_of(scalar, b)?;
+                self.code.op(narrow_op);
+                self.code.local_tee(self.t32);
+                self.code.local_get(self.t32);
+                self.code.i32_const(max as i32);
+                self.code.op(op::I32_GT_U);
+                self.code.op(op::SELECT);
+            }
+            (IntTy::U8 | IntTy::U16 | IntTy::U32, BinaryOp::Sub(_)) => {
+                self.code.i32_const(0);
+                self.operand_of(scalar, a)?;
+                self.operand_of(scalar, b)?;
+                self.code.op(op::I32_SUB);
+                self.operand_of(scalar, a)?;
+                self.operand_of(scalar, b)?;
+                self.code.op(op::I32_LT_U);
+                self.code.op(op::SELECT);
+            }
+            (IntTy::U32, BinaryOp::Add(_)) => {
+                self.code.i32_const(-1);
+                self.operand_of(scalar, a)?;
+                self.operand_of(scalar, b)?;
+                self.code.op(op::I32_ADD);
+                self.code.local_tee(self.t32);
+                self.code.local_get(self.t32);
+                self.operand_of(scalar, a)?;
+                self.code.op(op::I32_LT_U);
+                self.code.op(op::SELECT);
+            }
+            (IntTy::U32, _) => {
+                self.code.i32_const(-1);
+                self.operand_of(scalar, a)?;
+                self.code.op(op::I64_EXTEND_I32_U);
+                self.operand_of(scalar, b)?;
+                self.code.op(op::I64_EXTEND_I32_U);
+                self.code.op(op::I64_MUL);
+                self.code.local_tee(self.t64);
+                self.code.op(op::I32_WRAP_I64);
+                self.code.local_get(self.t64);
+                self.code.i64_const(0xffffffff);
+                self.code.op(op::I64_GT_U);
+                self.code.op(op::SELECT);
+            }
+            // I8, I16: the exact result in an i32, then bounded from above and from below.
+            (IntTy::I8 | IntTy::I16, _) => {
+                self.operand_of(scalar, a)?;
+                self.operand_of(scalar, b)?;
+                self.code.op(narrow_op);
+                self.code.local_set(self.t32);
+                self.code.local_get(self.t32);
+                self.code.i32_const(max as i32);
+                self.code.local_get(self.t32);
+                self.code.i32_const(max as i32);
+                self.code.op(op::I32_LT_S);
+                self.code.op(op::SELECT);
+                self.code.local_tee(self.t32);
+                self.code.i32_const(min as i32);
+                self.code.local_get(self.t32);
+                self.code.i32_const(min as i32);
+                self.code.op(op::I32_GT_S);
+                self.code.op(op::SELECT);
+            }
+            // I32: the same in an i64.
+            (IntTy::I32, _) => {
+                self.operand_of(scalar, a)?;
+                self.code.op(op::I64_EXTEND_I32_S);
+                self.operand_of(scalar, b)?;
+                self.code.op(op::I64_EXTEND_I32_S);
+                self.code.op(long_op);
+                self.code.local_set(self.t64);
+                self.code.local_get(self.t64);
+                self.code.i64_const(max);
+                self.code.local_get(self.t64);
+                self.code.i64_const(max);
+                self.code.op(op::I64_LT_S);
+                self.code.op(op::SELECT);
+                self.code.local_tee(self.t64);
+                self.code.i64_const(min);
+                self.code.local_get(self.t64);
+                self.code.i64_const(min);
+                self.code.op(op::I64_GT_S);
+                self.code.op(op::SELECT);
+                self.code.op(op::I32_WRAP_I64);
+            }
+            // I64 add and sub: the bound has the sign of a, and the result overflowed when its sign differs from
+            // both operands' (add) or from a's and b's differs from a's (sub).
+            (IntTy::I64, BinaryOp::Add(_) | BinaryOp::Sub(_)) => {
+                self.operand_of(scalar, a)?;
+                self.code.i64_const(63);
+                self.code.op(op::I64_SHR_S);
+                self.code.i64_const(i64::MAX);
+                self.code.op(op::I64_XOR);
+                self.operand_of(scalar, a)?;
+                self.operand_of(scalar, b)?;
+                self.code.op(long_op);
+                self.code.local_tee(self.t64);
+                if matches!(binary, BinaryOp::Add(_)) {
+                    self.operand_of(scalar, a)?;
+                    self.code.local_get(self.t64);
+                    self.code.op(op::I64_XOR);
+                    self.operand_of(scalar, b)?;
+                    self.code.local_get(self.t64);
+                    self.code.op(op::I64_XOR);
+                } else {
+                    self.operand_of(scalar, a)?;
+                    self.operand_of(scalar, b)?;
+                    self.code.op(op::I64_XOR);
+                    self.operand_of(scalar, a)?;
+                    self.code.local_get(self.t64);
+                    self.code.op(op::I64_XOR);
+                }
+                self.code.op(op::I64_AND);
+                self.code.i64_const(0);
+                self.code.op(op::I64_LT_S);
+                self.code.op(op::SELECT);
+            }
+            _ => return Err(format!("{} on {scalar:?}", op_name(binary))),
+        }
+        Ok(())
     }
 
     /// Pushes the operand of a sequence, or if there is none, the scratch local of the operand's width.
