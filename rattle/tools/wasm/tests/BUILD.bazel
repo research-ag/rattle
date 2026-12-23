@@ -157,10 +157,17 @@ WASM = [name for name, _ in PROGRAMS[:17]] + [
     for name, status in PROGRAMS
 ]
 
+# Each program on both paths (section 0 of `SPEC-step-5.md`): `NAME_wasm` from `compile`, which runs the compiler's
+# MIR optimizer first, and `NAME_plain_wasm` from `compile-plain`.
 [wasm_module(name = name + "_wasm", program = name) for name in WASM]
 
-# A helper target of a crate: its crate is `gcd`, so its module must be the same bytes as `gcd_wasm`.
+[wasm_module(name = name + "_plain_wasm", program = name, optimized = False) for name in WASM]
+
+# A helper target of a crate: its crate is `gcd`, so its module must be the same bytes as `gcd_wasm`, and its plain
+# module those of `gcd_plain_wasm`.
 wasm_module(name = "gcd_baseline_wasm", program = "gcd.baseline")
+
+wasm_module(name = "gcd_baseline_plain_wasm", optimized = False, program = "gcd.baseline")
 
 genrule(
     name = "expected",
@@ -172,7 +179,8 @@ genrule(
     ]) + "' > $@",
 )
 
-# Section 9.3 of `SPEC-step-3.md`: the number of instances that `dump` must report, worked out by hand.
+# Section 9.3 of `SPEC-step-3.md`: the number of instances that `dump-plain` must report, worked out by hand. They pin
+# what the tool itself instantiates, so they stay on the plain path: the optimizer folds that away.
 INSTANCES = [
     ("gen_fn", 3),
     ("gen_size", 7),
@@ -202,6 +210,8 @@ TRAPS = [("overflow", "unreachable")]
 
 [wasm_module(name = name + "_wasm", program = name) for name, _ in TRAPS]
 
+[wasm_module(name = name + "_plain_wasm", program = name, optimized = False) for name, _ in TRAPS]
+
 genrule(
     name = "traps",
     outs = ["traps.txt"],
@@ -221,16 +231,32 @@ REFUSED = ["refuses_float", "refuses_four_gib", "refuses_dyn", "refuses_endless"
     for name in REFUSED
 ]
 
+REFUSALS = [
+    ("refuses_float", "error: refuses_float::main: unsupported MIR: the type Float(Binary64)"),
+    ("refuses_four_gib", "error: the statics: unsupported MIR: statics of 4 GiB or more"),
+    ("refuses_dyn", "error: refuses_dyn::get: unsupported MIR: a method call through a table"),
+    ("refuses_endless", "error: more than 50000 instances"),
+]
+
+# On the default path too, where `compile` refuses the program with the plain path's line. `refuses_dyn` isn't
+# refused there: the optimizer resolves its method calls through a table, and the module returns 19, the program's
+# status (`NOTES-step-5.md` part 12).
 [
     wasm_refusal_test(
         name = name + "_test",
         program = name,
         error = error,
     )
-    for name, error in [
-        ("refuses_float", "error: refuses_float::main: unsupported MIR: the type Float(Binary64)"),
-        ("refuses_four_gib", "error: the statics: unsupported MIR: statics of 4 GiB or more"),
-        ("refuses_dyn", "error: refuses_dyn::get: unsupported MIR: a method call through a table"),
-        ("refuses_endless", "error: more than 50000 instances"),
-    ]
+    for name, error in REFUSALS
+    if name != "refuses_dyn"
+]
+
+[
+    wasm_refusal_test(
+        name = name + "_plain",
+        program = name,
+        error = error,
+        optimized = False,
+    )
+    for name, error in REFUSALS
 ]

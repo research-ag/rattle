@@ -40,6 +40,15 @@ rattle_library(
 )
 
 rattle_library(
+    name = "chain",
+    srcs = ["chain.rt"],
+    const_eval = True,
+    proved = False,
+    root = "chain.rt",
+    deps = [":ic0"],
+)
+
+rattle_library(
     name = "library",
     srcs = ["library.rt"],
     proved = False,
@@ -52,8 +61,39 @@ rattle_library(
         name = name + "_wasm",
         canister = ":" + name,
     )
-    for name in ["hello", "echo", "counter", "library"]
+    for name in ["hello", "echo", "counter", "library", "chain"]
 ]
+
+# The plain path (section 0 of `SPEC-step-5.md`): `canister-plain`, without the compiler's MIR optimizer.
+[
+    canister_module(
+        name = name + "_plain_wasm",
+        canister = ":" + name,
+        optimized = False,
+    )
+    for name in ["hello", "echo", "counter", "library", "chain"]
+]
+
+# The canister of `measure.sh`, which counts the instructions of `library`'s generic code on both paths. It isn't
+# in `check.sh`: `measure.sh` checks its results.
+rattle_library(
+    name = "generic",
+    srcs = ["generic.rt"],
+    proved = False,
+    root = "generic.rt",
+    deps = [":ic0"],
+)
+
+canister_module(
+    name = "generic_wasm",
+    canister = ":generic",
+)
+
+canister_module(
+    name = "generic_plain_wasm",
+    canister = ":generic",
+    optimized = False,
+)
 
 crate_mir(
     name = "hello_mir",
@@ -102,6 +142,17 @@ REFUSED = [
         name = name + "_test",
         canister = ":" + name,
         error = error,
+    )
+    for name, error in REFUSED
+]
+
+# The same on the plain path: on the default path the crate is refused before the optimizer runs.
+[
+    canister_refusal_test(
+        name = name + "_plain",
+        canister = ":" + name,
+        error = error,
+        optimized = False,
     )
     for name, error in REFUSED
 ]

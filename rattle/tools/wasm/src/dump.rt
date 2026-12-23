@@ -16,9 +16,9 @@ use limits::CompilationConfig;
 use mir::{Body, FunctionRef, IntTy, Operand, Rvalue, Statement, Ty};
 use std::collections::BTreeMap;
 
-/// The dump, and its error lines: those of the walk, and those of statics that can't be laid out. The
-/// error lines are also part of the dump.
-pub fn program(units: &[Unit], limits: CompilationConfig, name: &str) -> Result<(String, Vec<String>), String> {
+/// `dump-plain`: the dump of the MIR as given, and its error lines: those of the walk, and those of statics that
+/// can't be laid out. The error lines are also part of the dump.
+pub fn program_plain(units: &[Unit], limits: CompilationConfig, name: &str) -> Result<(String, Vec<String>), String> {
     let functions = program::index(units);
     let main = program::find_main(&functions, name)?;
     let items = types::items(units, limits);
@@ -29,16 +29,37 @@ pub fn program(units: &[Unit], limits: CompilationConfig, name: &str) -> Result<
     Ok(render(units, &mut table, &functions, &type_names, &reached, &Linking::program(), &[]))
 }
 
-/// The dump of a canister, by section 8.9 of `SPEC-step-4.md`, or the errors found before the walk.
-pub fn canister(units: &[Unit], limits: CompilationConfig) -> Result<(String, Vec<String>), String> {
+/// `dump-canister-plain`: the dump of a canister's MIR as given, by section 8.9 of `SPEC-step-4.md`, or the errors
+/// found before the walk.
+pub fn canister_plain(units: &[Unit], limits: CompilationConfig) -> Result<(String, Vec<String>), String> {
     let functions = program::index(units);
     let items = types::items(units, limits);
     let mut table = Types::new(&items);
-    let type_names = declared_names(units);
     let plan = canister::plan(units, &functions, &mut table)?;
-    let reached = program::walk(&functions, &plan.roots, &plan.imports, &mut table, &type_names);
-    let linking = canister::linking(&plan, &reached);
-    let exports = canister::exports(&plan, &linking);
+    Ok(canister_from(units, &functions, &mut table, &plan))
+}
+
+/// `dump-canister`: the same for the optimized units, by section 8.4 of `SPEC-step-5.md`.
+pub fn canister(units: &[Unit], limits: CompilationConfig) -> Result<(String, Vec<String>), String> {
+    let entries = canister::entries(units, limits)?;
+    let optimized = crate::optimize::units(units, entries.ids.clone(), limits)?;
+    let functions = program::index(&optimized);
+    let items = types::items(&optimized, limits);
+    let mut table = Types::new(&items);
+    let plan = entries.plan(&functions)?;
+    Ok(canister_from(&optimized, &functions, &mut table, &plan))
+}
+
+fn canister_from(
+    units: &[Unit],
+    functions: &program::Functions<'_>,
+    table: &mut Types<'_>,
+    plan: &canister::Plan<'_>,
+) -> (String, Vec<String>) {
+    let type_names = declared_names(units);
+    let reached = program::walk(functions, &plan.roots, &plan.imports, table, &type_names);
+    let linking = canister::linking(plan, &reached);
+    let exports = canister::exports(plan, &linking);
     let mut lines = Vec::new();
     lines.push(format!("imports: {}", linking.imports.len()));
     for (index, it) in linking.imports.iter().enumerate() {
@@ -48,7 +69,15 @@ pub fn canister(units: &[Unit], limits: CompilationConfig) -> Result<(String, Ve
     for (number, (it, root)) in exports.iter().zip(plan.roots.iter()).enumerate() {
         lines.push(format!("  export {} = fn {number} {}", it.name, root.name().as_str()));
     }
-    Ok(render(units, &mut table, &functions, &type_names, &reached, &linking, &lines))
+    render(units, table, functions, &type_names, &reached, &linking, &lines)
+}
+
+/// `dump`: the dump of a program from its optimized MIR, by section 8.5 of `SPEC-step-5.md`. `main` is found on the
+/// units as given, so that its error is that of `dump-plain`.
+pub fn program(units: &[Unit], limits: CompilationConfig, name: &str) -> Result<(String, Vec<String>), String> {
+    let main = program::find_main(&program::index(units), name)?.id();
+    let optimized = crate::optimize::units(units, vec![main], limits)?;
+    program_plain(&optimized, limits, name)
 }
 
 /// The dump of the instances: after the first line, `header`, then each instance, the walk's errors and the
