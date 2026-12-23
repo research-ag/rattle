@@ -226,6 +226,10 @@ WASM = [name for name, _ in PROGRAMS[:17]] + [
     # Rotations, and repeats as memory.fill
     "rotates",
     "repeat_fill",
+    # Step 9: integer arithmetic that reports or bounds its result
+    "bit_counts",
+    "byte_order",
+    "signed_edges",
 ]
 
 [

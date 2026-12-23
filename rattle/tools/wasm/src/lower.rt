@@ -360,6 +360,16 @@ struct Lowering<'c, 't, 'a> {
     result: Class,
 }
 
+/// The width of an integer type of at most 64 bits.
+fn int_bits(it: IntTy) -> u32 {
+    match it {
+        IntTy::U8 | IntTy::I8 => 8,
+        IntTy::U16 | IntTy::I16 => 16,
+        IntTy::U32 | IntTy::I32 => 32,
+        _ => 64,
+    }
+}
+
 /// Whether an operand is a constant other than 0, such as the size of a `Bulk` that needs no guard.
 fn is_positive_constant(operand: Operand) -> bool {
     match operand {
@@ -830,6 +840,91 @@ impl<'c, 't, 'a> Lowering<'c, 't, 'a> {
                 self.operand_of(scalar, a)?;
                 self.code.op(op::I64_CTZ);
             }
+            // Section 6.7 of `BRIEF-step-9.md`: the other bit counts. A narrow operand is masked to its width first,
+            // since a signed one holds its sign in the upper bits; `TrailingZeros` sets the bit above the width instead,
+            // so that the count of 0 is the width.
+            (UnaryOp::TrailingZeros | UnaryOp::LeadingZeros | UnaryOp::CountOnes, Class::Int(it)) => {
+                self.operand_of(scalar, a)?;
+                let width = int_bits(it);
+                if width < 32 {
+                    let mask = (1i32 << width) - 1;
+                    match op {
+                        UnaryOp::TrailingZeros => {
+                            self.code.i32_const(mask + 1);
+                            self.code.op(op::I32_OR);
+                        }
+                        _ => {
+                            self.code.i32_const(mask);
+                            self.code.op(op::I32_AND);
+                        }
+                    }
+                }
+                let wide = scalar.is_wide();
+                self.code.op(match op {
+                    UnaryOp::TrailingZeros if wide => op::I64_CTZ,
+                    UnaryOp::TrailingZeros => op::I32_CTZ,
+                    UnaryOp::LeadingZeros if wide => op::I64_CLZ,
+                    UnaryOp::LeadingZeros => op::I32_CLZ,
+                    _ if wide => op::I64_POPCNT,
+                    _ => op::I32_POPCNT,
+                });
+                if width < 32 && matches!(op, UnaryOp::LeadingZeros) {
+                    self.code.i32_const(32 - width as i32);
+                    self.code.op(op::I32_SUB);
+                }
+            }
+            // Section 6.8: the bytes of 8 bits are the value. 16 bits shift each byte to the other's place.
+            (UnaryOp::SwapBytes, Class::Int(it)) => match int_bits(it) {
+                8 => self.operand_of(scalar, a)?,
+                16 => {
+                    self.operand_of(scalar, a)?;
+                    self.code.i32_const(8);
+                    self.code.op(op::I32_SHL);
+                    self.operand_of(scalar, a)?;
+                    self.code.i32_const(65535);
+                    self.code.op(op::I32_AND);
+                    self.code.i32_const(8);
+                    self.code.op(op::I32_SHR_U);
+                    self.code.op(op::I32_OR);
+                    self.normalize(scalar);
+                }
+                32 => self.swap32(scalar, Some(a))?,
+                _ => self.swap64(scalar, Some(a))?,
+            },
+            // Section 6.8: swap neighbouring bits, then pairs, then halves of a byte, and then the bytes. A narrow value
+            // is reversed as 32 bits and shifted down to its width.
+            (UnaryOp::ReverseBits, Class::Int(it)) => {
+                let width = int_bits(it);
+                self.reverse_rounds(scalar, a)?;
+                if width == 64 {
+                    self.swap64(scalar, None)?;
+                } else {
+                    self.swap32(scalar, None)?;
+                    if width < 32 {
+                        self.code.i32_const(32 - width as i32);
+                        self.code.op(op::I32_SHR_U);
+                        self.normalize(scalar);
+                    }
+                }
+            }
+            // Section 6.9: |a| is (a ^ s) - s, where s is a's sign in every bit; the smallest value stays itself, as
+            // `Wrapping` asks. No program reaches `Strict` (rule R12).
+            (UnaryOp::Abs(Mode::Wrapping), Class::Int(it)) if scalar.is_signed() => {
+                let wide = scalar.is_wide();
+                let pick = |narrow: u8, long: u8| if wide { long } else { narrow };
+                let scratch = self.scratch(scalar);
+                self.operand_of(scalar, a)?;
+                self.operand_of(scalar, a)?;
+                self.number(scalar, if wide { 63 } else { 31 });
+                self.code.op(pick(op::I32_SHR_S, op::I64_SHR_S));
+                self.code.local_tee(scratch);
+                self.code.op(pick(op::I32_XOR, op::I64_XOR));
+                self.code.local_get(scratch);
+                self.code.op(pick(op::I32_SUB, op::I64_SUB));
+                if int_bits(it) < 32 {
+                    self.normalize(scalar);
+                }
+            }
             (UnaryOp::Neg, Class::Int(_)) => {
                 self.number(scalar, 0);
                 self.operand_of(scalar, a)?;
@@ -1019,6 +1114,109 @@ impl<'c, 't, 'a> Lowering<'c, 't, 'a> {
             self.normalize(scalar);
         }
         Ok(result)
+    }
+
+    /// Pushes the operand of a sequence, or if there is none, the scratch local of the operand's width.
+    fn source(&mut self, scalar: Class, source: Option<Operand>) -> Result<(), String> {
+        match source {
+            Some(a) => self.operand_of(scalar, a),
+            None => {
+                self.code.local_get(self.scratch(scalar));
+                Ok(())
+            }
+        }
+    }
+
+    /// Swaps the bytes of a 32-bit operand, or of `t32` (section 6.8 of `BRIEF-step-9.md`): the bytes rotated left by
+    /// 8 that land in the odd places, and those rotated right by 8 in the even ones.
+    fn swap32(&mut self, scalar: Class, source: Option<Operand>) -> Result<(), String> {
+        self.source(scalar, source)?;
+        self.code.i32_const(8);
+        self.code.op(op::I32_ROTL);
+        self.code.i32_const(0x00ff00ff);
+        self.code.op(op::I32_AND);
+        self.source(scalar, source)?;
+        self.code.i32_const(8);
+        self.code.op(op::I32_ROTR);
+        self.code.i32_const(0xff00ff00u32 as i32);
+        self.code.op(op::I32_AND);
+        self.code.op(op::I32_OR);
+        Ok(())
+    }
+
+    /// `SWAP64` of section 6.8: swaps the bytes of a 64-bit operand, or of `t64`, by bytes, then pairs of bytes, then
+    /// halves. Uses `t64`.
+    fn swap64(&mut self, scalar: Class, source: Option<Operand>) -> Result<(), String> {
+        let bytes = 0x00ff00ff00ff00ffi64;
+        let pairs = 0x0000ffff0000ffffi64;
+        self.source(scalar, source)?;
+        self.code.i64_const(8);
+        self.code.op(op::I64_SHR_U);
+        self.code.i64_const(bytes);
+        self.code.op(op::I64_AND);
+        self.source(scalar, source)?;
+        self.code.i64_const(bytes);
+        self.code.op(op::I64_AND);
+        self.code.i64_const(8);
+        self.code.op(op::I64_SHL);
+        self.code.op(op::I64_OR);
+        self.code.local_set(self.t64);
+        self.code.local_get(self.t64);
+        self.code.i64_const(16);
+        self.code.op(op::I64_SHR_U);
+        self.code.i64_const(pairs);
+        self.code.op(op::I64_AND);
+        self.code.local_get(self.t64);
+        self.code.i64_const(pairs);
+        self.code.op(op::I64_AND);
+        self.code.i64_const(16);
+        self.code.op(op::I64_SHL);
+        self.code.op(op::I64_OR);
+        self.code.i64_const(32);
+        self.code.op(op::I64_ROTL);
+        Ok(())
+    }
+
+    /// The three rounds of `ReverseBits` (section 6.8): they swap neighbouring groups of 1, 2 and 4 bits, the first
+    /// of the operand and the others of the scratch local of its width, and leave the result there.
+    fn reverse_rounds(&mut self, scalar: Class, a: Operand) -> Result<(), String> {
+        let wide = scalar.is_wide();
+        let shifts = [1i64, 2, 4];
+        let masks = [0x5555555555555555i64, 0x3333333333333333, 0x0f0f0f0f0f0f0f0f];
+        let mut round = 0;
+        while round < 3 {
+            let source = if round == 0 { Some(a) } else { None };
+            let (shift, mask) = (shifts[round], masks[round]);
+            self.source(scalar, source)?;
+            if wide {
+                self.code.i64_const(shift);
+                self.code.op(op::I64_SHR_U);
+                self.code.i64_const(mask);
+                self.code.op(op::I64_AND);
+            } else {
+                self.code.i32_const(shift as i32);
+                self.code.op(op::I32_SHR_U);
+                self.code.i32_const(mask as i32);
+                self.code.op(op::I32_AND);
+            }
+            self.source(scalar, source)?;
+            if wide {
+                self.code.i64_const(mask);
+                self.code.op(op::I64_AND);
+                self.code.i64_const(shift);
+                self.code.op(op::I64_SHL);
+                self.code.op(op::I64_OR);
+            } else {
+                self.code.i32_const(mask as i32);
+                self.code.op(op::I32_AND);
+                self.code.i32_const(shift as i32);
+                self.code.op(op::I32_SHL);
+                self.code.op(op::I32_OR);
+            }
+            self.code.local_set(self.scratch(scalar));
+            round += 1;
+        }
+        Ok(())
     }
 
     /// Pushes a shift's amount at the Wasm type of the shifted value, reduced to its width.

@@ -42,7 +42,10 @@ pub const I64_LE_U: u8 = 0x58;
 pub const I64_GE_S: u8 = 0x59;
 pub const I64_GE_U: u8 = 0x5a;
 
+// Step 9: the bit counts that `I32_CTZ` and `I64_CTZ` lacked.
+pub const I32_CLZ: u8 = 0x67;
 pub const I32_CTZ: u8 = 0x68;
+pub const I32_POPCNT: u8 = 0x69;
 pub const I32_ADD: u8 = 0x6a;
 pub const I32_SUB: u8 = 0x6b;
 pub const I32_MUL: u8 = 0x6c;
@@ -59,7 +62,9 @@ pub const I32_SHR_U: u8 = 0x76;
 pub const I32_ROTL: u8 = 0x77;
 pub const I32_ROTR: u8 = 0x78;
 
+pub const I64_CLZ: u8 = 0x79;
 pub const I64_CTZ: u8 = 0x7a;
+pub const I64_POPCNT: u8 = 0x7b;
 pub const I64_ADD: u8 = 0x7c;
 pub const I64_SUB: u8 = 0x7d;
 pub const I64_MUL: u8 = 0x7e;
