@@ -22,7 +22,9 @@
 //! `ARGUMENT` and `BYTES` are lower-case hexadecimal, or `-` for no bytes; `BYTES` may be `*`, any reply. Either may
 //! also be Candid's text form of a list of values, such as `("Ada", 36 : nat8)`, which may hold spaces: the argument
 //! is encoded with the `candid` crate, and a reply passes if it decodes to the same values as the expected text once
-//! that is encoded.
+//! that is encoded. In an expected reply, `$ANY` stands for any one value, of any type, such as the time in
+//! `(variant { Err = variant { CreatedInFuture = record { ledger_time = $ANY } } })`: the reply then passes if it has
+//! the same values everywhere else, compared value by value.
 //! `TEXT` is the rest of the line, which the reject message has to contain; `*` alone is any message. A `memory`
 //! case passes when the memory size that PocketIC reports for the canister is at most `BYTES`, a decimal number, and
 //! prints the size it read (section 8.9 of `SPEC-step-6.md`).
@@ -172,6 +174,14 @@ fn judge(outcome: Result<Vec<u8>, RejectResponse>, expected: &[&str], line: &str
             Ok(reply) => Ok(Some(hex(reply))),
             Err(_) => Err(got(&outcome)),
         },
+        ["reply", wanted] if wanted.starts_with('(') && wanted.contains("$ANY") => match &outcome {
+            Ok(reply) => match matches_pattern(wanted, reply) {
+                Ok(true) => Ok(None),
+                Ok(false) => Err(format!("reply {}", canonical(reply).unwrap_or_else(|_| hex(reply)))),
+                Err(error) => Err(error),
+            },
+            Err(_) => Err(got(&outcome)),
+        },
         ["reply", wanted] if wanted.starts_with('(') => {
             let named = named(wanted)?;
             // Encoding fails for a value with no type of its own, such as a `vec` of variants of different cases.
@@ -203,6 +213,40 @@ fn judge(outcome: Result<Vec<u8>, RejectResponse>, expected: &[&str], line: &str
             }
         }
         _ => Err(String::from("a line that is no case")),
+    }
+}
+
+/// The text that `$ANY` becomes before an expected reply is parsed: it matches any one value.
+const ANY: &str = "$ANY";
+
+/// Whether a reply has the values of a pattern, an expected reply in which `$ANY` stands for any one value.
+fn matches_pattern(pattern: &str, reply: &[u8]) -> Result<bool, String> {
+    let text = pattern.replace(ANY, &format!("{ANY:?}"));
+    let wanted = candid_parser::parse_idl_args(&text).map_err(|error| format!("{pattern} is not Candid: {error}"))?;
+    let got = candid::IDLArgs::from_bytes(reply).map_err(|error| format!("reply {} (not Candid: {error})", hex(reply)))?;
+    Ok(wanted.args.len() == got.args.len()
+        && wanted.args.iter().zip(got.args.iter()).all(|(wanted, got)| fits(&plain(wanted), &plain(got))))
+}
+
+/// Whether a value fits a pattern: `$ANY` fits any value, and otherwise the two have the same shape, labels and
+/// values.
+fn fits(pattern: &candid::IDLValue, value: &candid::IDLValue) -> bool {
+    use candid::IDLValue::*;
+    use candid::types::value::VariantValue;
+    match (pattern, value) {
+        (Text(text), _) if text == ANY => true,
+        (Opt(pattern), Opt(value)) => fits(pattern, value),
+        (Vec(patterns), Vec(values)) => {
+            patterns.len() == values.len() && patterns.iter().zip(values.iter()).all(|(p, v)| fits(p, v))
+        }
+        (Record(patterns), Record(values)) => {
+            patterns.len() == values.len()
+                && patterns.iter().zip(values.iter()).all(|(p, v)| p.id == v.id && fits(&p.val, &v.val))
+        }
+        (Variant(VariantValue(pattern, _)), Variant(VariantValue(value, _))) => {
+            pattern.id == value.id && fits(&pattern.val, &value.val)
+        }
+        (pattern, value) => pattern.to_string() == value.to_string(),
     }
 }
 
@@ -270,31 +314,35 @@ fn canonical(bytes: &[u8]) -> Result<String, String> {
     candid::IDLArgs::from_bytes(bytes).map(|args| args.to_string()).map_err(|error| format!("not Candid: {error}"))
 }
 
+/// A label as its id.
+fn label(label: &candid::types::Label) -> candid::types::Label {
+    candid::types::Label::Id(label.get_id())
+}
+
+/// A value with every label as its id, and a record's fields in the order of their ids.
+fn plain(value: &candid::IDLValue) -> candid::IDLValue {
+    use candid::IDLValue::*;
+    use candid::types::value::{IDLField, VariantValue};
+    match value {
+        Opt(inner) => Opt(Box::new(plain(inner))),
+        Vec(items) => Vec(items.iter().map(plain).collect()),
+        Record(fields) => {
+            let mut fields: std::vec::Vec<IDLField> =
+                fields.iter().map(|field| IDLField { id: label(&field.id), val: plain(&field.val) }).collect();
+            fields.sort_by_key(|field| field.id.get_id());
+            Record(fields)
+        }
+        Variant(VariantValue(field, index)) => {
+            Variant(VariantValue(Box::new(IDLField { id: label(&field.id), val: plain(&field.val) }), *index))
+        }
+        other => other.clone(),
+    }
+}
+
 /// Candid's text form of these values as a decoder prints them, without encoding them: a field's name becomes its
 /// id, and a record's fields are in the order of their ids. Encoding takes each value's type from the value alone, so
 /// that a `vec` of variants of different cases has no type; this form doesn't need one.
 fn named(text: &str) -> Result<String, String> {
-    fn label(label: &candid::types::Label) -> candid::types::Label {
-        candid::types::Label::Id(label.get_id())
-    }
-    fn plain(value: &candid::IDLValue) -> candid::IDLValue {
-        use candid::IDLValue::*;
-        use candid::types::value::{IDLField, VariantValue};
-        match value {
-            Opt(inner) => Opt(Box::new(plain(inner))),
-            Vec(items) => Vec(items.iter().map(plain).collect()),
-            Record(fields) => {
-                let mut fields: std::vec::Vec<IDLField> =
-                    fields.iter().map(|field| IDLField { id: label(&field.id), val: plain(&field.val) }).collect();
-                fields.sort_by_key(|field| field.id.get_id());
-                Record(fields)
-            }
-            Variant(VariantValue(field, index)) => {
-                Variant(VariantValue(Box::new(IDLField { id: label(&field.id), val: plain(&field.val) }), *index))
-            }
-            other => other.clone(),
-        }
-    }
     let args = candid_parser::parse_idl_args(text).map_err(|error| format!("{text} is not Candid: {error}"))?;
     Ok(candid::IDLArgs::new(&args.args.iter().map(plain).collect::<Vec<_>>()).to_string())
 }
@@ -336,7 +384,7 @@ fn message(payload: &Box<dyn std::any::Any + Send>) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{bytes, named, reject_text, words};
+    use super::{bytes, matches_pattern, named, reject_text, words};
 
     #[test]
     fn reject_text_is_taken_by_position() {
@@ -345,6 +393,22 @@ mod tests {
         assert_eq!(reject_text("query reject greet 00 reject 5 *"), "*");
         assert_eq!(reject_text("query c greet - reject 5"), "");
         assert_eq!(reject_text("query c greet (\"a ) b\", 1) reject 4 candid: no"), "candid: no");
+    }
+
+    #[test]
+    fn any_matches_one_value() {
+        let pattern = "(variant { Err = variant { CreatedInFuture = record { ledger_time = $ANY } } })";
+        let future = bytes("(variant { Err = variant { CreatedInFuture = record { ledger_time = 5 : nat64 } } })").unwrap();
+        let too_old = bytes("(variant { Err = variant { TooOld } })").unwrap();
+        let other_field = bytes("(variant { Err = variant { CreatedInFuture = record { time = 5 : nat64 } } })").unwrap();
+        let ok = bytes("(variant { Ok = 3 : nat })").unwrap();
+        assert!(matches_pattern(pattern, &future).unwrap());
+        assert!(!matches_pattern(pattern, &too_old).unwrap());
+        assert!(!matches_pattern(pattern, &other_field).unwrap());
+        assert!(!matches_pattern(pattern, &ok).unwrap());
+        assert!(matches_pattern("(1 : nat, $ANY)", &bytes("(1 : nat, \"x\")").unwrap()).unwrap());
+        assert!(!matches_pattern("(1 : nat, $ANY)", &bytes("(2 : nat, \"x\")").unwrap()).unwrap());
+        assert!(!matches_pattern("(1 : nat, $ANY)", &bytes("(1 : nat)").unwrap()).unwrap());
     }
 
     #[test]
