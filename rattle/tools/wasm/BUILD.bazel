@@ -1,0 +1,24 @@
+# Copyright 2026 Anthropic PBC
+# SPDX-License-Identifier: Apache-2.0
+
+load("//bazel:rules.bzl", "rattle_binary")
+
+# Not proved, so run it only in a sandbox.
+rattle_binary(
+    name = "mir_to_wasm",
+    proved = False,
+    const_eval = True,
+    logic = "//compiler:backend_logic",
+    deps = [
+        "//compiler/backend/bodies:mir_library",
+        "//compiler/backend/codegen",
+        "//compiler/base",
+        "//compiler/cli/header:file_header",
+        "//compiler/encoding",
+        "//compiler/lemmas/goals:goal_lemmas",
+        "//compiler/limits",
+        "//compiler/mir",
+        "//library/std",
+        "//tools/wasm/encoder:wasm_encoder",
+    ],
+)

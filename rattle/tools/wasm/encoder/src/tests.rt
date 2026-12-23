@@ -1,0 +1,97 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+use crate::{Code, Function, ValType, module, op, signed, unsigned};
+
+fn constant32(n: i32) -> Vec<u8> {
+    let mut code = Code::new();
+    code.i32_const(n);
+    code.bytes().to_vec()
+}
+
+#[test]
+fn golden_module() {
+    let mut code = Code::new();
+    code.i32_const(7);
+    let main = Function {
+        parameters: Vec::new(),
+        results: vec![ValType::I32],
+        locals: Vec::new(),
+        code,
+    };
+    let expected: [u8; 37] = [
+        0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, //
+        0x01, 0x05, 0x01, 0x60, 0x00, 0x01, 0x7f, //
+        0x03, 0x02, 0x01, 0x00, //
+        0x07, 0x08, 0x01, 0x04, 0x6d, 0x61, 0x69, 0x6e, 0x00, 0x00, //
+        0x0a, 0x06, 0x01, 0x04, 0x00, 0x41, 0x07, 0x0b,
+    ];
+    assert!(module(&[main], "main") == expected.to_vec());
+}
+
+#[test]
+fn constants() {
+    assert!(constant32(7) == vec![0x41, 0x07]);
+    assert!(constant32(200) == vec![0x41, 0xc8, 0x01]);
+    assert!(constant32(255) == vec![0x41, 0xff, 0x01]);
+    assert!(constant32(-1) == vec![0x41, 0x7f]);
+    let mut code = Code::new();
+    code.i64_const((1i64 << 40) + 5);
+    assert!(code.bytes().to_vec() == vec![0x42, 0x85, 0x80, 0x80, 0x80, 0x80, 0x20]);
+}
+
+#[test]
+fn numbers() {
+    let mut out = Vec::new();
+    unsigned(&mut out, 0);
+    unsigned(&mut out, 127);
+    unsigned(&mut out, 128);
+    unsigned(&mut out, 624485);
+    assert!(out == vec![0x00, 0x7f, 0x80, 0x01, 0xe5, 0x8e, 0x26]);
+
+    let mut out = Vec::new();
+    signed(&mut out, 0);
+    signed(&mut out, 63);
+    signed(&mut out, 64);
+    signed(&mut out, -64);
+    signed(&mut out, -65);
+    signed(&mut out, -123456);
+    assert!(out == vec![0x00, 0x3f, 0xc0, 0x00, 0x40, 0xbf, 0x7f, 0xc0, 0xbb, 0x78]);
+
+    let mut out = Vec::new();
+    signed(&mut out, i64::MIN);
+    assert!(out == vec![0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x7f]);
+}
+
+/// The loop of the spec's `Exit` example, which counts to 10.
+#[test]
+fn counting_loop() {
+    let mut code = Code::new();
+    code.begin(op::BLOCK);
+    code.begin(op::LOOP);
+    code.local_get(0);
+    code.i32_const(10);
+    code.op(op::I32_EQ);
+    code.local_set(1);
+    code.local_get(1);
+    code.begin(op::IF);
+    code.br(2);
+    code.op(op::ELSE);
+    code.op(op::END);
+    code.local_get(0);
+    code.i32_const(1);
+    code.op(op::I32_ADD);
+    code.local_set(0);
+    code.br(0);
+    code.op(op::END);
+    code.op(op::END);
+    code.local_get(0);
+    code.op(op::RETURN);
+    code.op(op::UNREACHABLE);
+    let expected: Vec<u8> = vec![
+        0x02, 0x40, 0x03, 0x40, 0x20, 0x00, 0x41, 0x0a, 0x46, 0x21, 0x01, 0x20, 0x01, 0x04, 0x40,
+        0x0c, 0x02, 0x05, 0x0b, 0x20, 0x00, 0x41, 0x01, 0x6a, 0x21, 0x00, 0x0c, 0x00, 0x0b, 0x0b,
+        0x20, 0x00, 0x0f, 0x00,
+    ];
+    assert!(code.bytes().to_vec() == expected);
+}

@@ -1,0 +1,209 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! Writes WebAssembly modules: a type, a function, an export and a code section, and nothing else.
+//!
+//! The module has no imports, so function `i` has index `i`, and it has type `i`.
+
+#![targets("x86_64-linux")]
+#![dialect(Rust)]
+
+pub mod op;
+
+#[cfg(test)]
+mod tests;
+
+/// The magic number and the version.
+const HEADER: [u8; 8] = [0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00];
+
+const TYPE_SECTION: u8 = 1;
+const FUNCTION_SECTION: u8 = 3;
+const EXPORT_SECTION: u8 = 7;
+const CODE_SECTION: u8 = 10;
+
+const FUNCTION_TYPE: u8 = 0x60;
+const FUNCTION_EXPORT: u8 = 0x00;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ValType {
+    I32,
+    I64,
+}
+
+impl ValType {
+    pub fn byte(self) -> u8 {
+        match self {
+            ValType::I32 => 0x7f,
+            ValType::I64 => 0x7e,
+        }
+    }
+}
+
+/// Appends `n` as an unsigned LEB128 number.
+pub fn unsigned(out: &mut Vec<u8>, n: u64) {
+    let mut rest = n;
+    loop {
+        let byte = (rest & 0x7f) as u8;
+        rest >>= 7;
+        if rest == 0 {
+            out.push(byte);
+            return;
+        }
+        out.push(byte | 0x80);
+    }
+}
+
+/// Appends `n` as a signed LEB128 number.
+pub fn signed(out: &mut Vec<u8>, n: i64) {
+    let mut rest = n;
+    loop {
+        let byte = (rest & 0x7f) as u8;
+        // An arithmetic shift, which keeps the sign.
+        rest >>= 7;
+        let is_done = (rest == 0 && byte & 0x40 == 0) || (rest == -1 && byte & 0x40 != 0);
+        if is_done {
+            out.push(byte);
+            return;
+        }
+        out.push(byte | 0x80);
+    }
+}
+
+fn count(out: &mut Vec<u8>, n: usize) {
+    unsigned(out, n as u64);
+}
+
+fn section(out: &mut Vec<u8>, id: u8, contents: &[u8]) {
+    out.push(id);
+    count(out, contents.len());
+    out.extend_from_slice(contents);
+}
+
+fn value_types(out: &mut Vec<u8>, types: &[ValType]) {
+    count(out, types.len());
+    for ty in types {
+        out.push(ty.byte());
+    }
+}
+
+/// The instructions of one function, without its final `end`.
+#[derive(Clone, Debug)]
+pub struct Code {
+    bytes: Vec<u8>,
+}
+
+impl Code {
+    pub fn new() -> Code {
+        Code { bytes: Vec::new() }
+    }
+
+    pub fn bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+
+    /// An instruction without immediates.
+    pub fn op(&mut self, opcode: u8) {
+        self.bytes.push(opcode);
+    }
+
+    /// An instruction with one unsigned LEB128 index.
+    pub fn op_index(&mut self, opcode: u8, index: u32) {
+        self.bytes.push(opcode);
+        unsigned(&mut self.bytes, index as u64);
+    }
+
+    pub fn i32_const(&mut self, n: i32) {
+        self.bytes.push(op::I32_CONST);
+        signed(&mut self.bytes, n as i64);
+    }
+
+    pub fn i64_const(&mut self, n: i64) {
+        self.bytes.push(op::I64_CONST);
+        signed(&mut self.bytes, n);
+    }
+
+    pub fn local_get(&mut self, index: u32) {
+        self.op_index(op::LOCAL_GET, index);
+    }
+
+    pub fn local_set(&mut self, index: u32) {
+        self.op_index(op::LOCAL_SET, index);
+    }
+
+    pub fn call(&mut self, function: u32) {
+        self.op_index(op::CALL, function);
+    }
+
+    pub fn br(&mut self, depth: u32) {
+        self.op_index(op::BR, depth);
+    }
+
+    /// `block`, `loop` or `if`, with the empty block type.
+    pub fn begin(&mut self, opcode: u8) {
+        self.bytes.push(opcode);
+        self.bytes.push(op::EMPTY_BLOCK_TYPE);
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Function {
+    pub parameters: Vec<ValType>,
+    pub results: Vec<ValType>,
+    pub locals: Vec<ValType>,
+    pub code: Code,
+}
+
+impl Function {
+    fn body(&self) -> Vec<u8> {
+        let mut out = Vec::new();
+        // Each local is declared on its own, with the count 1.
+        count(&mut out, self.locals.len());
+        for ty in &self.locals {
+            out.push(1);
+            out.push(ty.byte());
+        }
+        out.extend_from_slice(self.code.bytes());
+        out.push(op::END);
+        out
+    }
+}
+
+/// A module of these functions, which exports function 0 under the name `export`.
+pub fn module(functions: &[Function], export: &str) -> Vec<u8> {
+    let mut out = Vec::new();
+    out.extend_from_slice(&HEADER);
+
+    let mut types = Vec::new();
+    count(&mut types, functions.len());
+    for function in functions {
+        types.push(FUNCTION_TYPE);
+        value_types(&mut types, &function.parameters);
+        value_types(&mut types, &function.results);
+    }
+    section(&mut out, TYPE_SECTION, &types);
+
+    let mut indices = Vec::new();
+    count(&mut indices, functions.len());
+    for i in 0..functions.len() {
+        count(&mut indices, i);
+    }
+    section(&mut out, FUNCTION_SECTION, &indices);
+
+    let mut exports = Vec::new();
+    count(&mut exports, 1);
+    count(&mut exports, export.len());
+    exports.extend_from_slice(export.as_bytes());
+    exports.push(FUNCTION_EXPORT);
+    count(&mut exports, 0);
+    section(&mut out, EXPORT_SECTION, &exports);
+
+    let mut code = Vec::new();
+    count(&mut code, functions.len());
+    for function in functions {
+        let body = function.body();
+        count(&mut code, body.len());
+        code.extend_from_slice(&body);
+    }
+    section(&mut out, CODE_SECTION, &code);
+    out
+}
