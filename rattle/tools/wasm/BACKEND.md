@@ -4,7 +4,7 @@ Specification of the whole backend, as it stands after step 7.
 
 ## 0. About this document
 
-**What it is.** One document that says what holds now for the whole backend. It describes the tool in `rattle/tools/wasm/` of the fork `research-ag/rattle` at commit `db6e32fc5` (branch `wasm-backend-step-7`).
+**What it is.** One document that says what holds now for the whole backend. It describes the tool in `rattle/tools/wasm/` of the fork `research-ag/rattle` at commit `304655e8a` (branch `wasm-backend-step-7`).
 
 **Status on 2026-12-23.** Steps 1 to 6 are merged into the permanent branch `wasm-backend`. Step 7 (the page runtime) is built on its own branch and is not reviewed. What exists only since step 6 is marked "(step 6)", and what exists only since step 7 "(step 7)".
 
@@ -765,12 +765,20 @@ map_pages(size):
         p = host(UNIT);  if p is null: return null
         insert(p, UNIT, clean);  top = p + UNIT
     a = take(need, align);  if found: return a
-    base = the start of the free range that ends at top, or top if there is none
-    a    = round_up(base, align)
+    last = the free range that ends at top, if there is one
+    base = the start of last, or top
+    a    = round_up(base, align)         # a + need > top, or take would have found the block
     ask  = round_up(a + need - top, UNIT)
     p = host(ask);  if p is null: return null
-    insert(p, ask, clean);  top = p + ask
-    return take(need, align), or null    # null only if the host's ranges do not follow each other
+    old = top;  top = p + ask
+    if p != old:                         # never on Wasm, whose new pages follow the old ones
+        insert(p, ask, clean);  return take(need, align), or null
+    if there is last: remove it from the table;  low = its start;  flag = its flag
+    else:             low = p;  flag = clean
+    if not flag and a < old: fill [a, old) with zeros
+    insert(low, a - low, flag)           # what is left below the block
+    insert(a + need, top - a - need, clean)   # what is left above it; all of it is fresh
+    return a
 
 take(need, align):
     for each free range (start, size, clean), lowest address first:
@@ -797,6 +805,7 @@ insert(start, size, clean):
 ```
 
 - The runtime asks the host in multiples of 64 KiB and hands out multiples of 4,096. What is left of a unit stays in the pool for the next request.
+- When the memory grows, the block is cut out of the new pages before anything is inserted into the table, and the last free range is removed first. So a request never depends on a free slot of the table: a full table can lose what is left over, not the block. The first version inserted the new pages and then searched, and a full table could drop them; the review of step 7 found it (`NOTES-step-7.md` part 6).
 - A range that was given back is cleared when it is handed out again, with one `memory.fill`: about one instruction per byte (section 17). Fresh pages from the host are not cleared.
 - A call of `unmap_pages` that cannot be right is ignored: a size of 0, a start that is no multiple of 4,096, a range that overlaps a free one. A range that is still in use and is given back by mistake is not detected.
 - The runtime allocates nothing and calls no allocator.
@@ -810,7 +819,7 @@ When the host refuses, `MapPages` gives null and the allocator gives an error. T
 ### 13.4 Limits of the page runtime (step 7)
 
 - **Memory never shrinks.** Pages that are given back are reused, not returned to the Internet Computer. A canister's memory size is its high-water mark.
-- **A full table loses a range.** A free range that does not fit into the table of 64 is dropped, the smallest first. Neighbours merge, so `heap` is not expected to get there. The canister `pool` forces it with 100 ranges that do not touch and checks only that mapping still works.
+- **A full table loses a range.** When the table holds 64 free ranges and another comes that touches none of them, the smallest of the 65 is dropped; on a tie that is the new one. Its pages are never handed out again. Neighbours merge, so this needs 64 free ranges of which no two touch. `heap` gives whole segments back on its own as its list of spare segments shrinks, so a heap of a few hundred MB that shrinks unevenly can get there, and then loses 2 MiB with each further range. The limit was weighed against the designs of 13.5 and kept for now. The canister `pool` forces the case with 100 ranges that do not touch and checks only that mapping still works.
 - **Reuse costs a clear.** About one instruction per byte: 2.1 million for a segment of 2 MiB.
 - **`RemapPages` gives null.** A large block that grows is copied.
 - **The marking is by reach.** A function that the runtime calls and that the rest of the program calls too is a runtime instance (section 10.2). If such a function ever held a page intrinsic, its outside callers would get the plain `memory.grow`. Today none does.
@@ -827,6 +836,28 @@ Where `heap` gives pages back, which now go into the pool:
 `bump` never unmaps. It gains from the runtime only that a request below 64 KiB no longer takes a whole Wasm page.
 
 What the checks hold (section 16): the memory of `journal_heap` is the same after the third round as after the first, for filling and clearing, for `churn` and for `spread`, which keeps 20 large blocks alive at once and so makes `heap` unmap. Its memory after the first fill has an upper bound.
+
+### 13.5 The pool's limit, and what could replace it (step 7; not built)
+
+**The issue.** The pool is a table of 64 free ranges in a static. A 65th range that touches none of them pushes the smallest one out, and those pages are lost for good (13.4). How often a real canister gets there is not known:
+
+- `heap` gives back whole segments of 2 MiB as its list of spare segments shrinks, and large blocks in multiples of 512 KiB when its slots for kept blocks are full.
+- Free neighbours merge, so the count is that of the gaps between ranges in use, not that of the ranges given back.
+- A heap that grew to a few hundred MB and then shrank unevenly can have more than 64 such gaps.
+- Nothing reports a drop today. A counter of dropped bytes in the pool's static, which a test canister could read, would show whether a canister gets there. It is not built.
+
+**What a replacement has to respect.** A search costs more than its instructions. On the Internet Computer a message pays for each Wasm page of 64 KiB that it touches first, at its first read or write: 80,000 instructions on PocketIC 16.1.0, and about twice that in an update (section 17; `NOTES-step-6.md` part 13). Today's table sits in the statics, so a search touches one Wasm page, or two, however many ranges are free.
+
+**The designs.** None is built and none is decided.
+
+| Design | How | For it | Against it |
+|---|---|---|---|
+| A larger table | More slots in the static; a slot takes 17 bytes | The least code | Still a limit. The tool writes statics into the data segment, zeros included: 1,024 slots are about 17 KB in every module that maps pages, unless `wasm-opt` drops them, which was not measured |
+| A list inside the free ranges | Each free range holds its size, its flag and the address of the next range in its first bytes. The static holds only the head | No limit, and a static of a few words | A search or an insert walks the list and reads the start of every range it passes. Ranges mostly lie in different Wasm pages, so the walk pays up to one page charge for each range it passes: 80,000 instructions or more, where the table takes a few. That is slow, and it is paid again in every message that maps or unmaps. It also writes into free pages: a clean range is no longer all zeros, and its header has to be cleared when the range is handed out |
+| Both: the table first, the list as overflow | A range goes into the table. Only when the table is full does it go into a list inside the ranges. `map_pages` searches the table and walks the list only if the table has nothing that fits. A range moves from the list into the table when a slot is free | As cheap as today while there are at most 64 ranges, and nothing is lost after that | Two structures that have to agree. A range in the table and a neighbour in the list merge only if the insert walks the list, which brings the page charges back; without that, neighbours can stay apart and a large request can fail to find room that is there |
+| A second table, opened when the first is full | When the table is full, the runtime takes a page for a further table and links it from the static; more follow in the same way. A table in a 4 KiB page holds about 240 ranges, and tables that share a Wasm page share its charge | No limit. A search reads the tables only, so it touches a page for each table, not for each range. Nothing is written into free ranges | The runtime has to take the page for a table out of the pool while it is changing the pool, which needs care. A table's page is given back only if that is designed too. The ranges are either kept in order across tables, which makes an insert move entries from table to table, or left unordered, which makes merging a search of all tables |
+
+**Assessment.** If the limit is lifted, the second table fits the page charge best: its cost in touched pages grows with the number of tables, and that of both list designs with the number of ranges. The mixed design is the smallest change to today's code. The counter of dropped bytes should come first, to learn whether any of this is needed.
 
 ## 14. The module
 
@@ -926,7 +957,7 @@ Two programs test the page runtime on all three hosts (step 7). `page_reuse` map
 | `chain` | Entry points that call each other |
 | `buffer`, `buffer_heap` | A heap that lives for one message: `Vec`, `Box`, sorting |
 | `journal`, `journal_heap` | A `Vec<u8>` kept between messages: persistence, rollback, out of memory, reuse. `journal_heap` `spread` keeps 20 vectors of 300,000 bytes alive at once, so that `heap` unmaps (step 7) |
-| `pool` | The page runtime, without an allocator (step 7). Its direct methods call the runtime's functions: 2 MiB alignment, the same address after unmapping, zeros after reuse, unmapping a part, merging, wrong calls, a size too large, a full table, and `cost`. Its `i_` methods do the same through the intrinsics, and show that the tool sends them to the runtime |
+| `pool` | The page runtime, without an allocator (step 7). Its direct methods call the runtime's functions: 2 MiB alignment, the same address after unmapping, zeros after reuse, unmapping a part, merging, wrong calls, a size too large, a full table, a full table whose ranges fit no request for 2 MiB, and `cost`. Its `i_` methods do the same through the intrinsics, and show that the tool sends them to the runtime |
 | `generic` | Only for `measure.sh` |
 
 `buffer` and `journal` use `bump`; the `_heap` copies use `heap`. The test programs of 16.1 that allocate use `bump`, except `heap_program`. Eight more crates are refused by the tool and test its refusals, among them `refuses_no_allocator`. The two tests `refuses_no_runtime` compile `buffer_heap` without the page runtime's MIR files, one on each path.
@@ -957,13 +988,13 @@ All three run from `rattle/`, outside Bazel's sandbox, and go on after a failure
 | `canisters/check.sh` | Each module valid in all four builds. Every case in all four builds. The same bytes from two runs. Four dumps, one of them `journal_heap`'s with the two `page runtime:` lines. That the release build and the plain build give the same replies; counts of `cost` and memory sizes are left out, because both depend on the code |
 | `canisters/measure.sh` | Prints the tables of section 17 and `ok measure`. Fails unless the release sort takes at most a fifth of the plain build after `wasm-opt`; unless the memory of `journal_heap` is the same after the third round as after the first, for fill and clear, for `churn` and for `spread`; and unless its memory after the first fill is at most `MEMORY_HEAP_FILLED`, 8,600,932 bytes, in every build |
 
-### 16.5 Counts at `db6e32fc5`
+### 16.5 Counts at `304655e8a`
 
 | Check | Count | Made of |
 |---|---|---|
 | `bazel test //tools/wasm/...` | 275 tests | |
 | `tests/check.sh` | 352 `ok` lines | 85 names in 4 builds, 4 instance counts, 6 determinism, 2 crate name |
-| `canisters/check.sh` | 708 `ok` lines | 11 modules and 162 cases in 4 builds, 11 determinism, 4 dumps, 1 same replies |
+| `canisters/check.sh` | 716 `ok` lines | 11 modules and 164 cases in 4 builds, 11 determinism, 4 dumps, 1 same replies |
 | `canisters/measure.sh` | `ok measure` | |
 
 At `9b6589e33`, the end of step 6, the counts were 267, 344 and 594.
@@ -991,7 +1022,7 @@ At `9b6589e33`, the end of step 6, the counts were 267, 344 and 594.
 | `journal_heap` `fill`, first round (`heap`) | 14,446,858 | 7,204,055 | 8,010,438 | 4,890,372 |
 | `journal_heap` `fill`, later rounds | 14,204,173 | 7,003,293 | 7,802,019 | 4,701,751 |
 
-Step 7 changed the rows of the canisters that map pages, and no other. Release build, at `db6e32fc5`:
+Step 7 changed the rows of the canisters that map pages, and no other. Release build, at `db6e32fc5`, before the fix that followed the review:
 
 | Measurement | Step 6 | Step 7 |
 |---|---|---|
@@ -1008,7 +1039,9 @@ Step 7 changed the rows of the canisters that map pages, and no other. Release b
 
 A message that maps pages with `bump` costs about 940 instructions more than before: the runtime searches its table where there was one `memory.grow`. With `heap` the first allocation got about 800 cheaper, because the first try for a segment is now aligned. Clearing a reused range costs one instruction per byte.
 
-Memory in bytes, release build, at `db6e32fc5`:
+The fix after the review (`304655e8a`) made growing a little cheaper, because it inserts and takes once less: `buffer` `boxes` with 1 box 3,871 → 3,670, `journal` `fill` 4,843,250 → 4,842,647, `journal_heap` `fill`, first round 4,889,619 → 4,889,180. The count of record stayed 186,778.
+
+Memory in bytes, release build. The rows of step 7 are from `db6e32fc5`; at `304655e8a` the module is 255 bytes larger, so the first fill reads 6,341,571 and `spread` 18,400,195:
 
 | Canister | After install | After the first fill of 100,000 | After `churn` 10 | After `spread` 20 |
 |---|---|---|---|---|
@@ -1049,7 +1082,7 @@ Read from these: the MIR optimizer is worth a factor of about ten on generic cod
 
 The order is not decided.
 
-**Pages.** `RemapPages` through the runtime, which could grow a block in place when the range behind it is free. A check that ignores an `unmap_pages` outside the ranges that the host gave.
+**Pages.** `RemapPages` through the runtime, which could grow a block in place when the range behind it is free. A check that ignores an `unmap_pages` outside the ranges that the host gave. A pool without the limit of 64 free ranges (section 13.5).
 
 **Calls through pointers, and `dyn`.** `call_indirect` through the table that already exists; `TablePointer`, `Method` through a table, `SizeFrom`, `AlignFrom`, `IsSame`, tables and function pointers in statics. The default path has to keep the copies that a descriptor leads to (12.4). Calls to other canisters need this, because a reply arrives at a function named by its table index.
 
