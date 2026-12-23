@@ -622,3 +622,69 @@ proofs are the same bytes on both paths; DFINITY's suite passes 8/8; the 156 led
 
 
 On this tip: `bazel test //tools/wasm/...` 302 pass, `tests/check.sh` 388 ok, `canisters/check.sh` 1631 ok.
+
+## Candid, proved total (S4a)
+
+The Candid crate moves from `../candid.rt` to `../candid/`, a proved crate marked `#![total]`, with `//library/alloc`
+as its only dep and a twin `candid.unproved` without proofs; `:candid` in `../BUILD.bazel` is an alias of it, and
+`icrc1_ledger.unproved_core` now takes `candid.unproved`. Total means that no input, of any length or content, makes
+a function trap, panic, overflow, index out of bounds or loop for ever: each loop has a measure, each recursive
+function a size, and every `+`, `-`, `<<`, `as` and index is a goal that is proved. The claim is only that; what the
+decoder gives and what the encoder writes is S4b. The crate has no axiom, no `unsafe` and no unproved part.
+
+**What it took.** 38 loops, in 80 functions, each with an invariant (most say that the counter stays at most its bound) and a
+measure; sizes for the five recursive functions, which all count the depth down from `MAX_DEPTH`: `skip` and
+`put_value` 65 − depth, and `decode`, `decode_opt` and `attempt`, which call one another in that order at one depth
+and `attempt` calls `decode` one level deeper, 3 × (65 − depth) + 2, + 1 and + 0. Four contracts on private
+functions: `byte` ensures that a byte it gives moved `at` by one within the input, and kept the input
+(`skip_number`'s measure is the bytes left); `fixed_size` ensures at most 8; `put_little_endian` requires a size of
+at most 8; `decode_opt` and `attempt` require a depth of at most 64, which `decode` has checked before it calls
+them. The default tactic proves every goal: there is no proof by hand.
+
+**What changed in the code**, each giving the same answer for every input:
+
+- Sums of an index and an offset that nothing bounds (`first + k` of a record's or variant's fields in `find`,
+  `item` and seven callers of `field_at`, which now takes the two apart; `i + k` in `is_utf8`) use `checked_add`. A
+  sum past `usize::MAX` gave an index out of every vector, so `None` or `NoSuchValue` as before.
+- Bit casts between `u64` and `i64` use `cast_signed` and `cast_unsigned`, which `as` stood for; an `as` is a goal
+  that the value fits. `!(n as u64)` of a negative `n` is `(!n) as u64`, the same number. `as u8` of a wider value
+  takes `& 0xff` first.
+- `writable` and `code` are one function, `type_code`: `code` cast a table's index to `i64`, which needn't fit, and
+  every caller ran `writable` just before it. An index above `i64::MAX` is refused with `NoSuchValue`; no table has
+  that many entries.
+- The two closures of `map_err(|_| Error::BadType)` are two methods, `wire_shape` and `wire_field`.
+- `add_fields`' insertion sort starts at `first`, not `first + 1`: the first pass moves nothing, and `len + 1`
+  can't be shown to fit. `arguments` reads `self.arguments.len()` once before its second loop. The sign extension
+  of `int8` to `int32` tests `bits > 0` before `bits - 1`; `fixed_size` gives at least 1 there, which its contract
+  doesn't say.
+
+### The proofs bite (S4a)
+
+| Change | Refused at |
+|---|---|
+| `find` indexes `first + k` again | `impl-Types-find`: `first + k` may overflow |
+| `skip` without its depth check | `impl-Decoder-skip`: its size doesn't go down |
+| `put_unsigned` shifts by 0 instead of 7 | `put_unsigned`: the measure doesn't go down |
+| `signed` gives `value as i64` | `impl-Decoder-signed`: the cast needn't fit |
+| `wire_shape` unwraps instead of answering `BadType` | `impl-Decoder-wire_shape`: `#![total]` |
+
+### Numbers (S4a)
+
+| | 5 accounts | 10,000 accounts |
+|---|---|---|
+| with the fixes | 257,419 / 258,982 / 261,260 / 261,260 / 258,982 | 261,065 / 263,697 / 266,953 / 266,953 / 263,697 |
+| S4a | 252,750 / 254,313 / 256,591 / 256,591 / 254,313 | 256,396 / 259,028 / 262,284 / 262,284 / 259,028 |
+
+| created_at_time | 3 recorded: new / duplicate | 10,000 recorded: new / duplicate |
+|---|---|---|
+| with the fixes | 302,733 / 290,914 | 323,527 / 310,491 |
+| S4a | 297,698 / 285,946 | 318,492 / 305,523 |
+
+4,669 fewer per transfer, and 4,968 to 5,035 fewer with `created_at_time`, which decodes one more field. Not taken
+apart; the code that changed in the path of a transfer is the two closures, now methods, and `field_at`, called for
+each of the argument's fields. The release module is 167,065 bytes (166,865 before).
+The modules over the crates built without proofs (`icrc1_ledger.unproved_core`, now over `candid.unproved` too) are
+the same bytes on both paths.
+
+On the tip of S4a: `bazel test //tools/wasm/...` 302 pass (it builds, and so proves, `candid`), `tests/check.sh` 388
+ok, `canisters/check.sh` 1631 ok, DFINITY's suite 8/8. The 156 ledger lines pass unchanged in all four builds.
