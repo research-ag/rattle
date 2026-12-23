@@ -16,8 +16,8 @@
 //!
 //! `query` or `update` may be followed by `@PRINCIPAL`, the textual principal that sends the call; it is the anonymous
 //! one otherwise. In Candid text, `$START` stands for PocketIC's time when the runner starts, in nanoseconds since
-//! 1970, as a `nat64`. `advance SECONDS` moves PocketIC's time
-//! on.
+//! 1970, as a `nat64`. `advance SECONDS` moves PocketIC's time on, and `$NOW` stands for its time just after the
+//! last `advance`, or `$START` before the first.
 //!
 //! `ARGUMENT` and `BYTES` are lower-case hexadecimal, or `-` for no bytes; `BYTES` may be `*`, any reply. Either may
 //! also be Candid's text form of a list of values, such as `("Ada", 36 : nat8)`, which may hold spaces: the argument
@@ -57,6 +57,7 @@ fn main() -> ExitCode {
     }
     let pic = PocketIc::new();
     let start = pic.get_time().as_nanos_since_unix_epoch();
+    let mut now = start;
     let mut canisters: BTreeMap<String, Option<Principal>> = BTreeMap::new();
     let mut failed = false;
     for (index, line) in text.lines().enumerate() {
@@ -64,8 +65,12 @@ fn main() -> ExitCode {
             continue;
         }
         let number = index + 1;
-        let line_now = line.replace("$START", &format!("({start} : nat64)"));
-        match run(&pic, &mut canisters, directory, &line_now) {
+        let line_now = line.replace("$START", &format!("({start} : nat64)")).replace("$NOW", &format!("({now} : nat64)"));
+        let outcome = run(&pic, &mut canisters, directory, &line_now);
+        if line.starts_with("advance ") {
+            now = pic.get_time().as_nanos_since_unix_epoch();
+        }
+        match outcome {
             Ok(None) => println!("ok {number}: {line}"),
             Ok(Some(printed)) => println!("ok {number}: {line} got {printed}"),
             Err(got) => {
