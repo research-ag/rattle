@@ -15,17 +15,18 @@ use std::collections::BTreeMap;
 /// The size of an account's key: the owner's size, its bytes padded to 29, and the subaccount.
 pub const KEY: usize = 62;
 
-/// The balances by key, and the supply.
+/// The balances by key, the supply, and the rules under which requests are judged, which no function changes.
 #[derive(Drop)]
 pub struct Book {
     balances: BTreeMap<[u8; KEY], u64>,
     supply: u64,
+    rules: Rules,
     ghost sums: { specs.total balances ≡ supply },
 }
 
 impl Model for Book {
     ghost Value = { specs.Book };
-    ghost Book = { λ balances supply. record { balances = balances; supply = supply } };
+    ghost Book = { λ balances supply rules. record { balances = balances; supply = supply; rules = rules } };
 }
 
 /// The fee of a transfer, and the minting account's key.
@@ -80,11 +81,21 @@ pub enum Refused {
 }
 
 impl Book {
-    /// No balances, and a supply of 0.
+    /// No balances, a supply of 0, a fee of 0 and an all-zero minting account: a placeholder for a static, until
+    /// `open` gives the book its rules.
     pub const fn empty() -> Book
-        ensures { (result.supply ≡ 0) × ((key : List ℕ) → specs.balance_of key result.balances ≡ 0) }
+        ensures { (result.supply ≡ 0) × ((key : List ℕ) → specs.balance_of key result.balances ≡ 0) × (result.rules.fee ≡ 0) }
     {
-        Book { balances: BTreeMap::new(), supply: 0 }
+        Book { balances: BTreeMap::new(), supply: 0, rules: Rules { fee: 0, minter: [0u8; KEY] } }
+    }
+
+    /// No balances and a supply of 0, under these rules.
+    pub fn open(rules: Rules) -> Book
+        ensures {
+            (result.rules ≡ rules) × (result.supply ≡ 0) × ((key : List ℕ) → specs.balance_of key result.balances ≡ 0)
+        }
+    {
+        Book { balances: BTreeMap::new(), supply: 0, rules }
     }
 }
 
@@ -106,6 +117,20 @@ fn held(balances: &BTreeMap<[u8; KEY], u64>, key: &[u8; KEY]) -> u64
     }
 }
 
+/// The fee of a transfer, under the book's rules.
+pub fn fee(book: &Book) -> u64
+    ensures { result ≡ book.now.rules.fee }
+{
+    book.rules.fee
+}
+
+/// The minting account's key, under the book's rules.
+pub fn minter(book: &Book) -> [u8; KEY]
+    ensures { result ≡ book.now.rules.minter }
+{
+    book.rules.minter
+}
+
 /// The sum of the balances.
 pub fn supply(book: &Book) -> u64
     ensures { result ≡ book.now.supply }
@@ -121,10 +146,11 @@ fn same(a: &[u8; KEY], b: &[u8; KEY]) -> bool
 }
 
 /// What a request from `from` to `to` is, or why it is refused, given the fee it names if any: the order to carry
-/// out. It looks at no balance.
-pub fn classify(rules: &Rules, from: &[u8; KEY], to: &[u8; KEY], amount: u64, fee: Option<u64>) -> Result<Order, Refused>
-    ensures { result ≡ specs.ordered (specs.classify rules.now from.now to.now amount fee) from.now to.now amount }
+/// out, under the book's rules. It looks at no balance.
+pub fn classify(book: &Book, from: &[u8; KEY], to: &[u8; KEY], amount: u64, fee: Option<u64>) -> Result<Order, Refused>
+    ensures { result ≡ specs.ordered (specs.classify book.now.rules from.now to.now amount fee) from.now to.now amount }
 {
+    let rules = &book.rules;
     let minting = same(from, &rules.minter);
     let burning = same(to, &rules.minter);
     if minting && burning {
@@ -149,9 +175,13 @@ pub fn classify(rules: &Rules, from: &[u8; KEY], to: &[u8; KEY], amount: u64, fe
     Ok(Order { kind, from: *from, to: *to, amount })
 }
 
-/// Carries out an order of `classify`: the only function that changes balances. A refused one changes nothing.
+/// Carries out an order of `classify`: the only function that changes balances. A refused one changes nothing, and
+/// the rules stay as they were.
 pub fn carry_out(book: &mut Book, order: Order) -> Result<(), Refused>
-    ensures { specs.Carried book.old book.new order.kind order.from order.to order.amount result }
+    ensures {
+        specs.Carried book.old book.new order.kind order.from order.to order.amount result
+            × (book.new.rules ≡ book.old.rules)
+    }
 {
     let Order { kind, from, to, amount } = order;
     let from = &from;

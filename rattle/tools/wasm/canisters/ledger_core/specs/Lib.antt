@@ -37,13 +37,14 @@ balance_of key balances = or_zero (lookup (key_cmp key) balances)
 abbrev pub same : List ℕ → List ℕ → Bool
 same a b = list_eq (λ x y. is_eq (nat_cmp x y)) a b
 
-pub record Book : Type 0 where
-  pub balances : List (List ℕ × ℕ)
-  pub supply : ℕ
-
 pub record Rules : Type 0 where
   pub fee : ℕ
   pub minter : List ℕ
+
+pub record Book : Type 0 where
+  pub balances : List (List ℕ × ℕ)
+  pub supply : ℕ
+  pub rules : Rules
 
 -- Every key other than `a` and `b` has the balance that it had.
 abbrev pub Others : Book → Book → List ℕ → List ℕ → Type 0

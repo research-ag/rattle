@@ -46,8 +46,10 @@
 //! mint that would make the supply overflow is a `GenericError`.
 //!
 //! The balances, the supply and the rules of a transfer are the proved crate `ledger_core`'s: it says what a request
-//! is or why it is refused, and it is the only code that changes a balance. This file reads requests, keeps the
-//! state, looks for duplicates and answers.
+//! is or why it is refused, under the rules that the book was opened with, and it is the only code that changes a
+//! balance, by carrying out an order that only it can make. The initial balances are mints that it judges like any
+//! other, so the minting account can't have one. This file reads requests, keeps the state, looks for duplicates and
+//! answers.
 //!
 //! The ledger keeps its balances and the transfers that a duplicate is looked for among in its heap, so an upgrade
 //! loses them: this backend has no stable memory yet. The transfers with a `created_at_time` are found through a
@@ -77,7 +79,6 @@ struct Ledger {
     name: Vec<u8>,
     symbol: Vec<u8>,
     decimals: u64,
-    rules: Rules,
     book: Book,
     /// The number of transactions so far, the initial mints included: the next one's index.
     count: u64,
@@ -90,7 +91,6 @@ impl Ledger {
             name: Vec::new(),
             symbol: Vec::new(),
             decimals: 0,
-            rules: Rules { fee: 0, minter: [0u8; KEY] },
             book: Book::empty(),
             count: 0,
             recent: Recent::empty(),
@@ -552,8 +552,7 @@ fn set_up(ledger: &mut Ledger, built: &Built, values: &Values, init: usize) -> R
     copy_into(&mut ledger.name, name);
     copy_into(&mut ledger.symbol, symbol);
     ledger.decimals = decimals.unwrap_or(0);
-    ledger.rules.fee = fee.unwrap_or(0);
-    ledger.rules.minter = minter;
+    ledger.book = Book::open(Rules { fee: fee.unwrap_or(0), minter });
     let count = values.count(holdings).unwrap_or(0);
     let mut k = 0;
     while k < count {
@@ -562,7 +561,7 @@ fn set_up(ledger: &mut Ledger, built: &Built, values: &Values, init: usize) -> R
         let amount = values.item(holding, 1).and_then(|node| values.as_nat(node)).ok_or(b"init: a malformed balance".as_slice())?;
         let key = account_key(types, built.account, values, account).ok_or(b"init: a malformed account".as_slice())?;
         // A mint from the minting account, which the core judges like any other request.
-        let order = match ledger_core::classify(&ledger.rules, &minter, &key, amount, None) {
+        let order = match ledger_core::classify(&ledger.book, &minter, &key, amount, None) {
             Ok(order) => order,
             Err(Refused::MinterToItself) => return Err(b"init: the minting account can't have an initial balance"),
             Err(_) => return Err(b"init: an initial balance that the ledger refuses"),
@@ -629,7 +628,7 @@ pub extern "C" fn fee() {
     let Some((built, mut values)) = no_arguments() else {
         return;
     };
-    let node = LEDGER.with(|ledger| values.nat(ledger.rules.fee));
+    let node = LEDGER.with(|ledger| values.nat(ledger_core::fee(&ledger.book)));
     send(&built.types, Type::Nat, &values, node);
 }
 
@@ -647,7 +646,7 @@ pub extern "C" fn minting_account() {
     let Some((built, mut values)) = no_arguments() else {
         return;
     };
-    let minter = LEDGER.with(|ledger| ledger.rules.minter);
+    let minter = LEDGER.with(|ledger| ledger_core::minter(&ledger.book));
     let account = account_value(&built, &mut values, &minter);
     let node = values.some(account);
     send(&built.types, built.maybe_account, &values, node);
@@ -670,7 +669,7 @@ pub extern "C" fn metadata() {
         let name = values.text(ledger.name.as_slice());
         let symbol = values.text(ledger.symbol.as_slice());
         let decimals = values.nat(ledger.decimals);
-        let fee = values.nat(ledger.rules.fee);
+        let fee = values.nat(ledger_core::fee(&ledger.book));
         (name, symbol, decimals, fee)
     });
     let entries = [
@@ -800,7 +799,7 @@ fn transfer(ledger: &mut Ledger, request: &Request, now: u64) -> Result<u64, Ref
             return Err(Refusal::CreatedInFuture(now));
         }
     }
-    let order = match ledger_core::classify(&ledger.rules, &request.from, &request.to, request.amount, request.fee) {
+    let order = match ledger_core::classify(&ledger.book, &request.from, &request.to, request.amount, request.fee) {
         Ok(order) => order,
         Err(refused) => return Err(refusal(refused)),
     };

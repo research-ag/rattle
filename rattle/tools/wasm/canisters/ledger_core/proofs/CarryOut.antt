@@ -16,22 +16,22 @@ carry_out-returns known = elim known.match-kind.branch [
       let sum : way.in-Some.field-0 ≡ known.fields_of-book.supply + known.fields_of-order.amount =
         grind (auto, way.checked_add-supply.ensures.value, way.in-Some.is, way.ranges-supply.supply) in
       rw (known.fields_of-order.is, way.in-Mint.is, known.fields_of-book.is, known.end-book, way.book-balances-is, way.book-supply-is, sum)
-        (minted known.fields_of-book.balances way.borrow-insert.new known.fields_of-book.supply known.fields_of-order.to
+        ((minted known.fields_of-book.rules known.fields_of-book.balances way.borrow-insert.new known.fields_of-book.supply known.fields_of-order.to
           known.fields_of-order.amount way.held-funds.result known.invariant_of-book.sums (grind (sum, way.ranges-supply.supply))
-          way.held-funds.ensures.value way.insert.ensures.value.1)
+          way.held-funds.ensures.value way.insert.ensures.value.1), refl)
   | inr rest ↦ elim rest [
       inl way ↦
         rw (known.fields_of-order.is, way.in-Burn.is, known.fields_of-book.is, known.end-book, way.book-balances-is, way.book-supply-is)
-          (burned known.fields_of-book.balances way.borrow-insert-in-Burn.new known.fields_of-book.supply
+          ((burned known.fields_of-book.rules known.fields_of-book.balances way.borrow-insert-in-Burn.new known.fields_of-book.supply
             known.fields_of-order.from known.fields_of-order.amount way.held-funds-in-Burn.result known.invariant_of-book.sums
-            way.held-funds-in-Burn.ensures.value way.if-funds-amount.is way.insert-in-Burn.ensures.value.1)
+            way.held-funds-in-Burn.ensures.value way.if-funds-amount.is way.insert-in-Burn.ensures.value.1), refl)
     | inr way ↦
         let cost-is : way.in-Some-checked_add.field-0 ≡ known.fields_of-order.amount + way.in-Transfer.field-0 =
           grind (auto, way.checked_add-cost.ensures.value, way.in-Some-checked_add.is, way.ranges-cost.cost) in
         rw (known.fields_of-order.is, way.in-Transfer.is, known.fields_of-book.is, known.end-book, way.book-balances-is, way.book-supply-is)
-          (moved known.fields_of-book.balances way.borrow-insert-in-Transfer.new way.borrow-insert-in-Transfer-2.new
+          ((moved known.fields_of-book.rules known.fields_of-book.balances way.borrow-insert-in-Transfer.new way.borrow-insert-in-Transfer-2.new
             known.fields_of-book.supply known.fields_of-order.from known.fields_of-order.to known.fields_of-order.amount
             way.in-Transfer.field-0 way.in-Some-checked_add.field-0 way.held-funds-in-Transfer.result
             way.held-received.result known.invariant_of-book.sums cost-is way.ranges-cost.cost
             way.held-funds-in-Transfer.ensures.value way.if-funds-cost.is way.insert-in-Transfer.ensures.value.1
-            way.held-received.ensures.value way.insert-in-Transfer-2.ensures.value.1) ] ]
+            way.held-received.ensures.value way.insert-in-Transfer-2.ensures.value.1), refl) ] ]
