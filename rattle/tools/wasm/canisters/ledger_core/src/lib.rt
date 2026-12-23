@@ -33,6 +33,8 @@ pub struct Book {
     supply: u64,
     rules: Rules,
     ghost sums: { specs.total balances ≡ supply },
+    /// An account whose balance is 0 has no entry, so that the map holds only accounts with funds.
+    ghost positive: { specs.NoZero balances },
 }
 
 impl Model for Book {
@@ -364,6 +366,17 @@ fn classify(book: &Book, from: &[u8; KEY], to: &[u8; KEY], amount: u64, fee: Opt
     Ok(Order { kind, from: *from, to: *to, amount })
 }
 
+/// Sets the balance of `key` to `value`: an `insert`, or a `remove` if `value` is 0, so that no stored balance is 0.
+fn set(balances: &mut BTreeMap<[u8; KEY], u64>, key: &[u8; KEY], value: u64)
+    ensures { specs.Puts balances.old balances.new key.now value }
+{
+    if value == 0 {
+        let _ = balances.remove(key);
+    } else {
+        let _ = balances.insert(*key, value);
+    }
+}
+
 /// Carries out an order of `classify`: the only function that changes balances. A refused one changes nothing, and
 /// the rules stay as they were.
 fn carry_out(book: &mut Book, order: Order) -> Result<(), Refused>
@@ -381,7 +394,7 @@ fn carry_out(book: &mut Book, order: Order) -> Result<(), Refused>
                 return Err(Refused::SupplyOverflow);
             };
             let funds = held(&book.balances, to);
-            book.balances.insert(*to, funds + amount);
+            set(&mut book.balances, to, funds + amount);
             book.supply = supply;
             Ok(())
         }
@@ -390,7 +403,7 @@ fn carry_out(book: &mut Book, order: Order) -> Result<(), Refused>
             if funds < amount {
                 return Err(Refused::InsufficientFunds(funds));
             }
-            book.balances.insert(*from, funds - amount);
+            set(&mut book.balances, from, funds - amount);
             book.supply -= amount;
             Ok(())
         }
@@ -402,10 +415,10 @@ fn carry_out(book: &mut Book, order: Order) -> Result<(), Refused>
             if funds < cost {
                 return Err(Refused::InsufficientFunds(funds));
             }
-            book.balances.insert(*from, funds - cost);
+            set(&mut book.balances, from, funds - cost);
             // Read after the payer's balance changed, so that a transfer to oneself loses only the fee.
             let received = held(&book.balances, to);
-            book.balances.insert(*to, received + amount);
+            set(&mut book.balances, to, received + amount);
             book.supply -= fee;
             Ok(())
         }

@@ -10,7 +10,7 @@ from RattleGenerated.Prelude use
     ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
 from Rattle.core.specs.Traits.Cmp use Equal, Greater, Less, Ordering
 from Rattle.std.specs.Collections.BTree use altered, keyed, lookup, pick, put
-from Rattle.ledger_core.specs use or_zero, total
+from Rattle.ledger_core.specs use NoZero, or_zero, total
 
 mod _ {A : Type 0} where
   lookup-le-step : (o : Ordering) (first : A × ℕ) (later : Option ℕ) (rest b : ℕ)
@@ -67,3 +67,57 @@ mod _ {A : Type 0} where
   lookup-altered query key value (first ∷ rest) itself =
       lookup-altered-step query (query first.0) key value first rest
         (altered query (Some (key, value)) (Some value) rest) itself refl (lookup-altered query key value rest itself)
+
+  total-removed-step : (o : Ordering) (first : A × ℕ) (rest after : List (A × ℕ)) (later : Option ℕ)
+      → total after + or_zero later ≡ total rest
+      → total (pick o (put None (first ∷ rest)) (put (keyed first.0 None) rest) (first ∷ after))
+        + or_zero (pick o None (Some first.1) later)
+        ≡ total (first ∷ rest)
+  total-removed-step Less _ _ _ _ _ = omega
+  total-removed-step Equal _ _ _ _ _ = omega
+  total-removed-step Greater _ _ _ _ step = omega
+
+  -- A removed entry takes its value off the total.
+  pub total-removed : (query : A → Ordering) (entries : List (A × ℕ))
+      → total (altered query None None entries) + or_zero (lookup query entries) ≡ total entries
+  total-removed _ [] = omega
+  total-removed query (first ∷ rest) =
+      total-removed-step (query first.0) first rest (altered query None None rest) (lookup query rest)
+        (total-removed query rest)
+
+  nonzero-put-step : (o : Ordering) (key : A) (value : ℕ) (first : A × ℕ) (rest after : List (A × ℕ))
+      → 1 ≤ value
+      → NoZero (first ∷ rest)
+      → NoZero after
+      → NoZero (pick o (put (Some (key, value)) (first ∷ rest)) (put (keyed first.0 (Some value)) rest) (first ∷ after))
+  nonzero-put-step Less _ _ _ _ _ positive all _ = (positive, all)
+  nonzero-put-step Equal _ _ _ _ _ positive all _ = (positive, all.1)
+  nonzero-put-step Greater _ _ _ _ _ _ all later = (all.0, later)
+
+  -- An entry put with a value other than 0 keeps every stored value other than 0.
+  pub nonzero-put : (query : A → Ordering) (key : A) (value : ℕ) (entries : List (A × ℕ))
+      → 1 ≤ value
+      → NoZero entries
+      → NoZero (altered query (Some (key, value)) (Some value) entries)
+  nonzero-put _ _ _ [] positive _ = (positive, tt)
+  nonzero-put query key value (first ∷ rest) positive all =
+      nonzero-put-step (query first.0) key value first rest (altered query (Some (key, value)) (Some value) rest)
+        positive all (nonzero-put query key value rest positive all.1)
+
+  nonzero-removed-step : (o : Ordering) (first : A × ℕ) (rest after : List (A × ℕ))
+      → NoZero (first ∷ rest)
+      → NoZero after
+      → NoZero (pick o (put None (first ∷ rest)) (put (keyed first.0 None) rest) (first ∷ after))
+  nonzero-removed-step Less _ _ _ all _ = all
+  nonzero-removed-step Equal _ _ _ all _ = all.1
+  nonzero-removed-step Greater _ _ _ all later = (all.0, later)
+
+  -- So does a removed one.
+  pub nonzero-removed : (query : A → Ordering) (entries : List (A × ℕ))
+      → NoZero entries
+      → NoZero (altered query None None entries)
+  nonzero-removed _ [] _ = tt
+  nonzero-removed query (first ∷ rest) all =
+      nonzero-removed-step (query first.0) first rest (altered query None None rest) all
+        (nonzero-removed query rest all.1)
+

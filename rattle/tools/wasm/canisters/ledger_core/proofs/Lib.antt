@@ -19,6 +19,7 @@ pub mod CarryOut
 pub mod Record
 pub mod Keys
 pub mod Identity
+pub mod Set
 
 pub ruleset default_tactic = (auto, append-nil, append_assoc, balance-le-total, balance-put-same, total-put)
 
