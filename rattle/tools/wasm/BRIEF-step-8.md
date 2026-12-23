@@ -2,6 +2,22 @@
 
 Task brief for the WebAssembly backend of Rattle. It builds on step 7 and on `BACKEND.md`, the specification of the whole backend. Section 8 lists what this step changes in that specification.
 
+## 0. What changed after this brief was written
+
+The brief below is kept as it was handed over. Two decisions of the user changed the step while it was built, and where they and the text below disagree, this section is right.
+
+**The ICRC-1 branch is not merged.** `wasm-backend-icrc1` stays a branch of its own, kept on top of the newest step. So task T2 as written was not done, and with it go: `candid.rt`, `candid_demo` and `icrc1_ledger`; the runner's Candid text, `$START`, `$NOW` and the crate `candid_parser`; the refusal check of `icrc1_ledger`; the rows of section 6 about the two canisters; and the rows of section 8 that name them. The branch was also rebased while the step was built, so the commit `744337811` of section 2 no longer names its tip.
+
+**The general pieces of that branch come in all the same.** With the lines of the branch:
+
+- the three rows of the system API, `ic0_msg_caller_size`, `ic0_msg_caller_copy` and `ic0_time`, after the first eight;
+- `MAX_PRINCIPAL`, `caller` and `time` in `canisters/ic0.rt`;
+- in the runner, a sender for a call (`query@PRINCIPAL`, `update@PRINCIPAL`) and `advance SECONDS`.
+
+Rule R19 asks for a canister that calls a new row and a case that passes. That is the new canister `context`, with `ic0` as its only dependency and no allocator. On the tool before the rows it has to be refused, and no module that existed may change.
+
+**What the step is, then:** T0; T1, the merge of the rotate and fill branch; the addition above; and T3. `NOTES-step-8.md` says what was built, and `BACKEND.md` is changed for exactly that.
+
 ## 1. Goal
 
 Three side branches of the fork hold work that was built and tested beside the steps and never reached the permanent branch. This step brings their tool changes and their examples onto the line of steps, so that the examples build and run on `wasm-backend`.

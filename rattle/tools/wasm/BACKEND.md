@@ -1,12 +1,12 @@
 # The WebAssembly backend for Rattle
 
-Specification of the whole backend, as it stands after step 7.
+Specification of the whole backend, as it stands after step 8.
 
 ## 0. About this document
 
-**What it is.** One document that says what holds now for the whole backend. It describes the tool in `rattle/tools/wasm/` of the fork `research-ag/rattle` at commit `304655e8a` (branch `wasm-backend-step-7`).
+**What it is.** One document that says what holds now for the whole backend. It describes the tool in `rattle/tools/wasm/` of the fork `research-ag/rattle` at commit `373896376` (branch `wasm-backend-step-8`). The counts and numbers of sections 16 and 17 were taken at `e47b7d39b`; the two commits after it changed only the notes and the README.
 
-**Status on 2026-12-23.** Steps 1 to 6 are merged into the permanent branch `wasm-backend`. Step 7 (the page runtime) is built on its own branch and is not reviewed. What exists only since step 6 is marked "(step 6)", and what exists only since step 7 "(step 7)".
+**Status on 2026-12-23.** Steps 1 to 6 are merged into the permanent branch `wasm-backend`. Step 7 (the page runtime) is built and reviewed on its own branch. Step 8 (rotates, a constant array as one fill, the caller and the time) is built on top of step 7 and is not reviewed. Neither is merged. What exists only since a step is marked with it, "(step 6)" to "(step 8)".
 
 **The step documents stay.** `SPEC.md` (step 1), `SPEC-step-2.md` to `SPEC-step-6.md` and the `NOTES` files are history. They say why a thing was decided and in which order, and they hold the task lists, the probes and the real dumps. The code cites them by section number, so they are neither edited nor renumbered. Section 19 maps this document to them.
 
@@ -378,7 +378,10 @@ Reading a variant: if the type has no tagged variant, the address is dropped and
 - `Operand(Copy)`: a `memory.copy` from slot to slot. Nothing if source and target are the same or the size is 0.
 - `Construct(ty, variant, operands)`: each field is written at its offset, in order, then the tag if the variant has one. No temporary is used.
 - `Extract`, `Load`: a `memory.copy` into the slot.
-- `Intrinsic Repeat`: `t64` counts from the length down to 0 and each round writes one element.
+- `Intrinsic Repeat`, an array `[value; count]`:
+  - If the value is a constant of class `Bool` or an integer of at most 8 bytes, and all bytes of the element are the same, the whole array is one fill: `[address of the slot] ; i32.const byte ; i64.const count * size ; memory.fill`. Examples are `[0u8; 64]`, `[0u64; 5]`, `[-1i32; 3]` and `[true; 2]`. A count of 0 gives a fill of 0 bytes. (step 8)
+  - Otherwise `t64` counts from the length down to 0 and each round writes one element. Examples are `[0x0102u16; 3]`, whose bytes differ, an array of aggregates, and a value that is not a constant.
+  - An element of size 0 writes nothing.
 - A copy needs equal sizes on both sides.
 
 ### 7.6 Operators
@@ -395,6 +398,7 @@ Operands are `Bool` or integers of the class of the operator's type.
 | `Rem` | `Strict`, `Wrapping`; integers | `w.rem_s` or `w.rem_u` |
 | `BitAnd`, `BitOr`, `BitXor` | `Bool`, integers | `w.and`, `w.or`, `w.xor` |
 | `Shl`, `Shr` | `Strict`, `Wrapping`; integers | The amount is converted to the value's Wasm type and masked with 7 or 15 for 8 and 16 bits. `w.shl` then normalize; `w.shr_s` or `w.shr_u` |
+| `RotateLeft`, `RotateRight` | `U32`, `I32`, `U64`, `I64` only | The amount is converted as for a shift. `w.rotl`, `w.rotr`. Wasm takes the amount modulo the width, as the specification of `rotate_right` does, so nothing is masked (step 8) |
 | `Eq`, `Ne`, `Lt`, `Le`, `Gt`, `Ge` | `Bool`, integers | The signed or unsigned comparison. Result `Bool` |
 | `ThreeWay` | integers | `(a > b) - (a < b)`. Result `I8` |
 | `Min`, `Max` | `Strict`; integers | `[b][a][b][a]`, a comparison, `select` |
@@ -462,7 +466,7 @@ Each line is the text after `unsupported MIR: `. A form enters this backend only
 
 **Operands.** `WideConstant`; `an aggregate operand`; `a constant of an aggregate type`.
 
-**Operators.** `Unary {op} on {class}`, `Binary {name} in {mode} mode on {class}`, `a cast from {class} to {class}`, `a shift by a {class}`. In words: every comparison and operator on pointers; `Div` in `Wrapping` mode on `I32` and `I64`; checked modes; saturating forms other than unsigned 64-bit; leading-zero and population counts; every operator on 128-bit integers and floats.
+**Operators.** `Unary {op} on {class}`, `Binary {name} in {mode} mode on {class}`, `a cast from {class} to {class}`, `a shift by a {class}`. In words: every comparison and operator on pointers; `Div` in `Wrapping` mode on `I32` and `I64`; checked modes; saturating forms other than unsigned 64-bit; leading-zero and population counts; rotates of 8 and 16 bits, because Wasm rotates only 32 and 64; every operator on 128-bit integers and floats.
 
 **Intrinsics.** `the intrinsic {name}` for all not in 7.8, among them every system call but `report`, `Offset` and `Distance`; `Fetch with {operator}` for all but a wrapping add; `a Transmute from {class} to {class}` for all but aggregate to value.
 
@@ -589,10 +593,14 @@ The table is closed (rule R19). The import's module is `ic0` and its name is the
 | 5 | `ic0_msg_reject` | `(i64, i64) -> ()` |
 | 6 | `ic0_debug_print` | `(i64, i64) -> ()` |
 | 7 | `ic0_performance_counter` | `(i32) -> i64` |
+| 8 | `ic0_msg_caller_size` | `() -> i64` (step 8) |
+| 9 | `ic0_msg_caller_copy` | `(i64, i64, i64) -> ()` (step 8) |
+| 10 | `ic0_time` | `() -> i64` (step 8) |
 
 - **An import function is the import.** A call of it becomes a `call` of the Wasm import with the row's signature. Its MIR body is never lowered.
 - An import function fits its row if no parameter and no result is an aggregate and its Wasm signature is the row's.
 - A module imports row 0 always, as import 0, and then only the rows that the walk reached, in the table's order. Every canister can reach a panic, and a fixed place for `ic0.trap` keeps the numbering simple.
+- A new row goes to the end of the table. A module that calls none of the new rows then keeps its import section, byte for byte (rule R18). Rows 8 to 10 came that way.
 - On the default path the optimizer inlines an import function's body, which is one call of an adapter without MIR. So every function that an import function's body calls directly gets the same row. The one resolver of 10.3 then says "import" for both.
 
 ### 11.5 A canister's module
@@ -636,7 +644,7 @@ State is held in statics: an atomic for a scalar, an `ic0::State<T>` for a value
 
 ### 11.8 The library `ic0`
 
-`canisters/ic0.rt` is test support for the canisters of this folder, not a published library. It declares the eight imports and offers:
+`canisters/ic0.rt` is test support for the canisters of this folder, not a published library. It declares the eleven imports and offers:
 
 | Item | What it does |
 |---|---|
@@ -648,6 +656,8 @@ State is held in statics: an atomic for a scalar, an `ic0::State<T>` for a value
 | `print(text: &[u8])` | `debug_print` |
 | `performance_counter(kind: u32) -> u64` | Kind 0: instructions of the message so far |
 | `trap(text: &[u8]) -> !` | `ic0.trap` |
+| `caller(buffer: &mut [u8; MAX_PRINCIPAL]) -> usize` | Copies the principal that sent the message to the start of the buffer and gives its size. `MAX_PRINCIPAL` is 29, the longest principal. Traps with `caller too long` on a longer one (step 8) |
+| `time() -> u64` | The time, in nanoseconds since 1970 (step 8) |
 | `le_bytes`, `from_le_bytes` | A `u64` to and from eight little-endian bytes |
 | `State<T>` with `new` (`const`) and `with` | A value kept between messages in a static, behind a `RefCell`. A `with` inside a `with` panics instead of aliasing (step 6) |
 
@@ -904,7 +914,7 @@ The numbers are those of the step documents, because the code cites them. "Produ
 | R15 | product | Nothing is cached by function alone; everything belongs to an instance |
 | R16 | product | Count instances in the walk and refuse more than 50,000 |
 | R17 | product | The tool does not optimise: no merging of instances, no removal of branches, no inlining |
-| R18 | task | A step does not change a module that exists. Keep every module and dump before the first task and compare the bytes at the end. A step's document may name an exception |
+| R18 | task | A step does not change a module that exists. Keep every module and dump before the first task and compare the bytes at the end. A step's document may name an exception. A dump may differ where the module does not: it prints a type by its index in the table of all crates, and that index moves when a crate among the MIR files gains a type. Then the module decides |
 | R19 | product | The table of the system API is closed. A function enters it only with a canister that calls it and a case that passes |
 | R20 | product | PocketIC decides. Validation, `wasmtime` or reading a module do not show that a canister works |
 | R21 | task | A form that `SPEC-step-3.md` designed in its sections 8.6 to 8.9 and left refused may come in when a program or canister of the step reaches it. Use that design |
@@ -932,8 +942,8 @@ The test programs are in `tests/programs/`, their lists in `tests/BUILD.bazel`.
 
 | List | Count | Meaning |
 |---|---|---|
-| `PROGRAMS` | 83 | Name and expected status. Each runs natively and in the interpreter |
-| `WASM` | 83 | The names compiled to Wasm, on both paths |
+| `PROGRAMS` | 85 | Name and expected status. Each runs natively and in the interpreter |
+| `WASM` | 85 | The names compiled to Wasm, on both paths |
 | `TRAPS` | 2 | `overflow`, `heap_abort`: must trap with `unreachable` |
 | `HEAP` | 9 | Programs that also depend on `//library/alloc` and `//library/bump` |
 | `HEAP_LIBRARY` | 1 | `heap_program`, which depends on `//library/alloc` and `//library/heap` (step 7) |
@@ -944,6 +954,8 @@ The test programs are in `tests/programs/`, their lists in `tests/BUILD.bazel`.
 A program's result is the `U8` that `main` returns. It is the process status natively and the number `wasmtime` prints. A program passes when all hosts and all four builds give the expected number.
 
 Two programs test the page runtime on all three hosts (step 7). `page_reuse` maps, unmaps and maps again through the intrinsics, also a part of a mapping, and checks that a reused range is zeros and that its neighbours keep their bytes. `heap_program` has `heap::Heap` as its allocator: it makes and drops vectors of many sizes, more large ones at a time than `heap` keeps, and calls `heap::trim()`. On a host that never reuses pages both still pass: they show that reuse is right, and the canister `pool` and the memory bounds show that it happens.
+
+Two programs came with step 8. `rotates` rotates 32- and 64-bit integers, signed and unsigned, and a `usize`, by amounts below, at and above the width. `repeat_fill` makes eight arrays and reads all of them only after all are made, so that a fill of the wrong length shows as a changed neighbour. Seven of its `Repeat`s become a `memory.fill`, one of them of 0 bytes; two stay loops, a constant whose bytes differ and an array of arrays.
 
 ### 16.2 Canisters
 
@@ -958,6 +970,7 @@ Two programs test the page runtime on all three hosts (step 7). `page_reuse` map
 | `buffer`, `buffer_heap` | A heap that lives for one message: `Vec`, `Box`, sorting |
 | `journal`, `journal_heap` | A `Vec<u8>` kept between messages: persistence, rollback, out of memory, reuse. `journal_heap` `spread` keeps 20 vectors of 300,000 bytes alive at once, so that `heap` unmaps (step 7) |
 | `pool` | The page runtime, without an allocator (step 7). Its direct methods call the runtime's functions: 2 MiB alignment, the same address after unmapping, zeros after reuse, unmapping a part, merging, wrong calls, a size too large, a full table, a full table whose ranges fit no request for 2 MiB, and `cost`. Its `i_` methods do the same through the intrinsics, and show that the tool sends them to the runtime |
+| `context` | The caller and the time, without an allocator (step 8). `caller` replies with the sender's principal: the anonymous one, the empty one of the management canister, and an ordinary one as a query and as an update. `recent`, `stamp` and `minute` show that the time is a real clock and that it moves by what `advance` says, to the second |
 | `generic` | Only for `measure.sh` |
 
 `buffer` and `journal` use `bump`; the `_heap` copies use `heap`. The test programs of 16.1 that allocate use `bump`, except `heap_program`. Eight more crates are refused by the tool and test its refusals, among them `refuses_no_allocator`. The two tests `refuses_no_runtime` compile `buffer_heap` without the page runtime's MIR files, one on each path.
@@ -971,11 +984,15 @@ install ID MODULE ARGUMENT
 query|update ID METHOD ARGUMENT reply BYTES
 query|update ID METHOD ARGUMENT reject CODE TEXT
 memory ID max BYTES
+advance SECONDS
 ```
 
 - `ARGUMENT` and `BYTES` are lower-case hex, or `-` for none. `reply *` takes any reply and prints it.
 - `CODE` is the reject code. `TEXT` is the rest of the line; the reject message has to contain it. `*` takes any message.
 - `memory` passes if the canister's memory size is at most the bound, and prints the size. (step 6)
+- `query` or `update` may be followed by `@PRINCIPAL`, as in `update@aaaaa-aa`: the textual principal that sends the call. Without it the sender is the anonymous principal. (step 8)
+- `advance` moves PocketIC's time on by that many seconds and then lets it tick. (step 8)
+- **All cases of the file share one PocketIC, and so one clock.** A section that advances the clock changes what every later section sees. `context` moves it on by more than a day, so its section is the last one, and a new section goes before it.
 - The runner prints `ok {line number}: {line}` or `FAILED {line number}: {line} got {what came}`. Its status is 0, 1 for a failed case, 2 for bad arguments.
 
 ### 16.4 The scripts
@@ -988,16 +1005,16 @@ All three run from `rattle/`, outside Bazel's sandbox, and go on after a failure
 | `canisters/check.sh` | Each module valid in all four builds. Every case in all four builds. The same bytes from two runs. Four dumps, one of them `journal_heap`'s with the two `page runtime:` lines. That the release build and the plain build give the same replies; counts of `cost` and memory sizes are left out, because both depend on the code |
 | `canisters/measure.sh` | Prints the tables of section 17 and `ok measure`. Fails unless the release sort takes at most a fifth of the plain build after `wasm-opt`; unless the memory of `journal_heap` is the same after the third round as after the first, for fill and clear, for `churn` and for `spread`; and unless its memory after the first fill is at most `MEMORY_HEAP_FILLED`, 8,600,932 bytes, in every build |
 
-### 16.5 Counts at `304655e8a`
+### 16.5 Counts at `e47b7d39b`
 
 | Check | Count | Made of |
 |---|---|---|
-| `bazel test //tools/wasm/...` | 275 tests | |
-| `tests/check.sh` | 352 `ok` lines | 85 names in 4 builds, 4 instance counts, 6 determinism, 2 crate name |
-| `canisters/check.sh` | 716 `ok` lines | 11 modules and 164 cases in 4 builds, 11 determinism, 4 dumps, 1 same replies |
+| `bazel test //tools/wasm/...` | 281 tests | |
+| `tests/check.sh` | 360 `ok` lines | 87 names in 4 builds, 4 instance counts, 6 determinism, 2 crate name |
+| `canisters/check.sh` | 793 `ok` lines | 12 modules and 182 case lines in 4 builds, 12 determinism, 4 dumps, 1 same replies |
 | `canisters/measure.sh` | `ok measure` | |
 
-At `9b6589e33`, the end of step 6, the counts were 267, 344 and 594.
+At `9b6589e33`, the end of step 6, the counts were 267, 344 and 594. At `304655e8a`, the end of step 7, they were 275, 352 and 716.
 
 ## 17. Measuring
 
@@ -1041,19 +1058,38 @@ A message that maps pages with `bump` costs about 940 instructions more than bef
 
 The fix after the review (`304655e8a`) made growing a little cheaper, because it inserts and takes once less: `buffer` `boxes` with 1 box 3,871 → 3,670, `journal` `fill` 4,843,250 → 4,842,647, `journal_heap` `fill`, first round 4,889,619 → 4,889,180. The count of record stayed 186,778.
 
-Memory in bytes, release build. The rows of step 7 are from `db6e32fc5`; at `304655e8a` the module is 255 bytes larger, so the first fill reads 6,341,571 and `spread` 18,400,195:
+Step 8 at `e47b7d39b`, release build. Its column holds two changes: the fix of `map_pages` above, and step 8's fills.
+
+| Measurement | Step 7 (`db6e32fc5`) | Step 8 |
+|---|---|---|
+| `generic` `sort`, kernel: the count of record | 186,778 | 186,778 |
+| `library` `cost`, the same sort | 189,300 | 188,433 |
+| `buffer` `sorted`, 64 descending bytes | 188,011 | 186,945 |
+| `buffer` `boxes`, 1 box | 3,871 | 3,538 |
+| `buffer` `boxes`, 1,001 boxes | 112,903 | 112,570 |
+| `buffer` `squares`, 100,000 numbers | 6,164,359 | 6,163,021 |
+| `journal` `fill`, 100,000 bytes (`bump`) | 4,843,250 | 4,842,766 |
+| `journal_heap` `fill`, first round (`heap`) | 4,889,619 | 4,889,301 |
+| `journal_heap` `fill`, later rounds | 4,701,751 | 4,701,870 |
+
+What the fills did alone was measured before the fix came in: `library` `cost` fell by 867, `buffer` `sorted` by 865, and each `boxes` and `squares` row by 132. A fill costs 1 to 2 instructions a byte where the loop costs about 18 an element, so an array of bytes gains most and an array of `u64` little. `fill` of `journal` and `journal_heap` rose by about 120 instructions in 4.8 million; why is not found. The count of record did not move, because the sort makes no array between the counter's reads. Rotates have no row here, because no canister of `measure.sh` rotates.
+
+Release modules at `e47b7d39b`, in bytes: `context` 613, `pool` 4,653, `journal_heap` 37,063, `buffer_heap` 38,746.
+
+Memory in bytes, release build, at `e47b7d39b`:
 
 | Canister | After install | After the first fill of 100,000 | After `churn` 10 | After `spread` 20 |
 |---|---|---|---|---|
-| `journal` (`bump`) | 1,200,862 | 1,594,078 | 2,249,438 | |
-| `journal_heap` (`heap`) | 1,295,044 | 6,341,316 | 8,438,468 | 18,399,940 |
+| `journal` (`bump`) | 1,200,885 | 1,594,101 | 2,249,461 | |
+| `journal_heap` (`heap`) | 1,295,013 | 6,341,285 | 8,438,437 | 18,399,909 |
+| `journal_heap` at `db6e32fc5`, step 7 before its fix | 1,295,044 | 6,341,316 | 8,438,468 | 18,399,940 |
 | `journal_heap` at the end of step 6 | 1,292,117 | 27,309,909 | 29,407,061 | 39,894,238, then 2 MiB more each round |
 
-Each number of step 7 is the same after three rounds. A memory size takes in the module's code, so it differs a little from build to build. Calculated from these sizes, `journal_heap` has 19 Wasm pages after install, 96 after the first fill and 128 after `churn`.
+Each number of steps 7 and 8 is the same after three rounds. A memory size takes in the module's code, so it differs a little from build to build. Calculated from these sizes, `journal_heap` has 19 Wasm pages after install, 96 after the first fill and 128 after `churn`.
 
 Read from these: the MIR optimizer is worth a factor of about ten on generic code, `wasm-opt` another third; `heap` costs 1 % more instructions than `bump` on the first fill and less afterwards; `heap` starts with more memory than `bump`, because it takes it in segments of 2 MiB.
 
-`NOTES-step-6.md` has all rows of step 6, the counts on 16.1.0 and what a single page touch costs. `NOTES-step-7.md` has the rows that step 7 changed, in all four builds where it measured them, and what the new checks gave on the tool of step 6.
+`NOTES-step-6.md` has all rows of step 6, the counts on 16.1.0 and what a single page touch costs. `NOTES-step-7.md` has the rows that step 7 changed, in all four builds where it measured them, and what the new checks gave on the tool of step 6. `NOTES-step-8.md` has the rows that step 8 changed, the fill counts of every module that changed, and in part 8 the release rows at its tip. `NOTES-rotate-fill.md` has what rotates and fills gave on the benchmark's SHA-256.
 
 ## 18. Limits, and what later steps add
 
@@ -1065,7 +1101,7 @@ Read from these: the MIR optimizer is worth a factor of about ten on generic cod
 | Memory never shrinks; `RemapPages` gives null | Section 13.4 |
 | Upgrades lose all state | No stable memory, no upgrade hooks among the entry points |
 | No calls to other canisters | No `ic0.call_*` rows; this includes the management canister |
-| System API of eight rows | No caller, time, cycles, certified data or stable memory |
+| System API of eleven rows | No cycles, certified data or stable memory |
 | Entry points | `canister_init`, updates and queries only |
 | No Candid | Arguments and replies are raw bytes |
 | No 128-bit integers, no floats, no SIMD | Refused |
@@ -1088,13 +1124,15 @@ The order is not decided.
 
 **The Internet Computer.** Upgrades and stable memory; calls to other canisters; more rows of the system API; other entry points; Candid; a canister library in `rattle/library` in place of `ic0.rt`.
 
-**The language.** 128-bit integers, floats, frames aligned above 16, the bit counts and saturating forms that step 3 designed.
+**The language.** 128-bit integers, floats, frames aligned above 16, the bit counts and saturating forms that step 3 designed. The checked modes of the arithmetic operators, which a ledger has to work around with comparisons today. Rotates of 8 and 16 bits.
 
 **Cost.** Reuse of frame slots, small aggregates in Wasm locals, merging equal instances, a 32-bit memory variant.
 
 ### 18.3 Not covered here
 
-Side branches of the fork hold work that is not part of this document: proofs of the test programs, a Candid decoder and encoder, an ICRC-1 ledger with three more system API rows, changes to the lowering of rotates and fills, and the benchmarks against Motoko.
+Side branches of the fork hold work that is not part of this document: proofs of the test programs, a Candid decoder and encoder with a demo canister, an ICRC-1 ledger, and the benchmarks against Motoko.
+
+The branch `wasm-backend-icrc1` holds the Candid crate and the ledger. It is not merged into the line of steps; it is kept on top of the newest step. Step 8 took from it what is general: the three system API rows, `caller` and `time`, and the runner's sender and `advance`. The runner's Candid text for arguments and replies and its `$START` and `$NOW` stay on that branch. The branch with the rotates and fills is part of step 8.
 
 ## 19. The step documents
 
@@ -1107,6 +1145,7 @@ Side branches of the fork hold work that is not part of this document: proofs of
 | 5 | The MIR optimizer in front; the release build as the default | `SPEC-step-5.md`, `NOTES-step-5.md` |
 | 6 | The heap: allocators, pages, thread locals, function pointer values | `SPEC-step-6.md`, `NOTES-step-6.md` |
 | 7 | The page runtime behind `MapPages` and `UnmapPages` | `BRIEF-step-7.md`, `NOTES-step-7.md` |
+| 8 | Rotates of 32 and 64 bits; a constant array as one `memory.fill`; the caller and the time | `BRIEF-step-8.md`, `NOTES-step-8.md`, `NOTES-rotate-fill.md` |
 
 Each step's spec holds the reasons, the alternatives that were not taken, the task list and the stop conditions. From step 7 on a step has a short brief in place of a spec, and this document is changed with it. Each step's notes hold what was built differently, the real dumps and every measured number. `SPEC-step-3.md` sections 8.6 to 8.10 hold designs that are not built yet; rule R21 points there.
 
