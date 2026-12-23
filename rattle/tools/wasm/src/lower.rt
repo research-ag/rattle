@@ -287,6 +287,9 @@ fn lower(it: &program::Instance<'_>, context: &Context<'_>, table: &mut Types<'_
         fp,
         t32,
         t64,
+        bulk_locals: None,
+        spare: t64 + 1,
+        extra: Vec::new(),
         result_pointer,
         context,
         code: Code::new(),
@@ -308,6 +311,7 @@ fn lower(it: &program::Instance<'_>, context: &Context<'_>, table: &mut Types<'_
         return Err(String::from("internal error: the frame's plan and the body disagree"));
     }
     lowering.code.op(op::UNREACHABLE);
+    variables.extend(lowering.extra.iter().copied());
     Ok(Function {
         parameters: signature.parameters,
         results: signature.results,
@@ -333,6 +337,12 @@ struct Lowering<'c, 't, 'a> {
     fp: u32,
     t32: u32,
     t64: u32,
+    /// The Wasm locals of a `Bulk` copy or fill whose size may be 0: its two `i64` pointers, or its target and its
+    /// `i32` byte. They come after all others, in a function that has such a `Bulk`, and are added on its first.
+    bulk_locals: Option<(u32, u32, u32)>,
+    /// The Wasm local that the next of those gets, and their types.
+    spare: u32,
+    extra: Vec<ValType>,
     /// The Wasm local that holds the address for an aggregate result.
     result_pointer: Option<u32>,
     context: &'c Context<'c>,
@@ -340,6 +350,14 @@ struct Lowering<'c, 't, 'a> {
     /// One entry for each open `block`, `loop` and `if`: whether it is a MIR `Block` or `Loop`.
     frames: Vec<bool>,
     result: Class,
+}
+
+/// Whether an operand is a constant other than 0, such as the size of a `Bulk` that needs no guard.
+fn is_positive_constant(operand: Operand) -> bool {
+    match operand {
+        Operand::Constant(_, bits) => bits != 0,
+        _ => false,
+    }
 }
 
 /// The name of an operator, and of its mode if it has one.
@@ -1771,14 +1789,33 @@ impl<'c, 't, 'a> Lowering<'c, 't, 'a> {
             return Err(format!("Bulk into a local of {class:?}"));
         }
         match bulk {
+            // Wasm checks the range of `memory.fill` and `memory.copy` also for a size of 0, and traps if it is past
+            // the memory, while a `Bulk` of 0 bytes asks nothing of its pointers. So unless the size is a constant
+            // above 0, the operands go to locals, in their order, and the instruction runs only for a size above 0.
             BulkOp::FillBytes => {
                 let [to, byte, size] = list.as_slice() else {
                     return Err(String::from("Bulk FillBytes without three operands"));
                 };
+                if is_positive_constant(*size) {
+                    self.operand_of(Class::Pointer, *to)?;
+                    self.operand_of(Class::Int(IntTy::U8), *byte)?;
+                    self.operand_of(Class::Int(IntTy::U64), *size)?;
+                    self.code.memory_fill();
+                    return Ok(());
+                }
+                let (target, _, value) = self.bulk_locals();
                 self.operand_of(Class::Pointer, *to)?;
+                self.code.local_set(target);
                 self.operand_of(Class::Int(IntTy::U8), *byte)?;
+                self.code.local_set(value);
                 self.operand_of(Class::Int(IntTy::U64), *size)?;
+                self.code.local_set(self.t64);
+                self.skip_if_empty();
+                self.code.local_get(target);
+                self.code.local_get(value);
+                self.code.local_get(self.t64);
                 self.code.memory_fill();
+                self.code.op(op::END);
                 Ok(())
             }
             // Section 8.4 of `SPEC-step-6.md`: the target first, then the source and the size in bytes, as the
@@ -1789,14 +1826,52 @@ impl<'c, 't, 'a> Lowering<'c, 't, 'a> {
                 let [to, from, size] = list.as_slice() else {
                     return Err(format!("Bulk {bulk:?} without three operands"));
                 };
+                if is_positive_constant(*size) {
+                    self.operand_of(Class::Pointer, *to)?;
+                    self.operand_of(Class::Pointer, *from)?;
+                    self.operand_of(Class::Int(IntTy::U64), *size)?;
+                    self.code.memory_copy();
+                    return Ok(());
+                }
+                let (target, source, _) = self.bulk_locals();
                 self.operand_of(Class::Pointer, *to)?;
+                self.code.local_set(target);
                 self.operand_of(Class::Pointer, *from)?;
+                self.code.local_set(source);
                 self.operand_of(Class::Int(IntTy::U64), *size)?;
+                self.code.local_set(self.t64);
+                self.skip_if_empty();
+                self.code.local_get(target);
+                self.code.local_get(source);
+                self.code.local_get(self.t64);
                 self.code.memory_copy();
+                self.code.op(op::END);
                 Ok(())
             }
             other => Err(format!("Bulk {other:?}")),
         }
+    }
+
+    /// The locals of a `Bulk` whose size may be 0, added to the function on its first.
+    fn bulk_locals(&mut self) -> (u32, u32, u32) {
+        if let Some(locals) = self.bulk_locals {
+            return locals;
+        }
+        let locals = (self.spare, self.spare + 1, self.spare + 2);
+        self.spare += 3;
+        self.extra.push(ValType::I64);
+        self.extra.push(ValType::I64);
+        self.extra.push(ValType::I32);
+        self.bulk_locals = Some(locals);
+        locals
+    }
+
+    /// Opens a `block` that is left at once when the size in `t64` is 0. The caller ends it.
+    fn skip_if_empty(&mut self) {
+        self.code.begin(op::BLOCK);
+        self.code.local_get(self.t64);
+        self.code.op(op::I64_EQZ);
+        self.code.br_if(0);
     }
 
     /// The class of an atomic's value: a `Bool`, an integer or a pointer.

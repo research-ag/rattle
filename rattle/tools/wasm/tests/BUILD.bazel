@@ -98,6 +98,9 @@ PROGRAMS = [
     ("copy_overlap", 40),
     ("saturating", 41),
     ("trailing_zeros", 42),
+    # Step 6, review of PR 8: a copy and a fill of 0 bytes at a pointer past the memory
+    ("copy_empty", 47),
+    ("fill_empty", 48),
     ("fn_pointer", 43),
 ]
 
@@ -115,7 +118,7 @@ HEAP = [
     "heap_abort",
 ]
 
-CONST_EVAL = ["statics", "static_ref", "atomics", "static_repeat", "refuses_four_gib", "drop_glue", "max_strict", "copy_overlap", "saturating", "trailing_zeros"]
+CONST_EVAL = ["statics", "static_ref", "atomics", "static_repeat", "refuses_four_gib", "drop_glue", "max_strict", "copy_overlap", "saturating", "trailing_zeros", "copy_empty", "fill_empty"]
 
 # The programs that `mir_to_wasm` compiles so far. It grows task by task, up to all of `PROGRAMS`.
 WASM = [name for name, _ in PROGRAMS[:17]] + [
@@ -188,6 +191,9 @@ WASM = [name for name, _ in PROGRAMS[:17]] + [
     "saturating",
     "trailing_zeros",
     "fn_pointer",
+    # Step 6, review of PR 8
+    "copy_empty",
+    "fill_empty",
     # Step 6, T3: programs that allocate
     "boxed",
     "vec_box",
