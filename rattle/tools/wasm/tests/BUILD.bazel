@@ -233,6 +233,7 @@ WASM = [name for name, _ in PROGRAMS[:17]] + [
     "rotates_narrow",
     "checked_mul",
     "saturating_all",
+    "carrying",
 ]
 
 [

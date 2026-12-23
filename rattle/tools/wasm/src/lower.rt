@@ -1798,18 +1798,25 @@ impl<'c, 't, 'a> Lowering<'c, 't, 'a> {
         let Class::Int(it) = scalar else {
             return Err(refused);
         };
+        // Section 3 of the brief: what a program reaches. The carry of `OverflowingAdd` and `OverflowingSub` is a
+        // third operand, a `Bool`; `WideningMul` has two addends.
         let supported = match wide {
             WideOp::OverflowingMul => list.len() == 2,
-            _ => false,
+            WideOp::OverflowingAdd | WideOp::OverflowingSub => list.len() == 3 && it == IntTy::U64,
+            WideOp::WideningMul => list.len() == 4 && !it.is_signed(),
+            WideOp::WideningCarrylessMul => false,
         };
         if !supported {
             return Err(refused);
         }
-        for &operand in &list[1..] {
-            let found = self.operand_type(operand)?;
-            if found != scalar {
+        let mut index = 1;
+        while index < list.len() {
+            let found = self.operand_type(list[index])?;
+            let expected = if index == 2 && list.len() == 3 { Class::Bool } else { scalar };
+            if found != expected {
                 return Err(format!("an operand of {found:?} in a Wide of {scalar:?}"));
             }
+            index += 1;
         }
         // The pair: two fields of variant 0, of the target's size.
         let Class::Memory(built) = self.class(pair)? else {
@@ -1821,10 +1828,23 @@ impl<'c, 't, 'a> Lowering<'c, 't, 'a> {
         let (offset_0, field_0) = types::field(self.table, built, 0, 0)?;
         let (offset_1, field_1) = types::field(self.table, built, 0, 1)?;
         let (class_0, class_1) = (types::class_of(self.table, field_0)?, types::class_of(self.table, field_1)?);
-        if class_0 != scalar || class_1 != Class::Bool {
+        // For `WideningMul` field 0 is the unsigned type of `T`'s width, which is `T`: no signed type comes in.
+        let flag = if matches!(wide, WideOp::WideningMul) { scalar } else { Class::Bool };
+        if class_0 != scalar || class_1 != flag {
             return Err(format!("a Wide into a pair of {class_0:?} and {class_1:?}"));
         }
         let (a, b) = (list[0], list[1]);
+        match wide {
+            WideOp::OverflowingAdd | WideOp::OverflowingSub => {
+                self.carrying(target, wide, scalar, (offset_0, offset_1), a, b, list[2])?;
+                return self.write_tag(target, built, 0);
+            }
+            WideOp::WideningMul => {
+                self.widening_mul(target, scalar, (offset_0, offset_1), &list)?;
+                return self.write_tag(target, built, 0);
+            }
+            _ => {}
+        }
         match int_bits(it) {
             // Section 6.2: the exact product fits a wider Wasm type, and the flag says whether it differs from the
             // wrapped value.
@@ -1899,6 +1919,127 @@ impl<'c, 't, 'a> Lowering<'c, 't, 'a> {
             }
         }
         self.write_tag(target, built, 0)
+    }
+
+    /// `OverflowingAdd` and `OverflowingSub` with a carry, on `U64` (section 6.4 of the brief): `a + b + c` or
+    /// `a - b - c`, and whether it doesn't fit. Uses `X1` and `t64`.
+    fn carrying(&mut self, target: u32, wide: WideOp, scalar: Class, offsets: (u64, u64), a: Operand, b: Operand, c: Operand) -> Result<(), String> {
+        let (x1, _) = self.high_locals();
+        let add = matches!(wide, WideOp::OverflowingAdd);
+        let opcode = if add { op::I64_ADD } else { op::I64_SUB };
+        self.operand_of(scalar, a)?;
+        self.operand_of(scalar, b)?;
+        self.code.op(opcode);
+        self.code.local_tee(x1);
+        self.operand_of(Class::Bool, c)?;
+        self.code.op(op::I64_EXTEND_I32_U);
+        self.code.op(opcode);
+        self.code.local_set(self.t64);
+        self.field_address(target, offsets.0)?;
+        self.code.local_get(self.t64);
+        self.store_value(scalar)?;
+        self.field_address(target, offsets.1)?;
+        if add {
+            self.code.local_get(x1);
+            self.operand_of(scalar, a)?;
+            self.code.op(op::I64_LT_U);
+            self.code.local_get(self.t64);
+            self.code.local_get(x1);
+            self.code.op(op::I64_LT_U);
+        } else {
+            self.operand_of(scalar, a)?;
+            self.operand_of(scalar, b)?;
+            self.code.op(op::I64_LT_U);
+            self.code.local_get(x1);
+            self.operand_of(Class::Bool, c)?;
+            self.code.op(op::I64_EXTEND_I32_U);
+            self.code.op(op::I64_LT_U);
+        }
+        self.code.op(op::I32_OR);
+        self.store_value(Class::Bool)
+    }
+
+    /// `WideningMul` with two addends, unsigned (section 6.5 of the brief): `a * b + c + d` in two halves, the low one
+    /// first. The sum always fits twice the width.
+    fn widening_mul(&mut self, target: u32, scalar: Class, offsets: (u64, u64), list: &[Operand]) -> Result<(), String> {
+        let Class::Int(it) = scalar else {
+            return Err(format!("internal error: WideningMul on {scalar:?}"));
+        };
+        let width = int_bits(it);
+        let (a, b) = (list[0], list[1]);
+        match width {
+            8 | 16 => {
+                self.operand_of(scalar, a)?;
+                self.operand_of(scalar, b)?;
+                self.code.op(op::I32_MUL);
+                for &addend in &list[2..] {
+                    self.operand_of(scalar, addend)?;
+                    self.code.op(op::I32_ADD);
+                }
+                self.code.local_set(self.t32);
+                self.field_address(target, offsets.0)?;
+                self.code.local_get(self.t32);
+                self.code.i32_const(if width == 8 { 255 } else { 65535 });
+                self.code.op(op::I32_AND);
+                self.store_value(scalar)?;
+                self.field_address(target, offsets.1)?;
+                self.code.local_get(self.t32);
+                self.code.i32_const(width as i32);
+                self.code.op(op::I32_SHR_U);
+                self.store_value(scalar)
+            }
+            32 => {
+                self.operand_of(scalar, a)?;
+                self.code.op(op::I64_EXTEND_I32_U);
+                self.operand_of(scalar, b)?;
+                self.code.op(op::I64_EXTEND_I32_U);
+                self.code.op(op::I64_MUL);
+                for &addend in &list[2..] {
+                    self.operand_of(scalar, addend)?;
+                    self.code.op(op::I64_EXTEND_I32_U);
+                    self.code.op(op::I64_ADD);
+                }
+                self.code.local_set(self.t64);
+                self.field_address(target, offsets.0)?;
+                self.code.local_get(self.t64);
+                self.code.op(op::I32_WRAP_I64);
+                self.store_value(scalar)?;
+                self.field_address(target, offsets.1)?;
+                self.code.local_get(self.t64);
+                self.code.i64_const(32);
+                self.code.op(op::I64_SHR_U);
+                self.code.op(op::I32_WRAP_I64);
+                self.store_value(scalar)
+            }
+            // The high half in X1 and the low one in X2; each addend carries into X1 when the low half wraps.
+            _ => {
+                let (x1, x2) = self.high(scalar, a, b)?;
+                self.operand_of(scalar, a)?;
+                self.operand_of(scalar, b)?;
+                self.code.op(op::I64_MUL);
+                self.code.local_set(x2);
+                for &addend in &list[2..] {
+                    self.code.local_get(x1);
+                    self.code.local_get(x2);
+                    self.operand_of(scalar, addend)?;
+                    self.code.op(op::I64_ADD);
+                    self.code.local_tee(self.t64);
+                    self.code.local_get(x2);
+                    self.code.op(op::I64_LT_U);
+                    self.code.op(op::I64_EXTEND_I32_U);
+                    self.code.op(op::I64_ADD);
+                    self.code.local_set(x1);
+                    self.code.local_get(self.t64);
+                    self.code.local_set(x2);
+                }
+                self.field_address(target, offsets.0)?;
+                self.code.local_get(x2);
+                self.store_value(scalar)?;
+                self.field_address(target, offsets.1)?;
+                self.code.local_get(x1);
+                self.store_value(scalar)
+            }
+        }
     }
 
     /// Pushes the address of a field of an aggregate local.
