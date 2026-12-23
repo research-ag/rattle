@@ -193,6 +193,9 @@ memory pi max 6000000
 update pi i_churn 6400000000000000 reply -
 memory pi max 6000000
 
+# context stays the last section: all cases share one PocketIC, and this section moves its clock on by more than a
+# day, so a section after it that writes times relative to the runner's start would find them out of date. A new
+# section goes before it.
 # context: the caller and the time (step 8). Without a sender the caller is the anonymous principal, 04; the
 # management canister aaaaa-aa has no bytes; rrkah-fqaaa-aaaaa-aaaaq-cai is 00000000000000010101.
 install cx context -
