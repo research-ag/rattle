@@ -145,3 +145,40 @@ The user asked for it in the planning session: the general pieces of `wasm-backe
 **R18.** Against the files of `94b2c8172` built here, every existing module is byte for byte the same; only `context`'s two modules are new. Three existing dumps changed, all on the plain path: `dump-canister-plain` of `buffer`, `buffer_heap` and `library`. In each, the three `MaybeUninit(Concrete { index: N })` lines of a function's terms print an index 2 higher: the index of a type in the crate graph's table, which now holds two more types from `ic0`. No instruction, size or local changed. Since the modules are the same, every measure row is the same; the count of record is 186,778.
 
 **Checks**, all exit 0: `bazel test //tools/wasm/...` 281; `tests/check.sh` 360 `ok`; `canisters/check.sh` 793 `ok` (716, plus 18 case lines of `context`, four of them `advance`, in four builds, plus its four validations and one determinism check); `measure.sh` `ok measure`.
+
+## 8. The final numbers
+
+`measure.sh` at the tip of this step, release build (the default path, then `wasm-opt -O3 --optimize-instructions --enable-memory64 --enable-bulk-memory`), PocketIC 15.0.0. Measured with part 7's change; its modules are byte for byte those of `94b2c8172`, so the numbers hold for both. They are after the `map_pages` fix of step 7 (`NOTES-step-7.md` part 6), which part 4 is from before.
+
+| Row | Release |
+|---|---|
+| `sort` descending (the count of record) | 186,778 |
+| `sum` random | 2,099 |
+| `max` random | 4,654 |
+| `sum_loop` random | 1,587 |
+| `max_plain` random | 4,541 |
+| `library` `cost` | 188,433 |
+| `buffer` `sorted`, 64 descending bytes | 186,945 |
+| `buffer` `boxes`, n = 1 | 3,538 |
+| `buffer` `boxes`, n = 1,001 | 112,570 |
+| `buffer` `squares`, n = 1,000 | 66,459 |
+| `buffer` `squares`, n = 100,000 | 6,163,021 |
+| `journal` `fill` 100,000 | 4,842,766 |
+| `journal` memory after install, bytes | 1,200,885 |
+| `journal` memory after `fill` 100,000 | 1,594,101 |
+| `journal` memory after `churn` 10 | 2,249,461 |
+| `journal_heap` `fill` 100,000, round 1 | 4,889,301 |
+| `journal_heap` `fill` 100,000, rounds 2 and 3 | 4,701,870 |
+| `journal_heap` memory after install | 1,295,013 |
+| `journal_heap` memory after `fill`, rounds 1 to 3 | 6,341,285 |
+| `journal_heap` memory after `churn` 10, rounds 1 to 3 | 8,438,437 |
+| `journal_heap` memory after `spread` 20, rounds 1 to 3 | 18,399,909 |
+
+Module sizes in bytes, the tool's module and after the same `wasm-opt` (computed for this part, not by `measure.sh`):
+
+| Canister | Tool | Release |
+|---|---|---|
+| `context` | 863 | 613 |
+| `pool` | 9,894 | 4,653 |
+| `journal_heap` | 199,760 | 37,063 |
+| `buffer_heap` | 203,682 | 38,746 |
