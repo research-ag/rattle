@@ -243,3 +243,19 @@ canister_refusal_test(
     error = "error: alloc::alloc::give_back: calls a function that has no MIR",
     optimized = False,
 )
+
+# `BRIEF-step-7.md` section 7.4: a canister that allocates, without the page runtime's MIR files, on both paths.
+canister_refusal_test(
+    name = "refuses_no_runtime_test",
+    canister = ":buffer_heap",
+    error = "error: heap::alloc::kept::keep: maps pages without the page runtime among the MIR files",
+    with_runtime = False,
+)
+
+canister_refusal_test(
+    name = "refuses_no_runtime_plain",
+    canister = ":buffer_heap",
+    error = "error: heap::mapping::fresh: maps pages without the page runtime among the MIR files",
+    optimized = False,
+    with_runtime = False,
+)

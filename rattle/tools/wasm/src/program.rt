@@ -8,7 +8,7 @@ use crate::owned;
 use base::ItemId;
 use codegen::{Named, Unit};
 use layout::{Concrete, Environment, Types};
-use mir::{Body, FunctionRef, GenericArg, List, PackedFunction, Rvalue, Statement};
+use mir::{Body, FunctionRef, GenericArg, Intrinsic, List, PackedFunction, Rvalue, Statement};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 pub type Functions<'u> = BTreeMap<ItemId, &'u Named<PackedFunction>>;
@@ -74,6 +74,9 @@ pub struct Instances<'u> {
     /// The instances that a `FunctionPointer` names, by number, in the order the walk first meets them: the Wasm
     /// table's entries. A function pointer's value is its position here (task T10 of step 6).
     pub table: Vec<u32>,
+    /// By number: whether the instance is one of the page runtime's, which its two functions reach through calls
+    /// and function pointers, the two included (`BRIEF-step-7.md` section 4.1).
+    pub runtime: Vec<bool>,
 }
 
 impl<'u> Instances<'u> {
@@ -99,6 +102,48 @@ pub enum Target {
     Instance(Key),
     /// An import function, which is no instance: its body is never read.
     Import(ItemId),
+}
+
+/// The crate of the page runtime, `tools/wasm/runtime` (`BRIEF-step-7.md` section 3).
+pub const RUNTIME: &str = "wasm_runtime";
+
+/// The page runtime's function that a page intrinsic reaches: `map_pages` for `MapPages`, `unmap_pages` for
+/// `UnmapPages`. `RemapPages` and every other intrinsic reach nothing. The walk, the lowering and the dump learn it
+/// here (rule R14).
+pub fn page_function(intrinsic: Intrinsic<'_>) -> Option<&'static str> {
+    match intrinsic {
+        Intrinsic::MapPages => Some("map_pages"),
+        Intrinsic::UnmapPages => Some("unmap_pages"),
+        _ => None,
+    }
+}
+
+/// The id of a function of the page runtime.
+pub fn runtime_id(function: &str) -> ItemId {
+    ItemId::root(RUNTIME).child(function)
+}
+
+/// The page runtime's two functions that are among the units, as roots for the optimizer (section 4.3).
+pub fn runtime_roots(functions: &Functions<'_>) -> Vec<ItemId> {
+    let mut roots = Vec::new();
+    for name in ["map_pages", "unmap_pages"] {
+        let id = runtime_id(name);
+        if functions.contains_key(&id) {
+            roots.push(id);
+        }
+    }
+    roots
+}
+
+/// After the optimizer: each root of the page runtime is found again by its id, or the error that it was dropped.
+pub fn check_runtime(functions: &Functions<'_>, roots: &[ItemId]) -> Result<(), String> {
+    for name in ["map_pages", "unmap_pages"] {
+        let id = runtime_id(name);
+        if roots.contains(&id) && !functions.contains_key(&id) {
+            return Err(format!("error: the optimizer dropped the page runtime's {name}"));
+        }
+    }
+    Ok(())
 }
 
 /// What a call names, under the caller's environment: an instance, or an import function (rule R14 of
@@ -187,7 +232,10 @@ pub fn walk<'u>(
         rows: BTreeSet::new(),
         too_many: false,
         table: Vec::new(),
+        runtime: Vec::new(),
     };
+    // By number: the instances that each one calls or names by a function pointer, for the marking at the end.
+    let mut edges: Vec<Vec<u32>> = Vec::new();
     for root in roots {
         if found.order.len() >= MAX_INSTANCES {
             found.errors = vec![format!("error: more than {MAX_INSTANCES} instances")];
@@ -220,9 +268,17 @@ pub fn walk<'u>(
         let mut targets = Vec::new();
         reached(function.item().get().body, &mut targets);
         let mut lacks = false;
-        for (target, pointer) in targets {
+        let mut lacks_runtime = false;
+        let mut out = Vec::new();
+        for reach in targets {
+            let (resolved, pointer, page) = match reach {
+                Reach::Target(target, pointer) => (resolve(types, &environment, imports, target), pointer, false),
+                Reach::Pages(name) => {
+                    (Ok(Target::Instance(Key { id: runtime_id(name), arguments: Vec::new() })), false, true)
+                }
+            };
             // An error here is reported by the lowering of this instance, which asks the same function.
-            let key = match resolve(types, &environment, imports, target) {
+            let key = match resolved {
                 Ok(Target::Instance(key)) => key,
                 Ok(Target::Import(id)) => {
                     if seen_imports.insert(id) {
@@ -242,10 +298,17 @@ pub fn walk<'u>(
                 if pointer && !found.table.contains(&number) {
                     found.table.push(number);
                 }
+                if !page {
+                    out.push(number);
+                }
                 continue;
             }
             let Some(callee) = functions.get(&key.id).copied() else {
-                lacks = true;
+                if page {
+                    lacks_runtime = true;
+                } else {
+                    lacks = true;
+                }
                 continue;
             };
             if found.order.len() >= MAX_INSTANCES {
@@ -260,12 +323,50 @@ pub fn walk<'u>(
             if pointer {
                 found.table.push(number);
             }
+            if !page {
+                out.push(number);
+            }
         }
         if lacks {
             found.errors.push(format!("error: {name}: calls a function that has no MIR"));
         }
+        if lacks_runtime {
+            found.errors.push(format!("error: {name}: maps pages without the page runtime among the MIR files"));
+        }
+        // An instance whose environment failed has no edges.
+        while edges.len() + 1 < next {
+            edges.push(Vec::new());
+        }
+        edges.push(out);
     }
+    found.runtime = runtime_instances(&found, &edges);
     found
+}
+
+/// By number: the instances that the page runtime's two functions reach through calls and function pointers, the
+/// two included.
+fn runtime_instances(found: &Instances<'_>, edges: &[Vec<u32>]) -> Vec<bool> {
+    let mut marked = vec![false; found.order.len()];
+    let mut work = Vec::new();
+    for name in ["map_pages", "unmap_pages"] {
+        let key = Key { id: runtime_id(name), arguments: Vec::new() };
+        if let Some(&number) = found.numbers.get(&key) {
+            work.push(number);
+        }
+    }
+    while let Some(number) = work.pop() {
+        let Some(slot) = marked.get_mut(number as usize) else {
+            continue;
+        };
+        if *slot {
+            continue;
+        }
+        *slot = true;
+        if let Some(callees) = edges.get(number as usize) {
+            work.extend(callees.iter().copied());
+        }
+    }
+    marked
 }
 
 /// The function's name, and then ` with [` and the names of its arguments.
@@ -286,13 +387,25 @@ pub fn instance_name(
     format!("{name} with [{}]", words.join(", "))
 }
 
-/// The targets of calls and of `FunctionPointer`s, in statement order, each with whether it is a pointer's. A body
-/// without a `FunctionPointer` gives the targets of [`calls`], in the same order.
-pub fn reached<'b>(body: Body<'b>, out: &mut Vec<(FunctionRef<'b>, bool)>) {
+/// What a statement reaches: what a call or a `FunctionPointer` names, with whether it is a pointer's, or the
+/// function of the page runtime that a page intrinsic reaches.
+pub enum Reach<'b> {
+    Target(FunctionRef<'b>, bool),
+    Pages(&'static str),
+}
+
+/// What a body reaches, in statement order. A body without a `FunctionPointer` or a page intrinsic gives the
+/// targets of [`calls`], in the same order.
+pub fn reached<'b>(body: Body<'b>, out: &mut Vec<Reach<'b>>) {
     for statement in body {
         match statement {
-            Statement::Call(_, target, _) => out.push((target, false)),
-            Statement::Assign(_, Rvalue::FunctionPointer(target)) => out.push((target, true)),
+            Statement::Call(_, target, _) => out.push(Reach::Target(target, false)),
+            Statement::Assign(_, Rvalue::FunctionPointer(target)) => out.push(Reach::Target(target, true)),
+            Statement::Assign(_, Rvalue::Intrinsic(intrinsic, _)) => {
+                if let Some(name) = page_function(intrinsic) {
+                    out.push(Reach::Pages(name));
+                }
+            }
             Statement::WithStorage(_, _, inner)
             | Statement::WithWitness(_, _, _, _, inner)
             | Statement::Block(inner)

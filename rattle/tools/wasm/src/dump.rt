@@ -42,8 +42,12 @@ pub fn canister_plain(units: &[Unit], limits: CompilationConfig) -> Result<(Stri
 /// `dump-canister`: the same for the optimized units, by section 8.4 of `SPEC-step-5.md`.
 pub fn canister(units: &[Unit], limits: CompilationConfig) -> Result<(String, Vec<String>), String> {
     let entries = canister::entries(units, limits)?;
-    let optimized = crate::optimize::units(units, entries.ids.clone(), limits)?;
+    let runtime = program::runtime_roots(&program::index(units));
+    let mut roots = entries.ids.clone();
+    roots.extend(runtime.iter().cloned());
+    let optimized = crate::optimize::units(units, roots, limits)?;
     let functions = program::index(&optimized);
+    program::check_runtime(&functions, &runtime)?;
     let items = types::items(&optimized, limits);
     let mut table = Types::new(&items);
     let plan = entries.plan(&functions)?;
@@ -75,8 +79,13 @@ fn canister_from(
 /// `dump`: the dump of a program from its optimized MIR, by section 8.5 of `SPEC-step-5.md`. `main` is found on the
 /// units as given, so that its error is that of `dump-plain`.
 pub fn program(units: &[Unit], limits: CompilationConfig, name: &str) -> Result<(String, Vec<String>), String> {
-    let main = program::find_main(&program::index(units), name)?.id();
-    let optimized = crate::optimize::units(units, vec![main], limits)?;
+    let functions = program::index(units);
+    let main = program::find_main(&functions, name)?.id();
+    let runtime = program::runtime_roots(&functions);
+    let mut roots = vec![main];
+    roots.extend(runtime.iter().cloned());
+    let optimized = crate::optimize::units(units, roots, limits)?;
+    program::check_runtime(&program::index(&optimized), &runtime)?;
     program_plain(&optimized, limits, name)
 }
 
@@ -181,6 +190,12 @@ fn render(
             for (i, number) in reached.table.iter().enumerate() {
                 if let Some(it) = reached.order.get(*number as usize) {
                     out.push_str(&format!("table entry {} = fn {number} {}\n", i + 1, it.name));
+                }
+            }
+            // `BRIEF-step-7.md` section 4.4: the instances of the page runtime, in number order.
+            for (number, (it, marked)) in reached.order.iter().zip(reached.runtime.iter()).enumerate() {
+                if *marked {
+                    out.push_str(&format!("page runtime: fn {number} {}\n", it.name));
                 }
             }
         }

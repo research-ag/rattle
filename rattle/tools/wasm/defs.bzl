@@ -9,8 +9,18 @@ def _crate_name(program):
     """The crate of a program target: a crate's helper targets, such as `gcd.baseline`, add a dot and a suffix."""
     return program.label.name.partition(".")[0]
 
+def _with_runtime(ctx, crate):
+    """The crate's MIR files, then those of the page runtime that are not among them (`BRIEF-step-7.md` 4.5)."""
+    mir = crate[CrateInfo].mir.to_list()
+    if not getattr(ctx.attr, "with_runtime", True):
+        return mir
+    there = {file.path: True for file in mir}
+    return mir + [file for file in ctx.attr._runtime[CrateInfo].mir.to_list() if file.path not in there]
+
+_RUNTIME = attr.label(default = "//tools/wasm/runtime:wasm_runtime", providers = [CrateInfo])
+
 def _wasm_module_impl(ctx):
-    mir = ctx.attr.program[CrateInfo].mir.to_list()
+    mir = _with_runtime(ctx, ctx.attr.program)
     out = ctx.actions.declare_file(ctx.label.name + ".wasm")
     arguments = ctx.actions.args()
     arguments.add("compile" if ctx.attr.optimized else "compile-plain")
@@ -36,12 +46,13 @@ wasm_module = rule(
             doc = "Whether the tool runs the compiler's MIR optimizer first, `compile`, or not, `compile-plain`.",
         ),
         "program": attr.label(providers = [CrateInfo], mandatory = True),
+        "_runtime": _RUNTIME,
         "_tool": attr.label(default = "//tools/wasm:mir_to_wasm", executable = True, cfg = "exec"),
     },
 )
 
 def _canister_module_impl(ctx):
-    mir = ctx.attr.canister[CrateInfo].mir.to_list()
+    mir = _with_runtime(ctx, ctx.attr.canister)
     out = ctx.actions.declare_file(ctx.label.name + ".wasm")
     arguments = ctx.actions.args()
     arguments.add("canister" if ctx.attr.optimized else "canister-plain")
@@ -66,6 +77,7 @@ canister_module = rule(
             default = True,
             doc = "Whether the tool runs the compiler's MIR optimizer first, `canister`, or not, `canister-plain`.",
         ),
+        "_runtime": _RUNTIME,
         "_tool": attr.label(default = "//tools/wasm:mir_to_wasm", executable = True, cfg = "exec"),
     },
 )
@@ -84,7 +96,7 @@ cat $TEST_TMPDIR/errors
     return [DefaultInfo(executable = script, runfiles = ctx.runfiles([ctx.executable._tool] + mir))]
 
 def _wasm_refusal_test_impl(ctx):
-    mir = ctx.attr.program[CrateInfo].mir.to_list()
+    mir = _with_runtime(ctx, ctx.attr.program)
     command = "compile" if ctx.attr.optimized else "compile-plain"
     return _refusal_script(ctx, mir, [command, _crate_name(ctx.attr.program), "$TEST_TMPDIR/out.wasm"])
 
@@ -94,6 +106,7 @@ _wasm_refusal_test = rule(
         "error": attr.string(doc = "Text that the tool's errors have to contain.", mandatory = True),
         "optimized": attr.bool(default = True, doc = "Whether the command is `compile` or `compile-plain`."),
         "program": attr.label(providers = [CrateInfo], mandatory = True),
+        "_runtime": _RUNTIME,
         "_tool": attr.label(default = "//tools/wasm:mir_to_wasm", executable = True, cfg = "target"),
     },
     test = True,
@@ -105,7 +118,7 @@ def wasm_refusal_test(name, program, error, **kwargs):
     _wasm_refusal_test(name = name, program = program, error = error, **dict({"size": "small"}, **kwargs))
 
 def _canister_refusal_test_impl(ctx):
-    mir = ctx.attr.canister[CrateInfo].mir.to_list()
+    mir = _with_runtime(ctx, ctx.attr.canister)
     command = "canister" if ctx.attr.optimized else "canister-plain"
     return _refusal_script(ctx, mir, [command, "$TEST_TMPDIR/out.wasm"])
 
@@ -115,6 +128,11 @@ _canister_refusal_test = rule(
         "canister": attr.label(providers = [CrateInfo], mandatory = True),
         "error": attr.string(doc = "Text that the tool's errors have to contain.", mandatory = True),
         "optimized": attr.bool(default = True, doc = "Whether the command is `canister` or `canister-plain`."),
+        "with_runtime": attr.bool(
+            default = True,
+            doc = "Whether the page runtime's MIR files follow the crate's. Only the tests of a canister without it leave them out.",
+        ),
+        "_runtime": _RUNTIME,
         "_tool": attr.label(default = "//tools/wasm:mir_to_wasm", executable = True, cfg = "target"),
     },
     test = True,

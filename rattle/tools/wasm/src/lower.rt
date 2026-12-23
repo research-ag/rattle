@@ -50,8 +50,13 @@ pub fn program_plain(units: &[Unit], limits: CompilationConfig, name: &str) -> R
 /// `compile`: the module of a program from its optimized MIR, by section 8.5 of `SPEC-step-5.md`. `main` is found on
 /// the units as given, so that its error is that of `compile-plain`, and then again by its id.
 pub fn program(units: &[Unit], limits: CompilationConfig, name: &str) -> Result<Vec<u8>, String> {
-    let main = program::find_main(&program::index(units), name)?.id();
-    let optimized = crate::optimize::units(units, vec![main], limits)?;
+    let functions = program::index(units);
+    let main = program::find_main(&functions, name)?.id();
+    let runtime = program::runtime_roots(&functions);
+    let mut roots = vec![main];
+    roots.extend(runtime.iter().cloned());
+    let optimized = crate::optimize::units(units, roots, limits)?;
+    program::check_runtime(&program::index(&optimized), &runtime)?;
     program_plain(&optimized, limits, name)
 }
 
@@ -115,7 +120,7 @@ pub fn module_of(
         }
     }
     let mut lowered = Vec::new();
-    for (it, found) in reached.order.iter().zip(signatures.iter()) {
+    for (number, (it, found)) in reached.order.iter().zip(signatures.iter()).enumerate() {
         // Its signature's error is reported already.
         if found.is_none() {
             continue;
@@ -127,6 +132,7 @@ pub fn module_of(
             statics: &statics.addresses,
             thread_locals: &statics.thread_locals,
             linking,
+            in_runtime: reached.runtime.get(number).copied().unwrap_or(false),
         };
         match lower(it, &context, types) {
             Ok(function) => lowered.push(function),
@@ -160,6 +166,8 @@ struct Context<'c> {
     /// By thread local: its address and its size.
     thread_locals: &'c BTreeMap<ItemId, (u64, u64)>,
     linking: &'c Linking,
+    /// Whether the instance is one of the page runtime's (`BRIEF-step-7.md` section 4.2).
+    in_runtime: bool,
 }
 
 /// The Wasm type of a function, by section 8.5: an aggregate result is written through a hidden first
@@ -1552,9 +1560,19 @@ impl<'c, 't, 'a> Lowering<'c, 't, 'a> {
                 self.operand_of(Class::Int(IntTy::U64), *address)?;
                 Ok(Class::Pointer)
             }
+            // `BRIEF-step-7.md` section 4.2: outside the page runtime, a call of its `map_pages`.
+            Intrinsic::MapPages if !self.context.in_runtime => {
+                let [size] = list.as_slice() else {
+                    return Err(String::from("MapPages without one operand"));
+                };
+                let index = self.page_runtime("MapPages", "map_pages", &[ValType::I64], &[ValType::I64])?;
+                self.operand_of(Class::Int(IntTy::U64), *size)?;
+                self.code.call(index);
+                Ok(Class::Pointer)
+            }
             // Section 8.6 of `SPEC-step-6.md`, with the code of `SPEC-step-3.md` section 8.10: `memory.grow` by
-            // whole pages. A size too large to round up asks for a page count that can never be granted. The
-            // block starts at a multiple of 65,536, and its bytes are zero.
+            // whole pages, now only in the page runtime (rule R31). A size too large to round up asks for a page
+            // count that can never be granted. The block starts at a multiple of 65,536, and its bytes are zero.
             Intrinsic::MapPages => {
                 let [size] = list.as_slice() else {
                     return Err(String::from("MapPages without one operand"));
@@ -1580,7 +1598,18 @@ impl<'c, 't, 'a> Lowering<'c, 't, 'a> {
                 self.code.op(op::SELECT);
                 Ok(Class::Pointer)
             }
-            // Decision 3 of `SPEC-step-6.md`: nothing is given back. No correct program touches unmapped memory.
+            // `BRIEF-step-7.md` section 4.2: outside the page runtime, a call of its `unmap_pages`.
+            Intrinsic::UnmapPages if !self.context.in_runtime => {
+                let [pointer, size] = list.as_slice() else {
+                    return Err(String::from("UnmapPages without two operands"));
+                };
+                let index = self.page_runtime("UnmapPages", "unmap_pages", &[ValType::I64, ValType::I64], &[])?;
+                self.operand_of(Class::Pointer, *pointer)?;
+                self.operand_of(Class::Int(IntTy::U64), *size)?;
+                self.code.call(index);
+                Ok(Class::Unit)
+            }
+            // Decision 3 of `SPEC-step-6.md`, in the page runtime: nothing is given back.
             Intrinsic::UnmapPages => {
                 let [pointer, size] = list.as_slice() else {
                     return Err(String::from("UnmapPages without two operands"));
@@ -1849,6 +1878,21 @@ impl<'c, 't, 'a> Lowering<'c, 't, 'a> {
                 Ok(())
             }
             other => Err(format!("Bulk {other:?}")),
+        }
+    }
+
+    /// The Wasm function index of the page runtime's function `name`, which the intrinsic `what` reaches, if it is
+    /// among the instances and has the Wasm signature `parameters -> results`.
+    fn page_runtime(&self, what: &str, name: &str, parameters: &[ValType], results: &[ValType]) -> Result<u32, String> {
+        let key = program::Key { id: program::runtime_id(name), arguments: Vec::new() };
+        let Some(number) = self.context.numbers.get(&key).copied() else {
+            return Err(format!("{what} without the page runtime"));
+        };
+        match self.context.signatures.get(number as usize) {
+            Some(Some(found)) if found.parameters == parameters && found.results == results => {
+                Ok(self.context.linking.offset() + number)
+            }
+            _ => Err(format!("the page runtime's {name} has another signature")),
         }
     }
 

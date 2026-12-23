@@ -281,8 +281,12 @@ impl Entries {
 /// `canister`: the canister's module from its optimized MIR, or every error. It never falls back to the plain path.
 pub fn module(units: &[Unit], limits: CompilationConfig) -> Result<Vec<u8>, String> {
     let entries = entries(units, limits)?;
-    let optimized = crate::optimize::units(units, entries.ids.clone(), limits)?;
+    let runtime = program::runtime_roots(&program::index(units));
+    let mut roots = entries.ids.clone();
+    roots.extend(runtime.iter().cloned());
+    let optimized = crate::optimize::units(units, roots, limits)?;
     let functions = program::index(&optimized);
+    program::check_runtime(&functions, &runtime)?;
     let items = types::items(&optimized, limits);
     let mut table = Types::new(&items);
     let plan = entries.plan(&functions)?;
