@@ -30,3 +30,23 @@ load("//tools/wasm:defs.bzl", "canister_module")
     )
     for name in ["vec", "vec_bump"]
 ]
+
+# The sorts of 100,000 numbers on `heap::Heap`: `core`'s `sort_unstable` and `std`'s stable `sort`.
+rattle_library(
+    name = "sort",
+    srcs = ["sort.rt"],
+    const_eval = True,
+    proved = False,
+    root = "sort.rt",
+    deps = [
+        "//library/alloc",
+        "//library/heap",
+        "//library/std",
+        "//tools/wasm/canisters:ic0",
+    ],
+)
+
+canister_module(
+    name = "sort_wasm",
+    canister = ":sort",
+)

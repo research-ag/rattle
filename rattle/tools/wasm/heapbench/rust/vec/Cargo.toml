@@ -1,0 +1,9 @@
+[package]
+name = "heap_vec"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+path = "../../vec.rs"
+crate-type = ["cdylib"]

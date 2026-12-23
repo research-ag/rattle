@@ -1,0 +1,14 @@
+# The Rust side of the heap benchmark (../README.md): one package for each canister, with `std`, built for
+# wasm32-unknown-unknown, whose `std` allocates with dlmalloc. The toolchain is pinned by rust-toolchain.toml; no
+# crate outside the toolchain is used.
+[workspace]
+members = ["vec", "sort"]
+resolver = "2"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+overflow-checks = false
+debug = false
