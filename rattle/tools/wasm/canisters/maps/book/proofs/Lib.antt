@@ -1,0 +1,12 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.book.crate.proofs.Sums use key-itself, lookup-altered, lookup-le-total, total-altered
+
+pub mod Sums
+
+pub ruleset default_tactic = (auto, key-itself, lookup-altered, lookup-le-total, total-altered)

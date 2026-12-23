@@ -1,0 +1,40 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! Q4 of the probe: a ledger's balances in `std`'s `BTreeMap`, with the supply, under the invariant that the supply
+//! is the sum of the balances.
+
+use core::marker::Model;
+use std::collections::BTreeMap;
+
+pub const KEY: usize = 62;
+
+#[derive(Drop)]
+pub struct Book {
+    balances: BTreeMap<[u8; KEY], u64>,
+    supply: u64,
+    ghost sums: { specs.total balances ≡ supply },
+}
+
+impl Model for Book {
+    ghost Value = { specs.Book };
+    ghost Book = { λ balances supply. record { balances = balances; supply = supply } };
+}
+
+/// Adds `amount` to the balance of `key` and to the supply, and gives whether it did: not if the supply would
+/// overflow, and then nothing changes.
+#[total]
+pub fn credit(book: &mut Book, key: [u8; KEY], amount: u64) -> bool
+    ensures { specs.Credited book.old book.new key amount result }
+{
+    let Some(supply) = book.supply.checked_add(amount) else {
+        return false;
+    };
+    let balance = match book.balances.get(&key) {
+        Some(balance) => *balance,
+        None => 0,
+    };
+    book.balances.insert(key, balance + amount);
+    book.supply = supply;
+    true
+}

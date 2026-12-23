@@ -1,0 +1,77 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- How a map's total changes, whatever the query: what a look-up finds is at most the total, and an entry that is
+-- put changes the total by its value less the value that it replaces. A look-up then finds the value that was put.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Traits.Cmp use Equal, Greater, Less, Ordering, list_cmp, nat_cmp
+from Rattle.core.specs.Lemmas.Traits.CmpLists use list_cmp_itself
+from Rattle.std.specs.Collections.BTree use altered, keyed, lookup, pick, put
+from Rattle.book.specs use or_zero, total
+from std.Path use ap, subst, sym, ◌∙◌
+
+mod _ {A : Type 0} where
+  pub lookup-le-step : (o : Ordering) (first : A × ℕ) (later : Option ℕ) (rest b : ℕ)
+      → ((c : ℕ) → later ≡ Some c → c ≤ rest)
+      → pick o None (Some first.1) later ≡ Some b
+      → b ≤ first.1 + rest
+  lookup-le-step Less _ _ _ _ _ e = absurd (cc e)
+  lookup-le-step Equal first _ _ b _ e = let same : first.1 ≡ b = cc e in omega
+  lookup-le-step Greater first later _ b below e = let it = below b e in omega
+
+  pub lookup-le-total : (query : A → Ordering) (entries : List (A × ℕ)) (b : ℕ)
+      → lookup query entries ≡ Some b
+      → b ≤ total entries
+  lookup-le-total _ [] _ e = absurd (cc e)
+  lookup-le-total query (first ∷ rest) b e =
+      lookup-le-step (query first.0) first (lookup query rest) (total rest) b
+        (λ c found. lookup-le-total query rest c found) e
+
+  pub total-altered-step : (o : Ordering) (key : A) (value : ℕ) (first : A × ℕ) (rest after : List (A × ℕ))
+      (later : Option ℕ)
+      → total after + or_zero later ≡ total rest + value
+      → total (pick o (put (Some (key, value)) (first ∷ rest)) (put (keyed first.0 (Some value)) rest) (first ∷ after))
+        + or_zero (pick o None (Some first.1) later)
+        ≡ total (first ∷ rest) + value
+  total-altered-step Less _ _ _ _ _ _ _ = omega
+  total-altered-step Equal _ _ _ _ _ _ _ = omega
+  total-altered-step Greater _ _ _ _ _ _ step = omega
+
+  pub total-altered : (query : A → Ordering) (key : A) (value : ℕ) (entries : List (A × ℕ))
+      → total (altered query (Some (key, value)) (Some value) entries) + or_zero (lookup query entries)
+        ≡ total entries + value
+  total-altered _ _ _ [] = omega
+  total-altered query key value (first ∷ rest) =
+      total-altered-step (query first.0) key value first rest (altered query (Some (key, value)) (Some value) rest)
+        (lookup query rest) (total-altered query key value rest)
+
+  pub lookup-altered-step : (query : A → Ordering) (o : Ordering) (key : A) (value : ℕ) (first : A × ℕ)
+      (rest after : List (A × ℕ))
+      → query key ≡ Equal
+      → query first.0 ≡ o
+      → lookup query after ≡ Some value
+      → lookup query (pick o (put (Some (key, value)) (first ∷ rest)) (put (keyed first.0 (Some value)) rest)
+          (first ∷ after))
+        ≡ Some value
+  lookup-altered-step _ Less _ _ _ _ _ itself _ _ = rw itself refl
+  lookup-altered-step _ Equal _ _ _ _ _ _ here _ = rw here refl
+  lookup-altered-step _ Greater _ _ _ _ _ _ here later = rw here later
+
+  pub lookup-altered : (query : A → Ordering) (key : A) (value : ℕ) (entries : List (A × ℕ))
+      → query key ≡ Equal
+      → lookup query (altered query (Some (key, value)) (Some value) entries) ≡ Some value
+  lookup-altered _ _ _ [] itself = rw itself refl
+  lookup-altered query key value (first ∷ rest) itself =
+      lookup-altered-step query (query first.0) key value first rest
+        (altered query (Some (key, value)) (Some value) rest) itself refl (lookup-altered query key value rest itself)
+
+pub nat_cmp-itself : (x : ℕ) → nat_cmp x x ≡ Equal
+unfolding nat_cmp
+nat_cmp-itself x = grind
+
+pub key-itself : (key : List ℕ) → list_cmp nat_cmp key key ≡ Equal
+key-itself key = list_cmp_itself nat_cmp key nat_cmp-itself

@@ -1,0 +1,11 @@
+# Copyright 2026 Anthropic PBC
+# SPDX-License-Identifier: Apache-2.0
+
+# Q4 of the probe (../../NOTES-maps.md): balances in std's BTreeMap, under the invariant that their sum is the supply.
+
+load("//bazel:rules.bzl", "rattle_library")
+
+rattle_library(
+    name = "book",
+    deps = ["//library/std"],
+)

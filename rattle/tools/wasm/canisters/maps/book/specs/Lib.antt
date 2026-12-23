@@ -1,0 +1,37 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Traits.Cmp use list_cmp, nat_cmp
+from Rattle.std.specs.Collections.BTree use lookup
+
+-- The sum of the values of a map's entries.
+abbrev pub total : {A : Type 0} → List (A × ℕ) → ℕ
+total [] = 0
+total (first ∷ rest) = first.1 + total rest
+
+-- A value, or 0 if there is none: a balance that a look-up gives.
+abbrev pub or_zero : Option ℕ → ℕ
+or_zero None = 0
+or_zero (Some value) = value
+
+-- The balance of an account: what its key's look-up gives, in the order of `[u8; N]`, or 0.
+abbrev pub balance_of : List ℕ → List (List ℕ × ℕ) → ℕ
+balance_of key balances = or_zero (lookup (list_cmp nat_cmp key) balances)
+
+pub record Book : Type 0 where
+  pub balances : List (List ℕ × ℕ)
+  pub supply : ℕ
+
+-- A credit is refused only if the supply would overflow, and then nothing changes; else the supply and the
+-- account's balance grow by it.
+abbrev pub Credited : Book → Book → List ℕ → ℕ → Bool → Type 0
+Credited old new key amount result =
+    cond (leb (old.supply + amount) (2 ^ 64 - 1))
+      ((result ≡ true) × (new.supply ≡ old.supply + amount)
+        × (balance_of key new.balances ≡ balance_of key old.balances + amount))
+      ((result ≡ false) × (new ≡ old))
