@@ -227,6 +227,9 @@ query cd sum (vec { 9223372036854775807 : int; 1 : int }) reject 4 sum: the sum 
 query cd sum (vec { 9223372036854775808 : int }) reject 4 candid: a number out of range
 query cd reverse (blob "abc") reply (blob "cba")
 query cd reverse (vec { 1 : nat8; 2 : nat8 }) reply (blob "\02\01")
+# An empty `vec empty` is a blob, an empty one; an empty `vec int` isn't.
+query cd reverse 4449444c016d6f010000 reply (blob "")
+query cd reverse 4449444c016d7c010000 reject 4 reverse: not a blob
 query cd profile (record { name = "Ada"; age = 36 : nat8; email = opt "ada@example.org"; tags = vec { "math"; "engines" } }) reply (variant { ok = record { greeting = "Welcome, Ada"; tag_count = 2 : nat32; contact = true } })
 query cd profile (record { name = "Bo"; age = 12 : nat8; tags = vec {} : vec text }) reply (variant { err = "too young" })
 query cd profile (record { name = "Cy"; age = 40 : nat8; tags = vec { "x" }; extra = 5 : nat; email = null }) reply (variant { ok = record { greeting = "Welcome, Cy"; tag_count = 1 : nat32; contact = false } })
@@ -407,6 +410,9 @@ update@jmf34-nyd L2 icrc1_transfer (record { to = record { owner = principal "hq
 query L2 icrc1_balance_of (record { owner = principal "jmf34-nyd" }) reply (0 : nat)
 update@jmf34-nyd L2 icrc1_transfer (record { to = record { owner = principal "uuc56-gyb" }; amount = 1 : nat; created_at_time = opt $NOW }) reply (variant { Err = variant { Duplicate = record { duplicate_of = 9 : nat } } })
 update@jmf34-nyd L2 icrc1_transfer (record { to = record { owner = principal "uuc56-gyb" }; amount = 1 : nat }) reply (variant { Err = variant { InsufficientFunds = record { balance = 0 : nat } } })
+# An empty memo sent as `vec {}`, whose type is `vec empty`, is the empty blob: the same transfer as `blob ""`.
+update@hqgi5-iic L2 icrc1_transfer (record { to = record { owner = principal "jmf34-nyd" }; amount = 1 : nat; created_at_time = opt $NOW; memo = opt blob "" }) reply (variant { Ok = 11 : nat })
+update@hqgi5-iic L2 icrc1_transfer (record { to = record { owner = principal "jmf34-nyd" }; amount = 1 : nat; created_at_time = opt $NOW; memo = opt vec {} }) reply (variant { Err = variant { Duplicate = record { duplicate_of = 11 : nat } } })
 
 # context stays the last section: all cases share one PocketIC, and this section moves its clock on by more than a
 # day, so a section after it that writes times relative to the runner's start would find them out of date. A new

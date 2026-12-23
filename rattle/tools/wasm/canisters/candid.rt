@@ -927,7 +927,9 @@ impl Decoder {
                     if count > self.budget {
                         return Err(Error::TooMany);
                     }
-                    if have == Type::Nat8 && inner == Type::Nat8 {
+                    // A blob, or an empty list of `empty`, which is a valid value of every `vec` and so of a blob
+                    // too. An empty list of any other type takes the general path and isn't a blob.
+                    if inner == Type::Nat8 && (have == Type::Nat8 || (have == Type::Empty && count == 0)) {
                         let start = self.take(count)?;
                         let bytes = part(self.input.as_slice(), start, count).ok_or(Error::Truncated)?;
                         let first = values.add_bytes(bytes);
