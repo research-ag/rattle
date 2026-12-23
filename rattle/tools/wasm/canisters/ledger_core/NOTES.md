@@ -2,7 +2,9 @@
 
 `ledger_core` is the part of the ICRC-1 ledger (`../icrc1_ledger.rt`) that keeps the balances and decides
 requests. It is proved to keep the ledger's rules: the supply is the sum of the balances, a request moves exactly
-the amount and the fee, every other balance stays as it was, and a refused request changes nothing. The canister
+the amount and the fee, every other balance stays as it was, and a refused request changes nothing. A request is
+judged under the rules that the book was opened with, and the kind that it is carried out as is the one that this
+judgement gave. The canister
 around it reads Candid, keeps the state in a static, looks for duplicates and answers, and isn't proved.
 
 The crate is proved (the default), `#![total]`, with `//library/std` as its only dep. It has no `unsafe`, no axiom
@@ -13,11 +15,12 @@ and no unproved module. It keeps the balances in `std::collections::BTreeMap<[u8
 
 | Item | What |
 |---|---|
-| `Book` | The balances and the supply, under the invariant `specs.total balances ≡ supply`. `Book::empty()` is `const`, for the shell's static. |
-| `Rules` | The fee and the minting account's key. |
-| `classify(rules, from, to, amount, fee)` | What a request is (`Kind`: `Mint`, `Burn`, `Transfer(fee)`), or why it is refused (`Refused`). It reads no balance. |
-| `carry_out(book, kind, from, to, amount)` | The only function that changes balances. |
-| `balance(book, key)`, `supply(book)` | A key's balance, 0 if it has none; the supply. |
+| `Book` | The balances, the supply and the rules, under the invariant `specs.total balances ≡ supply`. `Book::open(rules)` gives an empty book under these rules; `Book::empty()` is `const`, for the shell's static, with a fee of 0 and an all-zero minting account. No function changes a book's rules. |
+| `Rules` | The fee and the minting account's key, the argument of `Book::open`. |
+| `Order` | A request that `classify` accepted: its kind (`Kind`: `Mint`, `Burn`, `Transfer(fee)`), its two keys and its amount. Its fields are private and only `classify` makes one. |
+| `classify(book, from, to, amount, fee)` | The order of a request, under the book's rules, or why it is refused (`Refused`). It reads no balance. |
+| `carry_out(book, order)` | The only function that changes balances. |
+| `balance(book, key)`, `supply(book)`, `fee(book)`, `minter(book)` | A key's balance, 0 if it has none; the supply; the rules' fee and minting account. |
 
 ## The contracts
 
@@ -34,7 +37,10 @@ same a b = list_eq (λ x y. is_eq (nat_cmp x y)) a b
 ```
 
 `balance(book, key)` ensures `result ≡ balance_of key book.balances`, `supply(book)` ensures `result ≡
-book.supply`, and `Book::empty()` ensures a supply of 0 and a balance of 0 for every key. `same` is `==` on `[u8;
+book.supply`, and `fee` and `minter` ensure `result ≡ book.rules.fee` and `result ≡ book.rules.minter`.
+`Book::open(rules)` ensures `result.rules ≡ rules`, a supply of 0 and a balance of 0 for every key; `Book::empty()`
+ensures a supply of 0, a balance of 0 for every key and a fee of 0. (Its minter, 62 zeros, isn't stated: the
+ledger replaces the empty book with an opened one before it judges any request.) `same` is `==` on `[u8;
 N]`, which is `list_eq` of `u8`'s `==`.
 
 Every key other than the ones that a request names keeps its balance:
@@ -46,8 +52,10 @@ Others old new a b =
     (key : List ℕ) → key ≢ a → key ≢ b → balance_of key new.balances ≡ balance_of key old.balances
 ```
 
-`classify` ensures `result ≡ specs.classify rules from to amount fee`, and `carry_out` ensures `specs.Carried
-book.old book.new kind from to amount result`:
+`classify` ensures `result ≡ specs.ordered (specs.classify book.rules from to amount fee) from to amount`: the
+order of the kind that `specs.classify` gives, with these keys and this amount, or its refusal. `carry_out` ensures
+`specs.Carried book.old book.new order.kind order.from order.to order.amount result × (book.new.rules ≡
+book.old.rules)`:
 
 ```antt
 -- ---- Classifying a request
@@ -69,6 +77,19 @@ classify rules from to amount fee =
       (cond (not (fee_fits fee expected)) (Err (BadFee expected))
         (cond (burning && ltb amount rules.fee) (Err (BadBurn rules.fee))
           (cond minting (Ok Mint) (cond burning (Ok Burn) (Ok (Transfer rules.fee))))))
+
+-- An order: what `classify` accepted, with the keys and the amount it was given.
+pub record Order : Type 0 where
+  pub kind : Kind
+  pub from : List ℕ
+  pub to : List ℕ
+  pub amount : ℕ
+
+-- What `classify` returns: the order of the kind that `specs.classify` gives, with these keys and this amount, or
+-- the refusal.
+abbrev pub ordered : Result Kind Refused → List ℕ → List ℕ → ℕ → Result Order Refused
+ordered (Ok kind) from to amount = Ok (record { kind = kind; from = from; to = to; amount = amount })
+ordered (Err why) _ _ _ = Err why
 
 -- ---- Carrying a request out
 
@@ -109,12 +130,16 @@ Carried old new (Transfer fee) from to amount result = Moved old new from to amo
 
 Two points on how the clauses are written:
 - A refused request is `new ≡ old`, the whole `Book`, which says more than "every balance stays as it was".
+- `carry_out` takes nothing but the book and an order, and only `classify` makes an order, under the book's
+  rules. So whatever the unproved shell does, a balance changes only as `Carried` says for a kind that
+  `specs.classify` gave for these keys, this amount and these rules.
 - In `Moved`, the case of a transfer to oneself is the clause `from ≡ to → …`, and the case of two keys is
   `from ≢ to → …`. `Others` covers the rest. So the contract says what every key's balance becomes.
 
 ## How it is proved
 
-With the default tactic alone, `classify`, `balance`, `supply`, `same` and `empty` prove outright, and so does
+With the default tactic alone, `classify`, `balance`, `supply`, `fee`, `minter`, `same`, `empty` and `open` prove
+outright, and so does
 every refused branch of `carry_out`. On `carry_out` it leaves five safety goals and the contract's success
 branch:
 - `funds + amount < 2 ^ 64` for a mint;
@@ -139,10 +164,15 @@ The lemmas by hand, in `proofs/`. A length is in lines, with the helper that a l
 | `Balances.balance-put-other` | After a put at one key, every other key has the balance that it had. It goes by the library's `std.specs.Lemmas.Ordered.lookup-inserted` and the total order `text_total`, and needs the entries to ascend, which `insert`'s `IsValid` gives. | 13 |
 | `Balances.put-total`, `put-same`, `put-other` | The three above from what `insert` ensures (`Alters`). | 8 |
 | `Carry.minted`, `burned`, `moved` | `Minted`, `Burned` and `Moved` from plain facts: the invariant, the numbers that the body checked, and the `Alters` of each `insert`. `moved` has the case of a transfer to oneself. | 13, 15, 30 |
-| `CarryOut.carry_out-returns` | The one goal answered by hand: splits on the kind, rewrites the old and the new `Book` with the generated equations, and applies `minted`, `burned` or `moved`. | 25 |
+| `CarryOut.carry_out-returns` | The one goal answered by hand: splits on the kind, rewrites the order, the old and the new `Book` with the generated equations, and applies `minted`, `burned` or `moved`, paired with `refl` for the rules. | 25 |
 
 `balance-le-total`, `balance-put-same` and `total-put` are in `default_tactic`, which then closes all five safety
-goals. In all, `proofs/` is 272 lines; `src/lib.rt` is 174 and `specs/Lib.antt` 107.
+goals. In all, `proofs/` is 272 lines; `src/lib.rt` is 224 and `specs/Lib.antt` 121.
+
+The order (G1) and the rules in the book (G2) changed 24 lines of proofs and added none. `Carry.antt` changed 10:
+each lemma takes the rules, which its two `Book`s carry unchanged. `CarryOut.antt` changed 14: the facts of the
+order's fields replace those of the arguments, `fields_of-order.is` joins each rewrite, and each case is paired
+with `refl` for the rules. The default tactic proves `classify`'s new contract, `open`, `fee` and `minter` alone.
 
 ### The proofs bite
 
@@ -154,21 +184,33 @@ Each of these wrong bodies is refused by the build:
 | Burn | Doesn't take the amount from the supply | `invariant_of-book`, and `returns` |
 | Transfer | Doesn't take the fee from the supply | `invariant_of-book`, and `returns` |
 | Transfer | Credits the receiver with `amount + fee` | `invariant_of-book`, and `returns` |
+| Order | `classify` builds the order with `from` and `to` swapped | `classify`'s `returns`: the order isn't `specs.ordered` of what `specs.classify` gives |
+| Order | The ledger builds `ledger_core::Order { kind: Kind::Mint, … }` itself | The compiler: "`Order` has no visible field `kind`" |
 | Transfer | Reads the receiver before the payer's put, so a transfer to oneself credits the old balance | `overflow_add-received`, `invariant_of-book`, and `returns` |
 
 ## The shell
 
-`../icrc1_ledger.rt` holds a `Book` and the `Rules` in place of its accounts table, supply, fee and minting account.
-A transfer keeps its order of refusals:
+`../icrc1_ledger.rt` holds a `Book` in place of its accounts table, supply, fee and minting account. `init` opens
+it with the install argument's rules, `Book::open(Rules { fee, minter })`, then mints each initial balance as a
+request from the minting account: `classify(book, minter, key, amount, None)`, then `carry_out`. A transfer keeps its
+order of refusals, and passes the order from `classify` to `carry_out`:
 1. the memo, `TooOld` and `CreatedInFuture`;
 2. `classify`;
 3. pruning and the duplicate check;
 4. `carry_out`;
 5. the index and `recent.add`.
 
-So a duplicate that is also short of funds is still a `Duplicate`. `init` mints each initial balance through
-`carry_out`, with today's text if the supply overflows. One function turns a `Refused` into the interface's
-`TransferError`: `MinterToItself` and `SupplyOverflow` are the `GenericError`s 2 and 3 as before.
+So a duplicate that is also short of funds is still a `Duplicate`. The queries read the fee and the minting account
+through `fee` and `minter`. The ledger names no `Kind` and builds no `Order`. One function turns a `Refused` into
+the interface's `TransferError`: `MinterToItself` and `SupplyOverflow` are the `GenericError`s 2 and 3 as before.
+
+Since `init` goes through `classify`, an initial balance for the minting account is refused as `MinterToItself`:
+the install traps with `init: the minting account can't have an initial balance`. An overflow of the supply keeps
+its text, `init: the supply doesn't fit in 64 bits`. No case had an initial balance for the minting account. The
+runner has no form for an install that is meant to fail, so this one was run by hand, on the release build: an
+install of `L3` with initial balances for alice (1,000) and the minting account (5) is refused with "Canister called
+`ic0.trap` with message: 'init: the minting account can't have an initial balance'", and the canister isn't
+installed.
 
 All 109 ledger lines of `../cases.txt` pass unchanged in all four builds on PocketIC 15.0.0. A second ledger, `L2`,
 adds 33 cases and its install for the paths that had none:
@@ -179,13 +221,17 @@ adds 33 cases and its install for the paths that had none:
 - a mint past the largest supply and one up to it, then a transfer of a balance that large;
 - a duplicate that is also short of funds.
 
-They give the same replies on the ledger before the change (271e0ff8a, release).
+They give the same replies on the ledger before the change (271e0ff8a, release), and all 143 lines still pass
+unchanged in all four builds after the order and the rules in the book.
+
+What this leaves open: an order isn't tied to the book it was made from, and the ledger owns its book and could
+replace it. The ledger has one book, opened once in `init`.
 
 ## Same bytes
 
 `../BUILD.bazel` has `icrc1_ledger.unproved_core`, the same ledger over `ledger_core.unproved`, the crate built
-without proofs. Its modules are the same bytes as the ledger's: 366,264 on the default path and 356,392 on the
-plain path, before `wasm-opt`.
+without proofs. Its modules are the same bytes as the ledger's: 367,540 on the default path and 361,529 on the
+plain path, before `wasm-opt` (366,264 and 356,392 before the order and the rules in the book).
 
 ## Numbers
 
@@ -193,23 +239,28 @@ Release build, PocketIC 15.0.0. A transfer's instructions are `ic0.performance_c
 `icrc1_transfer`, printed to the canister's log by a scratch copy of each ledger. The ledger is set up with alice
 and either 4 or 9,999 other accounts, as in `../NOTES-maps.md` (Q3). Repeated runs give the same counts.
 
-| Transfer | Table, 5 | Map, 5 | Core, 5 | Table, 10,000 | Map, 10,000 | Core, 10,000 |
-|---|---|---|---|---|---|---|
-| alice to bob, new account | 264,899 | 253,240 | 254,292 | 265,637 | 256,890 | 257,942 |
-| alice to bob | 271,093 | 254,799 | 255,862 | 271,768 | 259,518 | 260,581 |
-| alice to the middle | 274,222 | 257,760 | 258,823 | 275,189 | 263,457 | 264,520 |
-| alice to the middle again | 274,222 | 257,760 | 258,823 | 275,189 | 263,457 | 264,520 |
-| bob to alice | 271,093 | 254,799 | 255,862 | 271,768 | 259,518 | 260,581 |
+| Transfer | Table, 5 | Map, 5 | Core, 5 | Order, 5 | Table, 10,000 | Map, 10,000 | Core, 10,000 | Order, 10,000 |
+|---|---|---|---|---|---|---|---|---|
+| alice to bob, new account | 264,899 | 253,240 | 254,292 | 256,944 | 265,637 | 256,890 | 257,942 | 260,594 |
+| alice to bob | 271,093 | 254,799 | 255,862 | 258,514 | 271,768 | 259,518 | 260,581 | 263,233 |
+| alice to the middle | 274,222 | 257,760 | 258,823 | 261,475 | 275,189 | 263,457 | 264,520 | 267,172 |
+| alice to the middle again | 274,222 | 257,760 | 258,823 | 261,475 | 275,189 | 263,457 | 264,520 | 267,172 |
+| bob to alice | 271,093 | 254,799 | 255,862 | 258,514 | 271,768 | 259,518 | 260,581 | 263,233 |
 
 "Table" is the ledger at 271e0ff8a with its own hash table, "Map" the scratch copy of Q3 with the table swapped
-for a `BTreeMap`, and "Core" this ledger. The core costs 1,052 to 1,063 instructions more than the scratch map: the
-calls to `classify` and `carry_out`, and `same` and `held`. It stays 9,000 to 15,000 below the table.
+for a `BTreeMap`, "Core" this ledger at 9902c1494, and "Order" this ledger with the order and the rules in the
+book. The core cost 1,052 to 1,063 instructions more than the scratch map: the calls to `classify` and `carry_out`,
+and `same` and `held`. The order adds 2,652 per transfer at both sizes, likely in copying the two 62-byte keys into
+it and moving it to `carry_out` (not measured). Measured apart, it is all the order's: the rules in the book add no
+instruction. It stays 5,000 to 13,000 below the table.
 
 | Release module | Bytes |
 |---|---|
 | Table (271e0ff8a) | 128,967 |
 | Map (scratch, Q3) | 135,109 |
-| Core | 135,912 |
+| Core (9902c1494) | 135,912 |
+| With the order | 136,072 |
+| With the order and the rules in the book | 137,084 |
 
 On the tip of this task: `bazel test //tools/wasm/...` 302 pass, `tests/check.sh` 388 ok, `canisters/check.sh`
 1547 ok (1411 before, plus the 34 lines of `L2` in four builds).
