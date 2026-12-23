@@ -105,6 +105,9 @@ PROGRAMS = [
     # Step 7: the page runtime (section 7.1 of `BRIEF-step-7.md`)
     ("page_reuse", 49),
     ("heap_program", 50),
+    # Rotations and repeats that become one memory.fill
+    ("rotates", 88),
+    ("repeat_fill", 66),
 ]
 
 # Programs whose statics are built by a `const fn`.
@@ -212,6 +215,9 @@ WASM = [name for name, _ in PROGRAMS[:17]] + [
     # Step 7: the page runtime
     "page_reuse",
     "heap_program",
+    # Rotations, and repeats as memory.fill
+    "rotates",
+    "repeat_fill",
 ]
 
 [
