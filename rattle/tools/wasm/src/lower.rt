@@ -17,7 +17,7 @@ use layout::{Concrete, Environment, Types};
 use limits::CompilationConfig;
 use mir::{
     Arm, BinaryOp, Body, BulkOp, Entry, FunctionRef, IntTy, Intrinsic, List, Mode, Operand, Place, Projection, Rvalue,
-    Statement, Ty, UnaryOp,
+    Statement, Ty, UnaryOp, WideOp,
 };
 use std::collections::{BTreeMap, HashMap};
 use wasm_encoder::{Code, Export, Function, Import, Memory, ValType, module_with_table, op};
@@ -296,6 +296,7 @@ fn lower(it: &program::Instance<'_>, context: &Context<'_>, table: &mut Types<'_
         t32,
         t64,
         bulk_locals: None,
+        high_locals: None,
         spare: t64 + 1,
         extra: Vec::new(),
         result_pointer,
@@ -348,6 +349,8 @@ struct Lowering<'c, 't, 'a> {
     /// The Wasm locals of a `Bulk` copy or fill whose size may be 0: its two `i64` pointers, or its target and its
     /// `i32` byte. They come after all others, in a function that has such a `Bulk`, and are added on its first.
     bulk_locals: Option<(u32, u32, u32)>,
+    /// The two `i64` locals of a 64-bit product's high half, added like those of a `Bulk` (step 9).
+    high_locals: Option<(u32, u32)>,
     /// The Wasm local that the next of those gets, and their types.
     spare: u32,
     extra: Vec<ValType>,
@@ -358,6 +361,16 @@ struct Lowering<'c, 't, 'a> {
     /// One entry for each open `block`, `loop` and `if`: whether it is a MIR `Block` or `Loop`.
     frames: Vec<bool>,
     result: Class,
+}
+
+/// The width of an integer type of at most 64 bits.
+fn int_bits(it: IntTy) -> u32 {
+    match it {
+        IntTy::U8 | IntTy::I8 => 8,
+        IntTy::U16 | IntTy::I16 => 16,
+        IntTy::U32 | IntTy::I32 => 32,
+        _ => 64,
+    }
 }
 
 /// Whether an operand is a constant other than 0, such as the size of a `Bulk` that needs no guard.
@@ -830,6 +843,91 @@ impl<'c, 't, 'a> Lowering<'c, 't, 'a> {
                 self.operand_of(scalar, a)?;
                 self.code.op(op::I64_CTZ);
             }
+            // Section 6.7 of `BRIEF-step-9.md`: the other bit counts. A narrow operand is masked to its width first,
+            // since a signed one holds its sign in the upper bits; `TrailingZeros` sets the bit above the width instead,
+            // so that the count of 0 is the width.
+            (UnaryOp::TrailingZeros | UnaryOp::LeadingZeros | UnaryOp::CountOnes, Class::Int(it)) => {
+                self.operand_of(scalar, a)?;
+                let width = int_bits(it);
+                if width < 32 {
+                    let mask = (1i32 << width) - 1;
+                    match op {
+                        UnaryOp::TrailingZeros => {
+                            self.code.i32_const(mask + 1);
+                            self.code.op(op::I32_OR);
+                        }
+                        _ => {
+                            self.code.i32_const(mask);
+                            self.code.op(op::I32_AND);
+                        }
+                    }
+                }
+                let wide = scalar.is_wide();
+                self.code.op(match op {
+                    UnaryOp::TrailingZeros if wide => op::I64_CTZ,
+                    UnaryOp::TrailingZeros => op::I32_CTZ,
+                    UnaryOp::LeadingZeros if wide => op::I64_CLZ,
+                    UnaryOp::LeadingZeros => op::I32_CLZ,
+                    _ if wide => op::I64_POPCNT,
+                    _ => op::I32_POPCNT,
+                });
+                if width < 32 && matches!(op, UnaryOp::LeadingZeros) {
+                    self.code.i32_const(32 - width as i32);
+                    self.code.op(op::I32_SUB);
+                }
+            }
+            // Section 6.8: the bytes of 8 bits are the value. 16 bits shift each byte to the other's place.
+            (UnaryOp::SwapBytes, Class::Int(it)) => match int_bits(it) {
+                8 => self.operand_of(scalar, a)?,
+                16 => {
+                    self.operand_of(scalar, a)?;
+                    self.code.i32_const(8);
+                    self.code.op(op::I32_SHL);
+                    self.operand_of(scalar, a)?;
+                    self.code.i32_const(65535);
+                    self.code.op(op::I32_AND);
+                    self.code.i32_const(8);
+                    self.code.op(op::I32_SHR_U);
+                    self.code.op(op::I32_OR);
+                    self.normalize(scalar);
+                }
+                32 => self.swap32(scalar, Some(a))?,
+                _ => self.swap64(scalar, Some(a))?,
+            },
+            // Section 6.8: swap neighbouring bits, then pairs, then halves of a byte, and then the bytes. A narrow value
+            // is reversed as 32 bits and shifted down to its width.
+            (UnaryOp::ReverseBits, Class::Int(it)) => {
+                let width = int_bits(it);
+                self.reverse_rounds(scalar, a)?;
+                if width == 64 {
+                    self.swap64(scalar, None)?;
+                } else {
+                    self.swap32(scalar, None)?;
+                    if width < 32 {
+                        self.code.i32_const(32 - width as i32);
+                        self.code.op(op::I32_SHR_U);
+                        self.normalize(scalar);
+                    }
+                }
+            }
+            // Section 6.9: |a| is (a ^ s) - s, where s is a's sign in every bit; the smallest value stays itself, as
+            // `Wrapping` asks. No program reaches `Strict` (rule R12).
+            (UnaryOp::Abs(Mode::Wrapping), Class::Int(it)) if scalar.is_signed() => {
+                let wide = scalar.is_wide();
+                let pick = |narrow: u8, long: u8| if wide { long } else { narrow };
+                let scratch = self.scratch(scalar);
+                self.operand_of(scalar, a)?;
+                self.operand_of(scalar, a)?;
+                self.number(scalar, if wide { 63 } else { 31 });
+                self.code.op(pick(op::I32_SHR_S, op::I64_SHR_S));
+                self.code.local_tee(scratch);
+                self.code.op(pick(op::I32_XOR, op::I64_XOR));
+                self.code.local_get(scratch);
+                self.code.op(pick(op::I32_SUB, op::I64_SUB));
+                if int_bits(it) < 32 {
+                    self.normalize(scalar);
+                }
+            }
             (UnaryOp::Neg, Class::Int(_)) => {
                 self.number(scalar, 0);
                 self.operand_of(scalar, a)?;
@@ -893,6 +991,22 @@ impl<'c, 't, 'a> Lowering<'c, 't, 'a> {
                 self.operand_of(scalar, a)?;
                 self.shift_amount(scalar, b)?;
                 self.code.op(pick_signed(op::I32_SHR_S, op::I32_SHR_U, op::I64_SHR_S, op::I64_SHR_U));
+                return Ok(scalar);
+            }
+            // Section 6.10 of `BRIEF-step-9.md`: a narrow value is repeated across the `i32`, so that a 32-bit rotate by
+            // any amount leaves the right bits at the bottom.
+            BinaryOp::RotateLeft | BinaryOp::RotateRight
+                if matches!(scalar, Class::Int(IntTy::U8 | IntTy::I8 | IntTy::U16 | IntTy::I16)) =>
+            {
+                let narrow = matches!(scalar, Class::Int(IntTy::U8 | IntTy::I8));
+                self.operand_of(scalar, a)?;
+                self.code.i32_const(if narrow { 255 } else { 65535 });
+                self.code.op(op::I32_AND);
+                self.code.i32_const(if narrow { 0x01010101 } else { 0x00010001 });
+                self.code.op(op::I32_MUL);
+                self.shift_amount(scalar, b)?;
+                self.code.op(if matches!(op, BinaryOp::RotateLeft) { op::I32_ROTL } else { op::I32_ROTR });
+                self.normalize(scalar);
                 return Ok(scalar);
             }
             // Wasm rotates only 32 and 64 bits; both take the amount modulo the width, as `rotate_right` does.
@@ -987,6 +1101,13 @@ impl<'c, 't, 'a> Lowering<'c, 't, 'a> {
                 self.code.op(op::SELECT);
                 return Ok(scalar);
             }
+            // Section 6.6 of `BRIEF-step-9.md`: saturating arithmetic on the other types.
+            BinaryOp::Add(Mode::Saturating) | BinaryOp::Sub(Mode::Saturating) | BinaryOp::Mul(Mode::Saturating)
+                if is_int =>
+            {
+                self.saturating(op, scalar, a, b)?;
+                return Ok(scalar);
+            }
             // Section 8.3 of `SPEC-step-6.md`: Max is `if b > a { b } else { a }`.
             BinaryOp::Max(Mode::Strict) if is_int => {
                 let gt = pick_signed(op::I32_GT_S, op::I32_GT_U, op::I64_GT_S, op::I64_GT_U);
@@ -1019,6 +1140,283 @@ impl<'c, 't, 'a> Lowering<'c, 't, 'a> {
             self.normalize(scalar);
         }
         Ok(result)
+    }
+
+    /// Saturating `Add`, `Sub` or `Mul` on a type other than `U64` (section 6.6 of `BRIEF-step-9.md`). `select` gives
+    /// its first operand when the condition is not 0.
+    fn saturating(&mut self, binary: BinaryOp, scalar: Class, a: Operand, b: Operand) -> Result<(), String> {
+        let Class::Int(it) = scalar else {
+            return Err(format!("{} on {scalar:?}", op_name(binary)));
+        };
+        let width = int_bits(it);
+        let (max, min) = if it.is_signed() {
+            (i64::MAX >> (64 - width), !(i64::MAX >> (64 - width)))
+        } else if width == 64 {
+            (-1, 0)
+        } else {
+            ((1i64 << width) - 1, 0)
+        };
+        let narrow_op = match binary {
+            BinaryOp::Add(_) => op::I32_ADD,
+            BinaryOp::Sub(_) => op::I32_SUB,
+            _ => op::I32_MUL,
+        };
+        let long_op = match binary {
+            BinaryOp::Add(_) => op::I64_ADD,
+            BinaryOp::Sub(_) => op::I64_SUB,
+            _ => op::I64_MUL,
+        };
+        match (it, binary) {
+            // U8, U16 add and mul: the exact result fits an i32.
+            (IntTy::U8 | IntTy::U16, BinaryOp::Add(_) | BinaryOp::Mul(_)) => {
+                self.code.i32_const(max as i32);
+                self.operand_of(scalar, a)?;
+                self.operand_of(scalar, b)?;
+                self.code.op(narrow_op);
+                self.code.local_tee(self.t32);
+                self.code.local_get(self.t32);
+                self.code.i32_const(max as i32);
+                self.code.op(op::I32_GT_U);
+                self.code.op(op::SELECT);
+            }
+            (IntTy::U8 | IntTy::U16 | IntTy::U32, BinaryOp::Sub(_)) => {
+                self.code.i32_const(0);
+                self.operand_of(scalar, a)?;
+                self.operand_of(scalar, b)?;
+                self.code.op(op::I32_SUB);
+                self.operand_of(scalar, a)?;
+                self.operand_of(scalar, b)?;
+                self.code.op(op::I32_LT_U);
+                self.code.op(op::SELECT);
+            }
+            (IntTy::U32, BinaryOp::Add(_)) => {
+                self.code.i32_const(-1);
+                self.operand_of(scalar, a)?;
+                self.operand_of(scalar, b)?;
+                self.code.op(op::I32_ADD);
+                self.code.local_tee(self.t32);
+                self.code.local_get(self.t32);
+                self.operand_of(scalar, a)?;
+                self.code.op(op::I32_LT_U);
+                self.code.op(op::SELECT);
+            }
+            (IntTy::U32, _) => {
+                self.code.i32_const(-1);
+                self.operand_of(scalar, a)?;
+                self.code.op(op::I64_EXTEND_I32_U);
+                self.operand_of(scalar, b)?;
+                self.code.op(op::I64_EXTEND_I32_U);
+                self.code.op(op::I64_MUL);
+                self.code.local_tee(self.t64);
+                self.code.op(op::I32_WRAP_I64);
+                self.code.local_get(self.t64);
+                self.code.i64_const(0xffffffff);
+                self.code.op(op::I64_GT_U);
+                self.code.op(op::SELECT);
+            }
+            // I8, I16: the exact result in an i32, then bounded from above and from below.
+            (IntTy::I8 | IntTy::I16, _) => {
+                self.operand_of(scalar, a)?;
+                self.operand_of(scalar, b)?;
+                self.code.op(narrow_op);
+                self.code.local_set(self.t32);
+                self.code.local_get(self.t32);
+                self.code.i32_const(max as i32);
+                self.code.local_get(self.t32);
+                self.code.i32_const(max as i32);
+                self.code.op(op::I32_LT_S);
+                self.code.op(op::SELECT);
+                self.code.local_tee(self.t32);
+                self.code.i32_const(min as i32);
+                self.code.local_get(self.t32);
+                self.code.i32_const(min as i32);
+                self.code.op(op::I32_GT_S);
+                self.code.op(op::SELECT);
+            }
+            // I32: the same in an i64.
+            (IntTy::I32, _) => {
+                self.operand_of(scalar, a)?;
+                self.code.op(op::I64_EXTEND_I32_S);
+                self.operand_of(scalar, b)?;
+                self.code.op(op::I64_EXTEND_I32_S);
+                self.code.op(long_op);
+                self.code.local_set(self.t64);
+                self.code.local_get(self.t64);
+                self.code.i64_const(max);
+                self.code.local_get(self.t64);
+                self.code.i64_const(max);
+                self.code.op(op::I64_LT_S);
+                self.code.op(op::SELECT);
+                self.code.local_tee(self.t64);
+                self.code.i64_const(min);
+                self.code.local_get(self.t64);
+                self.code.i64_const(min);
+                self.code.op(op::I64_GT_S);
+                self.code.op(op::SELECT);
+                self.code.op(op::I32_WRAP_I64);
+            }
+            // I64 add and sub: the bound has the sign of a, and the result overflowed when its sign differs from
+            // both operands' (add) or from a's and b's differs from a's (sub).
+            (IntTy::I64, BinaryOp::Add(_) | BinaryOp::Sub(_)) => {
+                self.operand_of(scalar, a)?;
+                self.code.i64_const(63);
+                self.code.op(op::I64_SHR_S);
+                self.code.i64_const(i64::MAX);
+                self.code.op(op::I64_XOR);
+                self.operand_of(scalar, a)?;
+                self.operand_of(scalar, b)?;
+                self.code.op(long_op);
+                self.code.local_tee(self.t64);
+                if matches!(binary, BinaryOp::Add(_)) {
+                    self.operand_of(scalar, a)?;
+                    self.code.local_get(self.t64);
+                    self.code.op(op::I64_XOR);
+                    self.operand_of(scalar, b)?;
+                    self.code.local_get(self.t64);
+                    self.code.op(op::I64_XOR);
+                } else {
+                    self.operand_of(scalar, a)?;
+                    self.operand_of(scalar, b)?;
+                    self.code.op(op::I64_XOR);
+                    self.operand_of(scalar, a)?;
+                    self.code.local_get(self.t64);
+                    self.code.op(op::I64_XOR);
+                }
+                self.code.op(op::I64_AND);
+                self.code.i64_const(0);
+                self.code.op(op::I64_LT_S);
+                self.code.op(op::SELECT);
+            }
+            // I64 mul: the bound has the sign of the product, and it overflows when the high half of the signed
+            // product isn't the sign of the low half.
+            (IntTy::I64, _) => {
+                let (x1, _) = self.high(scalar, a, b)?;
+                self.signed_high(scalar, a, b)?;
+                self.operand_of(scalar, a)?;
+                self.operand_of(scalar, b)?;
+                self.code.op(op::I64_XOR);
+                self.code.i64_const(63);
+                self.code.op(op::I64_SHR_S);
+                self.code.i64_const(i64::MAX);
+                self.code.op(op::I64_XOR);
+                self.operand_of(scalar, a)?;
+                self.operand_of(scalar, b)?;
+                self.code.op(op::I64_MUL);
+                self.code.local_get(x1);
+                self.operand_of(scalar, a)?;
+                self.operand_of(scalar, b)?;
+                self.code.op(op::I64_MUL);
+                self.code.i64_const(63);
+                self.code.op(op::I64_SHR_S);
+                self.code.op(op::I64_NE);
+                self.code.op(op::SELECT);
+            }
+            _ => return Err(format!("{} on {scalar:?}", op_name(binary))),
+        }
+        Ok(())
+    }
+
+    /// Pushes the operand of a sequence, or if there is none, the scratch local of the operand's width.
+    fn source(&mut self, scalar: Class, source: Option<Operand>) -> Result<(), String> {
+        match source {
+            Some(a) => self.operand_of(scalar, a),
+            None => {
+                self.code.local_get(self.scratch(scalar));
+                Ok(())
+            }
+        }
+    }
+
+    /// Swaps the bytes of a 32-bit operand, or of `t32` (section 6.8 of `BRIEF-step-9.md`): the bytes rotated left by
+    /// 8 that land in the odd places, and those rotated right by 8 in the even ones.
+    fn swap32(&mut self, scalar: Class, source: Option<Operand>) -> Result<(), String> {
+        self.source(scalar, source)?;
+        self.code.i32_const(8);
+        self.code.op(op::I32_ROTL);
+        self.code.i32_const(0x00ff00ff);
+        self.code.op(op::I32_AND);
+        self.source(scalar, source)?;
+        self.code.i32_const(8);
+        self.code.op(op::I32_ROTR);
+        self.code.i32_const(0xff00ff00u32 as i32);
+        self.code.op(op::I32_AND);
+        self.code.op(op::I32_OR);
+        Ok(())
+    }
+
+    /// `SWAP64` of section 6.8: swaps the bytes of a 64-bit operand, or of `t64`, by bytes, then pairs of bytes, then
+    /// halves. Uses `t64`.
+    fn swap64(&mut self, scalar: Class, source: Option<Operand>) -> Result<(), String> {
+        let bytes = 0x00ff00ff00ff00ffi64;
+        let pairs = 0x0000ffff0000ffffi64;
+        self.source(scalar, source)?;
+        self.code.i64_const(8);
+        self.code.op(op::I64_SHR_U);
+        self.code.i64_const(bytes);
+        self.code.op(op::I64_AND);
+        self.source(scalar, source)?;
+        self.code.i64_const(bytes);
+        self.code.op(op::I64_AND);
+        self.code.i64_const(8);
+        self.code.op(op::I64_SHL);
+        self.code.op(op::I64_OR);
+        self.code.local_set(self.t64);
+        self.code.local_get(self.t64);
+        self.code.i64_const(16);
+        self.code.op(op::I64_SHR_U);
+        self.code.i64_const(pairs);
+        self.code.op(op::I64_AND);
+        self.code.local_get(self.t64);
+        self.code.i64_const(pairs);
+        self.code.op(op::I64_AND);
+        self.code.i64_const(16);
+        self.code.op(op::I64_SHL);
+        self.code.op(op::I64_OR);
+        self.code.i64_const(32);
+        self.code.op(op::I64_ROTL);
+        Ok(())
+    }
+
+    /// The three rounds of `ReverseBits` (section 6.8): they swap neighbouring groups of 1, 2 and 4 bits, the first
+    /// of the operand and the others of the scratch local of its width, and leave the result there.
+    fn reverse_rounds(&mut self, scalar: Class, a: Operand) -> Result<(), String> {
+        let wide = scalar.is_wide();
+        let shifts = [1i64, 2, 4];
+        let masks = [0x5555555555555555i64, 0x3333333333333333, 0x0f0f0f0f0f0f0f0f];
+        let mut round = 0;
+        while round < 3 {
+            let source = if round == 0 { Some(a) } else { None };
+            let (shift, mask) = (shifts[round], masks[round]);
+            self.source(scalar, source)?;
+            if wide {
+                self.code.i64_const(shift);
+                self.code.op(op::I64_SHR_U);
+                self.code.i64_const(mask);
+                self.code.op(op::I64_AND);
+            } else {
+                self.code.i32_const(shift as i32);
+                self.code.op(op::I32_SHR_U);
+                self.code.i32_const(mask as i32);
+                self.code.op(op::I32_AND);
+            }
+            self.source(scalar, source)?;
+            if wide {
+                self.code.i64_const(mask);
+                self.code.op(op::I64_AND);
+                self.code.i64_const(shift);
+                self.code.op(op::I64_SHL);
+                self.code.op(op::I64_OR);
+            } else {
+                self.code.i32_const(mask as i32);
+                self.code.op(op::I32_AND);
+                self.code.i32_const(shift as i32);
+                self.code.op(op::I32_SHL);
+                self.code.op(op::I32_OR);
+            }
+            self.code.local_set(self.scratch(scalar));
+            round += 1;
+        }
+        Ok(())
     }
 
     /// Pushes a shift's amount at the Wasm type of the shifted value, reduced to its width.
@@ -1376,9 +1774,378 @@ impl<'c, 't, 'a> Lowering<'c, 't, 'a> {
                 self.finish_copy(aggregate.size)
             }
             Rvalue::Intrinsic(Intrinsic::Repeat(ty), operands) => self.repeat(target, aggregate, ty, operands),
+            Rvalue::Intrinsic(Intrinsic::Wide(wide, pair), operands) => {
+                self.wide(target, aggregate, wide, pair, operands)
+            }
             Rvalue::Intrinsic(intrinsic, _) => Err(format!("the intrinsic {intrinsic:?} into an aggregate")),
             other => Err(format!("{} into an aggregate", rvalue_name(&other))),
         }
+    }
+
+    /// An intrinsic with two results, which writes a pair into an aggregate local (section 6.1 of `BRIEF-step-9.md`).
+    /// The first operand gives the integer type; the pair's fields are its result and a flag, or the low and the high
+    /// half. Forms that no program reaches keep the refusal they had.
+    fn wide(&mut self, target: u32, aggregate: Aggregate, wide: WideOp, pair: Ty, operands: List<'_, Operand>) -> Result<(), String> {
+        let refused = format!("the intrinsic {:?} into an aggregate", Intrinsic::Wide(wide, pair));
+        let mut list = Vec::new();
+        for operand in operands {
+            list.push(operand);
+        }
+        let Some(&first) = list.first() else {
+            return Err(refused);
+        };
+        let scalar = self.operand_type(first)?;
+        let Class::Int(it) = scalar else {
+            return Err(refused);
+        };
+        // Section 3 of the brief: what a program reaches. The carry of `OverflowingAdd` and `OverflowingSub` is a
+        // third operand, a `Bool`; `WideningMul` has two addends.
+        let supported = match wide {
+            WideOp::OverflowingMul => list.len() == 2,
+            WideOp::OverflowingAdd | WideOp::OverflowingSub => list.len() == 3 && it == IntTy::U64,
+            WideOp::WideningMul => list.len() == 4 && !it.is_signed(),
+            WideOp::WideningCarrylessMul => false,
+        };
+        if !supported {
+            return Err(refused);
+        }
+        let mut index = 1;
+        while index < list.len() {
+            let found = self.operand_type(list[index])?;
+            let expected = if index == 2 && list.len() == 3 { Class::Bool } else { scalar };
+            if found != expected {
+                return Err(format!("an operand of {found:?} in a Wide of {scalar:?}"));
+            }
+            index += 1;
+        }
+        // The pair: two fields of variant 0, of the target's size.
+        let Class::Memory(built) = self.class(pair)? else {
+            return Err(String::from("a Wide into a type that isn't an aggregate"));
+        };
+        if built.size != aggregate.size || types::field_count(self.table, built, 0)? != 2 {
+            return Err(String::from("a Wide into an aggregate that isn't a pair of the target's size"));
+        }
+        let (offset_0, field_0) = types::field(self.table, built, 0, 0)?;
+        let (offset_1, field_1) = types::field(self.table, built, 0, 1)?;
+        let (class_0, class_1) = (types::class_of(self.table, field_0)?, types::class_of(self.table, field_1)?);
+        // For `WideningMul` field 0 is the unsigned type of `T`'s width, which is `T`: no signed type comes in.
+        let flag = if matches!(wide, WideOp::WideningMul) { scalar } else { Class::Bool };
+        if class_0 != scalar || class_1 != flag {
+            return Err(format!("a Wide into a pair of {class_0:?} and {class_1:?}"));
+        }
+        let (a, b) = (list[0], list[1]);
+        match wide {
+            WideOp::OverflowingAdd | WideOp::OverflowingSub => {
+                self.carrying(target, wide, scalar, (offset_0, offset_1), a, b, list[2])?;
+                return self.write_tag(target, built, 0);
+            }
+            WideOp::WideningMul => {
+                self.widening_mul(target, scalar, (offset_0, offset_1), &list)?;
+                return self.write_tag(target, built, 0);
+            }
+            _ => {}
+        }
+        match int_bits(it) {
+            // Section 6.2: the exact product fits a wider Wasm type, and the flag says whether it differs from the
+            // wrapped value.
+            8 | 16 => {
+                self.field_address(target, offset_0)?;
+                self.operand_of(scalar, a)?;
+                self.operand_of(scalar, b)?;
+                self.code.op(op::I32_MUL);
+                self.code.local_tee(self.t32);
+                self.normalize(scalar);
+                self.store_value(scalar)?;
+                self.field_address(target, offset_1)?;
+                self.code.local_get(self.t32);
+                if it.is_signed() {
+                    self.code.local_get(self.t32);
+                    self.normalize(scalar);
+                    self.code.op(op::I32_NE);
+                } else {
+                    self.code.i32_const(if int_bits(it) == 8 { 255 } else { 65535 });
+                    self.code.op(op::I32_GT_U);
+                }
+                self.store_value(Class::Bool)?;
+            }
+            32 => {
+                let extend = if it.is_signed() { op::I64_EXTEND_I32_S } else { op::I64_EXTEND_I32_U };
+                self.field_address(target, offset_0)?;
+                self.operand_of(scalar, a)?;
+                self.code.op(extend);
+                self.operand_of(scalar, b)?;
+                self.code.op(extend);
+                self.code.op(op::I64_MUL);
+                self.code.local_tee(self.t64);
+                self.code.op(op::I32_WRAP_I64);
+                self.store_value(scalar)?;
+                self.field_address(target, offset_1)?;
+                self.code.local_get(self.t64);
+                if it.is_signed() {
+                    self.code.local_get(self.t64);
+                    self.code.op(op::I32_WRAP_I64);
+                    self.code.op(op::I64_EXTEND_I32_S);
+                    self.code.op(op::I64_NE);
+                } else {
+                    self.code.i64_const(0xffffffff);
+                    self.code.op(op::I64_GT_U);
+                }
+                self.store_value(Class::Bool)?;
+            }
+            // Section 6.3: the product overflows when its high half isn't the sign of the low half (0 if unsigned).
+            _ => {
+                let (x1, _) = self.high(scalar, a, b)?;
+                if it.is_signed() {
+                    self.signed_high(scalar, a, b)?;
+                }
+                self.field_address(target, offset_0)?;
+                self.operand_of(scalar, a)?;
+                self.operand_of(scalar, b)?;
+                self.code.op(op::I64_MUL);
+                self.store_value(scalar)?;
+                self.field_address(target, offset_1)?;
+                self.code.local_get(x1);
+                if it.is_signed() {
+                    self.operand_of(scalar, a)?;
+                    self.operand_of(scalar, b)?;
+                    self.code.op(op::I64_MUL);
+                    self.code.i64_const(63);
+                    self.code.op(op::I64_SHR_S);
+                } else {
+                    self.code.i64_const(0);
+                }
+                self.code.op(op::I64_NE);
+                self.store_value(Class::Bool)?;
+            }
+        }
+        self.write_tag(target, built, 0)
+    }
+
+    /// `OverflowingAdd` and `OverflowingSub` with a carry, on `U64` (section 6.4 of the brief): `a + b + c` or
+    /// `a - b - c`, and whether it doesn't fit. Uses `X1` and `t64`.
+    fn carrying(&mut self, target: u32, wide: WideOp, scalar: Class, offsets: (u64, u64), a: Operand, b: Operand, c: Operand) -> Result<(), String> {
+        let (x1, _) = self.high_locals();
+        let add = matches!(wide, WideOp::OverflowingAdd);
+        let opcode = if add { op::I64_ADD } else { op::I64_SUB };
+        self.operand_of(scalar, a)?;
+        self.operand_of(scalar, b)?;
+        self.code.op(opcode);
+        self.code.local_tee(x1);
+        self.operand_of(Class::Bool, c)?;
+        self.code.op(op::I64_EXTEND_I32_U);
+        self.code.op(opcode);
+        self.code.local_set(self.t64);
+        self.field_address(target, offsets.0)?;
+        self.code.local_get(self.t64);
+        self.store_value(scalar)?;
+        self.field_address(target, offsets.1)?;
+        if add {
+            self.code.local_get(x1);
+            self.operand_of(scalar, a)?;
+            self.code.op(op::I64_LT_U);
+            self.code.local_get(self.t64);
+            self.code.local_get(x1);
+            self.code.op(op::I64_LT_U);
+        } else {
+            self.operand_of(scalar, a)?;
+            self.operand_of(scalar, b)?;
+            self.code.op(op::I64_LT_U);
+            self.code.local_get(x1);
+            self.operand_of(Class::Bool, c)?;
+            self.code.op(op::I64_EXTEND_I32_U);
+            self.code.op(op::I64_LT_U);
+        }
+        self.code.op(op::I32_OR);
+        self.store_value(Class::Bool)
+    }
+
+    /// `WideningMul` with two addends, unsigned (section 6.5 of the brief): `a * b + c + d` in two halves, the low one
+    /// first. The sum always fits twice the width.
+    fn widening_mul(&mut self, target: u32, scalar: Class, offsets: (u64, u64), list: &[Operand]) -> Result<(), String> {
+        let Class::Int(it) = scalar else {
+            return Err(format!("internal error: WideningMul on {scalar:?}"));
+        };
+        let width = int_bits(it);
+        let (a, b) = (list[0], list[1]);
+        match width {
+            8 | 16 => {
+                self.operand_of(scalar, a)?;
+                self.operand_of(scalar, b)?;
+                self.code.op(op::I32_MUL);
+                for &addend in &list[2..] {
+                    self.operand_of(scalar, addend)?;
+                    self.code.op(op::I32_ADD);
+                }
+                self.code.local_set(self.t32);
+                self.field_address(target, offsets.0)?;
+                self.code.local_get(self.t32);
+                self.code.i32_const(if width == 8 { 255 } else { 65535 });
+                self.code.op(op::I32_AND);
+                self.store_value(scalar)?;
+                self.field_address(target, offsets.1)?;
+                self.code.local_get(self.t32);
+                self.code.i32_const(width as i32);
+                self.code.op(op::I32_SHR_U);
+                self.store_value(scalar)
+            }
+            32 => {
+                self.operand_of(scalar, a)?;
+                self.code.op(op::I64_EXTEND_I32_U);
+                self.operand_of(scalar, b)?;
+                self.code.op(op::I64_EXTEND_I32_U);
+                self.code.op(op::I64_MUL);
+                for &addend in &list[2..] {
+                    self.operand_of(scalar, addend)?;
+                    self.code.op(op::I64_EXTEND_I32_U);
+                    self.code.op(op::I64_ADD);
+                }
+                self.code.local_set(self.t64);
+                self.field_address(target, offsets.0)?;
+                self.code.local_get(self.t64);
+                self.code.op(op::I32_WRAP_I64);
+                self.store_value(scalar)?;
+                self.field_address(target, offsets.1)?;
+                self.code.local_get(self.t64);
+                self.code.i64_const(32);
+                self.code.op(op::I64_SHR_U);
+                self.code.op(op::I32_WRAP_I64);
+                self.store_value(scalar)
+            }
+            // The high half in X1 and the low one in X2; each addend carries into X1 when the low half wraps.
+            _ => {
+                let (x1, x2) = self.high(scalar, a, b)?;
+                self.operand_of(scalar, a)?;
+                self.operand_of(scalar, b)?;
+                self.code.op(op::I64_MUL);
+                self.code.local_set(x2);
+                for &addend in &list[2..] {
+                    self.code.local_get(x1);
+                    self.code.local_get(x2);
+                    self.operand_of(scalar, addend)?;
+                    self.code.op(op::I64_ADD);
+                    self.code.local_tee(self.t64);
+                    self.code.local_get(x2);
+                    self.code.op(op::I64_LT_U);
+                    self.code.op(op::I64_EXTEND_I32_U);
+                    self.code.op(op::I64_ADD);
+                    self.code.local_set(x1);
+                    self.code.local_get(self.t64);
+                    self.code.local_set(x2);
+                }
+                self.field_address(target, offsets.0)?;
+                self.code.local_get(x2);
+                self.store_value(scalar)?;
+                self.field_address(target, offsets.1)?;
+                self.code.local_get(x1);
+                self.store_value(scalar)
+            }
+        }
+    }
+
+    /// Pushes the address of a field of an aggregate local.
+    fn field_address(&mut self, local: u32, offset: u64) -> Result<(), String> {
+        self.local_address(local)?;
+        self.add_offset(offset)
+    }
+
+    /// The two `i64` locals of a 64-bit product's high half, `X1` and `X2` of section 6.3 of `BRIEF-step-9.md`. They
+    /// come after all the locals that the function has by then, and are added on first use.
+    fn high_locals(&mut self) -> (u32, u32) {
+        if let Some(locals) = self.high_locals {
+            return locals;
+        }
+        let locals = (self.spare, self.spare + 1);
+        self.spare += 2;
+        self.extra.push(ValType::I64);
+        self.extra.push(ValType::I64);
+        self.high_locals = Some(locals);
+        locals
+    }
+
+    /// `HIGH(a, b)` of section 6.3: leaves the high half of the unsigned 128-bit product in `X1`, from four products
+    /// of 32-bit halves. Uses `t64` and `X2`. Gives `(X1, X2)`.
+    fn high(&mut self, scalar: Class, a: Operand, b: Operand) -> Result<(u32, u32), String> {
+        let (x1, x2) = self.high_locals();
+        let low = 0xffffffffi64;
+        // The two cross products.
+        self.operand_of(scalar, a)?;
+        self.code.i64_const(low);
+        self.code.op(op::I64_AND);
+        self.operand_of(scalar, b)?;
+        self.code.i64_const(32);
+        self.code.op(op::I64_SHR_U);
+        self.code.op(op::I64_MUL);
+        self.code.local_set(x1);
+        self.operand_of(scalar, a)?;
+        self.code.i64_const(32);
+        self.code.op(op::I64_SHR_U);
+        self.operand_of(scalar, b)?;
+        self.code.i64_const(low);
+        self.code.op(op::I64_AND);
+        self.code.op(op::I64_MUL);
+        self.code.local_set(x2);
+        // The carry out of the low half.
+        self.operand_of(scalar, a)?;
+        self.code.i64_const(low);
+        self.code.op(op::I64_AND);
+        self.operand_of(scalar, b)?;
+        self.code.i64_const(low);
+        self.code.op(op::I64_AND);
+        self.code.op(op::I64_MUL);
+        self.code.i64_const(32);
+        self.code.op(op::I64_SHR_U);
+        self.code.local_get(x1);
+        self.code.i64_const(low);
+        self.code.op(op::I64_AND);
+        self.code.op(op::I64_ADD);
+        self.code.local_get(x2);
+        self.code.i64_const(low);
+        self.code.op(op::I64_AND);
+        self.code.op(op::I64_ADD);
+        self.code.local_set(self.t64);
+        // The high product, the high halves of the cross products, and the carry.
+        self.operand_of(scalar, a)?;
+        self.code.i64_const(32);
+        self.code.op(op::I64_SHR_U);
+        self.operand_of(scalar, b)?;
+        self.code.i64_const(32);
+        self.code.op(op::I64_SHR_U);
+        self.code.op(op::I64_MUL);
+        self.code.local_get(x1);
+        self.code.i64_const(32);
+        self.code.op(op::I64_SHR_U);
+        self.code.op(op::I64_ADD);
+        self.code.local_get(x2);
+        self.code.i64_const(32);
+        self.code.op(op::I64_SHR_U);
+        self.code.op(op::I64_ADD);
+        self.code.local_get(self.t64);
+        self.code.i64_const(32);
+        self.code.op(op::I64_SHR_U);
+        self.code.op(op::I64_ADD);
+        self.code.local_set(x1);
+        Ok((x1, x2))
+    }
+
+    /// `SIGNED(a, b)` of section 6.3: turns `X1` into the high half of the signed product, by taking away `b` if `a`
+    /// is negative and `a` if `b` is.
+    fn signed_high(&mut self, scalar: Class, a: Operand, b: Operand) -> Result<(), String> {
+        let (x1, _) = self.high_locals();
+        self.code.local_get(x1);
+        self.operand_of(scalar, a)?;
+        self.code.i64_const(63);
+        self.code.op(op::I64_SHR_S);
+        self.operand_of(scalar, b)?;
+        self.code.op(op::I64_AND);
+        self.code.op(op::I64_SUB);
+        self.operand_of(scalar, b)?;
+        self.code.i64_const(63);
+        self.code.op(op::I64_SHR_S);
+        self.operand_of(scalar, a)?;
+        self.code.op(op::I64_AND);
+        self.code.op(op::I64_SUB);
+        self.code.local_set(x1);
+        Ok(())
     }
 
     /// Writes the tag of a variant into an aggregate local, after its fields.
@@ -1795,6 +2562,24 @@ impl<'c, 't, 'a> Lowering<'c, 't, 'a> {
                 }
                 self.code.i64_const(0);
                 Ok(Class::Int(IntTy::I64))
+            }
+            // `select(condition, if_true, if_false)` gives `if_true` when the condition holds, as the interpreter's
+            // denotation says (NOTES-select.md). Wasm's `select` takes the value for a nonzero condition first, then the
+            // other, then the condition, and evaluates both values: no branch. Only a type that is one Wasm value;
+            // one in memory, such as a fat pointer, no library sort reaches, so it stays refused (rule R12).
+            Intrinsic::Select(ty) => {
+                let class = self.class(ty)?;
+                if class.val().is_none() {
+                    return Err(format!("the intrinsic Select of {class:?}, which isn't one Wasm value"));
+                }
+                let [condition, if_true, if_false] = list.as_slice() else {
+                    return Err(String::from("Select without three operands"));
+                };
+                self.operand_of(class, *if_true)?;
+                self.operand_of(class, *if_false)?;
+                self.operand_of(Class::Bool, *condition)?;
+                self.code.op(op::SELECT);
+                Ok(class)
             }
             other => Err(format!("the intrinsic {other:?}")),
         }

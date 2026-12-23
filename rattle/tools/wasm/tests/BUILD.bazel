@@ -108,6 +108,16 @@ PROGRAMS = [
     # Rotations and repeats that become one memory.fill
     ("rotates", 88),
     ("repeat_fill", 66),
+    # Step 9: integer arithmetic that reports or bounds its result
+    ("checked_mul", 71),
+    ("carrying", 72),
+    ("saturating_all", 73),
+    ("bit_counts", 74),
+    ("byte_order", 75),
+    ("rotates_narrow", 76),
+    ("signed_edges", 77),
+    # The intrinsic `Select` (NOTES-select.md)
+    ("selects", 89),
 ]
 
 # Programs whose statics are built by a `const fn`.
@@ -218,6 +228,16 @@ WASM = [name for name, _ in PROGRAMS[:17]] + [
     # Rotations, and repeats as memory.fill
     "rotates",
     "repeat_fill",
+    # Step 9: integer arithmetic that reports or bounds its result
+    "bit_counts",
+    "byte_order",
+    "signed_edges",
+    "rotates_narrow",
+    "checked_mul",
+    "saturating_all",
+    "carrying",
+    # The intrinsic `Select` (NOTES-select.md)
+    "selects",
 ]
 
 [

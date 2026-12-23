@@ -125,6 +125,20 @@ rattle_library(
     ],
 )
 
+# The library's sorts, which reach the intrinsic `Select` (NOTES-select.md).
+rattle_library(
+    name = "sorts",
+    srcs = ["sorts.rt"],
+    proved = False,
+    root = "sorts.rt",
+    deps = [
+        ":ic0",
+        "//library/alloc",
+        "//library/heap",
+        "//library/std",
+    ],
+)
+
 # Step 8: who sent the message, and the time.
 rattle_library(
     name = "context",
@@ -135,7 +149,7 @@ rattle_library(
     deps = [":ic0"],
 )
 
-CANISTERS = ["hello", "echo", "counter", "library", "chain", "buffer", "journal", "buffer_heap", "journal_heap", "pool", "context"]
+CANISTERS = ["hello", "echo", "counter", "library", "chain", "buffer", "journal", "buffer_heap", "journal_heap", "pool", "sorts", "context"]
 
 [
     canister_module(
