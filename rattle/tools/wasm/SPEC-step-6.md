@@ -6,7 +6,7 @@ All names in this document are those of `SPEC-step-5.md` section 0: `canister` a
 
 ## 0. Amendment: what the build changed
 
-This section was added after the step was built, at `55a17c6c6` on `wasm-backend-step-6`. Where it and a later section disagree, this section holds. `NOTES-step-6.md` has the details: part 2 for the deviations and part 12 for task T10.
+This section was added after the step was built, at `55a17c6c6` on `wasm-backend-step-6`, and extended after the review of the pull request, at `6eaa7f3cd`. Where it and a later section disagree, this section holds. `NOTES-step-6.md` has the details: part 2 for the deviations, part 12 for task T10 and part 15 for the review.
 
 ### A task that was added: T10, the allocator that reuses memory
 
@@ -53,22 +53,49 @@ With `b` of 0 the division is by 1, so it never traps, and `a > MAX` is false, s
 
 **`TrailingZeros`** on `u32` and `u64` is `i32.ctz` and `i64.ctz`. Both give the width for 0, as the form does.
 
-**`Bulk CopyBytes`** is `memory.copy`, as `CopyNonoverlapping` is: `memory.copy` is right for ranges that overlap. The operands are the target, the source and the size in bytes.
+**`Bulk CopyBytes`** is `memory.copy`, as `CopyNonoverlapping` is: `memory.copy` is right for ranges that overlap. The operands are the target, the source and the size in bytes. Since the review, a size that may be 0 is guarded (below).
 
 ### Measuring: PocketIC 15.0.0
 
 The user decided on 2026-12-22 that measurements and the benchmark run on PocketIC 15.0.0 and no longer on 16.1.0. PocketIC 16.1.0 charges a message 80,000 instructions for each 64 KiB page of memory that it touches first (5,000 for each of its 16 OS pages), and the counter that the canisters read sees the charge. Whole-message counts are then mostly page charges, which are hard to predict, and they hide what the code costs. The counts of sections 9.3 and of `NOTES-step-6.md` part 7 were taken on 16.1.0 and include these charges.
 
+### What the review of the pull request changed
+
+CodeRabbit reviewed pull request 8 at `d35a7c5b1` and had five findings. The planning session checked each against the code, and the user decided: "Fix four, document one". The changes are the three commits up to `6eaa7f3cd`. `NOTES-step-6.md` part 15 has each finding, what PocketIC and wasmtime did before and after, and the table of every count that moved.
+
+**A `Bulk` of 0 bytes does not trap** (section 8.4, and `FillBytes`). `memory.copy` and `memory.fill` check their ranges also for a size of 0, and trap when a pointer is past the memory. A `Bulk` of 0 bytes asks nothing of its pointers, in the interpreter and in the library's contracts. So the plain instruction was wrong for a size of 0 and a pointer past the memory.
+
+- `CopyNonoverlapping`, `CopyBytes` and `FillBytes` whose size is a constant above 0 keep the plain instruction.
+- Every other one evaluates its operands once, in their order, into locals: the target, the source or the fill byte, and the size into `t64`. The instruction then runs inside `block`, `local.get t64`, `i64.eqz`, `br_if 0`, the three `local.get`, the instruction, `end`.
+- The locals are two `i64` and one `i32`. They come after all other locals, and only in a function that has such a `Bulk`, so no other function's bytes change.
+- The programs `copy_empty` (47) and `fill_empty` (48) copy and fill 0 bytes at the pointer 2^40, with a count that the optimizer cannot see, and then a few bytes that they check.
+- No other place needs the guard. The copy of an aggregate and of a `Memory` parameter has the layout's constant size and emits nothing for 0. `Repeat` is a loop of stores. Statics and thread locals are data segments.
+
+**`ic0::argument_part` gives 0 for an offset at or past the argument's end.** It called `ic0_msg_arg_data_copy` with a count of 0, and the system rejects that call when the offset is past the end. It now calls the system only for a count above 0. `echo` has a method `part` for it, with five cases.
+
+**A limit that this document did not state: pages that `heap` unmaps are lost.** Section 8.6 lowers `UnmapPages` to nothing. That was designed for `bump`, which never calls it. `heap` does, and it forgets a block that it unmaps, so those pages are neither given back nor used again. Nothing was built for this. The places, from reading `library/heap`:
+
+- `kept::keep` unmaps the oldest kept block when the slots for its size are full: 16 slots for each doubling of size below 8 MiB, fewer above.
+- `heap::trim()` unmaps what the heap keeps.
+- `Alloc::map` unmaps the kept blocks, trims and tries again when the host refuses memory. An update that then replies normally commits the loss; a trap would roll it back.
+- `vacant::map_aligned` unmaps the mapping of a new segment whose address is not a multiple of 2 MiB, and maps a longer one. `memory.grow` adds at the end of the memory, so this is on the ordinary path, once for a segment. How much memory it costs was not measured.
+
+The reuse that T10 checks is not touched by this: a freed block that `heap` keeps is used again, and `measure.sh` still finds the memory of `journal_heap` the same from round to round. The fix is a later step: a pool of returned pages that `MapPages` takes from first. Its design has to say where the pool lives and has to zero a page that it gives out again, since `MapPages` promises zeros.
+
+**The README's counts** of `heap` against `bump` are those of PocketIC 15.0.0, and what is left from 16.1.0 is labelled. Its sentence on `bump`'s first allocation now says that `bump` grows the memory only when its chunk is used up.
+
 ### The counts at the end, as the step's session reported them
 
-| Check | After T9 | After T10 |
-|---|---|---|
-| `bazel test //tools/wasm/...` | 249 | 261 |
-| `tests/check.sh`, `ok` lines | 320 | 336 |
-| `canisters/check.sh`, `ok` lines | 416 | 574 |
-| Cases in `cases.txt` | 93 | 130 |
+| Check | After T9 | After T10 | After the review |
+|---|---|---|---|
+| `bazel test //tools/wasm/...` | 249 | 261 | 267 |
+| `tests/check.sh`, `ok` lines | 320 | 336 | 344 |
+| `canisters/check.sh`, `ok` lines | 416 | 574 | 594 |
+| Cases in `cases.txt` | 93 | 130 | 135 |
 
 Every module and every dump that existed before the step is the same bytes (R18): 140 modules and 138 dumps.
+
+The review's fixes change modules that the step itself made. Of the 270 modules at `d35a7c5b1`, 244 are the same bytes at `6eaa7f3cd` and 26 changed: the 10 of `echo`, `buffer`, `journal`, `buffer_heap` and `journal_heap`, and 16 of test programs whose copy or fill has a size that is not a constant. Every dump is the same bytes. No count moved by more than 150 instructions, and the count of record stays 186,778.
 
 ## 1. Goal
 
