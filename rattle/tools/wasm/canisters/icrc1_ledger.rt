@@ -83,6 +83,9 @@ struct Ledger {
     /// The number of transactions so far, the initial mints included: the next one's index.
     count: u64,
     recent: Recent,
+    /// Whether `canister_init` has set the ledger up. An upgrade replaces the memory and doesn't run it, so the
+    /// ledger is then back at `empty` with this false, and refuses every method.
+    ready: bool,
 }
 
 impl Ledger {
@@ -94,6 +97,7 @@ impl Ledger {
             book: Book::empty(),
             count: 0,
             recent: Recent::empty(),
+            ready: false,
         }
     }
 }
@@ -289,6 +293,18 @@ impl Recent {
 }
 
 static LEDGER: State<Ledger> = State::new(Ledger::empty());
+
+/// What every method answers before `canister_init` has set the ledger up, which after an upgrade it hasn't.
+const NOT_READY: &[u8] = b"the ledger is not initialized: an upgrade clears its state, reinstall it";
+
+/// Whether the ledger is set up; if not, rejects the call with `NOT_READY`.
+fn ready_or_reject() -> bool {
+    let ready = LEDGER.with(|ledger| ledger.ready);
+    if !ready {
+        ic0::reject(NOT_READY);
+    }
+    ready
+}
 
 // ---- Candid
 
@@ -572,6 +588,7 @@ fn set_up(ledger: &mut Ledger, built: &Built, values: &Values, init: usize) -> R
         ledger.count += 1;
         k += 1;
     }
+    ledger.ready = true;
     Ok(())
 }
 
@@ -590,6 +607,9 @@ fn copy_into(out: &mut Vec<u8>, bytes: &[u8]) {
 
 /// Checks that the call has no arguments that matter, and gives the interface and an empty table of values.
 fn no_arguments() -> Option<(Built, Values)> {
+    if !ready_or_reject() {
+        return None;
+    }
     let built = interface();
     let mut values = Values::new();
     read_or_reject(&built.types, &[], &mut values)?;
@@ -700,6 +720,9 @@ pub extern "C" fn supported_standards() {
 
 #[unsafe(export_name = "canister_query_icrc1_balance_of")]
 pub extern "C" fn balance_of() {
+    if !ready_or_reject() {
+        return;
+    }
     let built = interface();
     let mut values = Values::new();
     let Some(nodes) = read_or_reject(&built.types, &[built.account], &mut values) else {
@@ -867,6 +890,9 @@ fn error_value(built: &Built, values: &mut Values, refusal: &Refusal) -> usize {
 
 #[unsafe(export_name = "canister_update_icrc1_transfer")]
 pub extern "C" fn icrc1_transfer() {
+    if !ready_or_reject() {
+        return;
+    }
     let built = interface();
     let mut values = Values::new();
     let Some(nodes) = read_or_reject(&built.types, &[built.transfer_arg], &mut values) else {
