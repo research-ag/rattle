@@ -323,6 +323,41 @@ rattle_library(
     ],
 )
 
-canister_module(name = "maps_btree_wasm", canister = ":maps_btree")
+canister_module(
+    name = "maps_btree_wasm",
+    canister = ":maps_btree",
+)
 
-canister_module(name = "maps_btree_plain_wasm", canister = ":maps_btree", optimized = False)
+canister_module(
+    name = "maps_btree_plain_wasm",
+    canister = ":maps_btree",
+    optimized = False,
+)
+
+rattle_library(
+    name = "maps_hash",
+    srcs = ["maps_hash.rt"],
+    const_eval = True,
+    proved = False,
+    root = "maps_hash.rt",
+    deps = [
+        ":ic0",
+        "//library/alloc",
+        "//library/heap",
+        "//library/std",
+    ],
+)
+
+# The tool refuses these two (`NOTES-maps.md`, Q2): `manual`, so that `//tools/wasm/...` leaves them out.
+canister_module(
+    name = "maps_hash_wasm",
+    canister = ":maps_hash",
+    tags = ["manual"],
+)
+
+canister_module(
+    name = "maps_hash_plain_wasm",
+    canister = ":maps_hash",
+    optimized = False,
+    tags = ["manual"],
+)
