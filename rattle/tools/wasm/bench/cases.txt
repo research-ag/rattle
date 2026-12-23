@@ -20,6 +20,8 @@ query r fib - reply *
 query r xorshift - reply *
 query r sort_none - reply *
 query r sort_insertion - reply *
+query r sort_unstable - reply *
+query r sort_unstable_rising - reply *
 query u empty - reply *
 query u mix - reply *
 query u gcd - reply *

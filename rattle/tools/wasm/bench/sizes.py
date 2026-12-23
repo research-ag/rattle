@@ -19,7 +19,7 @@ MODULES = (("rattle", "Rattle"), ("rattle_plain", "Rattle plain"), ("rust", "Rus
            ("rust64", "Rust wasm64"), ("motoko", "Motoko"), ("motoko_sort", "Motoko, sorts"))
 SORTS = ("sort_none", "sort_insertion", "sort_insertion_generic", "sort_unstable", "sort_unstable_rising")
 # The canisters with sorts, and the sorts each has.
-WITH_SORTS = {"rattle": SORTS[:2], "rust": SORTS[:2] + SORTS[3:], "motoko_sort": SORTS}
+WITH_SORTS = {"rattle": SORTS[:2] + SORTS[3:], "rust": SORTS[:2] + SORTS[3:], "motoko_sort": SORTS}
 
 
 def leb(data, at):

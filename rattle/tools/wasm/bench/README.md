@@ -1,4 +1,4 @@
-# Benchmark: Rattle against Motoko, without a heap
+# Benchmark: Rattle against Rust and Motoko, without a heap
 
 Instruction counts of six small tasks, each written the same way as a Rattle canister ([`bench.rt`](bench.rt), compiled by `mir_to_wasm canister`, which runs the compiler's MIR optimizer first) and as a Motoko actor ([`bench.mo`](bench.mo)). No task uses a heap on either side. This is a measurement, not a step of the backend: the tool did not change for it.
 
@@ -298,12 +298,186 @@ The numbers above were measured at `180f621a5`, on the rotate and `memory.fill` 
 
 Every checksum and digest is right. Steps 6 to 8 changed nothing that these kernels reach: they allocate nothing, so neither `heap`, function pointers as table indices, nor step 7's page runtime is in their modules, and step 8's lowering of rotates and of `memory.fill` was already in the base they were measured on.
 
+## Rust, sorting and module sizes
+
+Rust joins as a third language, a sort task joins the kernels, and the size of every module is now a result of its
+own. Measured on `wasm-backend-bench-stacked` after the merge of `wasm-backend-select` (the lowering of the intrinsic
+`Select`, `../NOTES-select.md`), which also brought step 9. Two runs of each script gave the same output.
+
+### Method
+
+- **Rust** ([`bench.rs`](bench.rs), [`sha256.rs`](sha256.rs)): a line-by-line port of `bench.rt`, `no_std`, no
+  allocator, the system API's imports declared by hand, the same methods and replies. `sha256.rs` is `sha256.rt` as
+  it is below a small `ic0` module, `sha256_unrolled` included, plus `sha256_crate` on the crate `sha2` 0.10.9 with
+  its default features off (no assembly). The workspace is [`rust/`](rust): Rust 1.97.0, pinned by
+  `rust-toolchain.toml`, the crates by `Cargo.lock`. Profile `release`: `opt-level = 3`, `lto`, `codegen-units = 1`,
+  `panic = "abort"`, no overflow checks, the number of record. Profile `checked`: the same with overflow checks,
+  Motoko's plain operators' counterpart. Both for `wasm32-unknown-unknown`, then the same `wasm-opt` as the other two
+  languages. *Rust wasm64* is the `release` profile for `wasm64-unknown-unknown`, on `nightly-2026-08-15` (rustc
+  1.99.0-nightly) with `-Zbuild-std=core,panic_abort`: a 64-bit memory, as Rattle's.
+- **Folding.** Every Rust module was read: each kernel runs between the two counter reads, none was folded to a
+  constant. LLVM unrolls `mix` by 5 and `xorshift` by 4, and that is most of their gap (below). No `black_box` was
+  needed.
+- **The sort tasks**, in all three languages. 1,000 `u64` from xorshift64 (13, 7, 17) from the seed of `xorshift`, or
+  0, 1, 2, … for *rising*, written into the array before the first counter read. Only the sort is counted. Each
+  method then checks that the array ascends (it traps if not) and replies with `sum = sum *w 31 +w x` over it, which
+  `run.sh` computes itself in Python and compares.
+  - *Insertion*: the generic sort of `canisters/generic.rt`, `fn sort<T: Ord + Copy>(xs: &mut [T])`, at `u64`, the
+    same loops with `swap` and indexing in Rattle and Rust, on an array on the stack. Motoko: the same loops on a
+    `[var Nat64]` written for `Nat64` (the number of record), and *Motoko generic*, the same with a compare function,
+    at `Nat64.compare`. Motoko has to allocate its array, before the counter.
+  - *Library*: each language's own in-place sort. Rattle: `sort_unstable` of `core` (`library/core/src/slice/sort`,
+    a quicksort with a sorting network and insertion sort for short parts, after LLVM libc's). Rust:
+    `slice::sort_unstable` (ipnsort). Motoko: `VarArray.sortInPlace` of `core` 2.7.1 with `Nat64.compare`
+    ([`sort.mo`](sort.mo)). `core` has no unstable sort for `[var T]`: `sortInPlace` is a stable merge sort that
+    allocates a buffer of half the size, counted. Rattle's and Rust's library sorts are generic over `Ord`; the
+    insertion sorts are generic in all but the Motoko row of record.
+  - *No sort*: the same method without the sort, for the counter reads (200 everywhere) and for the sizes below.
+- **Sizes** ([`sizes.py`](sizes.py)): each module raw and after `wasm-opt`, the number of record, whole and its code
+  and data sections. The bytes that one sort adds: the module with every sort export removed but `sort_none` and that
+  sort, through `wasm-opt`, less the module with only `sort_none`. `wasm-opt` removes what only the dropped exports
+  reached. A Motoko module keeps its Candid interface, which still names the dropped methods.
+
+### Results
+
+Instructions between the two counter reads. The last two columns divide the numbers of record.
+
+| Task | Rattle | Rattle, raw | Rattle plain | Rust | Rust, raw | Rust checked | Rust wasm64 | Motoko wrapping | Motoko wrapping, raw | Motoko checked | Motoko checked, raw | Motoko allocated | Rattle / Rust | Rattle / Motoko wrapping |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `empty` | 200 | 200 | 200 | 200 | 200 | 200 | 200 | 200 | 200 |  |  | 0 | 1.00 | 1.00 |
+| `mix` | 21,000,218 | 32,000,225 | 21,000,218 | 12,800,237 | 13,200,237 | 12,800,211 | 12,800,240 | 21,000,224 | 21,000,227 | 39,000,224 | 39,000,227 | 0 | 1.64 | 1.00 |
+| `gcd` | 10,783,819 | 14,145,088 | 10,783,819 | 8,121,798 | 9,441,528 | 8,571,771 | 8,121,801 | 13,294,334 | 14,444,757 | 17,260,934 | 18,231,057 | 0 | 1.33 | 0.81 |
+| `primes` | 8,614,359 | 11,497,137 | 8,856,237 | 8,288,580 | 8,288,580 | 13,142,287 | 8,288,583 | 9,523,310 | 10,023,971 | 19,518,851 | 22,212,953 | 0 | 1.04 | 0.90 |
+| `collatz` | 18,587,248 | 39,614,083 | 18,587,248 | 18,782,889 | 18,787,889 | 32,185,103 | 18,782,892 | 18,607,254 | 31,383,047 | 43,952,012 | 56,727,805 | 0 | 0.99 | 1.00 |
+| `fib` | 2,400,975 | 3,601,364 | 2,400,975 | 2,100,881 | 2,343,667 | 2,776,095 | 2,100,881 | 3,526,337 | 3,751,409 | 8,477,921 | 8,477,921 | 0 | 1.14 | 0.68 |
+| `xorshift` | 27,000,218 | 44,000,225 | 27,000,218 | 16,750,237 | 16,750,237 | 16,750,211 | 16,750,240 | 27,000,224 | 27,000,227 | 49,000,224 | 48,000,227 | 0 | 1.61 | 1.00 |
+
+| Sort, 1,000 numbers | Rattle | Rattle, raw | Rattle plain | Rust | Rust, raw | Rust checked | Rust wasm64 | Motoko | Motoko, raw | Motoko allocated | Rattle / Rust | Rattle / Motoko |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| no sort | 200 | 200 | 200 | 200 | 200 | 200 | 200 | 200 | 200 | 0 | 1.00 | 1.00 |
+| insertion, random | 23,448,114 | 36,062,179 | 245,985,238 | 7,458,199 | 7,458,199 | 7,458,199 | 8,215,067 | 139,752,097 | 153,353,764 | 6,020,544 | 3.14 | 0.17 |
+| insertion, Motoko generic | - | - | - | - | - | - | - | 122,692,076 | 138,077,985 | 0 | - | - |
+| library, random | 885,442 | 1,408,486 | 7,160,908 | 259,363 | 258,573 | 259,363 | 296,760 | 1,467,221 | 1,871,199 | 4,024 | 3.41 | 0.60 |
+| library, rising | 58,484 | 90,602 | 170,903 | 15,685 | 15,686 | 15,685 | 17,184 | 808,621 | 1,031,311 | 4,024 | 3.73 | 0.07 |
+| Module | Bytes | Code | Data | Bytes, raw | Code, raw | Data, raw | Rattle / it, bytes | Rattle / it, code |
+|---|---|---|---|---|---|---|---|---|
+| Rattle | 8,126 | 7,127 | 515 | 15,280 | 14,220 | 515 | 1.00 | 1.00 |
+| Rattle plain | 14,466 | 13,424 | 516 | 26,541 | 25,014 | 516 | 0.56 | 0.53 |
+| Rust | 7,141 | 6,399 | 24 | 9,020 | 7,072 | 24 | 1.14 | 1.11 |
+| Rust checked | 7,298 | 6,556 | 24 | 9,321 | 7,353 | 24 | 1.11 | 1.09 |
+| Rust wasm64 | 7,123 | 6,389 | 24 | 9,003 | 7,053 | 24 | 1.14 | 1.12 |
+| Motoko | 162,923 | 139,020 | 20,034 | 263,414 | 206,563 | 20,873 | 0.05 | 0.05 |
+| Motoko, sorts | 187,815 | 164,503 | 20,124 | 309,711 | 243,863 | 20,963 | 0.04 | 0.04 |
+
+- **Rust's `mix` and `xorshift` are loops unrolled by LLVM** (5 and 4 steps per iteration), which saves the loop's
+  compare, branch, counter and the locals between steps: 12.8 and 16.75 instructions a step, against Rattle's and
+  Motoko's 21 and 27. The operations of a step are the same in all three. Rust is also faster on `gcd` (1.33) and
+  `fib` (1.14), which weren't taken apart. `collatz` is level, and `primes` within 4 %.
+- **Overflow checks cost Rust nothing in `mix`, `xorshift` and the sorts**, where the plain operators are the loop
+  counters and indices, or the arithmetic wraps by name; 1.06 times in `gcd`, 1.32 in `fib`, 1.59 in `primes` and 1.71
+  in `collatz`. Motoko's checked operators cost
+  1.3 to 2.4 times. Rattle has none: a proved crate pays for overflow freedom at compile time.
+- **wasm64 costs Rust 10 % in the insertion sort and 10 to 14 % in the library sort**, and 3 instructions or none
+  elsewhere: the sorts are the only kernels that index memory.
+- **The largest gap: the insertion sort, 3.14 times.** 251,625 steps of the inner loop (the inversions of the
+  input): 93 instructions a step in Rattle, 30 in Rust. Rust's step is one load, one `i64.gt_u`, two stores and a
+  pointer decrement: LLVM proved the bounds, keeps the value being inserted in a local, and unrolls the outer loop by
+  2. Rattle's step, in the optimised module, loads both elements; turns `xs[j - 1] > xs[j]` into a three-way
+  `Ordering` (`lt` gives 0, else a `select` of 2 or 1) and then matches it, with an `unreachable` arm; checks
+  `swap`'s bounds again, with the panic's message built inline; and stores a 0 to a stack slot on every step. That is
+  the generic code: `>` on `T: Ord` goes through `cmp`. The plain path takes 246 million, 10.5 times the release
+  build: the MIR optimizer's inlining is what makes the generic sort affordable at all.
+- **The second largest: the library sort, 3.41 times on random input and 3.73 rising.** It isn't the algorithm. A
+  probe counted the comparisons through `sort_unstable_by` with a counting closure on the same input: Rattle 10,417
+  and Rust 10,305 on random input, 999 and 999 rising. So Rattle takes 85 instructions a comparison and Rust 25, the
+  same ratio as the insertion sort, from the same compiled code: comparisons through `Ordering`, bounds checks
+  that LLVM removes, and values kept in memory.
+- **Motoko's insertion sort is 6 times Rattle's and allocates 6,020,544 bytes**, 24 bytes 250,856 times, against
+  251,625 swaps. The generic version, which moves the elements as they are through a compare function, allocates
+  nothing and takes 12 % fewer instructions. Why the version written for `Nat64` allocates wasn't traced in its Wasm;
+  these values use all 64 bits, so most of them don't fit Motoko's compact form. Motoko's merge sort takes 1.7 times
+  Rattle's quicksort on random input and 14 times on rising input.
+
+Module sizes, in bytes. *Rattle / it* divides Rattle's size after `wasm-opt` by the module's.
+
+| Module | Bytes | Code | Data | Bytes, raw | Code, raw | Data, raw | Rattle / it, bytes | Rattle / it, code |
+|---|---|---|---|---|---|---|---|---|
+| Rattle | 8,126 | 7,127 | 515 | 15,280 | 14,220 | 515 | 1.00 | 1.00 |
+| Rattle plain | 14,466 | 13,424 | 516 | 26,541 | 25,014 | 516 | 0.56 | 0.53 |
+| Rust | 7,141 | 6,399 | 24 | 9,020 | 7,072 | 24 | 1.14 | 1.11 |
+| Rust checked | 7,298 | 6,556 | 24 | 9,321 | 7,353 | 24 | 1.11 | 1.09 |
+| Rust wasm64 | 7,123 | 6,389 | 24 | 9,003 | 7,053 | 24 | 1.14 | 1.12 |
+| Motoko | 162,923 | 139,020 | 20,034 | 263,414 | 206,563 | 20,873 | 0.05 | 0.05 |
+| Motoko, sorts | 187,815 | 164,503 | 20,124 | 309,711 | 243,863 | 20,963 | 0.04 | 0.04 |
+
+The bytes that each sort adds:
+
+| Sort | Rattle, bytes | Rattle, code | Rust, bytes | Rust, code | Motoko, bytes | Motoko, code |
+|---|---|---|---|---|---|---|
+| `sort_insertion` | 2,418 | 2,380 | 535 | 502 | 1,585 | 1,550 |
+| `sort_insertion_generic` | - | - | - | - | 1,543 | 1,500 |
+| `sort_unstable` | 3,312 | 3,258 | 4,054 | 4,004 | 28,938 | 28,892 |
+| `sort_unstable_rising` | 3,283 | 3,222 | 4,093 | 4,036 | 28,735 | 28,681 |
+
+- What each module carries besides the kernels: Rattle and Rust no allocator and no runtime, only the system API's
+  imports and the reply. Rattle's 515 bytes of data are the panic path's texts and its statics; Rust's 24 the trap
+  texts. Motoko carries its runtime and its collector: about 160 KB, of which 20 KB of data, with or without
+  a kernel.
+- **Rattle's insertion sort is 4.5 times Rust's in bytes, and its library sort 0.82 times.** The insertion sort's
+  2,418 bytes are mostly the panic path of `swap`'s bounds check, inlined into the method: about 900 of its 1,050
+  lines of text. Rust has no such check, since LLVM proved the bounds. The library sort is the other way round:
+  `core`'s quicksort takes fewer bytes than Rust's ipnsort; the two weren't compared function by function. Motoko's
+  sort adds 29 KB: `VarArray`'s merge sort and what it reaches of `core`.
+- **The module of record went from 1,186 to 8,126 bytes** with the sort tasks.
+
+### SHA-256 in Rust
+
+`sha256.sh` with Rust's three versions. *Rust warm* is `sha256_unrolled`, *Rust loops* `sha256_loops`, both the
+same source as Rattle's; *Rust `sha2`* the crate.
+
+| Message | Rattle cold | Rattle warm | Rattle loops, warm | Rattle plain warm | Rattle plain loops, warm | Rust warm | Rust loops, warm | Rust `sha2`, warm | Motoko `fromBlob` | Motoko `Hasher` | Rattle message | Motoko message | Motoko allocated | Rattle warm / Rust warm | Rattle warm / `fromBlob` |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| empty, opt | 6,352 | 6,352 | 12,254 | 6,493 | 13,893 | 5,250 | 8,854 | 5,608 | 9,329 |  | 16,749 | 24,331 | 1,632 | 1.21 | 0.68 |
+| abc, opt | 6,421 | 6,421 | 12,323 | 6,580 | 13,980 | 5,303 | 8,907 | 5,713 | 12,109 |  | 16,890 | 29,897 | 1,632 | 1.21 | 0.53 |
+| 0..31, opt | 7,088 | 7,088 | 12,990 | 7,421 | 14,821 | 5,718 | 9,322 | 5,713 | 14,384 | 6,856 | 18,253 | 34,505 | 1,632 | 1.24 | 0.49 |
+| 100..154, opt | 7,617 | 7,617 | 13,519 | 8,088 | 15,488 | 6,044 | 9,648 | 5,713 | 16,721 |  | 19,334 | 39,225 | 1,632 | 1.26 | 0.46 |
+| empty, raw | 11,388 | 11,388 | 20,789 | - | - | 5,250 | 8,858 | 5,610 | 11,408 |  | 27,366 | 28,949 | 1,632 | 2.17 | 1.00 |
+| abc, raw | 11,475 | 11,475 | 20,876 | - | - | 5,305 | 8,913 | 5,715 | 14,917 |  | 27,543 | 35,973 | 1,632 | 2.16 | 0.77 |
+| 0..31, raw | 12,316 | 12,316 | 21,717 | - | - | 5,720 | 9,328 | 5,715 | 17,653 | 9,476 | 29,254 | 41,503 | 1,632 | 2.15 | 0.70 |
+| 100..154, raw | 12,983 | 12,983 | 22,384 | - | - | 6,046 | 9,654 | 5,715 | 20,407 |  | 30,611 | 47,057 | 1,632 | 2.15 | 0.64 |
+
+| Module | Bytes | Code | Data | Bytes, raw | Code, raw | Data, raw | Rattle / it, bytes | Rattle / it, code |
+|---|---|---|---|---|---|---|---|---|
+| Rattle | 13,306 | 12,669 | 308 | 39,643 | 38,981 | 308 | 1.00 | 1.00 |
+| Rattle plain | 13,009 | 12,361 | 308 | 39,835 | 39,081 | 308 | 1.02 | 1.02 |
+| Rust | 20,732 | 19,786 | 346 | 21,860 | 20,142 | 346 | 0.64 | 0.64 |
+| Motoko | 222,407 | 198,949 | 20,503 | 350,893 | 286,370 | 21,342 | 0.06 | 0.06 |
+
+- Rattle's unrolled hash takes 1.21 to 1.26 times Rust's from the same source, and its loop version 1.38 to 1.40
+  times. The crate `sha2` is within 7 % of the unrolled source. Without `wasm-opt`, Rattle's unrolled module takes 2.2
+  times Rust's: `wasm-opt` does for Rattle what LLVM already did for Rust.
+- The Rust module carries the crate `sha2` beside the two versions, hence its 20 KB.
+
+### Today's count of `generic.rt`'s `sort`
+
+`canisters/measure.sh` on the release build: the `sort` query of `canisters/generic.rt` on its 64 descending bytes
+takes 186,778 instructions, 92.6 a swap; on the plain path before `wasm-opt` 2,925,377, the "3.0 million" that it cost
+at step 4 before the optimizer. The 92.6 a swap there and the 93 a step of the insertion sort here are the same loop.
+
+### What the merge of step 9 changed
+
+Every count of the tables above that existed before is the same after the merge of `wasm-backend-select`, which
+brought step 9, with one exception: the plain path's insertion sort went from 241,952,287 to 245,985,238 (+1.7 %).
+The release build's count, the number of record, didn't move. The SHA-256 counts and sizes are all the same.
+
 ## Running it
 
-From `rattle/`, with `moc`, `wasm-opt`, `wasm-tools` and Cargo on the `PATH`:
+From `rattle/`, with `moc`, `mops`, `wasm-opt`, `wasm-tools`, `rustup` and Cargo on the `PATH`, and the toolchains
+of `rust/rust-toolchain.toml` (with the target `wasm32-unknown-unknown`) and `nightly-2026-08-15` (with `rust-src`)
+installed. `RUST_NIGHTLY` names another nightly:
 
 ```sh
 POCKET_IC_BIN=/path/to/pocket-ic tools/wasm/bench/run.sh
 ```
 
-It builds both canisters, and Rattle's on both paths, optimises them, and plays [`cases.txt`](cases.txt) on the raw and on the optimised modules, and on the plain path's optimised module. It checks every checksum, and prints the versions, the sizes and the table above. It exits with 1 if a checksum is wrong or a case fails. A Motoko count with a nonzero allocation is printed with a mark.
+It builds the canisters of the three languages, and Rattle's on both paths, optimises them, and plays [`cases.txt`](cases.txt) on the raw and on the optimised modules, and on the plain path's optimised module. It checks every checksum, and prints the versions, the sizes and the table above. It exits with 1 if a checksum is wrong or a case fails. A Motoko count with a nonzero allocation is printed with a mark.
