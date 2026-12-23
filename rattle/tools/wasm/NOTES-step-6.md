@@ -148,13 +148,13 @@ Two runs gave the same numbers.
 - **Candid**: arguments and replies are raw bytes.
 - **Types aligned to more than 16 bytes** are refused on both paths, as a value in a frame and as a parameter (part 2), since frames are aligned to 16. Nothing in the library has one: no `repr(align)` above 16 in `library/`. Real code that would need one: padding to a cache line (64 or 128 bytes), as concurrent code does against false sharing, and page-aligned buffers declared as types; a canister has one thread, so the first matters little. The heap gives blocks of any alignment through `Layout`.
 - Indirect calls (since T10 a function pointer can be stored, but not called), `dyn`, floats and 128-bit integers are refused.
-- **The first allocation** of a message that grows the memory costs about 320,000 instructions, nearly all of it the system's charge for touching new pages (part 13).
+- **The first allocation** of a message that grows the memory costs about 320,000 instructions on PocketIC 16.1.0, nearly all of it the system's charge for touching new pages, which the Internet Computer makes too (part 13). On 15.0.0 the same message costs 2,933 (part 14).
 
 ## 10. Open problems
 
 - Frames aligned to more than 16 bytes are not designed, so a value of such a type can't be in a frame (part 2).
 - No test reaches `AlignOf` on the default path: the optimizer folds every one.
-- `UnmapPages` does nothing. That is right for `bump`, which never calls it. An allocator that unmaps and maps again would get new pages each time, and the memory would still not shrink.
+- `UnmapPages` does nothing. That is right for `bump`, which never calls it. `heap` calls it, and every block it unmaps is lost to the canister for good: the memory doesn't shrink, and `MapPages` takes new pages. Part 15 lists the four places. The fix, a later step: a pool of returned pages that `MapPages` takes from first.
 - `RemapPages` always gives null, and its caller has to copy. Only `pages` reaches it.
 - Thread locals are one static each, which is right for one thread, as a canister has.
 - What costs most in the first allocation, the growth or the touch of the new pages, was not taken apart by measurement. Part 13 gives the answer from the Internet Computer's source: the touch. Which four 64 KiB regions a one-box message touches for the first time was not found.
@@ -273,4 +273,56 @@ On 15.0.0 no count has a step of 80,000. A page that a message touches first sti
 | `journal_heap` memory after `churn` 10, round 3, bytes | 29,549,139 | 29,398,100 | 29,566,693 | 29,407,029 |
 
 **The count of record** for the sort stays **186,778**, the release build's count of `generic`'s `sort` of the 64 descending bytes. It is read inside the message, so it is the same on both servers. The whole-message counts of this step are from 15.0.0 from now on. On 15.0.0 a whole message comes close to its kernel: `library`'s `cost` is 189,300 against the sort's 186,778, and `buffer`'s `sorted`, the same sort with a heap and an argument, is 187,039. Part 13 still says what 16.1.0 and, by the planning session's reading of `dfinity/ic`, the Internet Computer charge.
+
+This table is of the code at `d35a7c5b1`. Part 15 moves some of its 15.0.0 rows, and gives them as they are now.
+
+## 15. The review of PR 8
+
+CodeRabbit asked for changes on PR 8. The planning session checked its five findings against the code at `d35a7c5b1`; the user's decision: "Fix four, document one".
+
+**1. `ic0::argument_part` with an offset past the argument.** The count was 0, and the function still called `ic0_msg_arg_data_copy(ptr, offset, 0)`, which traps when `offset + size` is past the argument, also for a size of 0. No canister did that: each reads while `start < size`. `echo` gains `part`, which replies with the argument from the offset its first byte gives. On PocketIC 15.0.0, before the fix, a 3-byte argument read at offset 3 replied with nothing, and at offsets 4 and 255 the call was rejected with code 5: "Canister violated contract: ic0.msg_arg_data_copy payload: src=4 + length=0 exceeds the slice size=3". The fix calls the system only for a count above 0, so the function gives 0 for any offset at or past the end; the five cases of `part` pass in all four builds. The modules of `echo`, `buffer`, `journal`, `buffer_heap` and `journal_heap` change; the last four call `argument_part`.
+
+**2. The README's counts of `heap` against `bump`** were from 16.1.0. It now gives the 15.0.0 counts, release build, of the code after this part: the first `fill` 100,000 is 4,890,372 with `heap` against 4,841,326 with `bump`, 1 % more, and a later one 4,701,751. The 16.1.0 counts stay, labelled.
+
+**3. "With `bump`, the first allocation of a message grows the memory"** was too broad: `bump`'s chunk pointer is a thread local, which a committed update keeps, so the next message may allocate from the same chunk. The README now says what part 13 measured, a query's one box from the state after install: 322,869 on 16.1.0, of which 4 × 80,000 is the charge for four pages touched first and 2,869 the rest, and 2,933 on 15.0.0, where a page touched first costs 16. `memory.grow` itself costs 300 on the Internet Computer, by the planning session's reading, and was not measured here.
+
+**4. A `Bulk` copy or fill of 0 bytes.** `memory.copy` and `memory.fill` check their ranges also for a size of 0, and trap when a pointer is past the memory; a `Bulk` of 0 bytes asks nothing of its pointers, in the interpreter and in the library's contracts. `CopyNonoverlapping`, `CopyBytes` and `FillBytes` (CodeRabbit named only the copy) now put their operands in locals, in their order, the size in `t64`, and run the instruction in `block; local.get t64; i64.eqz; br_if 0; ...; end`. A size that is a constant above 0 keeps the plain instruction. The three locals, two `i64` and one `i32`, come after all others, only in a function that has such a `Bulk`, so no other function changes. The programs `copy_empty` (47) and `fill_empty` (48) copy and fill 0 bytes at the pointer 2^40, with a count from an atomic, and then a few bytes that are checked; they give their status in all four builds, natively, from the baseline and in the interpreter. The modules of `d35a7c5b1` trap there in wasmtime, "out of bounds memory access". The other places that emit a bulk instruction:
+- A parameter of class `Memory`, copied into its slot in the prologue: only for a size above 0, a constant of the layout.
+- `finish_copy`, the copy of an aggregate (moves, loads and stores of a place, results): its size is the layout's constant, and for 0 it drops both addresses and emits nothing.
+- `Repeat`: a loop of stores that ends when its count is 0, no bulk instruction; one of a zero-sized element writes nothing.
+- Statics and thread locals: an active data segment, written when the module is instantiated, no instruction.
+
+**5. Pages that `heap` unmaps are lost**, documented, no code. The tool lowers `UnmapPages` to nothing, so every block `heap` unmaps is lost to the canister for good, and the memory never shrinks. It unmaps:
+- in `kept::keep`, the oldest kept block when the slots for its size are full;
+- in `heap::trim()`, through `kept::release()` and `vacant::clear`;
+- in `Alloc::map`, which, when the host refuses memory, calls `kept::release()` and `crate::trim()` and tries again: an update that then replies normally, as `journal_heap`'s `try_grow` does, commits the loss, where a trap would roll it back;
+- a fourth place, found by reading `library/heap`: `vacant::map_aligned` unmaps a new segment's mapping whose address isn't a multiple of 2 MiB and maps one longer by the excess, and `vacant::map` unmaps a filler of `EXTENT` bytes after a failed try. `memory.grow` adds at the end of the memory, so a mapping is aligned only by chance, and this is on the ordinary path, whenever `heap` maps a new segment. How much of `journal_heap`'s 26 MB this is was not measured.
+`segment::unmap` and `vacant::give_up` unmap too, but only on the way from `trim`, through the segments of ended heaps, which a canister's one thread doesn't leave. `kept::take` unmaps only a null block, which does nothing. The fix, a later step: a pool of returned pages that `MapPages` takes from first.
+
+**What changed.** Of the 274 modules, 270 were there at `d35a7c5b1`: 244 are the same bytes, and 26 changed: the 10 of `echo`, `buffer`, `journal`, `buffer_heap` and `journal_heap` (finding 1, and 4 for those with a heap), and 16 test programs whose copy or fill has a size that isn't a constant: both builds of `copy_overlap`, `heap_align`, `vec_box`, `vec_grow`, `vec_large`, `vec_of_boxes` and `vec_try`, and the plain builds of `copy_bulk` and `fill_bytes`, whose default builds fold the size to a constant above 0. 4 modules are new, the two builds of `copy_empty` and `fill_empty`. Every dump that was there is the same bytes.
+
+**The counts.** `measure.sh` on 15.0.0: `ok measure`. Every row of `generic` and `library` is the same, so the count of record stays **186,778**. The rows that moved, as `d35a7c5b1 / now`; the instructions moved by at most 150, and the memory rows by the size of the code, at most 106 bytes:
+
+| Row | Plain, raw | Plain, after wasm-opt | Default, no wasm-opt | Release |
+|---|---|---|---|---|
+| `buffer` `sorted`, 64 descending bytes | 2,992,590 / 2,992,667 | 1,974,187 / 1,974,241 | 290,758 / 290,828 | 187,039 / 187,083 |
+| `buffer` `boxes`, n = 1,001 | 1,728,259 / 1,728,339 | 1,094,982 / 1,095,038 | 270,405 / 270,485 | 111,917 / 111,965 |
+| `buffer` `squares`, n = 1,000 | 659,558 / 659,638 | 507,910 / 507,966 | 77,142 / 77,222 | 65,816 / 65,864 |
+| `buffer` `squares`, n = 100,000 | 64,478,514 / 64,478,664 | 49,672,687 / 49,672,792 | 7,162,733 / 7,162,883 | 6,160,771 / 6,160,861 |
+| `journal` `fill`, n = 100,000 into an empty log | 14,357,777 / 14,357,917 | 7,151,946 / 7,152,044 | 7,943,249 / 7,943,389 | 4,841,242 / 4,841,326 |
+| `journal` memory after install, bytes | 1,213,286 / 1,213,327 | 1,203,119 / 1,203,139 | 1,205,381 / 1,205,441 | 1,199,474 / 1,199,498 |
+| `journal` memory after `fill` 100,000, bytes | 1,737,574 / 1,737,615 | 1,727,407 / 1,727,427 | 1,729,669 / 1,729,729 | 1,723,762 / 1,723,786 |
+| `journal` memory after 10 times `fill` 100,000 and `clear`, bytes | 1,737,574 / 1,737,615 | 1,727,407 / 1,727,427 | 1,729,669 / 1,729,729 | 1,723,762 / 1,723,786 |
+| `journal` memory before `churn` 10, bytes | 1,213,286 / 1,213,327 | 1,203,119 / 1,203,139 | 1,205,381 / 1,205,441 | 1,199,474 / 1,199,498 |
+| `journal` memory after `churn` 10, bytes | 2,524,006 / 2,524,047 | 2,513,839 / 2,513,859 | 2,516,101 / 2,516,161 | 2,510,194 / 2,510,218 |
+| `journal_heap` `fill` 100,000 into an empty log, round 1 | 14,446,728 / 14,446,858 | 7,203,977 / 7,204,055 | 8,010,308 / 8,010,438 | 4,890,294 / 4,890,372 |
+| `journal_heap` memory after install, bytes | 1,434,195 / 1,434,288 | 1,283,156 / 1,283,182 | 1,451,749 / 1,451,855 | 1,292,085 / 1,292,117 |
+| `journal_heap` memory after `fill` 100,000 and `clear`, round 1, bytes | 27,451,987 / 27,452,080 | 27,300,948 / 27,300,974 | 27,469,541 / 27,469,647 | 27,309,877 / 27,309,909 |
+| `journal_heap` memory after `fill` 100,000 and `clear`, round 2, bytes | 27,451,987 / 27,452,080 | 27,300,948 / 27,300,974 | 27,469,541 / 27,469,647 | 27,309,877 / 27,309,909 |
+| `journal_heap` memory after `fill` 100,000 and `clear`, round 3, bytes | 27,451,987 / 27,452,080 | 27,300,948 / 27,300,974 | 27,469,541 / 27,469,647 | 27,309,877 / 27,309,909 |
+| `journal_heap` memory after `churn` 10, round 1, bytes | 29,549,139 / 29,549,232 | 29,398,100 / 29,398,126 | 29,566,693 / 29,566,799 | 29,407,029 / 29,407,061 |
+| `journal_heap` memory after `churn` 10, round 2, bytes | 29,549,139 / 29,549,232 | 29,398,100 / 29,398,126 | 29,566,693 / 29,566,799 | 29,407,029 / 29,407,061 |
+| `journal_heap` memory after `churn` 10, round 3, bytes | 29,549,139 / 29,549,232 | 29,398,100 / 29,398,126 | 29,566,693 / 29,566,799 | 29,407,029 / 29,407,061 |
+
+**The checks.** `bazel test //tools/wasm/...`: 267 tests pass, 261 and three for each new program. `tests/check.sh`: 344 `ok`, 336 and 4 × 2. `canisters/check.sh`: 594 `ok`, 574 and 5 × 4. `measure.sh`: `ok measure`.
 
