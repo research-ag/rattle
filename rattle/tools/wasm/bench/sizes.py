@@ -17,9 +17,10 @@ import sys
 
 MODULES = (("rattle", "Rattle"), ("rattle_plain", "Rattle plain"), ("rust", "Rust"), ("rust_checked", "Rust checked"),
            ("rust64", "Rust wasm64"), ("motoko", "Motoko"), ("motoko_sort", "Motoko, sorts"))
-SORTS = ("sort_none", "sort_insertion", "sort_insertion_generic", "sort_unstable", "sort_unstable_rising")
+SORTS = ("sort_none", "sort_insertion", "sort_insertion_generic", "sort_unstable", "sort_unstable_rising",
+         "sort_insertion_indexed")
 # The canisters with sorts, and the sorts each has.
-WITH_SORTS = {"rattle": SORTS[:2] + SORTS[3:], "rust": SORTS[:2] + SORTS[3:], "motoko_sort": SORTS}
+WITH_SORTS = {"rattle": SORTS[:2] + SORTS[3:], "rust": SORTS[:2] + SORTS[3:], "motoko_sort": SORTS[:5]}
 
 
 def leb(data, at):
@@ -101,6 +102,7 @@ def strip(scratch, flags):
 
 def table(scratch):
     sizes = {(kind, name): measure(f"{scratch}/{kind}/{name}.wasm") for kind in ("raw", "opt") for name, _ in MODULES}
+    print()
     print("| Module | Bytes | Code | Data | Bytes, raw | Code, raw | Data, raw | Rattle / it, bytes | Rattle / it, code |")
     print("|---|---|---|---|---|---|---|---|---|")
     rattle = sizes[("opt", "rattle")]

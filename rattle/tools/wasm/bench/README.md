@@ -356,18 +356,10 @@ Instructions between the two counter reads. The last two columns divide the numb
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
 | no sort | 200 | 200 | 200 | 200 | 200 | 200 | 200 | 200 | 200 | 0 | 1.00 | 1.00 |
 | insertion, random | 23,448,114 | 36,062,179 | 245,985,238 | 7,458,199 | 7,458,199 | 7,458,199 | 8,215,067 | 139,752,097 | 153,353,764 | 6,020,544 | 3.14 | 0.17 |
+| insertion without `swap`, random | 21,183,495 | 33,042,679 | 49,214,488 | 7,458,199 | 7,458,199 | 7,458,199 | 8,215,067 | - | - |  | 2.84 | - |
 | insertion, Motoko generic | - | - | - | - | - | - | - | 122,692,076 | 138,077,985 | 0 | - | - |
 | library, random | 885,442 | 1,408,486 | 7,160,908 | 259,363 | 258,573 | 259,363 | 296,760 | 1,467,221 | 1,871,199 | 4,024 | 3.41 | 0.60 |
 | library, rising | 58,484 | 90,602 | 170,903 | 15,685 | 15,686 | 15,685 | 17,184 | 808,621 | 1,031,311 | 4,024 | 3.73 | 0.07 |
-| Module | Bytes | Code | Data | Bytes, raw | Code, raw | Data, raw | Rattle / it, bytes | Rattle / it, code |
-|---|---|---|---|---|---|---|---|---|
-| Rattle | 8,126 | 7,127 | 515 | 15,280 | 14,220 | 515 | 1.00 | 1.00 |
-| Rattle plain | 14,466 | 13,424 | 516 | 26,541 | 25,014 | 516 | 0.56 | 0.53 |
-| Rust | 7,141 | 6,399 | 24 | 9,020 | 7,072 | 24 | 1.14 | 1.11 |
-| Rust checked | 7,298 | 6,556 | 24 | 9,321 | 7,353 | 24 | 1.11 | 1.09 |
-| Rust wasm64 | 7,123 | 6,389 | 24 | 9,003 | 7,053 | 24 | 1.14 | 1.12 |
-| Motoko | 162,923 | 139,020 | 20,034 | 263,414 | 206,563 | 20,873 | 0.05 | 0.05 |
-| Motoko, sorts | 187,815 | 164,503 | 20,124 | 309,711 | 243,863 | 20,963 | 0.04 | 0.04 |
 
 - **Rust's `mix` and `xorshift` are loops unrolled by LLVM** (5 and 4 steps per iteration), which saves the loop's
   compare, branch, counter and the locals between steps: 12.8 and 16.75 instructions a step, against Rattle's and
@@ -387,6 +379,14 @@ Instructions between the two counter reads. The last two columns divide the numb
   `swap`'s bounds again, with the panic's message built inline; and stores a 0 to a stack slot on every step. That is
   the generic code: `>` on `T: Ord` goes through `cmp`. The plain path takes 246 million, 10.5 times the release
   build: the MIR optimizer's inlining is what makes the generic sort affordable at all.
+- **Without `swap` the gap is 2.84 times.** *insertion without `swap`* is the same sort exchanging the two elements
+  by indexing (`let t = xs[j - 1]; xs[j - 1] = xs[j]; xs[j] = t;`). Rattle's indexing has no run-time check: being in
+  bounds is a precondition, which a proved crate proves and an unproved one, like this, assumes. `swap` instead
+  checks and panics, as its contract promises. Dropping the check saves 9.7 %: 21,183,495 against 23,448,114, 84
+  instructions a step instead of 93. The rest of the gap is the comparison through `Ordering`, matched with an
+  `unreachable` arm, and both elements loaded again and their addresses computed again for the exchange. Rust
+  compiles both versions to the same count, 7,458,199. On the plain path the variant takes 49 million instead of
+  246: there `swap` is a call with its check and the panic path's set-up on every step.
 - **The second largest: the library sort, 3.41 times on random input and 3.73 rising.** It isn't the algorithm. A
   probe counted the comparisons through `sort_unstable_by` with a counting closure on the same input: Rattle 10,417
   and Rust 10,305 on random input, 999 and 999 rising. So Rattle takes 85 instructions a comparison and Rust 25, the
@@ -402,13 +402,13 @@ Module sizes, in bytes. *Rattle / it* divides Rattle's size after `wasm-opt` by 
 
 | Module | Bytes | Code | Data | Bytes, raw | Code, raw | Data, raw | Rattle / it, bytes | Rattle / it, code |
 |---|---|---|---|---|---|---|---|---|
-| Rattle | 8,126 | 7,127 | 515 | 15,280 | 14,220 | 515 | 1.00 | 1.00 |
-| Rattle plain | 14,466 | 13,424 | 516 | 26,541 | 25,014 | 516 | 0.56 | 0.53 |
-| Rust | 7,141 | 6,399 | 24 | 9,020 | 7,072 | 24 | 1.14 | 1.11 |
-| Rust checked | 7,298 | 6,556 | 24 | 9,321 | 7,353 | 24 | 1.11 | 1.09 |
-| Rust wasm64 | 7,123 | 6,389 | 24 | 9,003 | 7,053 | 24 | 1.14 | 1.12 |
+| Rattle | 8,619 | 7,579 | 515 | 16,118 | 15,014 | 515 | 1.00 | 1.00 |
+| Rattle plain | 14,974 | 13,891 | 516 | 27,539 | 25,963 | 516 | 0.58 | 0.55 |
+| Rust | 7,181 | 6,399 | 24 | 9,067 | 7,072 | 24 | 1.20 | 1.18 |
+| Rust checked | 7,338 | 6,556 | 24 | 9,368 | 7,353 | 24 | 1.17 | 1.16 |
+| Rust wasm64 | 7,163 | 6,389 | 24 | 9,050 | 7,053 | 24 | 1.20 | 1.19 |
 | Motoko | 162,923 | 139,020 | 20,034 | 263,414 | 206,563 | 20,873 | 0.05 | 0.05 |
-| Motoko, sorts | 187,815 | 164,503 | 20,124 | 309,711 | 243,863 | 20,963 | 0.04 | 0.04 |
+| Motoko, sorts | 187,815 | 164,503 | 20,124 | 309,711 | 243,863 | 20,963 | 0.05 | 0.05 |
 
 The bytes that each sort adds:
 
@@ -418,6 +418,7 @@ The bytes that each sort adds:
 | `sort_insertion_generic` | - | - | - | - | 1,543 | 1,500 |
 | `sort_unstable` | 3,312 | 3,258 | 4,054 | 4,004 | 28,938 | 28,892 |
 | `sort_unstable_rising` | 3,283 | 3,222 | 4,093 | 4,036 | 28,735 | 28,681 |
+| `sort_insertion_indexed` | 508 | 462 | 543 | 502 | - | - |
 
 - What each module carries besides the kernels: Rattle and Rust no allocator and no runtime, only the system API's
   imports and the reply. Rattle's 515 bytes of data are the panic path's texts and its statics; Rust's 24 the trap
@@ -426,9 +427,11 @@ The bytes that each sort adds:
 - **Rattle's insertion sort is 4.5 times Rust's in bytes, and its library sort 0.82 times.** The insertion sort's
   2,418 bytes are mostly the panic path of `swap`'s bounds check, inlined into the method: about 900 of its 1,050
   lines of text. Rust has no such check, since LLVM proved the bounds. The library sort is the other way round:
-  `core`'s quicksort takes fewer bytes than Rust's ipnsort; the two weren't compared function by function. Motoko's
+  `core`'s quicksort takes fewer bytes than Rust's ipnsort; the two weren't compared function by function. Without
+  `swap` the insertion sort is 508 bytes in Rattle and 543 in Rust. Motoko's
   sort adds 29 KB: `VarArray`'s merge sort and what it reaches of `core`.
-- **The module of record went from 1,186 to 8,126 bytes** with the sort tasks.
+- **The module of record went from 1,186 to 8,619 bytes** with the sort tasks (8,126 before the row without
+  `swap`).
 
 ### SHA-256 in Rust
 

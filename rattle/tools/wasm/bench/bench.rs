@@ -192,6 +192,23 @@ fn sort<T: Ord + Copy>(xs: &mut [T]) {
     }
 }
 
+/// The same insertion sort without `swap`: the two elements are exchanged by indexing, which has no run-time check
+/// in Rattle (in-bounds is a precondition); in Rust indexing checks as `swap` does, and LLVM removes both.
+fn sort_indexed<T: Ord + Copy>(xs: &mut [T]) {
+    let n = xs.len();
+    let mut i = 1;
+    while i < n {
+        let mut j = i;
+        while j > 0 && xs[j - 1] > xs[j] {
+            let t = xs[j - 1];
+            xs[j - 1] = xs[j];
+            xs[j] = t;
+            j -= 1;
+        }
+        i += 1;
+    }
+}
+
 /// Fills `xs` with the steps of xorshift64 (13, 7, 17) from the seed of `xorshift`.
 fn fill_random(xs: &mut [u64]) {
     let mut x: u64 = 88172645463325252;
@@ -244,6 +261,16 @@ pub extern "C" fn sort_insertion() {
     fill_random(&mut xs);
     let before = counter();
     sort(&mut xs);
+    let after = counter();
+    report(checksum(&xs), before, after);
+}
+
+#[unsafe(export_name = "canister_query sort_insertion_indexed")]
+pub extern "C" fn sort_insertion_indexed() {
+    let mut xs = [0u64; SORTED];
+    fill_random(&mut xs);
+    let before = counter();
+    sort_indexed(&mut xs);
     let after = counter();
     report(checksum(&xs), before, after);
 }

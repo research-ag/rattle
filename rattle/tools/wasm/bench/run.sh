@@ -120,6 +120,7 @@ def xorshift(count):
 SORTS = {
     "sort_none": sorted_checksum(range(1000)),
     "sort_insertion": sorted_checksum(xorshift(1000)),
+    "sort_insertion_indexed": sorted_checksum(xorshift(1000)),
     "sort_unstable": sorted_checksum(xorshift(1000)),
     "sort_unstable_rising": sorted_checksum(range(1000)),
 }
@@ -203,6 +204,7 @@ print("| Sort, 1,000 numbers | Rattle | Rattle, raw | Rattle plain | Rust | Rust
       "| Motoko | Motoko, raw | Motoko allocated | Rattle / Rust | Rattle / Motoko |")
 print("|---|---|---|---|---|---|---|---|---|---|---|---|---|")
 for task, title in (("sort_none", "no sort"), ("sort_insertion", "insertion, random"),
+                    ("sort_insertion_indexed", "insertion without `swap`, random"),
                     ("sort_insertion_generic", "insertion, Motoko generic"), ("sort_unstable", "library, random"),
                     ("sort_unstable_rising", "library, rising")):
     r_opt, r = count(opt, "r", task, task)

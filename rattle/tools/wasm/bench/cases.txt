@@ -20,6 +20,7 @@ query r fib - reply *
 query r xorshift - reply *
 query r sort_none - reply *
 query r sort_insertion - reply *
+query r sort_insertion_indexed - reply *
 query r sort_unstable - reply *
 query r sort_unstable_rising - reply *
 query u empty - reply *
@@ -31,6 +32,7 @@ query u fib - reply *
 query u xorshift - reply *
 query u sort_none - reply *
 query u sort_insertion - reply *
+query u sort_insertion_indexed - reply *
 query u sort_unstable - reply *
 query u sort_unstable_rising - reply *
 query c empty - reply *
@@ -42,6 +44,7 @@ query c fib - reply *
 query c xorshift - reply *
 query c sort_none - reply *
 query c sort_insertion - reply *
+query c sort_insertion_indexed - reply *
 query c sort_unstable - reply *
 query c sort_unstable_rising - reply *
 query w empty - reply *
@@ -53,6 +56,7 @@ query w fib - reply *
 query w xorshift - reply *
 query w sort_none - reply *
 query w sort_insertion - reply *
+query w sort_insertion_indexed - reply *
 query w sort_unstable - reply *
 query w sort_unstable_rising - reply *
 query s sort_none 4449444c0000 reply *
