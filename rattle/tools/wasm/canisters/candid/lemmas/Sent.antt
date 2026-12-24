@@ -183,13 +183,13 @@ find-own T first count k (suc left) j f inc e kj jc h =
     go ih (Err x) q d = absurd (field-before T first k j f x kj h q)
     go ih (Ok g) q (yes lt) =
         let below : g.id < f.id = inc k j g f lt jc q h in
-        let no : eqb g.id f.id ≡ false = grind (below) in
-        rw (q, no) (ih (omega (lt)))
+        let ids-differ : eqb g.id f.id ≡ false = grind (below) in
+        rw (q, ids-differ) (ih (omega (lt)))
     go ih (Ok g) q (no nl) =
         let same : k ≡ j = omega (kj, nl) in
         let fg : f ≡ g = ok-inj f g (sym h ∙ ap (λ x. field_at T first x) (sym same) ∙ q) in
-        let yes : eqb g.id f.id ≡ true = rw (← fg) ((eqb-eq-true_iff f.id f.id).1 refl) in
-        rw (q, yes) (ap (λ x. Some x) same)
+        let ids-equal : eqb g.id f.id ≡ true = rw (← fg) ((eqb-eq-true_iff f.id f.id).1 refl) in
+        rw (q, ids-equal) (ap (λ x. Some x) same)
 
 fitted-fields : (c : «Type» → «Type» → Tree → Fit Tree) (T : Types) (first count k left : ℕ) (whole ss ws : Trees)
   → Increasing T first count → k + left ≡ count → ((j : ℕ) (v : Tree) → tree_at ss j ≡ Some v → tree_at whole (k + j) ≡ Some v)
