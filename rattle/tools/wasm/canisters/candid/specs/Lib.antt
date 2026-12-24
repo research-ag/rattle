@@ -341,3 +341,22 @@ Narrow l first = (a : ℕ) (x : Field) → first ≤ a → get_elem? l a ≡ Som
 -- The id of the field at `index`, as `Types::id_at` gives it: 0 past the end.
 abbrev pub id_of : List Field → ℕ → ℕ
 id_of l index = elim (get_elem? l index) [ None ↦ 0 | Some f ↦ f.id ]
+
+-- Names for the builders' contracts.
+abbrev pub at_type : ℕ → «Type»
+at_type index = «Type».At index
+
+abbrev pub opt_entry : «Type» → Entry
+opt_entry inner = Entry.Opt inner
+
+abbrev pub vec_entry : «Type» → Entry
+vec_entry inner = Entry.Vec inner
+
+abbrev pub blob_entry : Entry
+blob_entry = Entry.Vec «Type».Nat8
+
+abbrev pub record_entry : ℕ → ℕ → Entry
+record_entry first count = Entry.Record first count
+
+abbrev pub variant_entry : ℕ → ℕ → Entry
+variant_entry first count = Entry.Variant first count

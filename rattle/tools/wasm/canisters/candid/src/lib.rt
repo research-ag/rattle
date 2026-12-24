@@ -173,22 +173,45 @@ impl Types {
         Types { entries: Vec::new(), fields: Vec::new() }
     }
 
-    fn add(&mut self, entry: Entry) -> Type {
+    fn add(&mut self, entry: Entry) -> Type
+        ensures {
+            (result ≡ specs.at_type (length self.old.entries)) × (self.new.entries ≡ self.old.entries ++ [ entry ])
+              × (self.new.fields ≡ self.old.fields)
+        }
+    {
         let index = self.entries.len();
         self.entries.push(entry);
         Type::At(index)
     }
 
-    pub fn opt(&mut self, inner: Type) -> Type {
+    pub fn opt(&mut self, inner: Type) -> Type
+        ensures {
+            (result ≡ specs.at_type (length self.old.entries))
+              × (self.new.entries ≡ self.old.entries ++ [ specs.opt_entry inner ]) × (self.new.fields ≡ self.old.fields)
+              × (specs.Readable self.old → specs.Readable self.new)
+        }
+    {
         self.add(Entry::Opt(inner))
     }
 
-    pub fn vec(&mut self, inner: Type) -> Type {
+    pub fn vec(&mut self, inner: Type) -> Type
+        ensures {
+            (result ≡ specs.at_type (length self.old.entries))
+              × (self.new.entries ≡ self.old.entries ++ [ specs.vec_entry inner ]) × (self.new.fields ≡ self.old.fields)
+              × (specs.Readable self.old → specs.Readable self.new)
+        }
+    {
         self.add(Entry::Vec(inner))
     }
 
     /// `vec nat8`.
-    pub fn blob(&mut self) -> Type {
+    pub fn blob(&mut self) -> Type
+        ensures {
+            (result ≡ specs.at_type (length self.old.entries))
+              × (self.new.entries ≡ self.old.entries ++ [ specs.blob_entry ]) × (self.new.fields ≡ self.old.fields)
+              × (specs.Readable self.old → specs.Readable self.new)
+        }
+    {
         self.add(Entry::Vec(Type::Nat8))
     }
 
@@ -233,13 +256,29 @@ impl Types {
     }
 
     /// A record of these fields, in any order.
-    pub fn record(&mut self, fields: &[Field]) -> Type {
+    pub fn record(&mut self, fields: &[Field]) -> Type
+        ensures {
+            (result ≡ specs.at_type (length self.old.entries))
+              × (self.new.entries ≡ self.old.entries ++ [ specs.record_entry (length self.old.fields) (length fields.now) ])
+              × (take (length self.old.fields) self.new.fields ≡ self.old.fields)
+              × (length self.new.fields ≡ length self.old.fields + length fields.now)
+              × (specs.Distinct fields.now 0 → specs.Readable self.old → specs.Readable self.new)
+        }
+    {
         let first = self.add_fields(fields);
         self.add(Entry::Record(first, fields.len()))
     }
 
     /// A variant of these cases, in any order. A value's case is its position among them in the order of their ids.
-    pub fn variant(&mut self, fields: &[Field]) -> Type {
+    pub fn variant(&mut self, fields: &[Field]) -> Type
+        ensures {
+            (result ≡ specs.at_type (length self.old.entries))
+              × (self.new.entries ≡ self.old.entries ++ [ specs.variant_entry (length self.old.fields) (length fields.now) ])
+              × (take (length self.old.fields) self.new.fields ≡ self.old.fields)
+              × (length self.new.fields ≡ length self.old.fields + length fields.now)
+              × (specs.Distinct fields.now 0 → specs.Readable self.old → specs.Readable self.new)
+        }
+    {
         let first = self.add_fields(fields);
         self.add(Entry::Variant(first, fields.len()))
     }

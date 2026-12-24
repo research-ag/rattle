@@ -67,6 +67,10 @@ from RattleIntegers.Integer use negsuc
 from Rattle.candid.types use Entry
 from RattleStatements.ThisTarget use usize_bits_cases
 from RattleGenerated.Prelude use Err
+from Rattle.candid.crate.needs use impl-Types-opt-returns-goal, impl-Types-vec-returns-goal, impl-Types-blob-returns-goal, impl-Types-record-returns-goal, impl-Types-variant-returns-goal
+from Rattle.candid.crate.proofs.Build use readable-fields, readable-plain
+from Rattle.candid.specs use Narrow, Rises
+from Rattle.candid.types use Entry
 from Rattle.candid.crate.needs use impl-Types-add_fields-loop-i-preserved-goal, impl-Types-add_fields-loop-k-init-goal, impl-Types-add_fields-loop-j-preserved-goal, impl-Types-add_fields-loop-k-preserved-goal
 from Rattle.candid.crate.proofs.Sort use appended, distinct-swap, id-of-some, narrow-swap, swap-get, trich
 from native.List use take-set_of_le, take_of_length-le, take_left
@@ -123,6 +127,7 @@ pub mod Sleb
 pub mod Tables
 pub mod Header
 pub mod Sort
+pub mod Build
 
 pub ruleset default_tactic = (auto, append-nil, append_assoc)
 
@@ -3040,3 +3045,55 @@ impl-Types-add_fields-loop-k-preserved known =
                   ]
               ]
           ]))
+
+-- ---- `Types`' builders keep a table `Readable`.
+
+pub impl-Types-opt-returns {𝓁} : impl-Types-opt-returns-goal {𝓁}
+impl-Types-opt-returns known =
+    let a = known.add.ensures.value in
+    (a.0, a.1, a.2, λ R. readable-plain known.args.self.old known.args.self.new (Entry.Opt known.args.inner) a.1 a.2 refl
+      (λ f c h. elim h [ inl x ↦ cc x | inr y ↦ cc y ]) R)
+
+pub impl-Types-vec-returns {𝓁} : impl-Types-vec-returns-goal {𝓁}
+impl-Types-vec-returns known =
+    let a = known.add.ensures.value in
+    (a.0, a.1, a.2, λ R. readable-plain known.args.self.old known.args.self.new (Entry.Vec known.args.inner) a.1 a.2 refl
+      (λ f c h. elim h [ inl x ↦ cc x | inr y ↦ cc y ]) R)
+
+pub impl-Types-blob-returns {𝓁} : impl-Types-blob-returns-goal {𝓁}
+impl-Types-blob-returns known =
+    let a = known.add.ensures.value in
+    (a.0, a.1, a.2, λ R. readable-plain known.args.self.old known.args.self.new (Entry.Vec «Type».Nat8) a.1 a.2 refl
+      (λ f c h. elim h [ inl x ↦ cc x | inr y ↦ cc y ]) R)
+
+pub impl-Types-record-returns {𝓁} : impl-Types-record-returns-goal {𝓁}
+impl-Types-record-returns known =
+    let af = known.add_fields-first.ensures.value in
+    let a = known.add.ensures.value in
+    let O = known.args.self.old in
+    let N = known.args.self.new in
+    let B = known.borrow-add_fields.new in
+    let n = length known.args.fields.now in
+    let he : N.entries ≡ O.entries ++ (Entry.Record (length O.fields) n ∷ []) = grind (a.1, af.1, af.0, known.len.ensures.value) in
+    let hl : length N.fields ≡ length O.fields + n = grind (a.2, af.2) in
+    let ht : take (length O.fields) N.fields ≡ O.fields = grind (a.2, af.0, af.3) in
+    (grind (a.0, af.1), he, ht, hl,
+     λ D R. readable-fields O N (Entry.Record (length O.fields) n) n he (inl refl) hl ht
+       (subst (λ l. Rises l (length O.fields) (length l)) (sym a.2) (subst (λ r. Rises B.fields r (length B.fields)) af.0 (af.4 D)))
+       (subst (λ l. Narrow l (length O.fields)) (sym a.2) (subst (λ r. Narrow B.fields r) af.0 af.5)) R)
+
+pub impl-Types-variant-returns {𝓁} : impl-Types-variant-returns-goal {𝓁}
+impl-Types-variant-returns known =
+    let af = known.add_fields-first.ensures.value in
+    let a = known.add.ensures.value in
+    let O = known.args.self.old in
+    let N = known.args.self.new in
+    let B = known.borrow-add_fields.new in
+    let n = length known.args.fields.now in
+    let he : N.entries ≡ O.entries ++ (Entry.Variant (length O.fields) n ∷ []) = grind (a.1, af.1, af.0, known.len.ensures.value) in
+    let hl : length N.fields ≡ length O.fields + n = grind (a.2, af.2) in
+    let ht : take (length O.fields) N.fields ≡ O.fields = grind (a.2, af.0, af.3) in
+    (grind (a.0, af.1), he, ht, hl,
+     λ D R. readable-fields O N (Entry.Variant (length O.fields) n) n he (inr refl) hl ht
+       (subst (λ l. Rises l (length O.fields) (length l)) (sym a.2) (subst (λ r. Rises B.fields r (length B.fields)) af.0 (af.4 D)))
+       (subst (λ l. Narrow l (length O.fields)) (sym a.2) (subst (λ r. Narrow B.fields r) af.0 af.5)) R)
