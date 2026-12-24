@@ -193,7 +193,15 @@ impl Types {
     }
 
     /// Copies the fields, in the order of their ids.
-    fn add_fields(&mut self, fields: &[Field]) -> usize {
+    fn add_fields(&mut self, fields: &[Field]) -> usize
+        ensures {
+            (result ≡ length self.old.fields) × (self.new.entries ≡ self.old.entries)
+              × (length self.new.fields ≡ length self.old.fields + length fields.now)
+              × (take result self.new.fields ≡ self.old.fields)
+              × (specs.Distinct fields.now 0 → specs.Rises self.new.fields result (length self.new.fields))
+              × specs.Narrow self.new.fields result
+        }
+    {
         let first = self.fields.len();
         let mut i = 0;
         while i < fields.len() {
@@ -215,7 +223,9 @@ impl Types {
         first
     }
 
-    fn id_at(&self, index: usize) -> u32 {
+    fn id_at(&self, index: usize) -> u32
+        ensures { result ≡ specs.id_of self.now.fields index }
+    {
         match self.fields.get(index) {
             Some(field) => field.id,
             None => 0,

@@ -14,7 +14,7 @@ from Rattle.candid.crate.given use
     impl-Decoder-skip-size-type, put_value-size-type
 from RattleIntegers.Integer use floor_div, modulo, negsuc, pos, ℤ
 from Rattle.candid.specs use Increasing, enc, enc_rest, field_at, fits64, le, sleb, uleb
-from Rattle.candid.specs use Grows, SlotsEmpty, SlotsRead, WellFormed
+from Rattle.candid.specs use Grows, SlotsEmpty, SlotsRead, WellFormed, Distinct, Narrow, Rises
 from Rattle.candid.specs use args_from, codes_from, counts, entries_from, fields_from, header_bytes, header_tail, Ids, magic,
     Readable
 from Prim.Native.Nat use suc
@@ -64,13 +64,26 @@ impl-Types-find = record {
 
 abbrev pub impl-Types-add_fields {𝓁} : impl-Types-add_fields-given {𝓁, _}
 impl-Types-add_fields = record {
-  loop-i = λ now. (now.i ≤ length now.fields.now) × (now.first ≤ length now.self.old.fields);
+  -- The fields so far follow the table's.
+  loop-i = λ now. (now.i ≤ length now.fields.now) × (now.first ≤ length now.self.old.fields) × (now.first ≡ length now.args.self.old.fields)
+    × (now.self.old.fields ≡ now.args.self.old.fields ++ take now.i now.fields.now);
   loop-i-measure = λ now. length now.fields - now.i;
-  loop-k = λ now. now.first ≤ now.k;
+  -- The new fields up to `k` rise; all of them keep distinct ids if they came so, and ids of 32 bits.
+  loop-k = λ now. (now.first ≤ now.k) × (now.first ≡ length now.args.self.old.fields) × (length now.self.old.fields ≡ now.first + length now.fields.now)
+    × (take now.first now.self.old.fields ≡ now.args.self.old.fields) × Narrow now.self.old.fields now.first
+    × (Distinct now.fields.now 0 → Distinct now.self.old.fields now.first × Rises now.self.old.fields now.first now.k);
   loop-k-measure = λ now. length now.self.fields - now.k;
+  -- The field at `j` moves down: those up to `k` but it rise, and it is below those after it.
   loop-j = λ now.
     (now.first ≤ now.j) × (now.j ≤ now.k) × (now.k < length now.self.old.fields)
-      × (length now.self.old.fields ≡ length now.self-initial.old.fields);
+      × (length now.self.old.fields ≡ length now.self-initial.old.fields)
+      × (now.first ≡ length now.args.self.old.fields) × (length now.self.old.fields ≡ now.first + length now.fields.now) × (take now.first now.self.old.fields ≡ now.args.self.old.fields)
+      × Narrow now.self.old.fields now.first
+      × (Distinct now.fields.now 0 → Distinct now.self.old.fields now.first
+        × ((a b : ℕ) (x y : Field) → now.first ≤ a → a < b → b ≤ now.k → (a ≡ now.j → ⊥) → (b ≡ now.j → ⊥)
+            → get_elem? now.self.old.fields a ≡ Some x → get_elem? now.self.old.fields b ≡ Some y → x.id < y.id)
+        × ((b : ℕ) (x y : Field) → now.j < b → b ≤ now.k → get_elem? now.self.old.fields now.j ≡ Some x → get_elem? now.self.old.fields b ≡ Some y
+            → x.id < y.id));
   loop-j-measure = λ now. now.j;
 }
 

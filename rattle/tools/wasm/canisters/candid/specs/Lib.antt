@@ -322,3 +322,22 @@ Readable types =
 abbrev pub header_tail : Types → List «Type» → Option (List ℕ)
 header_tail types args = cat (Some (uleb (length args))) (codes_from types args 0 (length args))
 
+
+-- The fields from `first` on have ids that differ two by two.
+abbrev pub Distinct : List Field → ℕ → Type 0
+Distinct l first =
+    (a b : ℕ) (x y : Field) → first ≤ a → first ≤ b → (a ≡ b → ⊥) → get_elem? l a ≡ Some x → get_elem? l b ≡ Some y
+      → x.id ≡ y.id → ⊥
+
+-- The fields from `first` to before `last` have rising ids.
+abbrev pub Rises : List Field → ℕ → ℕ → Type 0
+Rises l first last =
+    (a b : ℕ) (x y : Field) → first ≤ a → a < b → b < last → get_elem? l a ≡ Some x → get_elem? l b ≡ Some y → x.id < y.id
+
+-- The fields from `first` on have ids of 32 bits.
+abbrev pub Narrow : List Field → ℕ → Type 0
+Narrow l first = (a : ℕ) (x : Field) → first ≤ a → get_elem? l a ≡ Some x → x.id < 4294967296
+
+-- The id of the field at `index`, as `Types::id_at` gives it: 0 past the end.
+abbrev pub id_of : List Field → ℕ → ℕ
+id_of l index = elim (get_elem? l index) [ None ↦ 0 | Some f ↦ f.id ]

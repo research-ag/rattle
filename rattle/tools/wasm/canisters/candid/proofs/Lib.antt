@@ -67,6 +67,11 @@ from RattleIntegers.Integer use negsuc
 from Rattle.candid.types use Entry
 from RattleStatements.ThisTarget use usize_bits_cases
 from RattleGenerated.Prelude use Err
+from Rattle.candid.crate.needs use impl-Types-add_fields-loop-i-preserved-goal, impl-Types-add_fields-loop-k-init-goal, impl-Types-add_fields-loop-j-preserved-goal, impl-Types-add_fields-loop-k-preserved-goal
+from Rattle.candid.crate.proofs.Sort use appended, distinct-swap, id-of-some, narrow-swap, swap-get, trich
+from native.List use take-set_of_le, take_of_length-le, take_left
+from Rattle.candid.types use Field
+from Rattle.candid.crate.needs use impl-Types-id_at-returns-goal
 from Rattle.candid.crate.needs use impl-Decoder-arguments-loop-k-init-goal, impl-Decoder-arguments-returns-in_err-node-clause-reads-goal, impl-Decoder-arguments-loop-k-preserved-goal
 from Rattle.candid.crate.proofs.Header use args-extend, args-snoc, args-unfold
 from Rattle.candid.crate.needs use impl-Decoder-new-returns-in_err-header-clause-reads-goal, impl-Decoder-new-returns-clause-reads-goal
@@ -117,6 +122,7 @@ pub mod Leb
 pub mod Sleb
 pub mod Tables
 pub mod Header
+pub mod Sort
 
 pub ruleset default_tactic = (auto, append-nil, append_assoc)
 
@@ -2877,3 +2883,160 @@ impl-Decoder-arguments-loop-k-preserved known =
     | inr way ↦ absurd (grind (known.get-2.ensures.value, way.in-None-get.is, known.deref.ensures.value, iv.13, lt,
         known.len.ensures.value))
     ])
+
+-- ---- `Types::id_at`
+
+pub impl-Types-id_at-returns {𝓁} : impl-Types-id_at-returns-goal {𝓁}
+impl-Types-id_at-returns known = elim known.match-get.branch [
+    inl way ↦ grind (known.get.ensures.value, way.in-Some.is, known.deref.ensures.value, way.value-is)
+  | inr way ↦
+      let past : length known.args.self.now.fields ≤ known.args.index =
+        grind (known.get.ensures.value, way.in-None.is, known.deref.ensures.value) in
+      grind (way.value-is, get_elem?-eq-none known.args.self.now.fields past)
+  ]
+
+-- ---- `Types::add_fields`: the new fields follow the table's, sorted by id.
+
+pub impl-Types-add_fields-loop-i-preserved {𝓁} : impl-Types-add_fields-loop-i-preserved-goal {𝓁}
+impl-Types-add_fields-loop-i-preserved known =
+    let L = known.loop-i in
+    let iv = L.invariant in
+    let In = known.args.fields.now in
+    let O = known.args.self.old.fields in
+    let lt : L.i < length In = omega (known.loop-i-test.is, known.len.ensures.value) in
+    let ir : known.i.result ≡ suc L.i = omega (known.i.is) in
+    elim known.after-match-get.branch [
+      inl way ↦
+        let v = way.in-Some.field-0.now in
+        let gv : get_elem? In L.i ≡ Some v = grind (known.get.ensures.value, way.in-Some.is) in
+        let fe : known.after-match-get.self-fields ≡ O ++ take (suc L.i) In =
+          way.self-fields-is ∙ way.push.ensures.value ∙ ap (λ l. l ++ (v ∷ [])) iv.3
+            ∙ append_assoc O (take L.i In) (v ∷ []) ∙ ap (λ t. O ++ t) (sym (take-get In L.i v gv)) in
+        rw ir (omega (known.i.is, lt), omega (iv.1, iv.2, ap length fe, length-append O (take (suc L.i) In)), iv.2, fe)
+    | inr way ↦ absurd (grind (known.get.ensures.value, way.in-None.is, lt))
+    ]
+
+pub impl-Types-add_fields-loop-k-init {𝓁} : impl-Types-add_fields-loop-k-init-goal {𝓁}
+impl-Types-add_fields-loop-k-init known =
+    let L = known.loop-i in
+    let iv = L.invariant in
+    let In = known.args.fields.now in
+    let O = known.args.self.old.fields in
+    let first = known.len-first.result in
+    let fe : L.self-fields ≡ O ++ In =
+      iv.3 ∙ ap (λ t. O ++ t) (take_of_length-le In (omega (known.loop-i-test.is, known.len.ensures.value))) in
+    rw fe (omega, iv.2, omega (iv.2, length-append O In), rw iv.2 (take_left O In),
+      λ a z fa ga. omega (known.ranges.fields-items-id (a - first) z (sym (appended O In first a iv.2 fa) ∙ ga)),
+      λ D. (λ a c u v fa fc ne ga gc eq.
+              D (a - first) (c - first) u v (omega) (omega) (λ e. ne (omega (e, fa, fc)))
+                (sym (appended O In first a iv.2 fa) ∙ ga) (sym (appended O In first c iv.2 fc) ∙ gc) eq,
+            λ a b x y fa ab bf. absurd (omega (fa, ab, bf))))
+
+pub impl-Types-add_fields-loop-j-preserved {𝓁} : impl-Types-add_fields-loop-j-preserved-goal {𝓁}
+impl-Types-add_fields-loop-j-preserved known =
+    let L = known.loop-j in
+    let iv = L.invariant in
+    let F = L.self-fields in
+    let first = known.len-first.result in
+    let jt : first < L.j = known.if-j-first.is in
+    let ne : L.j - 1 ≡ L.j → ⊥ = λ e. absurd (omega (e, jt)) in
+    let sv = known.swap.ensures.value in
+    let hx : get_elem? F (L.j - 1) ≡ Some sv.0 = grind (sv.2, known.deref_mut.ensures.before) in
+    let hy : get_elem? F L.j ≡ Some sv.1 = grind (sv.3, known.deref_mut.ensures.before) in
+    let fe : known.borrow-deref_mut.new ≡ set (set F (L.j - 1) sv.1) L.j sv.0 =
+      grind (sv.4, known.deref_mut.ensures.before, known.deref_mut.ensures.after) in
+    let ix : known.id_at.result ≡ sv.0.id = known.id_at.ensures.value ∙ id-of-some F (L.j - 1) sv.0 hx in
+    let iy : known.id_at-then-j-first.result ≡ sv.1.id = known.id_at-then-j-first.ensures.value ∙ id-of-some F L.j sv.1 hy in
+    let lt : sv.1.id < sv.0.id = omega (ix, iy, known.if-id_at-id_at.is) in
+    let sg = swap-get F (L.j - 1) L.j sv.0 sv.1 ne hx hy in
+    let F2 = set (set F (L.j - 1) sv.1) L.j sv.0 in
+    let lf : length F2 ≡ length F = length-set (set F (L.j - 1) sv.1) L.j sv.0 ∙ length-set F (L.j - 1) sv.1 in
+    let jr : known.j.result ≡ L.j - 1 = known.j.is in
+    rw (fe, jr)
+      (omega (jt), omega (iv.1), omega (iv.2, lf), omega (iv.3, lf), iv.4, omega (iv.5, lf),
+       take-set_of_le first (set F (L.j - 1) sv.1) L.j sv.0 (omega (jt))
+         ∙ take-set_of_le first F (L.j - 1) sv.1 (omega (jt)) ∙ iv.6,
+       narrow-swap F first (L.j - 1) L.j sv.0 sv.1 (omega (jt)) (omega (jt)) ne hx hy iv.7,
+       λ D. let t = iv.8 D in
+         (distinct-swap F first (L.j - 1) L.j sv.0 sv.1 (omega (jt)) (omega (jt)) ne hx hy t.0,
+          λ a b x y fa ab bk na nb ga gb. elim (trich b L.j) [
+              inl blt ↦
+                let ga' = sym (sg.2 a na (λ e. absurd (omega (e, ab, blt)))) ∙ ga in
+                let gb' = sym (sg.2 b nb (λ e. absurd (omega (e, blt)))) ∙ gb in
+                t.1 a b x y fa ab bk (λ e. absurd (omega (e, ab, blt))) (λ e. absurd (omega (e, blt))) ga' gb'
+            | inr (inl beq) ↦
+                let yv : sv.0 ≡ y = some-inj sv.0 y (sym sg.1 ∙ subst (λ q. get_elem? F2 q ≡ Some y) beq gb) in
+                let ga' = sym (sg.2 a na (λ e. absurd (omega (e, ab, beq)))) ∙ ga in
+                rw (sym yv) (t.1 a (L.j - 1) x sv.0 fa (omega (ab, beq, na)) (omega (iv.1, jt))
+                  (λ e. absurd (omega (e, ab, beq))) ne ga' hx)
+            | inr (inr bgt) ↦
+                let gb' = sym (sg.2 b nb (λ e. absurd (omega (e, bgt)))) ∙ gb in
+                elim (trich a L.j) [
+                  inl alt ↦
+                    let ga' = sym (sg.2 a na (λ e. absurd (omega (e, alt)))) ∙ ga in
+                    t.1 a b x y fa ab bk (λ e. absurd (omega (e, alt))) (λ e. absurd (omega (e, bgt))) ga' gb'
+                | inr (inl aeq) ↦
+                    let xv : sv.0 ≡ x = some-inj sv.0 x (sym sg.1 ∙ subst (λ q. get_elem? F2 q ≡ Some x) aeq ga) in
+                    rw (sym xv) (t.1 (L.j - 1) b sv.0 y (omega (jt)) (omega (bgt)) bk ne (λ e. absurd (omega (e, bgt))) hx gb')
+                | inr (inr agt) ↦
+                    let ga' = sym (sg.2 a na (λ e. absurd (omega (e, agt)))) ∙ ga in
+                    t.1 a b x y fa ab bk (λ e. absurd (omega (e, agt))) (λ e. absurd (omega (e, bgt))) ga' gb'
+                ]
+            ],
+          λ b x y jb bk ga gb.
+            let xv : sv.1 ≡ x = some-inj sv.1 x (sym sg.0 ∙ ga) in
+            elim (trich b L.j) [
+              inl blt ↦ absurd (omega (jb, blt, jt))
+            | inr (inl beq) ↦
+                let yv : sv.0 ≡ y = some-inj sv.0 y (sym sg.1 ∙ subst (λ q. get_elem? F2 q ≡ Some y) beq gb) in
+                rw (sym xv, sym yv) lt
+            | inr (inr bgt) ↦
+                let gb' = sym (sg.2 b (λ e. absurd (omega (e, bgt))) (λ e. absurd (omega (e, bgt)))) ∙ gb in
+                rw (sym xv) (t.2 b sv.1 y bgt bk hy gb')
+            ]))
+
+pub impl-Types-add_fields-loop-k-preserved {𝓁} : impl-Types-add_fields-loop-k-preserved-goal {𝓁}
+impl-Types-add_fields-loop-k-preserved known =
+    let K = known.loop-k in
+    let L = known.loop-j in
+    let iv = L.invariant in
+    let F = L.self-fields in
+    let first = known.len-first.result in
+    let kr : known.k.result ≡ suc K.k = omega (known.k.is) in
+    -- The field below `j`, if `j` is past `first`, has the smaller id.
+    let below : (z y : Field) → first < L.j → get_elem? F (L.j - 1) ≡ Some z → get_elem? F L.j ≡ Some y → z.id ≤ y.id =
+      λ z y jt hz hy. elim known.not-then-j-first.branch [
+          inl way ↦ absurd (omega (way.if-j-first.is, jt))
+        | inr way ↦ omega (way.if-id_at-id_at.is, way.id_at.ensures.value, way.id_at-then-j-first.ensures.value,
+            id-of-some F (L.j - 1) z hz, id-of-some F L.j y hy)
+        ] in
+    rw kr (omega (iv.0, iv.1), iv.4, iv.5, iv.6, iv.7,
+      λ D. let t = iv.8 D in
+        (t.0, λ a b x y fa ab bk ga gb. elim (trich a L.j) [
+            inr (inl aeq) ↦ t.2 b x y (omega (aeq, ab)) (omega (bk)) (subst (λ q. get_elem? F q ≡ Some x) aeq ga) gb
+          | inr (inr agt) ↦
+              t.1 a b x y fa ab (omega (bk)) (λ e. absurd (omega (e, agt))) (λ e. absurd (omega (e, agt, ab))) ga gb
+          | inl alt ↦ elim (trich b L.j) [
+                inl blt ↦ t.1 a b x y fa ab (omega (bk)) (λ e. absurd (omega (e, alt))) (λ e. absurd (omega (e, blt))) ga gb
+              | inr (inr bgt) ↦ t.1 a b x y fa ab (omega (bk)) (λ e. absurd (omega (e, alt))) (λ e. absurd (omega (e, bgt))) ga gb
+              | inr (inl beq) ↦
+                  let jt : first < L.j = omega (fa, alt) in
+                  let gy = subst (λ q. get_elem? F q ≡ Some y) beq gb in
+                  let zz = get-some F (L.j - 1) (omega (iv.2, iv.1, jt)) in
+                  let le = below zz.0 y jt zz.1 gy in
+                  let ne : L.j - 1 ≡ L.j → ⊥ = λ e. absurd (omega (e, jt)) in
+                  let strict : zz.0.id < y.id = elim (trich zz.0.id y.id) [
+                      inl l ↦ l
+                    | inr (inl e) ↦ absurd (t.0 (L.j - 1) L.j zz.0 y (omega (jt)) (omega (jt)) ne zz.1 gy e)
+                    | inr (inr g) ↦ absurd (omega (g, le))
+                    ] in
+                  elim (trich a (L.j - 1)) [
+                    inl a1 ↦ omega (strict, t.1 a (L.j - 1) x zz.0 fa a1 (omega (iv.1, jt)) (λ e. absurd (omega (e, alt)))
+                      ne ga zz.1)
+                  | inr (inl a1) ↦
+                      let xv : zz.0 ≡ x = some-inj zz.0 x (sym zz.1 ∙ subst (λ q. get_elem? F q ≡ Some x) a1 ga) in
+                      rw (sym xv) strict
+                  | inr (inr a1) ↦ absurd (omega (a1, alt))
+                  ]
+              ]
+          ]))
