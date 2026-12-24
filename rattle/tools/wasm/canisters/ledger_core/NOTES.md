@@ -1268,7 +1268,6 @@ Against what the readers need:
    that (`inner == Type::Nat8 && (have == Type::Nat8 || count == 0)`), and I believe that with a count above 0
    nothing else fits a `nat8`; that is Candid's to state.
 
-
    The Candid session's answer suits. A `Tree.Vec` doesn't say which type was expected, so `Holds` of it can't
    say this. Instead `fit` gives a tree of its own, `Tree.Blob p`, where a `vec nat8` is expected; `Holds` of it
    is a `Value.Blob` node with the bytes `p`, and `Holds` of a `Tree.Vec` is a `Value.List` node only. H4's specs
@@ -1279,11 +1278,11 @@ Against what the readers need:
    `bytes_of values (node_at values node) ≡ Some p` among its parts, as that of `Tree.Text` has. A second
    predicate beside `HoldsAll`, over the expected type, isn't needed.
 3. **The hypotheses have to compute for the ledger's table.** `Sound specs.interface` by `tabled-sound T refl
-   (closes-closed T refl)`, as reported, is the right form: H3's `interface-tabled` is `refl` already. Not tried:
-   `closes` isn't on GitHub. For it to work from another crate, `closes`, `Closed`, `Sound` and `KnownTypes` have
-   to be `abbrev`, or come with the lemma that a user needs, since a plain definition doesn't unfold for its
-   users; and the lemmas have to be in `lemmas/`, which is all of `candid/` that another crate can import (see
-   "What it needed from Candid (H4)").
+   (closes-closed T refl)`, as reported, is the right form: H3's `interface-tabled` is `refl` already. Not tried
+   at H4, as `closes` wasn't on GitHub; tried since, see "A trial with Candid's F7". For it to work from another
+   crate, `closes`, `Closed`, `Sound` and `KnownTypes` have to be `abbrev`, or come with the lemma that a user
+   needs, since a plain definition doesn't unfold for its users; and the lemmas have to be in `lemmas/`, which is
+   all of `candid/` that another crate can import (see "What it needed from Candid (H4)").
 4. **`KnownTypes types expected`** is new to me. For `[]` and for one type of a closed table it should be `refl`
    or one line; if it isn't, that is a second lemma to ask for.
 5. **`at ≤ length input`** has to follow from what `Decoder::new` ensures of its result, with no fact about the
@@ -1304,8 +1303,8 @@ types` is `WellFormed types`. What holds today in the ledger branch:
   `readable-wf`; the first is in `candid/proofs/Table.antt`, which the shell can't import.
 
 So for `Sound` as it is on GitHub: yes, once `laid-readable` or a lemma `Tabled T → WellFormed T` is in
-`lemmas/`. For `Sound` with `Closed`: the same should hold, as `closes` is a test over the same closed lists, but
-it is not tried until the code is in the ledger branch.
+`lemmas/`. For `Sound` with `Closed`: the same should hold, as `closes` is a test over the same closed lists. It
+was not tried at H4. It is tried since, and holds: see "A trial with Candid's F7".
 
 ### What it needed from Candid (H4)
 
@@ -1320,8 +1319,8 @@ a crate that uses `candid` can import `candid/lemmas/` and not `candid/proofs/` 
 to `WellFormed T` there; then those 61 lines go.
 
 The Candid session reports that F7 moves both to `lemmas/Table.antt`. `rising-increasing` is the second part of
-`rising-sound`, with the same hypothesis, so it becomes one line when F7 is in the ledger branch. No other lemma
-was copied.
+`rising-sound`, with the same hypothesis, so it becomes one line when F7 is in the ledger branch; the trial with
+F7 below has that line. No other lemma was copied.
 
 ### The proofs bite (H4)
 
@@ -1369,3 +1368,75 @@ the release module is the same 176,664 bytes, all compared with `cmp`.
 On the tip of H4: `bazel build //tools/wasm/canisters/...` passes, `bazel test //tools/wasm/...` 305 pass,
 `tests/check.sh` 397 ok, `canisters/check.sh` 2340 ok, DFINITY's suite 8/8 on the release module. No
 line of `../cases.txt` changed.
+
+### A trial with Candid's F7 (after H4)
+
+F7 is Candid's step that gives `Decoder::new` and `arguments` a contract for any message. It is on GitHub as
+`wasm-backend-candid-arguments` at 80c6a59d5 and in no branch of the ledger's. For this trial `candid/` as it is
+there was put into a copy of H4's tree, and the contracts and proofs below were written in the shell. None of it
+is kept: the branch has neither F7 nor the trial's lines, and H6 writes them again when F7 has reached the ledger
+branch.
+
+What was run there, and what came of it:
+
+- **The shell as it is at H4** passes the prover's trial and its proof build against F7's `candid/`, with no
+  line changed. Candid's own proof build passes there too.
+- **`Sound specs.interface` holds by computing**: `tabled-sound interface refl (closes-closed interface refl)`.
+  Both `Tabled interface` and `closes interface ≡ true` are `refl`. With `false` for `true` the prover refuses.
+- **The lemma written again at H4 imports.** `rising-increasing` is `(rising-sound types first count h).1`, with
+  `rising-sound` from `Rattle.candid.specs.Lemmas.Table`. The 61 lines go.
+- **`KnownTypes`** for the lists that the shell expects takes two lemmas of five lines, and for each type its
+  shape with `refl`:
+
+  ```
+  one-known : (T : Types) (ty : «Type») → Known T ty → KnownTypes T (ty ∷ [])
+  none-known : (T : Types) → KnownTypes T []
+  transfer-known = one-known interface transfer_arg_type (Shape.Record 2 6, refl)
+  ```
+
+- **The decoding step gets its contract.** With `CanRead types expected` for `Sound types × KnownTypes types
+  expected`:
+
+  ```
+  fn read(types: &Types, expected: &[Type], argument: Vec<u8>, values: &mut Values) -> Result<Vec<usize>, Error>
+      ensures means {
+          (fuel : ℕ) → 65 < fuel → specs.CanRead types.now expected.now
+            → Takes result (received fuel argument types.now expected.now) values.new
+      }
+  ```
+
+  The tactic takes the path where `Decoder::new` fails. The other is nine lines: `means` of `Decoder::new` gives
+  the header that the bytes read as and `at ≤ length input`, `formed` gives `WellFormed` of the message's table,
+  `gives` of `arguments` the rest, and `takes-received` joins them.
+- **So does the reader of one argument**, by the default tactic alone:
+
+  ```
+  result ≡ Ok n   → (w : Tree) × (received fuel argument types.now (ty ∷ []) ≡ Some (Trees.More w Trees.End))
+                    × Holds values.new n w
+  result ≡ Err e  → (received fuel argument types.now (ty ∷ []) ≡ None) ⊎ (limit e ≡ true)
+  ```
+
+  With one expected type there is one tree, which the prover sees by computing, so one node. The arm
+  `None => Err(Error::Missing)` of `read_one` can't be reached under this contract.
+- **Mistakes planted in `read_one`**: another node than the one that came is refused, and so is a decoding as
+  `nat` where `ty` is meant. A changed `None` arm passes, as nothing reaches it.
+
+Not tried: `read_none`, where no type is expected; the step from `Holds values node w` to what H4's specs read,
+which is H6's and waits for the blob (below); the five checks, as no code changed and nothing is kept.
+
+**For the Candid session.** Of the seven points under "the clause that the shell wants", F7 meets all but the
+second:
+
+- 3, the hypotheses compute from another crate: yes, as above.
+- 4, `KnownTypes`: five lines in the shell. A lemma in `lemmas/` from a test that computes, as `closes-closed` is
+  for `Closed`, would save them; it is not needed.
+- 5, `at ≤ length input`: comes with `means` of `Decoder::new`, and the shell names no field of a `Decoder` but
+  through that clause.
+- 6, `values.old`: `gives` asks nothing of it.
+- 7, the limits: as said there.
+- 2, the blob, is open, and the answer under that point stands: a tree of its own, `Tree.Blob p`, suits.
+
+One thing more, not asked for: that a message gives as many trees as types are expected,
+`received fuel bs T expected ≡ Some ws → size ws ≡ length expected`. It holds (45 lines in the trial, by the
+clauses of `fit_args`) and the shell doesn't need it, since for a closed list of one type the prover computes it.
+A caller with a list that isn't closed would.
