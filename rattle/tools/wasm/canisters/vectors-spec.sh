@@ -5,7 +5,7 @@
 # Checks the specification of a Candid message (`candid/specs/Message.antt`) against Candid's conformance vectors: for
 # each vector, that `received` computes its value, or that the message is refused. The equations go to a package
 # `candid/spec_vectors`, which is there only while this runs. `vectors.sh` says what `CANDID_REPOSITORY` names. Run it from
-# `rattle/`; it needs Python 3 on the `PATH`.
+# `rattle/`; it needs Python 3.10 or later on the `PATH`.
 
 set -uo pipefail
 
