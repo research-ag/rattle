@@ -193,6 +193,7 @@ from Rattle.candid.specs.Lemmas.Numbers use flag-more, le-more, means-ok, put-bi
 pub mod Message
 pub mod Arguments
 pub mod Building
+pub mod Sent
 
 pub ruleset default_tactic = (auto, append-nil, append_assoc)
 
