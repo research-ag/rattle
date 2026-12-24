@@ -16,6 +16,8 @@ from RattleIntegers.Integer use floor_div, modulo, negsuc, pos, ℤ
 from Rattle.candid.specs use follows, lead, utf8, utf8_from
 from native.List use get_or
 from Rattle.candid.specs use Increasing, enc, enc_rest, field_at, fits64, le, sleb, uleb
+from Rattle.candid.specs use enc_items, ItemsRead, node_at
+from Rattle.candid.types use Value
 from Rattle.candid.specs use Grows, SlotsEmpty, SlotsRead, WellFormed, Distinct, Narrow, Rises, hash_from, hash_of
 from Rattle.candid.specs use args_from, codes_from, counts, entries_from, fields_from, header_bytes, header_tail, Ids, magic,
     Readable
@@ -226,7 +228,26 @@ impl-Decoder-arguments = record {
 
 abbrev pub impl-Decoder-decode {𝓁} : impl-Decoder-decode-given {𝓁, _}
 impl-Decoder-decode = record {
-  loop-k = λ now. now.k ≤ now.count;
+  -- A list: under `decode`'s hypotheses, the items before `k` are read, and what is left of the input is the other
+  -- items' bytes.
+  loop-k = λ now. (now.k ≤ now.count)
+    × ((vs : Values) (n : ℕ) (bs rest : List ℕ) (cost : ℕ) → now.args.self.old.wire ≡ now.args.types.now
+      → now.args.wire ≡ now.args.want → WellFormed now.args.types.now
+      → enc (65 - now.args.depth) now.args.types.now now.args.want vs n ≡ Some (bs, cost)
+      → drop now.args.self.old.at now.args.self.old.input ≡ bs ++ rest → cost ≤ now.args.self.old.budget
+      → (f : ℕ) × (node_at vs n ≡ Some (Value.List f now.count))
+        × (rk : List ℕ) × (ck : ℕ)
+        × (enc_items (λ t m. enc (64 - now.args.depth) now.args.types.now t vs m) vs now.inner n now.k
+            (now.count - now.k) ≡ Some (rk, ck))
+        × (drop now.self.old.at now.self.old.input ≡ rk ++ rest)
+        × (now.self.old.at + length rk ≡ now.args.self.old.at + length bs)
+        × (ck ≤ now.self.old.budget) × (now.args.self.old.budget + ck ≤ now.self.old.budget + cost)
+        × (now.self.old.budget ≤ now.args.self.old.budget)
+        × (now.self.old.input ≡ now.args.self.old.input) × (now.self.old.wire ≡ now.args.self.old.wire)
+        × (now.self.old.arguments ≡ now.args.self.old.arguments)
+        × Grows now.args.values.old now.values.old
+        × (length now.items ≡ now.k)
+        × ItemsRead now.args.depth now.args.types.now vs n now.inner now.k now.items now.values.old);
   loop-k-measure = λ now. now.count - now.k;
   -- Every slot so far waits for its field.
   loop-k-in-Record = λ now. (now.k ≤ now.count) × (length now.slots ≡ now.k)
@@ -334,7 +355,14 @@ encode = record {
 
 abbrev pub put_value {𝓁} : put_value-given {𝓁, _}
 put_value = record {
-  loop-k = λ now. now.k ≤ now.count;
+  -- A list: what is left to write, after what has been written, makes the whole value.
+  loop-k = λ now. (now.k ≤ now.count) × (now.depth ≤ 64)
+    × ((bs : List ℕ) (cost : ℕ) → enc (65 - now.depth) now.types.now now.ty now.values.now now.node ≡ Some (bs, cost)
+      → (rest : List ℕ) × (c : ℕ)
+        × (enc_items (λ t n. enc (64 - now.depth) now.types.now t now.values.now n) now.values.now now.inner now.node
+            now.k (now.count - now.k) ≡ Some (rest, c))
+        × (now.out.old ++ rest ≡ now.args.out.old ++ bs)
+        × (now.k ≡ now.count → now.out.old ≡ now.args.out.old ++ bs));
   loop-k-measure = λ now. now.count - now.k;
   -- What is left to write, after what has been written, makes the whole value.
   loop-k-in-Record = λ now. (now.k ≤ now.count) × (now.depth ≤ 64)

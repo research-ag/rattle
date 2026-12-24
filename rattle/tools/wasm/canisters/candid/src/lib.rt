@@ -506,7 +506,13 @@ impl Values {
         self.add(Value::Present(value))
     }
 
-    pub fn list(&mut self, items: &[usize]) -> usize {
+    pub fn list(&mut self, items: &[usize]) -> usize
+        ensures {
+            (result ≡ length self.old.nodes)
+              × (self.new.nodes ≡ self.old.nodes ++ [ specs.list_of (length self.old.items) (length items.now) ])
+              × (self.new.items ≡ self.old.items ++ items.now) × (self.new.bytes ≡ self.old.bytes)
+        }
+    {
         let first = self.add_items(items);
         self.add(Value::List(first, items.len()))
     }

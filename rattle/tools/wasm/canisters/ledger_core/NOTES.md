@@ -901,6 +901,41 @@ Bites: each of these is refused, but one:
 The last is a limit of `put_value`'s contract, which is about values that `enc` writes: for a text that isn't UTF-8, `enc` has no bytes and the contract says nothing, so the check that refuses it isn't proved to be there. The same holds for the encoder's other refusals (a principal longer than 29 bytes, a number out of range).
 
 The ledger's module is 425,882 bytes, the same bytes as before, and the same over the unproved crates on both paths. On the tip: `bazel test //tools/wasm/...` 305 pass, `tests/check.sh` 392 ok, `canisters/check.sh` 1772 ok, DFINITY's suite 8/8.
+## Candid: lists (S4b3, fourth part)
+
+`enc` now gives a list's bytes, a `vec T` that isn't a blob: its count (`uleb`), then each item's bytes in turn, at a
+cost of one and the items' costs (`specs.enc_items`). A list whose item type is `nat8` has none: the decoder reads a
+`vec nat8` as a blob, never as a list, so no list of `nat8` reads back as one.
+
+- `put_value` is proved to write a list's bytes. Its loop's invariant: what it has written, then what `enc_items`
+  gives for the items from `k` on, is the whole value.
+- `decode` is proved to read a list back. Its loop's invariant: the items before `k` are read (`specs.ItemsRead`: each
+  item node encodes, in the values so far, to the original item's bytes), and what is left of the input is the other
+  items' bytes. Then `Values::list` appends the node, and the items encode alike in the new values.
+- The count fits: each item costs one at least, so a list's count is below its cost, and so below the budget, which
+  is a `usize`. `decode`'s check of the count against the budget never refuses a list that `enc` encodes.
+- New contract on unchanged code: `Values::list`, as `Values::record`'s.
+- Every proof that splits on how `enc_value` encodes (`Matches`) has a ninth case, a list.
+
+**Not covered yet:** reserved, empty and the floats; the getters. Of the ledger's types, the vectors of metadata and
+of standards are now covered.
+
+Bites: each of these is refused.
+
+| Change | Refused in |
+|---|---|
+| `put_value` writes half the count | `put_value` |
+| `put_value` writes item 0 at every place | `put_value` |
+| `put_value` writes each item twice | `put_value` |
+| `put_value` writes nothing for a list of two | `put_value` |
+| `decode` reads one item too few | `decode` |
+| `decode` makes the items a record | `decode` |
+| `Values::list` records a count of 0 | `Values::list` |
+
+The code changes only by a contract (`Values::list`'s), so no module changes: the ledger's is 425,472 bytes, the
+same bytes over the unproved crates on both paths. On the tip: `bazel test //tools/wasm/...` 305 pass, `tests/check.sh`
+392 ok, `canisters/check.sh` 1971 ok, DFINITY's suite 8/8.
+
 ## Every empty `vec` is a blob (pull request 13, F1)
 
 The decoder read an empty `vec` as a blob only when its element type was `empty`. Candid's coercion of values says

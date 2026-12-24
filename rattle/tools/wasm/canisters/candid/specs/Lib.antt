@@ -109,6 +109,20 @@ enc_rest e types values node first k (suc left) = elim (field_at types first k) 
       ]
   ]
 
+-- The items of the list `node` from the `k`-th on, `left` of them, one after another, each encoded by `e` as
+-- `inner`, as `put_value`'s loop writes them.
+abbrev pub enc_items : («Type» → ℕ → Option (List ℕ × ℕ)) → Values → «Type» → (node k left : ℕ) → Option (List ℕ × ℕ)
+enc_items e values inner node k zero = Some ([], 0)
+enc_items e values inner node k (suc left) = elim (item_of values (node_at values node) k) [
+    None ↦ None
+  | Some n ↦ join (e inner n) (enc_items e values inner node (suc k) left)
+  ]
+
+-- Whether a vector of this type is a blob, which the decoder reads as bytes, not as a list.
+abbrev pub is_byte : «Type» → Bool
+is_byte «Type».Nat8 = true
+is_byte t = false
+
 -- Whether a number of `bits` bits and a sign, two's complement, holds `z`.
 abbrev pub fits : ℕ → ℤ → Bool
 fits bits (pos n) = ltb n (2 ^ bits)
@@ -216,6 +230,8 @@ enc_value e types values node (Ok (Shape.Vec «Type».Nat8)) (Some (Value.Blob f
         None ↦ None
       | Some bs ↦ Some (uleb count ++ bs, 1 + count)
       ]
+enc_value e types values node (Ok (Shape.Vec inner)) (Some (Value.List first count)) =
+    cond (is_byte inner) None (join (Some (uleb count, 1)) (enc_items e values inner node 0 count))
 enc_value e types values node (Ok (Shape.Opt inner)) (Some Value.Absent) = Some ([ 0 ], 1)
 enc_value e types values node (Ok (Shape.Opt inner)) (Some (Value.Present n)) = join (Some ([ 1 ], 1)) (e inner n)
 enc_value e types values node (Ok (Shape.Record first count)) (Some (Value.Record items have)) =
@@ -225,7 +241,8 @@ enc_value e types values node _ _ = None
 -- The bytes that `put_value` writes for the value `node` of `values` as the type `ty` of `types`, with `fuel`
 -- levels of nesting left, and how much of its budget the decoder spends to read them back: one for each value, and
 -- a blob's length too, which it checks against the budget. `None` where `put_value` refuses, and, until each kind
--- of value is proved, for the kinds not yet covered: a vector other than a blob, reserved.
+-- of value is proved, for the kinds not yet covered: reserved, and a list of `nat8`, which the decoder reads back as
+-- a blob rather than a list.
 abbrev pub enc : ℕ → Types → «Type» → Values → ℕ → Option (List ℕ × ℕ)
 enc zero types ty values node = None
 enc (suc fuel) types ty values node =
@@ -243,6 +260,9 @@ present n = Value.Present n
 
 abbrev pub record_of : ℕ → ℕ → Value
 record_of first count = Value.Record first count
+
+abbrev pub list_of : ℕ → ℕ → Value
+list_of first count = Value.List first count
 
 -- The ids of the `count` fields from `first` on rise, as a record's or a variant's must.
 abbrev pub Increasing : Types → ℕ → ℕ → Type 0
@@ -305,6 +325,14 @@ SlotsRead d types vs node first k slots values =
     (j : ℕ) → j < k → (f : Field) → field_at types first j ≡ Ok f → (a : ℕ) → item_of vs (node_at vs node) j ≡ Some a
       → (r : List ℕ) (c : ℕ) → enc (64 - d) types f.ty vs a ≡ Some (r, c)
       → (s : ℕ) × (get_elem? slots j ≡ Some s) × (s < 18446744073709551615) × (enc (64 - d) types f.ty values s ≡ Some (r, c))
+
+-- The items before `k` of the list `node` of `vs` are read: each of `items` is a node of `values` that encodes to the
+-- item's bytes.
+abbrev pub ItemsRead : ℕ → Types → Values → ℕ → «Type» → ℕ → List ℕ → Values → Type 0
+ItemsRead d types vs node inner k items values =
+    (j : ℕ) → j < k → (a : ℕ) → item_of vs (node_at vs node) j ≡ Some a
+      → (r : List ℕ) (c : ℕ) → enc (64 - d) types inner vs a ≡ Some (r, c)
+      → (s : ℕ) × (get_elem? items j ≡ Some s) × (enc (64 - d) types inner values s ≡ Some (r, c))
 
 -- ---- A message's header: the table and the arguments' types
 
