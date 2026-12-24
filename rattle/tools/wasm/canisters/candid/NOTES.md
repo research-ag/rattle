@@ -1,0 +1,401 @@
+# The Candid crate
+
+`candid` decodes a message's argument and encodes a reply in Candid, for the canisters of this package. It is proved: no
+input makes it trap or loop, what it writes for a value is that value's Candid form, and a message it wrote is read
+back as the same values. [`../../README.md`](../../README.md) says how to use it, and [`../candid_demo.rt`](../candid_demo.rt) is a
+canister that does; its cases are in [`../cases.txt`](../cases.txt).
+
+| Where | What |
+|---|---|
+| `src/lib.rt` | the code and its contracts |
+| `specs/Lib.antt` | what a message's bytes are, and what the getters give |
+| `proofs/` | the proofs |
+| `round_trip/` | a crate of its own that joins the contracts: write, then read back |
+
+**What isn't proved.** That `encode` refuses every value that `enc` has no bytes for: tests hold that for the cases of
+the last section but one. A list of `nat`s at `vec nat8`, which `enc` leaves out, isn't refused: `encode` writes it, and
+it is read back as a blob. That a message's cost is within the decoder's budget is a hypothesis of `round_trip`. The crate reads and writes no
+floats, and takes a `nat` or an `int` only if it fits in 64 bits.
+
+The crate was written with an ICRC-1 ledger, on another branch, and the sections follow its steps there, named S4a to
+S4b3 (S4 of the proof of that ledger). "Bites" are mistakes planted in the code or a proof, one at a time, to see that
+the proofs refuse them.
+
+## Proved total (S4a)
+
+The crate is marked `#![total]`, with `//library/alloc` as its only dep and a twin `candid.unproved` without proofs, to
+compare modules; `:candid` in `../BUILD.bazel` is an alias of it. Total means that no input, of any length or content, makes
+a function trap, panic, overflow, index out of bounds or loop for ever: each loop has a measure, each recursive
+function a size, and every `+`, `-`, `<<`, `as` and index is a goal that is proved. The claim is only that; what the
+decoder gives and what the encoder writes is S4b, from the next section on. The crate has no axiom, no `unsafe` and no unproved part.
+
+**What it took.** 38 loops, in 80 functions, each with an invariant (most say that the counter stays at most its bound) and a
+measure; sizes for the five recursive functions, which all count the depth down from `MAX_DEPTH`: `skip` and
+`put_value` 65 − depth, and `decode`, `decode_opt` and `attempt`, which call one another in that order at one depth
+and `attempt` calls `decode` one level deeper, 3 × (65 − depth) + 2, + 1 and + 0. Four contracts on private
+functions: `byte` ensures that a byte it gives moved `at` by one within the input, and kept the input
+(`skip_number`'s measure is the bytes left); `fixed_size` ensures at most 8; `put_little_endian` requires a size of
+at most 8; `decode_opt` and `attempt` require a depth of at most 64, which `decode` has checked before it calls
+them. The default tactic proves every goal of S4a.
+
+**What changed in the code**, each giving the same answer for every input:
+
+- Sums of an index and an offset that nothing bounds (`first + k` of a record's or variant's fields in `find`,
+  `item` and seven callers of `field_at`, which now takes the two apart; `i + k` in `is_utf8`) use `checked_add`. A
+  sum past `usize::MAX` gave an index out of every vector, so `None` or `NoSuchValue` as before.
+- Bit casts between `u64` and `i64` use `cast_signed` and `cast_unsigned`, which `as` stood for; an `as` is a goal
+  that the value fits. `!(n as u64)` of a negative `n` is `(!n) as u64`, the same number. `as u8` of a wider value
+  takes `& 0xff` first.
+- `writable` and `code` are one function, `type_code`: `code` cast a table's index to `i64`, which needn't fit, and
+  every caller ran `writable` just before it. An index above `i64::MAX` is refused with `NoSuchValue`; no table has
+  that many entries.
+- The two closures of `map_err(|_| Error::BadType)` are two methods, `wire_shape` and `wire_field`.
+- `add_fields`' insertion sort starts at `first`, not `first + 1`: the first pass moves nothing, and `len + 1`
+  can't be shown to fit. `arguments` reads `self.arguments.len()` once before its second loop. The sign extension
+  of `int8` to `int32` tests `bits > 0` before `bits - 1`; `fixed_size` gives at least 1 there, which its contract
+  doesn't say.
+
+### The proofs bite (S4a)
+
+| Change | Refused at |
+|---|---|
+| `find` indexes `first + k` again | `impl-Types-find`: `first + k` may overflow |
+| `skip` without its depth check | `impl-Decoder-skip`: its size doesn't go down |
+| `put_unsigned` shifts by 0 instead of 7 | `put_unsigned`: the measure doesn't go down |
+| `signed` gives `value as i64` | `impl-Decoder-signed`: the cast needn't fit |
+| `wire_shape` unwraps instead of answering `BadType` | `impl-Decoder-wire_shape`: `#![total]` |
+
+## The numbers read back (S4b1)
+
+The first step of S4b, decode(encode(v)) = v: every reader of a number inverts its writer. `specs/Lib.antt` says what
+the bytes are, and the contracts say that the writers append exactly them and that the readers, at a position where
+they are, give the number back and move past them:
+
+| Bytes (`specs/Lib.antt`) | Writer ensures | Reader ensures, if `drop at input` starts with them |
+|---|---|---|
+| `uleb n`: unsigned LEB128 | `put_unsigned`: `out.new ≡ out.old ++ uleb value` | `unsigned`: `Ok v` for every `v < 2 ^ 64`; `size`: `Ok n` for a count `n ≤ length input` |
+| `sleb z`: signed LEB128, by the sign | `put_signed`: `out.new ≡ out.old ++ sleb value` | `signed`: `Ok z` for every `z` in `i64` (`fits64`) |
+| `le size n`: `size` bytes, least significant first | `put_little_endian`: `out.new ≡ out.old ++ le size value` | `little_endian`: `Ok v` for every `v < 2 ^ (8 size)`, `0 < size ≤ 8` |
+| `uleb (length bs) ++ bs` | `put_bytes` | `size`, then `take` and `part`; `counted-bytes` joins them |
+
+Each reader also ensures `at` moves on by the length of the bytes, and the input stays. `byte()` now says which byte it
+gives (`ensures reads`), `take()` and `part()` what they give.
+
+What it took: 924 lines of AnTT, 59 lemmas in `proofs/Leb.antt` and `proofs/Sleb.antt` and 18 answers to goals in
+`proofs/Lib.antt`, and new invariants for the loops of `put_unsigned`, `put_signed`, `put_little_endian`,
+`put_bytes`, `unsigned`, `signed` and `little_endian`. The readers' invariants hold the number still to read
+(`v / 2 ^ shift`, `floor_div z (2 ^ shift)`) and what the bits read so far come to (`value + v / 2 ^ shift * 2 ^ shift ≡
+v`, `value ≡ modulo z (2 ^ shift)`, `value ≡ v / 2 ^ (8 i)`). Signed LEB128 is the long one: the first byte of `sleb z` is
+`modulo z 128` for both signs, one byte takes `modulo` and `floor_div` from `s` bits to `s + 7`
+(`mod-split`: `m % 2 ^ (s + 7) ≡ m % 2 ^ s + m / 2 ^ s % 128 * 2 ^ s`), the last byte sets the bits above it to ones
+when the number is negative, and at shift 63 only the sign is left.
+
+No code changed in this step: only contracts, a `0 < size` hypothesis in `little_endian`'s (`take(0)` past the end refuses, and every
+fixed size is 1 to 8 bytes), and a count's bound `n ≤ length input` in `size`'s. No axiom.
+
+The proofs bite. Each of these is refused:
+
+| Change | Refused in |
+|---|---|
+| `uleb` stops below 127, not 128 | `put_unsigned` |
+| `sleb_pos` stops below 65, not 64 | `put_signed` |
+| `le` takes the second byte first | `put_little_endian` |
+| `unsigned` refuses a top bit of 1 at shift 63 (`low > 0`) | `unsigned`, on the bit |
+| `signed` extends the sign only below shift 63, not 64 | `signed`, at shift 56 to 63 |
+| `signed` puts the sign at bit 62 | `signed` |
+| `little_endian` shifts by 7 | `little_endian` |
+| `put_bytes` skips the first byte | `put_bytes` |
+
+(the two code bites on `unsigned` and `signed` with their goals' names carried over, so that the proof, not a name,
+refuses them)
+
+## Tables and values read back (S4b2)
+
+The second step of S4b: a whole message is read back. `specs/Lib.antt` says what a message's bytes are, from the
+table of types and the values as trees over node indices:
+
+- `enc fuel types ty values node`: the bytes of the value at `node`, and its cost (the values the decoder makes for
+  it), by the shape of `ty`, in this step for a principal, a blob (`vec nat8`), an option and a record; the sections
+  below add the other kinds. Where `enc` is `None`, the contracts below, which hold under `enc … ≡ Some` or
+  `args_from … ≡ Some`, say nothing;
+- `header_bytes types args`: `DIDL`, the table's entries (`entries_from`, with each record's or variant's fields by
+  `fields_from`) and the arguments' codes (`codes_from`);
+- `args_from types args values nodes`: the arguments' bytes, each by `enc 65`.
+
+The writers ensure they write exactly these: `put_value` writes `enc`'s bytes, and `encode` gives
+`Ok (header_bytes ++ args_from)`. The readers ensure, at a position where these bytes are, that they read them back:
+
+| Reader | Ensures, if the bytes are there |
+|---|---|
+| `decode` | on a wire type equal to the wanted one, a node whose value `enc` writes as the same bytes, at the same cost, within the budget; the values only grow |
+| `type_ref`, `fields`, `header` | on a `Readable` table: the table and the argument types as they were written |
+| `Decoder::new` | a decoder past the header, holding them; a budget of 4 values a byte plus 1024, for inputs up to 16 MiB |
+| `arguments` | when the wire's types are the expected ones: nodes written as the same argument bytes, and no byte left |
+
+`Readable` says what the decoder's checks need of a table: each record's and variant's fields follow those of the
+entries before it, and their ids rise and have 32 bits. The builders keep a table `Readable`: `opt`, `vec` and `blob`
+always, `record` and `variant` when the ids they are given are distinct, since `add_fields` now ensures that it
+appends the fields sorted (the insertion sort is proved: every field up to `k` but the moving one rises, and the
+moving one is below those after it; `proofs/Sort.antt` has what a swap does). `hash` ensures it computes `hash_of`,
+and `field` that it makes the field so named. That the names of a canister's own records hash to distinct ids is for that
+canister to show; `specs.nodup` and `Distinct` are there for it.
+
+`round_trip` in `candid/round_trip/` joins the contracts: on a `Readable` table, values written by `encode` and read
+back by `Decoder::new` and `arguments` are written as the same bytes, at the same cost (for messages up to 16 MiB within
+the budget). That the getters give the same values is the section on the getters. It is a crate of its own: in `candid` it gave
+`encode`, `Decoder::new` and `arguments` a second caller, which changed what the compiler inlines in a canister that
+calls them once. No canister depends on it.
+
+**What is not covered.** The budget, `cost ≤ length * 4 + 1024`, is a hypothesis of `round_trip`, not shown from the
+message.
+
+**What it took.** 4,909 lines of AnTT and contracts: 66 lemmas, most in `proofs/Header.antt`, `Sort.antt` and
+`Build.antt`, more in `Tables.antt`, 93 answers to goals in `proofs/Lib.antt`, and 46 new contracts. No axiom.
+
+**What changed in the code:** nothing in `candid` but contracts; `round_trip` is new code in its own crate. Hypotheses
+in the contracts, each a fact of every use: the table is `Readable`, the ids a record is given are distinct, the
+message is at most 16 MiB and its cost within the budget, and `decode` is called on equal wire and wanted types.
+
+The proofs bite. Each of these is refused:
+
+| Change | Refused in |
+|---|---|
+| `add_fields` sorts down (`<` for `>`) | `add_fields` |
+| `add_fields` never moves a field to `first` | `add_fields` |
+| `hash` multiplies by 224 | `hash` |
+| `id_at` gives 1 past the end | `id_at` |
+| `Decoder::new` leaves out the 1024 spare values | `Decoder::new` |
+| `header` checks for `DIDM` | `header` |
+| `arguments` decodes at depth 1 | `arguments` |
+
+## Null, bool and the numbers read back (S4b3a)
+
+The first part of S4b3. `enc` now also gives the bytes of null, a bool and every integer type, by `prim_bytes`:
+
+| Type | Bytes | If |
+|---|---|---|
+| `null` | none | |
+| `bool` | 0 or 1 | |
+| `nat` | `uleb n` | `n < 2^64`, as every `Nat` the table holds |
+| `int` | `sleb z` | `z` fits 64 bits |
+| `nat8` to `nat64` | `le size n` | `n` fits `size` bytes |
+| `int8` to `int64` | the low `size` bytes of `z`'s two's complement | `z` fits `size` bytes, signed |
+
+A value out of range has no bytes, as `put_value` refuses it. Each costs the decoder one value.
+
+- `put_value` writes these bytes, in each case of its match.
+- `primitive_value` has a second contract, `prim`: where these bytes are and the wire's type is the wanted one, it reads them back as a node holding the same value, past exactly those bytes. For `int8` to `int32` that proves the sign extension: the bits above the sign are filled when it is set (`proofs/Fixed.antt`, by size, since `omega` takes powers as literals).
+- `decode` gives, for these types as for the others, a node that `enc` writes as the same bytes at the same cost, so `round_trip` covers every value made of them, principals, blobs, options and records.
+
+New contracts on unchanged code: `Values::null`, `boolean`, `nat` and `int` say what node they add; `fixed_size` gives `size_of` the type; `largest` is `2^(8 · size) − 1`; `little_endian` keeps the decoder's other fields.
+
+The proofs bite. Each of these is refused:
+
+| Change | Refused in |
+|---|---|
+| `put_value` writes a bool as 1 for false | `put_value` |
+| `put_value` refuses `n = largest(size)` | `put_value` |
+| `put_value` writes an extra byte after an `int` | `put_value` |
+| `primitive_value` reads 0 as true | `primitive_value` |
+| `primitive_value` takes the sign from the wrong bit | `primitive_value` |
+| `primitive_value` fills from one bit too high | `primitive_value` |
+| `largest` is one less | `largest` |
+| `fixed_size` of `nat16` is 4 | `fixed_size` |
+
+## Variants (S4b3, second part)
+
+`enc` now gives a variant's bytes: the case's index (`uleb`), then its field's value, at a cost of one more than the value's. A case past the variant's count, or one whose field the table lacks, has no bytes.
+
+- `put_value` is proved to write these bytes.
+- `decode` reads them back. Where the message's type is the wanted one, it reads the index, finds the case among the wanted fields by its id, reads the value as that field's type, and adds a node `Variant(case, value)` that `enc` writes as the same bytes at the same cost. So `round_trip` covers values with variants in them.
+- Finding the case needs the variant's field ids in order, as for a record's fields. `WellFormed` now asks this of variants too; `Readable`, which `Types::record` and `Types::variant` keep, already gave it, so `round_trip`'s hypotheses are unchanged.
+- To read the index as a `usize`, `size` has a second contract, `word`: an index below `2^usize_bits` is read whole. The index is below the variant's count, which is a `usize`.
+- New contract on unchanged code: `Values::variant` says what node it adds.
+
+The proofs bite. Each of these is refused:
+
+| Change | Refused in |
+|---|---|
+| `put_value` writes the case's index plus one | `put_value` |
+| `put_value` writes the value as the first case's type | `put_value` |
+| `decode` gives every value case 0 | `decode` |
+| `decode` refuses the last case | `decode` |
+| `decode` looks for the case among all but the last field | `decode` |
+
+## Text and UTF-8 (S4b3, third part)
+
+`enc` now gives a text's bytes: its length (`uleb`), then the bytes, at a cost of one, where the bytes are UTF-8. A text whose bytes aren't UTF-8 has none.
+
+- **UTF-8.** `specs.utf8` follows Unicode's table of well-formed byte sequences (Table 3-7): `lead` gives, for a first byte, how many bytes follow and the bounds of the second, and `follows` checks those. `is_utf8` is proved to answer exactly `utf8` (`proofs/Utf8.antt`, and its loops' invariants in `proofs/Invariants.antt`).
+- `put_value` is proved to write a text's bytes.
+- `primitive_value` has a third contract, `text`: where the length and UTF-8 bytes are, it reads them back as a text node whose bytes are those. `decode` uses it, so `round_trip` covers values with texts in them.
+- New contract on unchanged code: `is_utf8`.
+
+Bites: each of these is refused, but one:
+
+| Change | Refused in |
+|---|---|
+| `is_utf8` lets `0xED` be followed by `0xA0`–`0xBF` (surrogates) | `is_utf8` |
+| `is_utf8` lets `0xC0` and `0xC1` start a character (overlong) | `is_utf8` |
+| `is_utf8` lets `0xF4` be followed by `0x90`–`0xBF` (past U+10FFFF) | `is_utf8` |
+| `is_utf8` checks one continuation byte too few | `is_utf8` |
+| `is_utf8` steps one byte at a time | `is_utf8` |
+| `is_utf8` applies the second byte's bounds to the third | `is_utf8` |
+| `primitive_value` makes a text a blob | `primitive_value` |
+| `put_value` doesn't check that a text is UTF-8 | **accepted** |
+
+The last is a limit of `put_value`'s contract, which is about values that `enc` writes: for a text that isn't UTF-8, `enc` has no bytes and the contract says nothing, so the check that refuses it isn't proved to be there. The same holds for the encoder's other refusals (a principal longer than 29 bytes, a number out of range): see "The encoder's refusals, held by tests".
+
+## Lists (S4b3, fourth part)
+
+`enc` now gives a list's bytes, a `vec T` that isn't a blob: its count (`uleb`), then each item's bytes in turn, at a
+cost of one and the items' costs (`specs.enc_items`). A list whose item type is `nat8` has none: the decoder reads a
+`vec nat8` as a blob, never as a list, so no list of `nat8` reads back as one.
+
+- `put_value` is proved to write a list's bytes. Its loop's invariant: what it has written, then what `enc_items`
+  gives for the items from `k` on, is the whole value.
+- `decode` is proved to read a list back. Its loop's invariant: the items before `k` are read (`specs.ItemsRead`: each
+  item node encodes, in the values so far, to the original item's bytes), and what is left of the input is the other
+  items' bytes. Then `Values::list` appends the node, and the items encode alike in the new values.
+- The count fits: each item costs one at least, so a list's count is below its cost, and so below the budget, which
+  is a `usize`. `decode`'s check of the count against the budget never refuses a list that `enc` encodes.
+- New contract on unchanged code: `Values::list`, as `Values::record`'s.
+- Every proof that splits on how `enc_value` encodes (`Matches`) has a ninth case, a list.
+
+Bites: each of these is refused.
+
+| Change | Refused in |
+|---|---|
+| `put_value` writes half the count | `put_value` |
+| `put_value` writes item 0 at every place | `put_value` |
+| `put_value` writes each item twice | `put_value` |
+| `put_value` writes nothing for a list of two | `put_value` |
+| `decode` reads one item too few | `decode` |
+| `decode` makes the items a record | `decode` |
+| `Values::list` records a count of 0 | `Values::list` |
+
+## Reserved (S4b3, fifth part)
+
+`enc` now gives a `reserved`'s bytes: none, whatever its value, at a cost of two. Two, because the decoder spends one
+in `decode` and one more in `skip`, which it calls to pass over the wire's value; under `decode`'s hypotheses the
+wire's type is `reserved` too, so `skip` reads nothing.
+
+- `put_value` is proved to write nothing for a `reserved`.
+- `decode` is proved to read it back as a `reserved` node, which encodes to the same: no bytes, a cost of two.
+- New contract on unchanged code: `skip`'s `reserved`, for a wire type whose shape is `reserved`: it reads nothing and
+  spends one. Its proof needed no lemma.
+- Every proof that splits on how `enc_value` encodes (`Matches`) has a tenth case, `reserved`; `prim-back` takes one
+  more hypothesis, that the type isn't `reserved`.
+
+Bites: `skip` reading a byte for a `reserved` is refused in `skip`, and `put_value` writing a byte for one is refused
+in `put_value`. `decode` calling `skip` twice is refused too, but at a name in the proof that moved, so that bite
+says little.
+
+## Empty (S4b3, sixth part)
+
+`empty` has no values, so `enc` has no bytes for it, and that is exact rather than a gap: there is nothing to round
+trip. What there is to prove is the other side, that the decoder never makes a value of it.
+
+- New contract `empty` on `decode`: where the wanted type's shape is `empty`, the result is an error.
+- New contract `empty` on `primitive_value`, which it rests on: for a wanted `empty`, the result is an error.
+- Both are proved with no lemma. In an `opt`, an `empty` still reads as null; that is `decode_opt`, and unchanged.
+
+Bites: `primitive_value` making a null for an `empty` is refused in `primitive_value`; `decode` passing the wire's type
+for the wanted one to `primitive_value` fails `decode`'s `empty` goal, among others. Letting a mismatched type through to
+`primitive_value`'s `match` is accepted, rightly: its `empty` arm refuses too.
+
+## The floats, refused (S4b3, seventh part)
+
+This library reads and writes no `float32` or `float64`: there is no float value, `type_code` has no code for them,
+and the decoder answers `Unsupported`. The refusal is proved, rather than floats added: no canister
+here uses them. So `enc` has no bytes for a float, and now:
+
+- New contract `float` on `decode`: where the wanted type is a float, the result is an error.
+- New contract `float` on `primitive_value`, which it rests on, and on `put_value`: the encoder refuses one too.
+- All three are proved with no lemma. That the type table refuses them was already proved: `type_code` gives none.
+
+Every kind of value is now covered, by a round trip or by a proved refusal.
+
+Bites, each failing its `float` goal: `primitive_value` making a null for a `float32`; `put_value` writing nothing
+for a `float64`; `decode` passing the wire's type for the wanted one to `primitive_value`.
+
+## The getters (S4b3, last part)
+
+`round_trip` says that values written and read back are written as the same bytes, and that they are the same values, as
+far as the getters can tell.
+
+- Each getter has a contract that says what it gives for a node: `as_bool`, `as_nat`, `as_int`, `as_opt`, `count` and
+  `as_variant` (`as_bytes`, `item` and `get` had theirs). `field` gives the item in the place of the field so named, and
+  `Types::case` the place of the case so named, where the ids rise. The builders `text`, `blob`, `principal` and `none`
+  say what they add, as the others did. All are proved with no lemma.
+- `Same` says that two nodes of a type give the same through the getters, down to their last parts: numbers, truth
+  values and bytes are equal; both options are there or neither; lists and records have the same count, and variants
+  the same case, with parts that are `Same`. Of a `reserved` it says nothing, as it has no value to tell.
+- `enc-same` (`proofs/Same.antt`): two values of one type written as the same bytes are `Same`. It is proved for bytes
+  with anything after them, as a value's bytes have to end where they end: `uleb`, `sleb` and fixed-size numbers are
+  each shown to be read in one way only.
+- `Decoder::arguments` has a new contract `same`: under the hypotheses of `reads`, each argument read back is `Same` as
+  the one written. `round_trip` has it too. It is `arguments`' contract because one crate can't use another's proofs.
+
+**Not covered:** the encoder's converse: that `encode` refuses what `enc` has no bytes for is held by tests (below).
+
+Bites, one in each of seven functions, all refused: `as_bool` negating, `as_nat` giving 0, `as_opt` giving nothing for
+a null, `count` giving the first index, `as_variant` swapping its two numbers, `field` giving the first item, and `blob`
+starting at 0. A false step planted in `enc-same`, the two variants' items swapped, is refused too.
+
+## `record_named` (S4b3)
+
+`record_named` builds a record from fields given by name, in any order, so a canister needn't know the
+fields' sorted places. Its contract is `fills`: where the names given are the record's fields, each once (`Fills`),
+it gives a new record, and the item in each field's place is the node given under that field's name (`Filled`).
+
+Names are compared by their hash, as Candid does, so two names with one hash count as one. A node can't be the greatest
+`usize`, the mark of an empty slot; no node is, as memory can't hold that many, but the contract asks it, since a node
+is only a number here. A caller may so use `unwrap_or(usize::MAX)` for a
+build that failed: the record around it is then refused.
+
+`fills` says nothing of names that don't fit: that a missing or unknown one is refused is in the code, not the contract.
+
+Bites, all refused: storing the entry's place instead of its node, storing it at the entry's place instead of the
+field's, taking 0 for the mark of an empty slot, reading the first entry each time, and two slots for each field. The
+unchanged code passes the same trial.
+
+## Every empty `vec` is a blob
+
+The decoder read an empty `vec` as a blob only when its element type was `empty`. Candid's coercion of values says
+more: vectors coerce pointwise, so an empty `vec T` coerces to every `vec` type, `vec nat8`, a blob, among them. It
+is a rule about the value, not subtyping of the types: `vec bool` isn't a subtype of `vec nat8`. Now an expected `vec nat8` takes a
+`vec nat8`, or an empty `vec` of any type, as a blob of length 0 (`inner == Type::Nat8 && (have == Type::Nat8 ||
+count == 0)`). A `vec T` with items is still a blob only if `T` is `nat8`; in an `opt` it is then null.
+
+- Cases: `reverse` of an empty `vec bool`, `vec nat`, `vec int`, `vec record { .. }` and `vec empty` gives a blob of
+  length 0; of `vec { true }` it is refused.
+- Proofs: one changed. In `decode`'s case of a `vec` (`proofs/Lib.antt`), the branch where the test fails had
+  three ways, now two: the test has one disjunct fewer. Nothing else changed.
+
+## The encoder's refusals, held by tests
+
+`put_value`'s contract says that it writes a value's bytes where `enc` gives them; it says nothing where `enc` gives
+none, so the checks that refuse such a value aren't proved to be there. Each of the three below was removed in turn:
+the proofs passed, and so did every case. The demo's `encode` method now hands the encoder such values, and its 13
+cases fail when any of the checks is removed (3, 1, 2 and 3 cases on each of the four builds).
+
+| Check removed | Cases that then fail |
+|---|---|
+| a text that isn't UTF-8 (a lone `0xFF`, a surrogate, an overlong `0xC0 0xAF`) | 3 |
+| a principal of more than 29 bytes | 1 |
+| a `nat8` to `nat64` out of range (256 at `nat8`, 2^32 at `nat32`) | 2 |
+| an `int8` to `int64` out of range (128 and -129 at `int8`, 2^31 at `int32`) | 3 |
+
+The values at the edge (a valid text, a principal of 29 bytes, 255 at `nat8`, -128 at `int8`) are encoded.
+
+## Checks
+
+No contract or proof changes a module: at each step the ledger's module over `candid.unproved` was the same bytes, on
+the default path and the plain one. Proving the crate total (S4a) changed code: a transfer of the ledger then took about
+4,700 instructions fewer, and its module was 200 bytes larger.
+
+On this branch, with each stage's wall time: the proofs pass (26 s); `bazel test //tools/wasm/...` 305 pass (22 s);
+then at the same time `tests/check.sh` 392 ok (26 s) and `canisters/check.sh` 1298 ok (71 s). The demo's modules are
+305,690 bytes on the default path and 265,069 on the plain one, before `wasm-opt`, the same bytes as on the ledger's
+branch.

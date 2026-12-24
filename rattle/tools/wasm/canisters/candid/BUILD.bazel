@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 # Candid for the canisters of this package: a decoder for a message's argument and an encoder for its reply, proved
-# total (../ledger_core/NOTES.md, S4).
+# total (NOTES.md).
 
 load("//bazel:rules.bzl", "rattle_library")
 
