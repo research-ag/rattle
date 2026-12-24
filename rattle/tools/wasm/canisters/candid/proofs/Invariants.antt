@@ -13,9 +13,9 @@ from Rattle.candid.crate.given use
     impl-Decoder-attempt-size-type, impl-Decoder-decode-size-type, impl-Decoder-decode_opt-size-type,
     impl-Decoder-skip-size-type, put_value-size-type
 from RattleIntegers.Integer use floor_div, modulo, negsuc, pos, ℤ
-from Rattle.candid.specs use fits64, le, sleb, uleb
+from Rattle.candid.specs use enc, enc_rest, fits64, le, sleb, uleb
 from native.List use drop, take
-from RattleGenerated.Prelude use List, length, ◌++◌, ℕ, ⊤, ◌%◌, ◌/◌, ◌^◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≤◌, ◌⊎◌
+from RattleGenerated.Prelude use Some, List, length, ◌++◌, ℕ, ⊤, ◌%◌, ◌/◌, ◌^◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≤◌, ◌⊎◌
 
 -- How far a signed number still is from 0 or -1, where its LEB128 form ends.
 abbrev pub magnitude : ℤ → ℕ
@@ -197,7 +197,14 @@ abbrev pub put_value {𝓁} : put_value-given {𝓁, _}
 put_value = record {
   loop-k = λ now. now.k ≤ now.count;
   loop-k-measure = λ now. now.count - now.k;
-  loop-k-in-Record = λ now. now.k ≤ now.count;
+  -- What is left to write, after what has been written, makes the whole value.
+  loop-k-in-Record = λ now. (now.k ≤ now.count) × (now.depth ≤ 64)
+    × ((bs : List ℕ) (cost : ℕ) → enc (65 - now.depth) now.types.now now.ty now.values.now now.node ≡ Some (bs, cost)
+      → (rest : List ℕ) × (c : ℕ)
+        × (enc_rest (λ t n. enc (64 - now.depth) now.types.now t now.values.now n) now.types.now now.values.now now.node
+            now.first now.k (now.count - now.k) ≡ Some (rest, c))
+        × (now.out.old ++ rest ≡ now.args.out.old ++ bs)
+        × (now.k ≡ now.count → now.out.old ≡ now.args.out.old ++ bs));
   loop-k-in-Record-measure = λ now. now.count - now.k;
 }
 

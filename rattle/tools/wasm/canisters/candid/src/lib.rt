@@ -259,7 +259,9 @@ impl Types {
     }
 
     /// The field `offset` places after `first`.
-    fn field_at(&self, first: usize, offset: usize) -> Result<Field, Error> {
+    fn field_at(&self, first: usize, offset: usize) -> Result<Field, Error>
+        ensures { result ≡ specs.field_at self.now first offset }
+    {
         let index = match first.checked_add(offset) {
             Some(index) => index,
             None => return Err(Error::NoSuchValue),
@@ -270,7 +272,9 @@ impl Types {
         }
     }
 
-    fn shape(&self, ty: Type) -> Result<Shape, Error> {
+    fn shape(&self, ty: Type) -> Result<Shape, Error>
+        ensures { result ≡ specs.shape self.now ty }
+    {
         match ty {
             Type::At(index) => match self.entries.get(index) {
                 Some(Entry::Opt(inner)) => Ok(Shape::Opt(*inner)),
@@ -450,7 +454,9 @@ impl Values {
         self.add(Value::Variant(case, value))
     }
 
-    pub fn get(&self, node: usize) -> Option<Value> {
+    pub fn get(&self, node: usize) -> Option<Value>
+        ensures { result ≡ specs.node_at self.now node }
+    {
         match self.nodes.get(node) {
             Some(value) => Some(*value),
             None => None,
@@ -479,7 +485,13 @@ impl Values {
     }
 
     /// The bytes of a text, a blob or a principal.
-    pub fn as_bytes(&self, node: usize) -> Option<&[u8]> {
+    pub fn as_bytes(&self, node: usize) -> Option<&[u8]>
+        ensures gives {
+            (it : _) (bs : List ℕ) → result ≡ Some it → specs.bytes_of self.now (specs.node_at self.now node) ≡ Some bs
+              → it.now ≡ bs
+        }
+        ensures fits { (bs : List ℕ) → specs.bytes_of self.now (specs.node_at self.now node) ≡ Some bs → result ≢ None }
+    {
         match self.get(node) {
             Some(Value::Text(first, count)) | Some(Value::Blob(first, count)) | Some(Value::Principal(first, count)) => {
                 part(self.bytes.as_slice(), first, count)
@@ -506,7 +518,9 @@ impl Values {
     }
 
     /// An item of a vector, or a field of a record by its position in the order of the fields' ids.
-    pub fn item(&self, node: usize, index: usize) -> Option<usize> {
+    pub fn item(&self, node: usize, index: usize) -> Option<usize>
+        ensures { result ≡ specs.item_of self.now (specs.node_at self.now node) index }
+    {
         match self.get(node) {
             Some(Value::List(first, count)) | Some(Value::Record(first, count)) => {
                 if index < count {
@@ -1442,6 +1456,10 @@ fn largest(size: usize) -> u64 {
 
 fn put_value(types: &Types, ty: Type, values: &Values, node: usize, out: &mut Vec<u8>, depth: usize)
     -> Result<(), Error>
+    ensures writes {
+        (bs : List ℕ) (cost : ℕ) → specs.enc (65 - depth) types.now ty values.now node ≡ Some (bs, cost)
+          → (result ≡ Ok tt) × (out.new ≡ out.old ++ bs)
+    }
 {
     if depth > MAX_DEPTH {
         return Err(Error::TooDeep);

@@ -4,9 +4,10 @@
 -- What the contracts of `candid` speak of: the bytes of Candid's numbers.
 
 from Prim.Native.Nat use suc, zero
-from RattleGenerated.Prelude use List, cond, ltb, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌∷◌, [], ◌<◌, ◌^◌
+from RattleGenerated.Prelude use Err, None, Ok, Option, Result, Some, List, cond, eqb, leb, ltb, ◌&&◌, ◌++◌, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌∷◌, [], ◌<◌, ◌^◌
 from RattleIntegers.Integer use negsuc, pos, ℤ
-from native.List use get_or
+from native.List use drop, get_elem?, get_or, length, take
+from Rattle.candid.types use Entry, Error, Field, Shape, Types, Value, Values, «Type»
 
 -- Unsigned LEB128: seven bits a byte, the least significant first, the high bit set on every byte but the last.
 -- `uleb_go` takes a bound on the number of bytes, which `uleb` makes `n` itself: `n / 128 < n` once `n ≥ 128`.
@@ -45,3 +46,93 @@ byte_at input at = get_or input at 0
 abbrev pub fits64 : ℤ → Type 0
 fits64 (pos n) = n < 2 ^ 63
 fits64 (negsuc n) = n < 2 ^ 63
+
+-- ---- Values and their bytes
+
+-- What a type is, as `Types::shape` looks it up.
+abbrev pub shape : Types → «Type» → Result Shape Error
+shape types («Type».At index) = elim (get_elem? types.entries index) [
+    None ↦ Err Error.NoSuchValue
+  | Some e ↦ Ok (elim e [
+        Entry.Opt inner ↦ Shape.Opt inner
+      | Entry.Vec inner ↦ Shape.Vec inner
+      | Entry.Record first count ↦ Shape.Record first count
+      | Entry.Variant first count ↦ Shape.Variant first count ])
+  ]
+shape types ty = Ok (Shape.Primitive ty)
+
+-- The field `offset` places after `first`, as `Types::field_at` gives it.
+abbrev pub field_at : Types → ℕ → ℕ → Result Field Error
+field_at types first offset = elim (get_elem? types.fields (first + offset)) [
+    None ↦ Err Error.NoSuchValue
+  | Some f ↦ Ok f
+  ]
+
+-- `count` bytes of `bytes` from `first` on, as `part` gives them.
+abbrev pub piece : List ℕ → ℕ → ℕ → Option (List ℕ)
+piece bytes first count = cond (leb (first + count) (length bytes)) (Some (take count (drop first bytes))) None
+
+-- One encoding after another: the bytes of both, and the sum of their costs.
+abbrev pub join : Option (List ℕ × ℕ) → Option (List ℕ × ℕ) → Option (List ℕ × ℕ)
+join (Some a) (Some b) = Some (a.0 ++ b.0, a.1 + b.1)
+join _ _ = None
+
+-- The value of a node, as `Values::get` gives it.
+abbrev pub node_at : Values → ℕ → Option Value
+node_at values node = get_elem? values.nodes node
+
+-- An item of a vector or a field of a record, as `Values::item` gives it.
+abbrev pub item_of : Values → Option Value → ℕ → Option ℕ
+item_of values (Some (Value.List first count)) index =
+    cond (ltb index count) (get_elem? values.items (first + index)) None
+item_of values (Some (Value.Record first count)) index =
+    cond (ltb index count) (get_elem? values.items (first + index)) None
+item_of values _ index = None
+
+-- The bytes of a text, a blob or a principal, as `Values::as_bytes` gives them.
+abbrev pub bytes_of : Values → Option Value → Option (List ℕ)
+bytes_of values (Some (Value.Text first count)) = piece values.bytes first count
+bytes_of values (Some (Value.Blob first count)) = piece values.bytes first count
+bytes_of values (Some (Value.Principal first count)) = piece values.bytes first count
+bytes_of values _ = None
+
+-- The fields of the record `node` from the `k`-th on, `left` of them, one after another, each encoded by `e` as
+-- the field's type, as `put_value`'s loop writes them.
+abbrev pub enc_rest :
+    («Type» → ℕ → Option (List ℕ × ℕ)) → Types → Values → (node first k left : ℕ) → Option (List ℕ × ℕ)
+enc_rest e types values node first k zero = Some ([], 0)
+enc_rest e types values node first k (suc left) = elim (field_at types first k) [
+    Err _ ↦ None
+  | Ok f ↦ elim (item_of values (node_at values node) k) [
+        None ↦ None
+      | Some n ↦ join (e f.ty n) (enc_rest e types values node first (suc k) left)
+      ]
+  ]
+
+-- One level of `enc`, with `e` for the levels below.
+abbrev pub enc_value : («Type» → ℕ → Option (List ℕ × ℕ)) → Types → Values → ℕ → Result Shape Error → Option Value
+    → Option (List ℕ × ℕ)
+enc_value e types values node (Ok (Shape.Primitive «Type».Principal)) (Some (Value.Principal first count)) =
+    elim (piece values.bytes first count) [
+        None ↦ None
+      | Some bs ↦ cond (leb count 29) (Some ((1 ∷ uleb count) ++ bs, 1)) None
+      ]
+enc_value e types values node (Ok (Shape.Vec «Type».Nat8)) (Some (Value.Blob first count)) =
+    elim (piece values.bytes first count) [
+        None ↦ None
+      | Some bs ↦ Some (uleb count ++ bs, 1 + count)
+      ]
+enc_value e types values node (Ok (Shape.Opt inner)) (Some Value.Absent) = Some ([ 0 ], 1)
+enc_value e types values node (Ok (Shape.Opt inner)) (Some (Value.Present n)) = join (Some ([ 1 ], 1)) (e inner n)
+enc_value e types values node (Ok (Shape.Record first count)) (Some (Value.Record items have)) =
+    cond (eqb have count) (join (Some ([], 1)) (enc_rest e types values node first 0 count)) None
+enc_value e types values node _ _ = None
+
+-- The bytes that `put_value` writes for the value `node` of `values` as the type `ty` of `types`, with `fuel`
+-- levels of nesting left, and how much of its budget the decoder spends to read them back: one for each value, and
+-- a blob's length too, which it checks against the budget. `None` where `put_value` refuses, and, until each kind
+-- of value is proved, for the kinds not yet covered.
+abbrev pub enc : ℕ → Types → «Type» → Values → ℕ → Option (List ℕ × ℕ)
+enc zero types ty values node = None
+enc (suc fuel) types ty values node =
+    enc_value (λ t n. enc fuel types t values n) types values node (shape types ty) (node_at values node)

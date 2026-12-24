@@ -1,0 +1,170 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The tables of types and values: what their lookups give, and the bytes of a value.
+
+from Prim.Native.Nat use suc
+from native.List use drop, length, length-drop, length-take, take
+from RattleGenerated.Prelude use Bool, List, None, Ok, Option, Result, Some, [], false, leb, true, ◌-◌, ◌≤◌, ◌∷◌, cond, inl, inr, ltb, refl, ℕ, ◌+◌, ◌++◌, ◌≡◌, ◌⊎◌
+from std.Path use ap, sym, ◌∙◌
+from native.List use get_elem?
+from Rattle.candid.specs use enc, enc_rest, enc_value, piece, uleb, field_at, item_of, join, node_at, shape
+from Rattle.candid.types use Error, Field, Shape, Types, Value, Values, «Type»
+
+-- A type is an index into the table, or a primitive, which is its own shape.
+pub shape-cases : (types : Types) (ty : «Type») → (shape types ty ≡ Ok (Shape.Primitive ty)) ⊎ ((i : ℕ) × (ty ≡ «Type».At i))
+shape-cases types («Type».At i) = inr (i, refl)
+shape-cases types «Type».Null = inl refl
+shape-cases types «Type».Bool = inl refl
+shape-cases types «Type».Nat = inl refl
+shape-cases types «Type».Int = inl refl
+shape-cases types «Type».Nat8 = inl refl
+shape-cases types «Type».Nat16 = inl refl
+shape-cases types «Type».Nat32 = inl refl
+shape-cases types «Type».Nat64 = inl refl
+shape-cases types «Type».Int8 = inl refl
+shape-cases types «Type».Int16 = inl refl
+shape-cases types «Type».Int32 = inl refl
+shape-cases types «Type».Int64 = inl refl
+shape-cases types «Type».Float32 = inl refl
+shape-cases types «Type».Float64 = inl refl
+shape-cases types «Type».Text = inl refl
+shape-cases types «Type».Reserved = inl refl
+shape-cases types «Type».Empty = inl refl
+shape-cases types «Type».Principal = inl refl
+
+-- A node with items is a list or a record; any other gives none.
+pub item_of-cases : (values : Values) (v : Value) (i : ℕ)
+  → (item_of values (Some v) i ≡ None)
+    ⊎ ((first : ℕ) × (count : ℕ) × ((v ≡ Value.List first count) ⊎ (v ≡ Value.Record first count)))
+item_of-cases values (Value.List first count) i = inr (first, count, inl refl)
+item_of-cases values (Value.Record first count) i = inr (first, count, inr refl)
+item_of-cases values Value.Null i = inl refl
+item_of-cases values (Value.Bool b) i = inl refl
+item_of-cases values (Value.Nat n) i = inl refl
+item_of-cases values (Value.Int n) i = inl refl
+item_of-cases values (Value.Text f c) i = inl refl
+item_of-cases values (Value.Blob f c) i = inl refl
+item_of-cases values (Value.Principal f c) i = inl refl
+item_of-cases values Value.Absent i = inl refl
+item_of-cases values (Value.Present n) i = inl refl
+item_of-cases values (Value.Variant c n) i = inl refl
+item_of-cases values Value.Reserved i = inl refl
+
+-- What `item_of` gives for a list or a record.
+pub item_of-items : (values : Values) (v : Value) (first count i : ℕ)
+  → (v ≡ Value.List first count) ⊎ (v ≡ Value.Record first count)
+  → item_of values (Some v) i ≡ cond (ltb i count) (get_elem? values.items (first + i)) None
+item_of-items values v first count i (inl p) = rw p refl
+item_of-items values v first count i (inr p) = rw p refl
+
+-- Two encodings joined: both are there, and the bytes are the first's and then the second's.
+pub join-some : (a b : Option (List ℕ × ℕ)) (x : List ℕ) (y : ℕ) → join a b ≡ Some (x, y)
+  → (r1 : List ℕ) × (c1 : ℕ) × (r2 : List ℕ) × (c2 : ℕ) × (a ≡ Some (r1, c1)) × (b ≡ Some (r2, c2)) × (x ≡ r1 ++ r2)
+join-some (Some p) (Some q) x y h =
+    (p.0, p.1, q.0, q.1, refl, refl, sym (ap (λ o. elim o [ None ↦ [] | Some z ↦ z.0 ]) h))
+join-some (Some p) None x y h = absurd (cc h)
+join-some None b x y h = absurd (cc h)
+
+-- One more field of a record: its value's bytes, then those of the fields after it.
+pub enc_rest-step : (e : «Type» → ℕ → Option (List ℕ × ℕ)) (types : Types) (values : Values)
+    (node first k left : ℕ) (rest : List ℕ) (c : ℕ) (f : Field) (n : ℕ)
+  → field_at types first k ≡ Ok f → item_of values (node_at values node) k ≡ Some n
+  → enc_rest e types values node first k (suc left) ≡ Some (rest, c)
+  → (r1 : List ℕ) × (c1 : ℕ) × (r2 : List ℕ) × (c2 : ℕ) × (e f.ty n ≡ Some (r1, c1))
+    × (enc_rest e types values node first (suc k) left ≡ Some (r2, c2)) × (rest ≡ r1 ++ r2)
+enc_rest-step e types values node first k left rest c f n p q h = join-some _ _ rest c (rw (p, q) at h)
+
+-- No field left, no bytes.
+pub enc_rest-zero : (e : «Type» → ℕ → Option (List ℕ × ℕ)) (types : Types) (values : Values)
+    (node first k left : ℕ) (rest : List ℕ) (c : ℕ)
+  → left ≡ 0 → enc_rest e types values node first k left ≡ Some (rest, c) → rest ≡ []
+enc_rest-zero e types values node first k left rest c p h =
+    sym (ap (λ o. elim o [ None ↦ [] | Some z ↦ z.0 ]) (rw p at h))
+
+-- A shape and a value that `enc_value` encodes are one of the pairs it covers.
+abbrev pub Matches : Result Shape Error → Value → Type 0
+Matches s v =
+    ((f : ℕ) × (c : ℕ) × (s ≡ Ok (Shape.Primitive «Type».Principal)) × (v ≡ Value.Principal f c))
+    ⊎ ((f : ℕ) × (c : ℕ) × (s ≡ Ok (Shape.Vec «Type».Nat8)) × (v ≡ Value.Blob f c))
+    ⊎ ((i : «Type») × (s ≡ Ok (Shape.Opt i)) × v ≡ Value.Absent)
+    ⊎ ((i : «Type») × (n : ℕ) × (s ≡ Ok (Shape.Opt i)) × (v ≡ Value.Present n))
+    ⊎ ((f : ℕ) × (c : ℕ) × (i : ℕ) × (h : ℕ) × (s ≡ Ok (Shape.Record f c)) × (v ≡ Value.Record i h))
+
+pub matches : (e : «Type» → ℕ → Option (List ℕ × ℕ)) (types : Types) (values : Values) (node : ℕ)
+    (s : Result Shape Error) (v : Value) (x : List ℕ × ℕ)
+  → enc_value e types values node s (Some v) ≡ Some x → Matches s v
+matches e types values node (Ok (Shape.Primitive «Type».Principal)) (Value.Principal f c) x h = inl (f, c, refl, refl)
+matches e types values node (Ok (Shape.Vec «Type».Nat8)) (Value.Blob f c) x h = inr (inl (f, c, refl, refl))
+matches e types values node (Ok (Shape.Opt i)) Value.Absent x h = inr (inr (inl (i, refl, refl)))
+matches e types values node (Ok (Shape.Opt i)) (Value.Present n) x h = inr (inr (inr (inl (i, n, refl, refl))))
+matches e types values node (Ok (Shape.Record f c)) (Value.Record i k) x h = inr (inr (inr (inr (f, c, i, k, refl, refl))))
+matches e types values node s v x h = absurd (cc h)
+
+-- With a level left, `enc` is one step of `enc_value` on the type's shape and the node's value.
+pub enc-step : (depth : ℕ) (types : Types) (ty : «Type») (values : Values) (node : ℕ) (s : Shape) (v : Value)
+  → depth ≤ 64 → shape types ty ≡ Ok s → node_at values node ≡ Some v
+  → enc (65 - depth) types ty values node
+    ≡ enc_value (λ t n. enc (64 - depth) types t values n) types values node (Ok s) (Some v)
+enc-step depth types ty values node s v p q r =
+    let fuel : 65 - depth ≡ suc (64 - depth) = omega (p) in
+    rw (fuel, q, r) refl
+
+-- A piece of bytes has the length asked for.
+pub piece-length : (bytes : List ℕ) (first count : ℕ) (p : List ℕ) → piece bytes first count ≡ Some p → length p ≡ count
+piece-length bytes first count p h = go (leb (first + count) (length bytes)) refl
+  where
+    go : (b : Bool) → leb (first + count) (length bytes) ≡ b → length p ≡ count
+    go true e =
+        let got : take count (drop first bytes) ≡ p =
+          ap (λ o. elim o [ None ↦ [] | Some z ↦ z ]) (rw e at h) in
+        rw (← got) (grind (e, length-take, length-drop))
+    go false e = absurd (cc (rw e at h))
+
+-- What a principal's bytes are: 1, its length, then the bytes themselves.
+pub enc-principal : (e : «Type» → ℕ → Option (List ℕ × ℕ)) (types : Types) (values : Values) (node first count : ℕ)
+    (x : List ℕ) (y : ℕ)
+  → enc_value e types values node (Ok (Shape.Primitive «Type».Principal)) (Some (Value.Principal first count))
+    ≡ Some (x, y)
+  → (p : List ℕ) × (piece values.bytes first count ≡ Some p) × (x ≡ (1 ∷ uleb count) ++ p) × (length p ≡ count)
+enc-principal e types values node first count x y h = go (piece values.bytes first count) refl
+  where
+    go : (o : Option (List ℕ)) → piece values.bytes first count ≡ o
+      → (p : List ℕ) × (piece values.bytes first count ≡ Some p) × (x ≡ (1 ∷ uleb count) ++ p) × (length p ≡ count)
+    go None q = absurd (cc (rw q at h))
+    go (Some p) q = go2 (leb count 29) refl
+      where
+        go2 : (b : Bool) → leb count 29 ≡ b
+          → (p' : List ℕ) × (piece values.bytes first count ≡ Some p') × (x ≡ (1 ∷ uleb count) ++ p') × (length p' ≡ count)
+        go2 true r =
+            (p, q, sym (ap (λ o. elim o [ None ↦ [] | Some z ↦ z.0 ]) (rw (q, r) at h)), piece-length _ _ _ p q)
+        go2 false r = absurd (cc (rw (q, r) at h))
+
+-- What a blob's bytes are: its length, then the bytes themselves.
+pub enc-blob : (e : «Type» → ℕ → Option (List ℕ × ℕ)) (types : Types) (values : Values) (node first count : ℕ)
+    (x : List ℕ) (y : ℕ)
+  → enc_value e types values node (Ok (Shape.Vec «Type».Nat8)) (Some (Value.Blob first count)) ≡ Some (x, y)
+  → (p : List ℕ) × (piece values.bytes first count ≡ Some p) × (x ≡ uleb count ++ p) × (length p ≡ count)
+enc-blob e types values node first count x y h = go (piece values.bytes first count) refl
+  where
+    go : (o : Option (List ℕ)) → piece values.bytes first count ≡ o
+      → (p : List ℕ) × (piece values.bytes first count ≡ Some p) × (x ≡ uleb count ++ p) × (length p ≡ count)
+    go None q = absurd (cc (rw q at h))
+    go (Some p) q =
+        (p, q, sym (ap (λ o. elim o [ None ↦ [] | Some z ↦ z.0 ]) (rw q at h)), piece-length _ _ _ p q)
+
+-- An absent option is the byte 0.
+pub enc-absent : (e : «Type» → ℕ → Option (List ℕ × ℕ)) (types : Types) (values : Values) (node : ℕ) (inner : «Type»)
+    (x : List ℕ) (y : ℕ)
+  → enc_value e types values node (Ok (Shape.Opt inner)) (Some Value.Absent) ≡ Some (x, y) → x ≡ [ 0 ]
+enc-absent e types values node inner x y h = sym (ap (λ o. elim o [ None ↦ [] | Some z ↦ z.0 ]) h)
+
+-- A present option is the byte 1, then its value.
+pub enc-present : (e : «Type» → ℕ → Option (List ℕ × ℕ)) (types : Types) (values : Values) (node : ℕ) (inner : «Type»)
+    (n : ℕ) (x : List ℕ) (y : ℕ)
+  → enc_value e types values node (Ok (Shape.Opt inner)) (Some (Value.Present n)) ≡ Some (x, y)
+  → (r : List ℕ) × (c : ℕ) × (e inner n ≡ Some (r, c)) × (x ≡ [ 1 ] ++ r)
+enc-present e types values node inner n x y h =
+    let j = join-some (Some ([ 1 ], 1)) (e inner n) x y h in
+    let one : j.0 ≡ [ 1 ] = ap (λ o. elim o [ None ↦ [] | Some z ↦ z.0 ]) (sym j.4) in
+    (j.2, j.3, j.5, j.6 ∙ ap (λ l. l ++ j.2) one)

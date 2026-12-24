@@ -33,9 +33,25 @@ from Rattle.candid.crate.proofs.Sleb use at-63, bool-cases, byte-bits, cast-back
     length-sleb-last, length-sleb-more, modulo-lt, small, sread-last, sread-more, value-or
 from RattleIntegers.Integer use floor_div, modulo
 from RattleGenerated.Prelude use ◌-◌, ◌^◌, ◌/◌, ◌*◌, ◌≡◌
+from Rattle.candid.crate.needs use impl-Values-get-returns-goal, impl-Types-shape-returns-goal,
+    impl-Types-field_at-returns-goal, impl-Types-field_at-returns-in-None-goal, impl-Values-item-returns-goal
+from Rattle.candid.crate.proofs.Tables use enc_rest-step, enc_rest-zero, item_of-cases, item_of-items, shape-cases
+from Rattle.candid.crate.needs use put_value-loop-k-in-Record-preserved-goal, put_value-returns-clause-writes-goal
+from Rattle.candid.crate.proofs.Tables use enc-absent, enc-blob, enc-present, enc-principal, enc-step, matches
+from Rattle.candid.specs use bytes_of, enc_value, shape
+from Rattle.candid.types use Shape, Value, «Type»
+from Rattle.candid.specs use enc, enc_rest, field_at, node_at
+from std.Path use subst
+from Prim.Native.Nat use suc
+from std.Path use sym
+from native.List use get_elem?-eq-none
+from RattleGenerated.Prelude use None, Ok, Some, cond, length, ◌++◌
+from native.List use get_elem?
+from Rattle.candid.specs use item_of
 
 pub mod Leb
 pub mod Sleb
+pub mod Tables
 
 pub ruleset default_tactic = (auto, append-nil, append_assoc)
 
@@ -357,3 +373,236 @@ impl-Decoder-signed-loop-shift-preserved known =
             grind (moved, r.2, known.shift.is, floor_div-step z s),
             grind (moved, known.shift.is, floor_div-step z s, i.3, length-sleb-more z' more))
        ])
+
+-- ---- The tables' lookups
+
+pub impl-Values-get-returns {𝓁} : impl-Values-get-returns-goal {𝓁}
+impl-Values-get-returns known =
+    elim known.match-get.branch [
+      inl way ↦ grind (known.get.ensures.value, way.in-Some.is, known.deref.ensures.value, way.value-is)
+    | inr way ↦
+        let past : length known.args.self.now.nodes ≤ known.args.node =
+          grind (known.get.ensures.value, way.in-None.is, known.deref.ensures.value) in
+        grind (way.value-is, get_elem?-eq-none known.args.self.now.nodes past)
+    ]
+
+pub impl-Types-shape-returns {𝓁} : impl-Types-shape-returns-goal {𝓁}
+impl-Types-shape-returns known =
+    elim known.match-ty.branch [
+      inl way ↦
+        elim way.match-get.branch [
+          inl w ↦
+            elim w.match-get-in-Some.branch [
+              inl c ↦ grind (way.in-At.is, way.get.ensures.value, way.deref.ensures.value, way.value-is, w.in-Some.is, w.value-is, c.in-Opt.is, c.value-is)
+            | inr (inl c) ↦ grind (way.in-At.is, way.get.ensures.value, way.deref.ensures.value, way.value-is, w.in-Some.is, w.value-is, c.in-Vec.is, c.value-is)
+            | inr (inr (inl c)) ↦ grind (way.in-At.is, way.get.ensures.value, way.deref.ensures.value, way.value-is, w.in-Some.is, w.value-is, c.in-Record.is, c.value-is)
+            | inr (inr (inr c)) ↦ grind (way.in-At.is, way.get.ensures.value, way.deref.ensures.value, way.value-is, w.in-Some.is, w.value-is, c.in-Variant.is, c.value-is)
+            ]
+        | inr w ↦
+            let past : length known.args.self.now.entries ≤ way.in-At.field-0 =
+              grind (way.get.ensures.value, w.in-None.is, way.deref.ensures.value) in
+            grind (way.in-At.is, way.get.ensures.value, way.deref.ensures.value, way.value-is, w.in-None.is, w.value-is, get_elem?-eq-none known.args.self.now.entries past)
+        ]
+    | inr way ↦ elim (shape-cases known.args.self.now known.args.ty) [
+          inl p ↦ grind (p, way.value-is)
+        | inr q ↦ absurd (grind (q.1, way.in_default.is))
+        ]
+    ]
+
+pub impl-Types-field_at-returns-in-None {𝓁} : impl-Types-field_at-returns-in-None-goal {𝓁}
+impl-Types-field_at-returns-in-None known =
+    let past : length known.args.self.now.fields ≤ known.args.first + known.args.offset =
+      grind (known.checked_add.ensures.value, known.in-None.is, known.ranges) in
+    grind (get_elem?-eq-none known.args.self.now.fields past)
+
+pub impl-Types-field_at-returns {𝓁} : impl-Types-field_at-returns-goal {𝓁}
+impl-Types-field_at-returns known =
+    elim known.match-get.branch [
+      inl way ↦ grind (known.in-Some.is, known.checked_add.ensures.value, known.get.ensures.value, known.deref.ensures.value, way.in-Some-get.is, way.value-is)
+    | inr way ↦
+        let past : length known.args.self.now.fields ≤ known.in-Some.field-0 =
+          grind (known.in-Some.is, known.checked_add.ensures.value, known.get.ensures.value, known.deref.ensures.value, way.in-None-get.is) in
+        grind (known.in-Some.is, known.checked_add.ensures.value, known.get.ensures.value, known.deref.ensures.value, way.in-None-get.is, way.value-is, get_elem?-eq-none known.args.self.now.fields past)
+    ]
+
+pub impl-Values-item-returns {𝓁} : impl-Values-item-returns-goal {𝓁}
+impl-Values-item-returns known =
+    let values = known.args.self.now in
+    let index = known.args.index in
+    elim known.after-match-get.branch [
+      inl way ↦
+        let m = way.after-match-get-3 in
+        let spec : item_of values (Some way.in-Some.field-0) index
+            ≡ cond (ltb index m.count) (get_elem? values.items (m.first + index)) None =
+          elim m.branch [
+            inl w ↦ rw (w.first-is, w.count-is) (item_of-items values _ _ _ index (inl w.in-List.is))
+          | inr w ↦ rw (w.first-is, w.count-is) (item_of-items values _ _ _ index (inr w.in-Record.is))
+          ] in
+        elim way.if-index-count.branch [
+          inl w ↦ elim w.match-checked_add.branch [
+              inl c ↦ elim c.match-get-in-Some-2.branch [
+                  inl g ↦ grind (known.get.ensures.value, way.in-Some.is, way.value-is, spec, w.if-index-count.is,
+                    w.value-is, w.checked_add.ensures.value, c.in-Some-checked_add.is, c.value-is, c.get-in-Some.ensures.value,
+                    c.deref.ensures.value, g.in-Some-get.is, g.value-is)
+                | inr g ↦
+                    let past : length values.items ≤ m.first + index =
+                      grind (w.checked_add.ensures.value, c.in-Some-checked_add.is, c.get-in-Some.ensures.value,
+                        c.deref.ensures.value, g.in-None-get.is) in
+                    grind (known.get.ensures.value, way.in-Some.is, way.value-is, spec, w.if-index-count.is, w.value-is,
+                      c.value-is, g.value-is, get_elem?-eq-none values.items past)
+                ]
+            | inr c ↦
+                let past : length values.items ≤ m.first + index =
+                  grind (w.checked_add.ensures.value, c.in-None-checked_add.is, known.ranges, known.target-width) in
+                grind (known.get.ensures.value, way.in-Some.is, way.value-is, spec, w.if-index-count.is, w.value-is,
+                  c.value-is, get_elem?-eq-none values.items past)
+            ]
+        | inr w ↦ grind (known.get.ensures.value, way.in-Some.is, way.value-is, spec, w.if-index-count.is, w.value-is)
+        ]
+    | inr way ↦ elim way.after-match-get-2.branch [
+        inl w ↦ elim (item_of-cases values w.in-Some.field-0 index) [
+            inl p ↦ grind (known.get.ensures.value, w.in-Some.is, p, way.value-is)
+          | inr q ↦ absurd (grind (q.2, w.in_default.is))
+          ]
+      | inr w ↦ grind (known.get.ensures.value, w.in-None.is, way.value-is)
+      ]
+    ]
+
+-- ---- `put_value`
+
+pub put_value-loop-k-in-Record-preserved {𝓁} : put_value-loop-k-in-Record-preserved-goal {𝓁}
+put_value-loop-k-in-Record-preserved known =
+    let inv = known.loop-k-in-Record.invariant in
+    let k = known.loop-k-in-Record.k in
+    let count = known.in-Record.field-1 in
+    let f = known.in_ok-field.field-0 in
+    let n = known.in_ok-item-2.field-0 in
+    let types = known.args.types.now in
+    let values = known.args.values.now in
+    let fat : field_at types known.in-Record.field-0 k ≡ Ok f =
+      grind (known.field_at-field.ensures.value, known.in_ok-field.is) in
+    let it : item_of values (node_at values known.args.node) k ≡ Some n =
+      grind (known.item-in-Record.ensures.value, known.ok_or-item-in-Record.ensures.value, known.in_ok-item-2.is) in
+    let left : count - k ≡ suc (count - known.k.result) = omega (known.k.is, known.loop-k-in-Record-test.is) in
+    let depth : 65 - (known.args.depth + 1) ≡ 64 - known.args.depth = omega (inv.1) in
+    ( omega (known.k.is, known.loop-k-in-Record-test.is), inv.1, λ bs cost h.
+        let r = inv.2 bs cost h in
+        let st = enc_rest-step _ types values known.args.node known.in-Record.field-0 k (count - known.k.result) r.0 r.1 f n fat it
+          (rw left at r.2) in
+        let w = known.put_value-in-Record.ensures.writes st.0 st.1 (rw depth st.4) in
+        let out : known.borrow-put_value-in-Record.new ++ st.2 ≡ known.args.out.old ++ bs =
+          grind (w.1, r.3, st.6, append_assoc) in
+        let kk : suc k ≡ known.k.result = omega (known.k.is) in
+        let next = subst (λ j. enc_rest (λ t n. enc (64 - known.args.depth) types t values n) types values known.args.node
+            known.in-Record.field-0 j (count - known.k.result) ≡ Some (st.2, st.3)) kk st.5 in
+        ( st.2, st.3, next, out,
+          λ last.
+            let z = enc_rest-zero _ types values known.args.node known.in-Record.field-0 (suc k) (count - known.k.result)
+              st.2 st.3 (omega (last)) st.5 in
+            grind (out, z, append-nil) ) )
+
+pub put_value-returns-clause-writes {𝓁} : put_value-returns-clause-writes-goal {𝓁}
+put_value-returns-clause-writes known bs cost h =
+    let types = known.args.types.now in
+    let values = known.args.values.now in
+    let node = known.args.node in
+    let depth = known.args.depth in
+    let sh = known.in_ok-shape.field-0 in
+    let v = known.in_ok-value.field-0 in
+    let sh-is : shape types known.args.ty ≡ Ok sh = grind (known.shape.ensures.value, known.in_ok-shape.is) in
+    let v-is : node_at values node ≡ Some v =
+      grind (known.get.ensures.value, known.ok_or-value.ensures.value, known.in_ok-value.is) in
+    let h1 = rw (enc-step depth types known.args.ty values node sh v known.if-depth-gt64.is sh-is v-is) at h in
+    let m = matches _ types values node (Ok sh) v (bs, cost) h1 in
+    elim known.after-match.branch [
+      inl way ↦ absurd (grind (m, way.in-Primitive.is, way.in-Reserved.is))
+    | inr (inl way) ↦ absurd (grind (m, way.in-Null-2.is))
+    | inr (inr (inl way)) ↦ absurd (grind (m, way.in-Bool-2.is))
+    | inr (inr (inr (inl way))) ↦ absurd (grind (m, way.in-Nat-2.is))
+    | inr (inr (inr (inr (inl way)))) ↦ absurd (grind (m, way.in-Int-2.is))
+    | inr (inr (inr (inr (inr (inl way))))) ↦ elim way.after-match-3.branch [
+          inl x ↦ absurd (grind (m, x.in-Nat-3.is))
+        | inr (inl x) ↦ absurd (grind (m, x.in-Nat-4.is))
+        | inr (inr (inl x)) ↦ absurd (grind (m, x.in-Nat-5.is))
+        | inr (inr (inr x)) ↦ absurd (grind (m, x.in-Nat-6.is))
+        ]
+    | inr (inr (inr (inr (inr (inr (inl way)))))) ↦ elim way.after-match-5.branch [
+          inl x ↦ absurd (grind (m, x.in-Int-3.is))
+        | inr (inl x) ↦ absurd (grind (m, x.in-Int-4.is))
+        | inr (inr (inl x)) ↦ absurd (grind (m, x.in-Int-5.is))
+        | inr (inr (inr x)) ↦ absurd (grind (m, x.in-Int-6.is))
+        ]
+    | inr (inr (inr (inr (inr (inr (inr (inl way))))))) ↦ absurd (grind (m, way.in-Text-2.is))
+    | inr (inr (inr (inr (inr (inr (inr (inr (inl way)))))))) ↦
+        let f = way.in-Principal-2.field-0 in
+        let c = way.in-Principal-2.field-1 in
+        let h2 : enc_value (λ t n. enc (64 - depth) types t values n) types values node (Ok (Shape.Primitive «Type».Principal))
+            (Some (Value.Principal f c)) ≡ Some (bs, cost) =
+          rw (way.in-Primitive-4.is, way.in-Principal.is, way.in-Principal-2.is) at h1 in
+        let r = enc-principal (λ t n. enc (64 - depth) types t values n) types values node f c bs cost h2 in
+        let it = way.in_ok-bytes-2.field-0 in
+        let bo : bytes_of values (node_at values node) ≡ Some r.0 = rw (v-is, way.in-Principal-2.is) r.1 in
+        let got : way.as_bytes-in-Principal.result ≡ Some it =
+          grind (way.ok_or-bytes-in-Principal.ensures.value, way.in_ok-bytes-2.is) in
+        let same : it.now ≡ r.0 = way.as_bytes-in-Principal.ensures.gives it r.0 got bo in
+        ( grind (way.value-is),
+          grind (way.push-in-Principal.ensures.value, way.put_bytes-in-Principal.ensures.value, same, r.2, r.3,
+            append_assoc) )
+    | inr (inr (inr (inr (inr (inr (inr (inr (inr (inl way))))))))) ↦
+        let f = way.in-Blob.field-0 in
+        let c = way.in-Blob.field-1 in
+        let h2 : enc_value (λ t n. enc (64 - depth) types t values n) types values node (Ok (Shape.Vec «Type».Nat8)) (Some (Value.Blob f c))
+            ≡ Some (bs, cost) = rw (way.in-Vec.is, way.in-Nat8-2.is, way.in-Blob.is) at h1 in
+        let r = enc-blob (λ t n. enc (64 - depth) types t values n) types values node f c bs cost h2 in
+        let it = way.in_ok-bytes-3.field-0 in
+        let bo : bytes_of values (node_at values node) ≡ Some r.0 = rw (v-is, way.in-Blob.is) r.1 in
+        let got : way.as_bytes-in-Blob.result ≡ Some it =
+          grind (way.ok_or-bytes-in-Blob.ensures.value, way.in_ok-bytes-3.is) in
+        let same : it.now ≡ r.0 = way.as_bytes-in-Blob.ensures.gives it r.0 got bo in
+        ( grind (way.value-is), grind (way.put_bytes-in-Blob.ensures.value, same, r.2, r.3, append_assoc) )
+    | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl way)))))))))) ↦ absurd (grind (m, way.in-List.is))
+    | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl way))))))))))) ↦
+        let h2 : enc_value (λ t n. enc (64 - depth) types t values n) types values node (Ok (Shape.Opt way.in-Opt.field-0)) (Some Value.Absent)
+            ≡ Some (bs, cost) = rw (way.in-Opt.is, way.in-Absent.is) at h1 in
+        ( grind (way.value-is),
+          grind (way.push-in-Absent.ensures.value, enc-absent (λ t n. enc (64 - depth) types t values n) types values node way.in-Opt.field-0 bs cost h2) )
+    | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl way)))))))))))) ↦
+        let n = way.in-Present.field-0 in
+        let h2 : enc_value (λ t n. enc (64 - depth) types t values n) types values node (Ok (Shape.Opt way.in-Opt.field-0)) (Some (Value.Present n))
+            ≡ Some (bs, cost) = rw (way.in-Opt.is, way.in-Present.is) at h1 in
+        let r = enc-present (λ t n. enc (64 - depth) types t values n) types values node way.in-Opt.field-0 n bs cost h2 in
+        let dd : 65 - (depth + 1) ≡ 64 - depth = omega (known.if-depth-gt64.is) in
+        let w = way.put_value-in-Present.ensures.writes r.0 r.1 (rw dd r.2) in
+        ( grind (way.value-is, w.0), grind (w.1, way.push-in-Present.ensures.value, r.3, append_assoc) )
+    | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl way))))))))))))) ↦ 
+        let inv = way.loop-k-in-Record.invariant in
+        let r = inv.2 bs cost h in
+        let done = r.4 (omega (inv.0, way.loop-k-in-Record-test.is)) in
+        grind (done, way.end-out, way.value-is)
+    | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl way)))))))))))))) ↦ absurd (grind (m, way.in-Variant-2.is))
+    | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr way)))))))))))))) ↦ elim way.match-4.branch [
+          inl x ↦ elim x.match-in-Primitive-4.branch [
+              inl y ↦ absurd (grind (m, x.in-Primitive-4.is, y.in-Text.is))
+            | inr (inl y) ↦ absurd (grind (m, x.in-Primitive-4.is, y.in-Principal.is, y.in_default-20.is))
+            | inr (inr y) ↦ elim m [
+                  inl a ↦
+                    let q : x.in-Primitive-4.field-0 ≡ «Type».Principal = grind (a.2, x.in-Primitive-4.is) in
+                    absurd (grind (q, y.in_default-21.is))
+                | inr b ↦ absurd (grind (b, x.in-Primitive-4.is))
+                ]
+            ]
+        | inr (inl x) ↦ elim x.not-in-Nat8.branch [
+              inl y ↦ elim m [
+                  inl a ↦ absurd (grind (a.2, x.in-Vec.is))
+                | inr (inl b) ↦
+                    let q : x.in-Vec.field-0 ≡ «Type».Nat8 = grind (b.2, x.in-Vec.is) in
+                    absurd (grind (q, y.in_default-22.is))
+                | inr (inr b) ↦ absurd (grind (b, x.in-Vec.is))
+                ]
+            | inr y ↦ absurd (grind (m, x.in-Vec.is, y.in-Nat8-2.is, y.in_default-23.is))
+            ]
+        | inr (inr (inl x)) ↦ absurd (grind (m, x.in-Opt.is, x.in_default-25.is))
+        | inr (inr (inr (inl x))) ↦ absurd (grind (m, x.in-Record.is, x.in_default-26.is))
+        | inr (inr (inr (inr x))) ↦ absurd (grind (m, x.in-Variant.is))
+        ]
+    ]
