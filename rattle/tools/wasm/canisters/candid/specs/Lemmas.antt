@@ -17,3 +17,6 @@ pub mod Distinct
 pub mod Numbers
 pub mod Reading
 pub mod Skipping
+pub mod Holding
+pub mod Fitting
+pub mod Shapes

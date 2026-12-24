@@ -552,13 +552,18 @@ Reads (Ok b) r P rest = (a : _) × (r ≡ Some (a, rest)) × P b a
 Reads (Err e) r P rest = (soft e ≡ false) × ((r ≡ None) ⊎ (limit e ≡ true))
 
 -- A function gives a node that holds what `r` reads, fitted by `fitted`, with `rest` left; or an error, where `r` reads
--- nothing, or the decoder is at a limit, or the value doesn't fit: a `soft` error if it is a misfit, and only then.
+-- nothing, or the decoder is at a limit, or the value is a misfit. The last is a `soft` error.
 abbrev pub Gives : Result ℕ Error → Read Tree → (Tree → Fit Tree) → Values → List ℕ → Type 0
 Gives (Ok n) r fitted values rest =
     (v : Tree) × (w : Tree) × (r ≡ Some (v, rest)) × (fitted v ≡ Fit.Fits w) × Holds values n w
 Gives (Err e) r fitted values rest =
-    (r ≡ None) ⊎ ((limit e ≡ true) ⊎ ((v : Tree) × (after : List ℕ) × (r ≡ Some (v, after))
-      × (fitted v ≡ cond (soft e) Fit.Misfit Fit.Undefined)))
+    (r ≡ None) ⊎ ((limit e ≡ true) ⊎ ((soft e ≡ true) × (v : Tree) × (after : List ℕ) × (r ≡ Some (v, after))
+      × (fitted v ≡ Fit.Misfit)))
+
+-- A node stands for a missing field or argument; or a `soft` error, if it may not be missing.
+abbrev pub Stands : Result ℕ Error → Fit Tree → Values → Type 0
+Stands (Ok n) o values = (w : Tree) × (o ≡ Fit.Fits w) × Holds values n w
+Stands (Err e) o values = ((soft e ≡ true) × (o ≡ Fit.Misfit)) ⊎ (o ≡ Fit.Undefined)
 
 -- A function skips what `r` reads, with `rest` left; or gives an error, where `r` reads nothing or the decoder is at a
 -- limit. The error may be `soft` where `r` reads nothing, as for a value of type `empty`.

@@ -339,6 +339,18 @@ WellFormed types = (i first count : ℕ)
   → (get_elem? types.entries i ≡ Some (Entry.Record first count)) ⊎ (get_elem? types.entries i ≡ Some (Entry.Variant first count))
   → Increasing types first count
 
+-- The type is one of the table, or a primitive one.
+abbrev pub Known : Types → «Type» → Type 0
+Known types ty = (s : Shape) × (shape types ty ≡ Ok s)
+
+-- A table whose entries name only types that it has, with the ids of each record's and variant's fields rising.
+abbrev pub Sound : Types → Type 0
+Sound types = WellFormed types
+    × ((ty inner : «Type») → (shape types ty ≡ Ok (Shape.Opt inner)) ⊎ (shape types ty ≡ Ok (Shape.Vec inner)) → Known types inner)
+    × ((ty : «Type») (first count k : ℕ)
+        → (shape types ty ≡ Ok (Shape.Record first count)) ⊎ (shape types ty ≡ Ok (Shape.Variant first count)) → k < count
+        → (f : Field) × (field_at types first k ≡ Ok f) × Known types f.ty)
+
 -- An option of `inner` at `node`, one level down from `depth`.
 abbrev pub enc_opt : ℕ → Types → «Type» → Values → ℕ → Option (List ℕ × ℕ)
 enc_opt depth types inner values node =

@@ -595,8 +595,8 @@ annotations of a function, and that each method of a service is a function of th
 - `fields` and `header` give up early where more entries are announced than bytes are left. That is no limit of its own:
   each entry takes a byte at least (`ids-long`, `types-long`, `entries-long` in `lemmas/Reading.antt`), so the
   specification reads nothing there either.
-- As before, the contract doesn't say when an error is one of a limit. The next section covers `skip`; `decode` and
-  `arguments` have no such contract yet.
+- As before, the contract doesn't say when an error is one of a limit. The next sections cover `skip` and
+  `decode`; `arguments` has no such contract yet.
 
 No code changed. The proofs are in `proofs/Headers.antt`, in `proofs/Lib.antt` for the loops that already had one, and in
 `lemmas/Reading.antt`.
@@ -625,8 +625,8 @@ message can have, at the 65 levels that the decoder allows.
 - A signed number is skipped as an unsigned one: both end at the same byte (`sleb-rest`).
 - `wire_shape` and `wire_field` ensure exactly what the table has, or `BadType`; `spend`'s error is one of a limit.
 
-The contract doesn't say when an error is one of a limit, and not that the value fits the type a receiver expects: that is
-for `decode`, `decode_opt`, `attempt` and `arguments`.
+The contract doesn't say when an error is one of a limit, and not that the value fits the type a receiver expects: the
+next section has that for `decode`, `decode_opt` and `attempt`.
 
 No code changed. The proofs are in `proofs/Skips.antt` and `lemmas/Skipping.antt`.
 
@@ -637,6 +637,52 @@ Planted faults that the checker refuses, by a proof that no longer holds:
 | a variant's case, or a record's field, is always the first; a vector's first item isn't skipped; a later type's references aren't skipped | `skip` |
 | an empty budget gives `BadValue` | `spend` |
 | a `bool` may be 2; a `func` without a method's name; a `service` read as a text; an `opt` without its value; a later type without its references; `empty` has a value; a record read from its second field on | the specification |
+
+## Values read as specified (F5, F6)
+
+For every message, the node that `decode` gives holds the value that the specification reads and fits to the expected type
+(`read_value`, then `fit`), and `decode` stops at the same byte. Where `decode` gives an error, one of these holds: the
+specification reads no value; or the error is one of a limit; or it is `Mismatch` or `Missing`, and the value that the
+specification reads doesn't fit. So where the specification has a value, the decoder gives that value or an error of a
+limit. `decode_opt`, `attempt` and `default` have the same contract at their part.
+
+- `Gives` (`specs/Message.antt`) says this. `Stands` does for `default`, where a field is missing.
+- The contract is about a receiver's table that is `Sound` (`specs/Lib.antt`): each type in it names types that the table
+  has, and the ids of a record's or variant's fields rise. The table of the message is `WellFormed`. Both are
+  hypotheses here. The caller has to show them, and nothing shows them yet.
+- `attempt` turns only `Mismatch` and `Missing` into `null`. With either, the specification may also read no value; then
+  `skip`, which comes next, fails too, and `attempt` gives its error.
+- The decoder allows 65 levels, and after an `opt` that doesn't fit it skips the value one level deeper than it read it. So
+  the contract takes one level of fuel more than `skip`'s.
+- A record's fields come in the message's order, and stand in the slots of the expected ones. The loop over them keeps
+  what each slot holds (`Slots` in `lemmas/Fitting.antt`), and the loop after it what is still missing (`Filling`).
+- A blob is read in one piece where the specification reads as many `nat8` (`blob-read` in `lemmas/Shapes.antt`).
+- `find` ensures exactly the place that the specification finds.
+
+Not covered:
+
+- `arguments`: the values one after another, more or fewer than expected, and the bytes after the last.
+- When an error is one of a limit: a decoder that gave `TooMany` for every message would keep this contract. The
+  contracts for messages that `encode` writes, and the vectors, exclude that.
+- That `attempt` gives back the nodes and the budget of a value that didn't fit. The contract holds without either.
+
+No code changed. The proofs are in `proofs/Decodes.antt` and `proofs/Options.antt`, in `proofs/Lib.antt` for the loops that
+already had one, and in `lemmas/Fitting.antt`, `lemmas/Holding.antt` and `lemmas/Shapes.antt`.
+
+Planted faults that the checker refuses, by a proof that no longer holds:
+
+| Change | Where |
+|---|---|
+| the position isn't put back after a misfit | `attempt` |
+| an empty `opt` gives `reserved`; a value of another type isn't put in an `opt` | `decode_opt` |
+| a wrong blob length; a node goes to the first slot; the first field's default for each missing one; the message's case number; an unknown case gives `BadValue`; every field has the first one's type | `decode` |
+| a missing `null` gives `Absent` | `default` |
+| the field after the one with the id | `find` |
+| a misfit in an `opt` isn't `null`; an `opt` drops its value; a missing `null` is a misfit; the message's case number; a record's fields from the second on; a service doesn't fit a principal; a `nat` at an `int` stays a `nat`; a value at `reserved` is kept | the specification |
+
+These are refused too, but at a name or a case in the proofs that moved, so they say less: every error in an `opt` gives
+`null`; `Missing` doesn't; the values aren't cut back; a service at a principal is a mismatch; a list of one item of any type is
+a blob; an unexpected field isn't skipped. A change of a comment passes, in the code and in the specification.
 
 ## Checks
 
@@ -651,8 +697,8 @@ refuses 136 messages that Candid reads: with a float where one is expected (116)
 bits, or more bytes than those need (19); and one that reaches the depth limit before it fails to fit an `opt`. Before
 the types below were read it refused 188 more.
 
-On this branch, with each stage's wall time: the proofs pass (31 s); `bazel test //tools/wasm/...` 305 pass; then at the
-same time `tests/check.sh` 392 ok (25 s) and `canisters/check.sh` 1422 ok (69 s).
+On this branch, with each stage's wall time: the proofs pass (30 s); `bazel test //tools/wasm/...` 305 pass (19 s); then at the
+same time `tests/check.sh` 392 ok (21 s) and `canisters/check.sh` 1422 ok (59 s).
 
 The demo's modules before `wasm-opt`, by the changes of the code:
 
