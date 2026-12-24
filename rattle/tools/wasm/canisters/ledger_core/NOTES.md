@@ -744,7 +744,8 @@ The second step of S4b: a whole message is read back. `specs/Lib.antt` says what
 table of types and the values as trees over node indices:
 
 - `enc fuel types ty values node`: the bytes of the value at `node`, and its cost (the values the decoder makes for
-  it), by the shape of `ty`, for four kinds so far: a principal, a blob (`vec nat8`), an option and a record. For
+  it), by the shape of `ty`, for four kinds so far (null, bool and the numbers came at S4b3a, below): a principal, a
+  blob (`vec nat8`), an option and a record. For
   every other kind `enc` is `None`, and every contract below, which holds under `enc … ≡ Some` or `args_from … ≡ Some`,
   says nothing of it: null, bool, nat, int, the fixed-width numbers, text, a vector other than a blob, a variant,
   reserved and empty;
@@ -810,6 +811,242 @@ bytes, as at S4b1.
 
 On the tip of S4b2: `bazel test //tools/wasm/...` 302 pass, `tests/check.sh` 388 ok, `canisters/check.sh` 1631 ok,
 DFINITY's suite 8/8.
+
+## Candid: null, bool and the numbers read back (S4b3a)
+
+The first part of S4b3. `enc` now also gives the bytes of null, a bool and every integer type, by `prim_bytes`:
+
+| Type | Bytes | If |
+|---|---|---|
+| `null` | none | |
+| `bool` | 0 or 1 | |
+| `nat` | `uleb n` | `n < 2^64`, as every `Nat` the table holds |
+| `int` | `sleb z` | `z` fits 64 bits |
+| `nat8` to `nat64` | `le size n` | `n` fits `size` bytes |
+| `int8` to `int64` | the low `size` bytes of `z`'s two's complement | `z` fits `size` bytes, signed |
+
+A value out of range has no bytes, as `put_value` refuses it. Each costs the decoder one value.
+
+- `put_value` writes these bytes, in each case of its match.
+- `primitive_value` has a second contract, `prim`: where these bytes are and the wire's type is the wanted one, it reads them back as a node holding the same value, past exactly those bytes. For `int8` to `int32` that proves the sign extension: the bits above the sign are filled when it is set (`proofs/Fixed.antt`, by size, since `omega` takes powers as literals).
+- `decode` gives, for these types as for the others, a node that `enc` writes as the same bytes at the same cost, so `round_trip` covers every value made of them, principals, blobs, options and records.
+
+New contracts on unchanged code: `Values::null`, `boolean`, `nat` and `int` say what node they add; `fixed_size` gives `size_of` the type; `largest` is `2^(8 · size) − 1`; `little_endian` keeps the decoder's other fields.
+
+**Not covered yet:** text, a vector other than a blob, a variant, reserved, empty and the floats. Of the ledger's types that leaves the result and TransferError (variants), the metadata value (a variant, with text) and the standards (a vector of records with text); TransferArg's numbers are now covered, but its memo is a blob and its fields' getters are b3's.
+
+The proofs bite. Each of these is refused:
+
+| Change | Refused in |
+|---|---|
+| `put_value` writes a bool as 1 for false | `put_value` |
+| `put_value` refuses `n = largest(size)` | `put_value` |
+| `put_value` writes an extra byte after an `int` | `put_value` |
+| `primitive_value` reads 0 as true | `primitive_value` |
+| `primitive_value` takes the sign from the wrong bit | `primitive_value` |
+| `primitive_value` fills from one bit too high | `primitive_value` |
+| `largest` is one less | `largest` |
+| `fixed_size` of `nat16` is 4 | `fixed_size` |
+
+The ledger's module is 425,882 bytes, the same bytes as at S4b2, and the same over the unproved crates on both paths. On the tip of S4b3a: `bazel test //tools/wasm/...` 302 pass, `tests/check.sh` 388 ok, `canisters/check.sh` 1631 ok, DFINITY's suite 8/8.
+
+## Candid: variants (S4b3, second part)
+
+`enc` now gives a variant's bytes: the case's index (`uleb`), then its field's value, at a cost of one more than the value's. A case past the variant's count, or one whose field the table lacks, has no bytes.
+
+- `put_value` is proved to write these bytes.
+- `decode` reads them back. Where the message's type is the wanted one, it reads the index, finds the case among the wanted fields by its id, reads the value as that field's type, and adds a node `Variant(case, value)` that `enc` writes as the same bytes at the same cost. So `round_trip` covers values with variants in them.
+- Finding the case needs the variant's field ids in order, as for a record's fields. `WellFormed` now asks this of variants too; `Readable`, which `Types::record` and `Types::variant` keep, already gave it, so `round_trip`'s hypotheses are unchanged.
+- To read the index as a `usize`, `size` has a second contract, `word`: an index below `2^usize_bits` is read whole. The index is below the variant's count, which is a `usize`.
+- New contract on unchanged code: `Values::variant` says what node it adds.
+
+**Not covered yet:** text, a vector other than a blob, reserved, empty and the floats; the getters. Of the ledger's types the transfer result and every TransferError but `GenericError` are now covered; text still keeps out `GenericError`'s message, the name, the symbol, the metadata and the standards, and the vectors of metadata and standards are not blobs.
+
+The proofs bite. Each of these is refused:
+
+| Change | Refused in |
+|---|---|
+| `put_value` writes the case's index plus one | `put_value` |
+| `put_value` writes the value as the first case's type | `put_value` |
+| `decode` gives every value case 0 | `decode` |
+| `decode` refuses the last case | `decode` |
+| `decode` looks for the case among all but the last field | `decode` |
+
+The ledger's module is 425,882 bytes, the same bytes as at S4b3a, and the same over the unproved crates on both paths. On the tip: `bazel test //tools/wasm/...` 305 pass, `tests/check.sh` 392 ok, `canisters/check.sh` 1772 ok, DFINITY's suite 8/8.
+
+## Candid: text and UTF-8 (S4b3, third part)
+
+`enc` now gives a text's bytes: its length (`uleb`), then the bytes, at a cost of one, where the bytes are UTF-8. A text whose bytes aren't UTF-8 has none.
+
+- **UTF-8.** `specs.utf8` follows Unicode's table of well-formed byte sequences (Table 3-7): `lead` gives, for a first byte, how many bytes follow and the bounds of the second, and `follows` checks those. `is_utf8` is proved to answer exactly `utf8` (`proofs/Utf8.antt`, and its loops' invariants in `proofs/Invariants.antt`).
+- `put_value` is proved to write a text's bytes.
+- `primitive_value` has a third contract, `text`: where the length and UTF-8 bytes are, it reads them back as a text node whose bytes are those. `decode` uses it, so `round_trip` covers values with texts in them.
+- New contract on unchanged code: `is_utf8`.
+
+**Not covered yet:** a vector other than a blob, reserved, empty and the floats; the getters. Of the ledger's types that leaves the vectors of metadata and of standards; every TransferError, `GenericError` included, is now covered, as are the name and the symbol.
+
+Bites: each of these is refused, but one:
+
+| Change | Refused in |
+|---|---|
+| `is_utf8` lets `0xED` be followed by `0xA0`–`0xBF` (surrogates) | `is_utf8` |
+| `is_utf8` lets `0xC0` and `0xC1` start a character (overlong) | `is_utf8` |
+| `is_utf8` lets `0xF4` be followed by `0x90`–`0xBF` (past U+10FFFF) | `is_utf8` |
+| `is_utf8` checks one continuation byte too few | `is_utf8` |
+| `is_utf8` steps one byte at a time | `is_utf8` |
+| `is_utf8` applies the second byte's bounds to the third | `is_utf8` |
+| `primitive_value` makes a text a blob | `primitive_value` |
+| `put_value` doesn't check that a text is UTF-8 | **accepted** |
+
+The last is a limit of `put_value`'s contract, which is about values that `enc` writes: for a text that isn't UTF-8, `enc` has no bytes and the contract says nothing, so the check that refuses it isn't proved to be there. The same holds for the encoder's other refusals (a principal longer than 29 bytes, a number out of range).
+
+The ledger's module is 425,882 bytes, the same bytes as before, and the same over the unproved crates on both paths. On the tip: `bazel test //tools/wasm/...` 305 pass, `tests/check.sh` 392 ok, `canisters/check.sh` 1772 ok, DFINITY's suite 8/8.
+## Candid: lists (S4b3, fourth part)
+
+`enc` now gives a list's bytes, a `vec T` that isn't a blob: its count (`uleb`), then each item's bytes in turn, at a
+cost of one and the items' costs (`specs.enc_items`). A list whose item type is `nat8` has none: the decoder reads a
+`vec nat8` as a blob, never as a list, so no list of `nat8` reads back as one.
+
+- `put_value` is proved to write a list's bytes. Its loop's invariant: what it has written, then what `enc_items`
+  gives for the items from `k` on, is the whole value.
+- `decode` is proved to read a list back. Its loop's invariant: the items before `k` are read (`specs.ItemsRead`: each
+  item node encodes, in the values so far, to the original item's bytes), and what is left of the input is the other
+  items' bytes. Then `Values::list` appends the node, and the items encode alike in the new values.
+- The count fits: each item costs one at least, so a list's count is below its cost, and so below the budget, which
+  is a `usize`. `decode`'s check of the count against the budget never refuses a list that `enc` encodes.
+- New contract on unchanged code: `Values::list`, as `Values::record`'s.
+- Every proof that splits on how `enc_value` encodes (`Matches`) has a ninth case, a list.
+
+**Not covered yet:** reserved, empty and the floats; the getters. Of the ledger's types, the vectors of metadata and
+of standards are now covered.
+
+Bites: each of these is refused.
+
+| Change | Refused in |
+|---|---|
+| `put_value` writes half the count | `put_value` |
+| `put_value` writes item 0 at every place | `put_value` |
+| `put_value` writes each item twice | `put_value` |
+| `put_value` writes nothing for a list of two | `put_value` |
+| `decode` reads one item too few | `decode` |
+| `decode` makes the items a record | `decode` |
+| `Values::list` records a count of 0 | `Values::list` |
+
+The code changes only by a contract (`Values::list`'s), so no module changes: the ledger's is 425,472 bytes, the
+same bytes over the unproved crates on both paths. On the tip: `bazel test //tools/wasm/...` 305 pass, `tests/check.sh`
+392 ok, `canisters/check.sh` 1971 ok, DFINITY's suite 8/8.
+
+## Candid: reserved (S4b3, fifth part)
+
+`enc` now gives a `reserved`'s bytes: none, whatever its value, at a cost of two. Two, because the decoder spends one
+in `decode` and one more in `skip`, which it calls to pass over the wire's value; under `decode`'s hypotheses the
+wire's type is `reserved` too, so `skip` reads nothing.
+
+- `put_value` is proved to write nothing for a `reserved`.
+- `decode` is proved to read it back as a `reserved` node, which encodes to the same: no bytes, a cost of two.
+- New contract on unchanged code: `skip`'s `reserved`, for a wire type whose shape is `reserved`: it reads nothing and
+  spends one. Its proof needed no lemma.
+- Every proof that splits on how `enc_value` encodes (`Matches`) has a tenth case, `reserved`; `prim-back` takes one
+  more hypothesis, that the type isn't `reserved`.
+
+**Not covered yet:** empty and the floats; the getters.
+
+Bites: `skip` reading a byte for a `reserved` is refused in `skip`, and `put_value` writing a byte for one is refused
+in `put_value`. `decode` calling `skip` twice is refused too, but at a name in the proof that moved, so that bite
+says little.
+
+No code changes, so no module changes: the ledger's is 425,472 bytes, the same bytes over the unproved crates on both
+paths. On the tip, with each stage's wall time: the proofs pass; `bazel test //tools/wasm/...` 305 pass (2 s, cached);
+`tests/check.sh` 392 ok (22 s); `canisters/check.sh` 1971 ok (81 s); DFINITY's suite 8/8 (3 s).
+
+## Candid: empty (S4b3, sixth part)
+
+`empty` has no values, so `enc` has no bytes for it, and that is exact rather than a gap: there is nothing to round
+trip. What there is to prove is the other side, that the decoder never makes a value of it.
+
+- New contract `empty` on `decode`: where the wanted type's shape is `empty`, the result is an error.
+- New contract `empty` on `primitive_value`, which it rests on: for a wanted `empty`, the result is an error.
+- Both are proved with no lemma. In an `opt`, an `empty` still reads as null; that is `decode_opt`, and unchanged.
+
+**Not covered yet:** the floats; the getters.
+
+Bites: `primitive_value` making a null for an `empty` is refused in `primitive_value`; `decode` passing the wire's type
+for the wanted one to `primitive_value` fails `decode`'s `empty` goal, among others. Letting a mismatched type through to
+`primitive_value`'s `match` is accepted, rightly: its `empty` arm refuses too.
+
+No code changes, so no module changes: the ledger's is 425,472 bytes, the same bytes over the unproved crates on both
+paths. On the tip, with each stage's wall time: the proofs pass; `bazel test //tools/wasm/...` 305 pass (cached);
+`tests/check.sh` 392 ok (21 s); `canisters/check.sh` 1971 ok (77 s); DFINITY's suite 8/8 (3 s).
+
+## Candid: the floats, refused (S4b3, seventh part)
+
+This library reads and writes no `float32` or `float64`: there is no float value, `type_code` has no code for them,
+and the decoder answers `Unsupported`. The user chose to prove that refusal rather than add floats; the ledger has
+none. So `enc` has no bytes for a float, and now:
+
+- New contract `float` on `decode`: where the wanted type is a float, the result is an error.
+- New contract `float` on `primitive_value`, which it rests on, and on `put_value`: the encoder refuses one too.
+- All three are proved with no lemma. That the type table refuses them was already proved: `type_code` gives none.
+
+**Not covered yet:** the getters. Every kind of value is now covered, by a round trip or by a proved refusal.
+
+Bites, each failing its `float` goal: `primitive_value` making a null for a `float32`; `put_value` writing nothing
+for a `float64`; `decode` passing the wire's type for the wanted one to `primitive_value`.
+
+No code changes, so no module changes: the ledger's is 425,472 bytes, the same bytes over the unproved crates on both
+paths. On the tip, with each stage's wall time: the proofs pass; `bazel test //tools/wasm/...` 305 pass (cached);
+`tests/check.sh` 392 ok (24 s); `canisters/check.sh` 1971 ok (78 s); DFINITY's suite 8/8 (4 s).
+
+## Candid: the getters (S4b3, last part)
+
+`round_trip` said that values written and read back are written as the same bytes. It now says that they are the same
+values, as far as the getters can tell.
+
+- Each getter has a contract that says what it gives for a node: `as_bool`, `as_nat`, `as_int`, `as_opt`, `count` and
+  `as_variant` (`as_bytes`, `item` and `get` had theirs). `field` gives the item in the place of the field so named, and
+  `Types::case` the place of the case so named, where the ids rise. The builders `text`, `blob`, `principal` and `none`
+  say what they add, as the others did. All are proved with no lemma.
+- `Same` says that two nodes of a type give the same through the getters, down to their last parts: numbers, truth
+  values and bytes are equal; both options are there or neither; lists and records have the same count, and variants
+  the same case, with parts that are `Same`. Of a `reserved` it says nothing, as it has no value to tell.
+- `enc-same` (`proofs/Same.antt`): two values of one type written as the same bytes are `Same`. It is proved for bytes
+  with anything after them, as a value's bytes have to end where they end: `uleb`, `sleb` and fixed-size numbers are
+  each shown to be read in one way only.
+- `Decoder::arguments` has a new contract `same`: under the hypotheses of `reads`, each argument read back is `Same` as
+  the one written. `round_trip` has it too. It is `arguments`' contract because one crate can't use another's proofs.
+
+**Not covered:** the encoder's converse: that `encode` refuses what `enc` has no bytes for is held by tests (below).
+The shell is still not proved, so that it uses the getters rightly is read and tested, not checked.
+
+Bites, one in each of seven functions, all refused: `as_bool` negating, `as_nat` giving 0, `as_opt` giving nothing for
+a null, `count` giving the first index, `as_variant` swapping its two numbers, `field` giving the first item, and `blob`
+starting at 0. A false step planted in `enc-same`, the two variants' items swapped, is refused too.
+
+No code changes, so no module changes: the ledger's is 425,472 bytes, the same bytes over the unproved crates on both
+paths. On the tip, with each stage's wall time: the proofs pass (20 s); `bazel test //tools/wasm/...` 305 pass (2 s,
+cached); then at the same time `tests/check.sh` 392 ok (26 s), `canisters/check.sh` 1971 ok (76 s) and DFINITY's suite
+8/8 (2 s).
+
+## Candid: `record_named` (S4b3)
+
+`record_named` builds a record from fields given by name, in any order, and the ledger builds its accounts, blocks and
+metadata with it. It has a contract now, `fills`: where the names given are the record's fields, each once (`Fills`),
+it gives a new record, and the item in each field's place is the node given under that field's name (`Filled`).
+
+Names are compared by their hash, as Candid does, so two names with one hash count as one. A node can't be the greatest
+`usize`, the mark of an empty slot; no node is, as memory can't hold that many, but the contract asks it, since a node
+is only a number here. The shell's `unwrap_or(usize::MAX)` gives such a number where a build failed, and the record
+around it is then refused.
+
+`fills` says nothing of names that don't fit: that a missing or unknown one is refused is in the code, not the contract.
+
+Bites, all refused: storing the entry's place instead of its node, storing it at the entry's place instead of the
+field's, taking 0 for the mark of an empty slot, reading the first entry each time, and two slots for each field. The
+unchanged code passes the same trial.
+
+No code changes: the ledger's module is the same 425,472 bytes. With each stage's wall time: the proofs pass (6 s,
+partly cached); `bazel test //tools/wasm/...` 305 pass (1 s, cached); then at the same time `tests/check.sh` 392 ok
+(26 s), `canisters/check.sh` 1971 ok (82 s) and DFINITY's suite 8/8 (3 s).
 
 ## Every empty `vec` is a blob (pull request 13, F1)
 
