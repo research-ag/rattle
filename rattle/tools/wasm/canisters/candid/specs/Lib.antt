@@ -149,3 +149,15 @@ present n = Value.Present n
 
 abbrev pub record_of : ℕ → ℕ → Value
 record_of first count = Value.Record first count
+
+-- The ids of the `count` fields from `first` on rise, as a record's or a variant's must.
+abbrev pub Increasing : Types → ℕ → ℕ → Type 0
+Increasing types first count =
+    (i j : ℕ) (a b : Field) → i < j → j < count → field_at types first i ≡ Ok a → field_at types first j ≡ Ok b
+      → a.id < b.id
+
+abbrev pub principal_type : «Type»
+principal_type = «Type».Principal
+
+abbrev pub principal_of : ℕ → ℕ → Value
+principal_of first count = Value.Principal first count

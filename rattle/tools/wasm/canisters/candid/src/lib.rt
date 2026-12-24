@@ -233,7 +233,12 @@ impl Types {
     }
 
     /// The position of the field with this id among the `count` fields from `first` on.
-    pub fn find(&self, first: usize, count: usize, id: u32) -> Option<usize> {
+    pub fn find(&self, first: usize, count: usize, id: u32) -> Option<usize>
+        ensures finds {
+            (k : ℕ) (f : _) → k < count → specs.Increasing self.now first count
+              → specs.field_at self.now first k ≡ Ok f → id ≡ f.id → result ≡ Some k
+        }
+    {
         let mut k = 0;
         while k < count {
             let index = match first.checked_add(k) {
@@ -722,6 +727,10 @@ impl Decoder {
               → (self.new.at ≡ self.old.at + 1) × (self.new.input ≡ self.old.input) × (self.new.at ≤ length self.new.input)
         }
         ensures reads { self.old.at < length self.old.input → result ≡ Ok (specs.byte_at self.old.input self.old.at) }
+        ensures keeps {
+            (self.new.input ≡ self.old.input) × (self.new.wire ≡ self.old.wire)
+              × (self.new.arguments ≡ self.old.arguments) × (self.new.budget ≡ self.old.budget)
+        }
     {
         match self.input.get(self.at) {
             Some(byte) => {
@@ -740,6 +749,10 @@ impl Decoder {
               → (start ≡ self.old.at) × (self.new.at ≡ self.old.at + count) × (self.new.input ≡ self.old.input)
         }
         ensures room { self.old.at + count ≤ length self.old.input → result ≡ Ok self.old.at }
+        ensures keeps {
+            (self.new.input ≡ self.old.input) × (self.new.wire ≡ self.old.wire)
+              × (self.new.arguments ≡ self.old.arguments) × (self.new.budget ≡ self.old.budget)
+        }
     {
         let start = self.at;
         if start > self.input.len() || self.input.len() - start < count {
@@ -758,6 +771,10 @@ impl Decoder {
         ensures {
             (v : ℕ) (rest : List ℕ) → v < 2 ^ 64 → drop self.old.at self.old.input ≡ specs.uleb v ++ rest
               → (result ≡ Ok v) × (self.new.at ≡ self.old.at + length (specs.uleb v)) × (self.new.input ≡ self.old.input)
+        }
+        ensures keeps {
+            (self.new.input ≡ self.old.input) × (self.new.wire ≡ self.old.wire)
+              × (self.new.arguments ≡ self.old.arguments) × (self.new.budget ≡ self.old.budget)
         }
     {
         let mut value: u64 = 0;
@@ -823,6 +840,10 @@ impl Decoder {
             (n : ℕ) (rest : List ℕ) → n < 2 ^ 64 → n ≤ length self.old.input
               → drop self.old.at self.old.input ≡ specs.uleb n ++ rest
               → (result ≡ Ok n) × (self.new.at ≡ self.old.at + length (specs.uleb n)) × (self.new.input ≡ self.old.input)
+        }
+        ensures keeps {
+            (self.new.input ≡ self.old.input) × (self.new.wire ≡ self.old.wire)
+              × (self.new.arguments ≡ self.old.arguments) × (self.new.budget ≡ self.old.budget)
         }
     {
         let value = self.unsigned()?;
@@ -925,7 +946,9 @@ impl Decoder {
     }
 
     /// The shape of a type of the message's table: a type that isn't in it is malformed.
-    fn wire_shape(&self, ty: Type) -> Result<Shape, Error> {
+    fn wire_shape(&self, ty: Type) -> Result<Shape, Error>
+        ensures { (s : _) → specs.shape self.now.wire ty ≡ Ok s → result ≡ Ok s }
+    {
         match self.wire.shape(ty) {
             Ok(shape) => Ok(shape),
             Err(_) => Err(Error::BadType),
@@ -933,7 +956,9 @@ impl Decoder {
     }
 
     /// A field of the message's table, `offset` places after `first`.
-    fn wire_field(&self, first: usize, offset: usize) -> Result<Field, Error> {
+    fn wire_field(&self, first: usize, offset: usize) -> Result<Field, Error>
+        ensures { (f : _) → specs.field_at self.now.wire first offset ≡ Ok f → result ≡ Ok f }
+    {
         match self.wire.field_at(first, offset) {
             Ok(field) => Ok(field),
             Err(_) => Err(Error::BadType),
@@ -941,7 +966,14 @@ impl Decoder {
     }
 
     /// Counts one value against the budget.
-    fn spend(&mut self) -> Result<(), Error> {
+    fn spend(&mut self) -> Result<(), Error>
+        ensures {
+            1 ≤ self.old.budget
+              → (result ≡ Ok tt) × (self.new.budget + 1 ≡ self.old.budget) × (self.new.at ≡ self.old.at)
+                × (self.new.input ≡ self.old.input) × (self.new.wire ≡ self.old.wire)
+                × (self.new.arguments ≡ self.old.arguments)
+        }
+    {
         if self.budget == 0 {
             return Err(Error::TooMany);
         }
@@ -1139,7 +1171,18 @@ impl Decoder {
     }
 
     /// Reads a primitive value of the type `have` as one of the type `want`.
-    fn primitive_value(&mut self, have: Type, want: Type, values: &mut Values) -> Result<usize, Error> {
+    fn primitive_value(&mut self, have: Type, want: Type, values: &mut Values) -> Result<usize, Error>
+        ensures principal {
+            (p rest : List ℕ) → have ≡ specs.principal_type → want ≡ specs.principal_type → length p ≤ 29
+              → drop self.old.at self.old.input ≡ ((1 ∷ specs.uleb (length p)) ++ p) ++ rest
+              → (n : ℕ) × (result ≡ Ok n)
+                × (specs.node_at values.new n ≡ Some (specs.principal_of (length values.old.bytes) (length p)))
+                × (values.new.bytes ≡ values.old.bytes ++ p) × specs.Grows values.old values.new
+                × (self.new.at ≡ self.old.at + length ((1 ∷ specs.uleb (length p)) ++ p))
+                × (self.new.input ≡ self.old.input) × (self.new.wire ≡ self.old.wire)
+                × (self.new.arguments ≡ self.old.arguments) × (self.new.budget ≡ self.old.budget)
+        }
+    {
         if have == Type::Nat && want == Type::Int {
             let value = self.unsigned()?;
             if value > i64::MAX as u64 {

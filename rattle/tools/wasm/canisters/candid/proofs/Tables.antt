@@ -4,10 +4,13 @@
 -- The tables of types and values: what their lookups give, and the bytes of a value.
 
 from Prim.Native.Nat use suc, zero
-from native.List use drop, drop-append_of_le, length, length-append, length-drop, length-take, take, take-append_of_le
-from RattleGenerated.Prelude use Bool, Err, List, None, Ok, Option, Result, Some, [], eqb, false, leb, true, ◌-◌, ◌≤◌, ◌∷◌, cond, inl, inr, ltb, refl, ℕ, ◌+◌, ◌++◌, ◌≡◌, ◌⊎◌
+from native.List use get_elem?-eq-none, drop, drop-append_of_le, length, length-append, length-drop, length-take, take, take-append_of_le
+from RattleGenerated.Prelude use Bool, Err, List, None, Ok, Option, Result, Some, [], eqb, false, leb, true, ◌<◌, ◌-◌, ◌≤◌, ◌∷◌, cond, inl, inr, ltb, refl, ℕ, ◌+◌, ◌++◌, ◌≡◌, ◌⊎◌
 from std.Path use ap, sym, ◌∙◌
-from native.List use get_elem?
+from native.List use get_elem?, get_or, drop-drop, drop_left, take_left
+from std.List use append_assoc
+from native.Decide use dec_lt
+from Rattle.candid.crate.proofs.Leb use drop-cons, length-uleb-large, length-uleb-small, room-at
 from Rattle.candid.specs use Grows, enc, enc_rest, enc_value, piece, uleb, field_at, item_of, join, node_at, shape
 from Rattle.candid.types use Error, Field, Shape, Types, Value, Values, «Type»
 
@@ -298,3 +301,44 @@ enc-grows zero types ty a b node r c g h = absurd (cc h)
 enc-grows (suc f) types ty a b node r c g h =
     value-grows (λ t n. enc f types t a n) (λ t n. enc f types t b n)
       (λ t n r' c' q. enc-grows f types t a b n r' c' g q) types a b node (shape types ty) r c g h
+
+-- A field that is there is within the table.
+pub field_at-in : (types : Types) (first k : ℕ) (f : Field) → field_at types first k ≡ Ok f → first + k < length types.fields
+field_at-in types first k f h = go (ltb (first + k) (length types.fields)) refl
+  where
+    go : (b : Bool) → ltb (first + k) (length types.fields) ≡ b → first + k < length types.fields
+    go true e = grind (e)
+    go false e =
+        let past : length types.fields ≤ first + k = grind (e) in
+        absurd (cc (rw (get_elem?-eq-none types.fields past) at h))
+
+pub field_at-of-get : (types : Types) (first k : ℕ) (x : Field)
+  → get_elem? types.fields (first + k) ≡ Some x → field_at types first k ≡ Ok x
+field_at-of-get types first k x h = rw h refl
+
+-- ---- Reading a principal back
+
+pub uleb-nonempty : (c : ℕ) → 0 < length (uleb c)
+uleb-nonempty c = elim (dec_lt c 128) [
+    yes p ↦ omega (length-uleb-small c p)
+  | no q ↦ omega (length-uleb-large c (omega q))
+  ]
+
+-- Where a principal's tag, length and bytes are in the input.
+pub principal-wire : (l p rest : List ℕ) (at : ℕ) → drop at l ≡ ((1 ∷ uleb (length p)) ++ p) ++ rest
+  → (at < length l) × (get_or l at 0 ≡ 1) × (drop (suc at) l ≡ uleb (length p) ++ (p ++ rest))
+    × (suc at + length (uleb (length p)) + length p ≤ length l)
+    × (take (length p) (drop (suc at + length (uleb (length p))) l) ≡ p)
+principal-wire l p rest at h =
+    let u = uleb (length p) in
+    let h1 : drop at l ≡ 1 ∷ (u ++ (p ++ rest)) = h ∙ ap (λ t. 1 ∷ t) (append_assoc u p rest) in
+    let dc = drop-cons l (u ++ (p ++ rest)) at 1 h1 in
+    let h2 : drop (suc at) l ≡ (u ++ p) ++ rest = dc.2 ∙ sym (append_assoc u p rest) in
+    let fits = room-at l (u ++ p) rest (suc at) h2 (omega (uleb-nonempty (length p), length-append u p)) in
+    let past : drop (suc at + length u) l ≡ p ++ rest =
+      sym (drop-drop (length u) (suc at) l) ∙ ap (drop (length u)) dc.2 ∙ drop_left u (p ++ rest) in
+    (dc.0, dc.1, dc.2, omega (fits, length-append u p), ap (take (length p)) past ∙ take_left p rest)
+
+pub get-last : {A : Type 0} (l : List A) (v : A) → get_elem? (l ++ (v ∷ [])) (length l) ≡ Some v
+get-last [] v = refl
+get-last (y ∷ ys) v = get-last ys v

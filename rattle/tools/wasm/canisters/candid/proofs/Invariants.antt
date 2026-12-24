@@ -13,9 +13,10 @@ from Rattle.candid.crate.given use
     impl-Decoder-attempt-size-type, impl-Decoder-decode-size-type, impl-Decoder-decode_opt-size-type,
     impl-Decoder-skip-size-type, put_value-size-type
 from RattleIntegers.Integer use floor_div, modulo, negsuc, pos, ℤ
-from Rattle.candid.specs use enc, enc_rest, fits64, le, sleb, uleb
+from Rattle.candid.specs use Increasing, enc, enc_rest, field_at, fits64, le, sleb, uleb
+from Rattle.candid.types use Field
 from native.List use drop, take
-from RattleGenerated.Prelude use Some, List, length, ◌++◌, ℕ, ⊤, ◌%◌, ◌/◌, ◌^◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≤◌, ◌⊎◌
+from RattleGenerated.Prelude use Ok, Some, List, length, ◌++◌, ℕ, ⊤, ◌%◌, ◌/◌, ◌^◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≤◌, ◌⊎◌
 
 -- How far a signed number still is from 0 or -1, where its LEB128 form ends.
 abbrev pub magnitude : ℤ → ℕ
@@ -49,7 +50,10 @@ put_bytes = record {
 
 abbrev pub impl-Types-find {𝓁} : impl-Types-find-given {𝓁, _}
 impl-Types-find = record {
-  loop-k = λ now. now.k ≤ now.count;
+  -- The search has not gone past a field with the id.
+  loop-k = λ now. (now.k ≤ now.count)
+    × ((k : ℕ) (f : Field) → k < now.count → Increasing now.self.now now.first now.count
+      → field_at now.self.now now.first k ≡ Ok f → now.id ≡ f.id → now.k ≤ k);
   loop-k-measure = λ now. now.count - now.k;
 }
 
@@ -89,7 +93,9 @@ impl-Decoder-unsigned = record {
     × ((v : ℕ) (rest : List ℕ) → v < 2 ^ 64 → drop now.args.self.old.at now.args.self.old.input ≡ uleb v ++ rest
       → (now.shift ≤ 63) × (now.value < 2 ^ now.shift) × (now.value + v / 2 ^ now.shift * 2 ^ now.shift ≡ v) × (now.self.old.input ≡ now.args.self.old.input)
         × (drop now.self.old.at now.self.old.input ≡ uleb (v / 2 ^ now.shift) ++ rest)
-        × (now.self.old.at + length (uleb (v / 2 ^ now.shift)) ≡ now.args.self.old.at + length (uleb v)));
+        × (now.self.old.at + length (uleb (v / 2 ^ now.shift)) ≡ now.args.self.old.at + length (uleb v)))
+    × ((now.self.old.input ≡ now.args.self.old.input) × (now.self.old.wire ≡ now.args.self.old.wire)
+      × (now.self.old.arguments ≡ now.args.self.old.arguments) × (now.self.old.budget ≡ now.args.self.old.budget));
   loop-shift-measure = λ now. 71 - now.shift;
 }
 
