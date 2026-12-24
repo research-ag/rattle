@@ -1,0 +1,7 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! `canister_pre_upgrade`, which the tool doesn't export, though it exports `canister_post_upgrade`.
+
+#[unsafe(no_mangle)]
+pub extern "C" fn canister_pre_upgrade() {}
