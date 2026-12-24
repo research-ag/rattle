@@ -936,6 +936,29 @@ The code changes only by a contract (`Values::list`'s), so no module changes: th
 same bytes over the unproved crates on both paths. On the tip: `bazel test //tools/wasm/...` 305 pass, `tests/check.sh`
 392 ok, `canisters/check.sh` 1971 ok, DFINITY's suite 8/8.
 
+## Candid: reserved (S4b3, fifth part)
+
+`enc` now gives a `reserved`'s bytes: none, whatever its value, at a cost of two. Two, because the decoder spends one
+in `decode` and one more in `skip`, which it calls to pass over the wire's value; under `decode`'s hypotheses the
+wire's type is `reserved` too, so `skip` reads nothing.
+
+- `put_value` is proved to write nothing for a `reserved`.
+- `decode` is proved to read it back as a `reserved` node, which encodes to the same: no bytes, a cost of two.
+- New contract on unchanged code: `skip`'s `reserved`, for a wire type whose shape is `reserved`: it reads nothing and
+  spends one. Its proof needed no lemma.
+- Every proof that splits on how `enc_value` encodes (`Matches`) has a tenth case, `reserved`; `prim-back` takes one
+  more hypothesis, that the type isn't `reserved`.
+
+**Not covered yet:** empty and the floats; the getters.
+
+Bites: `skip` reading a byte for a `reserved` is refused in `skip`, and `put_value` writing a byte for one is refused
+in `put_value`. `decode` calling `skip` twice is refused too, but at a name in the proof that moved, so that bite
+says little.
+
+No code changes, so no module changes: the ledger's is 425,472 bytes, the same bytes over the unproved crates on both
+paths. On the tip, with each stage's wall time: the proofs pass; `bazel test //tools/wasm/...` 305 pass (2 s, cached);
+`tests/check.sh` 392 ok (22 s); `canisters/check.sh` 1971 ok (81 s); DFINITY's suite 8/8 (3 s).
+
 ## Every empty `vec` is a blob (pull request 13, F1)
 
 The decoder read an empty `vec` as a blob only when its element type was `empty`. Candid's coercion of values says

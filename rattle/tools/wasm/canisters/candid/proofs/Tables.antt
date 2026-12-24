@@ -130,6 +130,7 @@ Matches s v =
     ⊎ ((f : ℕ) × (c : ℕ) × (k : ℕ) × (i : ℕ) × (s ≡ Ok (Shape.Variant f c)) × (v ≡ Value.Variant k i))
     ⊎ ((f : ℕ) × (c : ℕ) × (s ≡ Ok (Shape.Primitive «Type».Text)) × (v ≡ Value.Text f c))
     ⊎ ((i : «Type») × (f : ℕ) × (c : ℕ) × (s ≡ Ok (Shape.Vec i)) × (v ≡ Value.List f c))
+    ⊎ ((w : Value) × (s ≡ Ok (Shape.Primitive «Type».Reserved)) × (v ≡ w))
 
 -- A value that fits a variant's shape is a case.
 -- A shape that `enc_value` encodes is there.
@@ -143,7 +144,8 @@ matches-ok s v m = elim m [
   | inr (inr (inr (inr (inr (inl p))))) ↦ (_, p.2)
   | inr (inr (inr (inr (inr (inr (inl p)))))) ↦ (_, p.4)
   | inr (inr (inr (inr (inr (inr (inr (inl p))))))) ↦ (_, p.2)
-  | inr (inr (inr (inr (inr (inr (inr (inr p))))))) ↦ (_, p.3)
+  | inr (inr (inr (inr (inr (inr (inr (inr (inl p)))))))) ↦ (_, p.3)
+  | inr (inr (inr (inr (inr (inr (inr (inr (inr p)))))))) ↦ (_, p.1)
   ]
 
 pub matches-variant : (s : Result Shape Error) (v : Value) (f c : ℕ) → s ≡ Ok (Shape.Variant f c) → Matches s v
@@ -157,7 +159,8 @@ matches-variant s v f c e m = elim m [
   | inr (inr (inr (inr (inr (inl p))))) ↦ absurd (cc (sym e ∙ p.2))
   | inr (inr (inr (inr (inr (inr (inl p)))))) ↦ (p.2, p.3, p.5)
   | inr (inr (inr (inr (inr (inr (inr (inl p))))))) ↦ absurd (cc (sym e ∙ p.2))
-  | inr (inr (inr (inr (inr (inr (inr (inr p))))))) ↦ absurd (cc (sym e ∙ p.3))
+  | inr (inr (inr (inr (inr (inr (inr (inr (inl p)))))))) ↦ absurd (cc (sym e ∙ p.3))
+  | inr (inr (inr (inr (inr (inr (inr (inr (inr p)))))))) ↦ absurd (cc (sym e ∙ p.1))
   ]
 
 pub matches : (e : «Type» → ℕ → Option (List ℕ × ℕ)) (types : Types) (values : Values) (node : ℕ)
@@ -171,7 +174,8 @@ matches e types values node (Ok (Shape.Record f c)) (Value.Record i k) x h = inr
 matches e types values node (Ok (Shape.Variant f c)) (Value.Variant k i) x h = inr (inr (inr (inr (inr (inr (inl (f, c, k, i, refl, refl)))))))
 matches e types values node (Ok (Shape.Primitive «Type».Text)) (Value.Text f c) x h = inr (inr (inr (inr (inr (inr (inr (inl (f, c, refl, refl))))))))
 matches e types values node (Ok (Shape.Vec «Type».Nat8)) (Value.List f c) x h = absurd (cc h)
-matches e types values node (Ok (Shape.Vec i)) (Value.List f c) x h = inr (inr (inr (inr (inr (inr (inr (inr (i, f, c, refl, refl))))))))
+matches e types values node (Ok (Shape.Vec i)) (Value.List f c) x h = inr (inr (inr (inr (inr (inr (inr (inr (inl (i, f, c, refl, refl)))))))))
+matches e types values node (Ok (Shape.Primitive «Type».Reserved)) v x h = inr (inr (inr (inr (inr (inr (inr (inr (inr (v, refl, refl)))))))))
 matches e types values node (Ok (Shape.Primitive t)) v x h = go (prim_bytes t v) refl
   where
     h' : ◌≡◌ {A = Option (List ℕ × ℕ)} (elim (prim_bytes t v) [ None ↦ None | Some bs ↦ Some (bs, 1) ]) (Some x)
@@ -187,6 +191,7 @@ pub prim-enc : (e : «Type» → ℕ → Option (List ℕ × ℕ)) (types : Type
   → prim_bytes t v ≡ Some bs → enc_value e types values node (Ok (Shape.Primitive t)) (Some v) ≡ Some (bs, 1)
 prim-enc e types values node «Type».Principal (Value.Principal f c) bs q = absurd (cc q)
 prim-enc e types values node «Type».Text (Value.Text f c) bs q = absurd (cc q)
+prim-enc e types values node «Type».Reserved v bs q = absurd (cc q)
 prim-enc e types values node t v bs q = go
   where
     go : ◌≡◌ {A = Option (List ℕ × ℕ)} (elim (prim_bytes t v) [ None ↦ None | Some z ↦ Some (z, 1) ]) (Some (bs, 1))
@@ -204,12 +209,13 @@ prim-bs e types values node t v p bs cost q h =
 -- What `enc_value` writes for a primitive other than a principal is what `prim_bytes` gives, at a cost of one.
 pub prim-back : (e : «Type» → ℕ → Option (List ℕ × ℕ)) (types : Types) (values : Values) (node : ℕ) (t : «Type») (v : Value)
     (bs : List ℕ) (cost : ℕ)
-  → (t ≡ «Type».Principal → ⊥) → (t ≡ «Type».Text → ⊥)
+  → (t ≡ «Type».Principal → ⊥) → (t ≡ «Type».Text → ⊥) → (t ≡ «Type».Reserved → ⊥)
   → enc_value e types values node (Ok (Shape.Primitive t)) (Some v) ≡ Some (bs, cost)
   → (prim_bytes t v ≡ Some bs) × (cost ≡ 1)
-prim-back e types values node «Type».Principal v bs cost np nt h = absurd (np refl)
-prim-back e types values node «Type».Text v bs cost np nt h = absurd (nt refl)
-prim-back e types values node t v bs cost np nt h = go (prim_bytes t v) refl
+prim-back e types values node «Type».Principal v bs cost np nt nr h = absurd (np refl)
+prim-back e types values node «Type».Text v bs cost np nt nr h = absurd (nt refl)
+prim-back e types values node «Type».Reserved v bs cost np nt nr h = absurd (nr refl)
+prim-back e types values node t v bs cost np nt nr h = go (prim_bytes t v) refl
   where
     h' : ◌≡◌ {A = Option (List ℕ × ℕ)} (elim (prim_bytes t v) [ None ↦ None | Some z ↦ Some (z, 1) ]) (Some (bs, cost))
     h' = h
@@ -624,7 +630,8 @@ value-grows ea eb ih types a b node s r c g h =
         let ev = enc-variant ea types a node p.0 p.1 p.2 p.3 r c h2 in
         let one = ih ev.1.ty p.3 ev.3 ev.4 ev.5 in
         rw (p.4, p.5, ev.6, ev.7) (variant-enc eb types b node p.0 p.1 p.2 p.3 ev.1 ev.3 ev.4 ev.0 ev.2 one)
-    | inr (inr (inr (inr (inr (inr (inr (inr p))))))) ↦
+    | inr (inr (inr (inr (inr (inr (inr (inr (inr p)))))))) ↦ rw p.1 (rw p.1 at h1)
+    | inr (inr (inr (inr (inr (inr (inr (inr (inl p)))))))) ↦
         let h2 = rw (p.3, p.4) at h1 in
         let el = enc-list ea types a node p.0 p.1 p.2 r c h2 in
         let more = items-grows ea eb ih a b p.0 node 0 p.2 el.1 el.2 g same el.3 in
@@ -754,6 +761,8 @@ enc_value-cost e types values node (Ok (Shape.Primitive «Type».Text)) (Value.T
     omega ((enc-text e types values node f c x y h).5)
 enc_value-cost e types values node (Ok (Shape.Vec i)) (Value.List f c) x y h =
     omega ((enc-list e types values node i f c x y h).5)
+enc_value-cost e types values node (Ok (Shape.Primitive «Type».Reserved)) v x y h =
+    omega (sym (ap (λ o. elim o [ None ↦ 0 | Some z ↦ z.1 ]) h))
 enc_value-cost e types values node (Ok (Shape.Primitive t)) v x y h = go (prim_bytes t v) refl
   where
     h' : ◌≡◌ {A = Option (List ℕ × ℕ)} (elim (prim_bytes t v) [ None ↦ None | Some bs ↦ Some (bs, 1) ]) (Some (x, y))
@@ -1029,7 +1038,8 @@ enc-list-cases d types ty vs n bs cost inner he sh nn =
     | inr (inr (inr (inr (inr (inl p))))) ↦ absurd (cc (sym p.2 ∙ sh))
     | inr (inr (inr (inr (inr (inr (inl p)))))) ↦ absurd (cc (sym p.4 ∙ sh))
     | inr (inr (inr (inr (inr (inr (inr (inl p))))))) ↦ absurd (cc (sym p.2 ∙ sh))
-    | inr (inr (inr (inr (inr (inr (inr (inr p))))))) ↦
+    | inr (inr (inr (inr (inr (inr (inr (inr (inr p)))))))) ↦ absurd (cc (sym p.1 ∙ sh))
+    | inr (inr (inr (inr (inr (inr (inr (inr (inl p)))))))) ↦
         let h3 = rw p.4 at h2 in
         let el = enc-list (λ t m. enc (64 - d) types t vs m) types vs n inner p.1 p.2 bs cost h3 in
         let e65 : 65 - (d + 1) ≡ 64 - d = omega (ec.0) in
@@ -1056,7 +1066,8 @@ enc-record-cases d types ty vs n bs cost first count he sh =
     | inr (inr (inr (inr (inr (inl p))))) ↦ absurd (cc (sym p.2 ∙ sh))
     | inr (inr (inr (inr (inr (inr (inl p)))))) ↦ absurd (cc (sym p.4 ∙ sh))
     | inr (inr (inr (inr (inr (inr (inr (inl p))))))) ↦ absurd (cc (sym p.2 ∙ sh))
-    | inr (inr (inr (inr (inr (inr (inr (inr p))))))) ↦ absurd (cc (sym p.3 ∙ sh))
+    | inr (inr (inr (inr (inr (inr (inr (inr (inl p)))))))) ↦ absurd (cc (sym p.3 ∙ sh))
+    | inr (inr (inr (inr (inr (inr (inr (inr (inr p)))))))) ↦ absurd (cc (sym p.1 ∙ sh))
     | inr (inr (inr (inr (inl p)))) ↦
         let h3 = rw p.5 at h2 in
         let er = enc-record (λ t m. enc (64 - d) types t vs m) types vs n first count p.2 p.3 bs cost h3 in

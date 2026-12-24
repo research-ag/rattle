@@ -1479,7 +1479,15 @@ impl Decoder {
     }
 
     /// Checks and skips a value of the message's type `wire`.
-    fn skip(&mut self, wire: Type, depth: usize) -> Result<(), Error> {
+    fn skip(&mut self, wire: Type, depth: usize) -> Result<(), Error>
+        ensures reserved {
+            specs.shape self.old.wire wire ≡ specs.reserved_shape → depth ≤ 64
+              → 1 ≤ self.old.budget
+              → (result ≡ Ok tt) × (self.new.at ≡ self.old.at) × (self.new.input ≡ self.old.input)
+                × (self.new.wire ≡ self.old.wire) × (self.new.arguments ≡ self.old.arguments)
+                × (self.new.budget + 1 ≡ self.old.budget)
+        }
+    {
         if depth > MAX_DEPTH {
             return Err(Error::TooDeep);
         }

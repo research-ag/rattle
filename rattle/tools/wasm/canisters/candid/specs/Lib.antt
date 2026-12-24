@@ -223,6 +223,7 @@ enc_value e types values node (Ok (Shape.Primitive «Type».Text)) (Some (Value.
         None ↦ None
       | Some bs ↦ cond (utf8 bs) (Some (uleb count ++ bs, 1)) None
       ]
+enc_value e types values node (Ok (Shape.Primitive «Type».Reserved)) (Some v) = Some ([], 2)
 enc_value e types values node (Ok (Shape.Primitive t)) (Some v) =
     elim (prim_bytes t v) [ None ↦ None | Some bs ↦ Some (bs, 1) ]
 enc_value e types values node (Ok (Shape.Vec «Type».Nat8)) (Some (Value.Blob first count)) =
@@ -241,8 +242,9 @@ enc_value e types values node _ _ = None
 -- The bytes that `put_value` writes for the value `node` of `values` as the type `ty` of `types`, with `fuel`
 -- levels of nesting left, and how much of its budget the decoder spends to read them back: one for each value, and
 -- a blob's length too, which it checks against the budget. `None` where `put_value` refuses, and, until each kind
--- of value is proved, for the kinds not yet covered: reserved, and a list of `nat8`, which the decoder reads back as
--- a blob rather than a list.
+-- of value is proved, for the kinds not yet covered (empty, the floats), and for a list of `nat8`, which the decoder
+-- reads back as a blob rather than a list. A `reserved` has no bytes, whatever its value, and costs two: `decode`
+-- spends one, and `skip` one more.
 abbrev pub enc : ℕ → Types → «Type» → Values → ℕ → Option (List ℕ × ℕ)
 enc zero types ty values node = None
 enc (suc fuel) types ty values node =
@@ -260,6 +262,10 @@ present n = Value.Present n
 
 abbrev pub record_of : ℕ → ℕ → Value
 record_of first count = Value.Record first count
+
+-- The shape of `reserved`.
+abbrev pub reserved_shape : Result Shape Error
+reserved_shape = Ok (Shape.Primitive «Type».Reserved)
 
 abbrev pub list_of : ℕ → ℕ → Value
 list_of first count = Value.List first count
