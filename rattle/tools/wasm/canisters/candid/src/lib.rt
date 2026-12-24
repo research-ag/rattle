@@ -678,6 +678,7 @@ impl Decoder {
             (b : ℕ) → result ≡ Ok b
               → (self.new.at ≡ self.old.at + 1) × (self.new.input ≡ self.old.input) × (self.new.at ≤ length self.new.input)
         }
+        ensures reads { self.old.at < length self.old.input → result ≡ Ok (specs.byte_at self.old.input self.old.at) }
     {
         match self.input.get(self.at) {
             Some(byte) => {
@@ -704,7 +705,12 @@ impl Decoder {
     }
 
     /// An unsigned LEB128 number that fits in 64 bits.
-    fn unsigned(&mut self) -> Result<u64, Error> {
+    fn unsigned(&mut self) -> Result<u64, Error>
+        ensures {
+            (v : ℕ) (rest : List ℕ) → v < 2 ^ 64 → drop self.old.at self.old.input ≡ specs.uleb v ++ rest
+              → (result ≡ Ok v) × (self.new.at ≡ self.old.at + length (specs.uleb v)) × (self.new.input ≡ self.old.input)
+        }
+    {
         let mut value: u64 = 0;
         let mut shift: u64 = 0;
         loop {
@@ -1246,7 +1252,10 @@ fn default(types: &Types, want: Type, values: &mut Values) -> Result<usize, Erro
 
 // ---- Encoding
 
-fn put_unsigned(out: &mut Vec<u8>, value: u64) {
+/// Appends `value` in unsigned LEB128.
+fn put_unsigned(out: &mut Vec<u8>, value: u64)
+    ensures { out.new ≡ out.old ++ specs.uleb value }
+{
     let mut rest = value;
     loop {
         let low = (rest & 0x7f) as u8;
@@ -1259,7 +1268,10 @@ fn put_unsigned(out: &mut Vec<u8>, value: u64) {
     }
 }
 
-fn put_signed(out: &mut Vec<u8>, value: i64) {
+/// Appends `value` in signed LEB128.
+fn put_signed(out: &mut Vec<u8>, value: i64)
+    ensures { out.new ≡ out.old ++ specs.sleb value }
+{
     let mut rest = value;
     loop {
         let low = (rest.cast_unsigned() & 0x7f) as u8;
@@ -1273,8 +1285,10 @@ fn put_signed(out: &mut Vec<u8>, value: i64) {
     }
 }
 
+/// Appends the `size` low bytes of `value`, the least significant first.
 fn put_little_endian(out: &mut Vec<u8>, value: u64, size: usize)
     requires { size ≤ 8 }
+    ensures { out.new ≡ out.old ++ specs.le size value }
 {
     let mut i = 0;
     while i < size {

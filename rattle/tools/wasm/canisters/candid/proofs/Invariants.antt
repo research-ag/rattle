@@ -13,7 +13,9 @@ from Rattle.candid.crate.given use
     impl-Decoder-attempt-size-type, impl-Decoder-decode-size-type, impl-Decoder-decode_opt-size-type,
     impl-Decoder-skip-size-type, put_value-size-type
 from RattleIntegers.Integer use negsuc, pos, ℤ
-from RattleGenerated.Prelude use length, ℕ, ⊤, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≤◌, ◌⊎◌
+from Rattle.candid.specs use le, sleb, uleb
+from native.List use drop
+from RattleGenerated.Prelude use List, length, ◌++◌, ℕ, ⊤, ◌%◌, ◌/◌, ◌^◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≤◌, ◌⊎◌
 
 -- How far a signed number still is from 0 or -1, where its LEB128 form ends.
 abbrev pub magnitude : ℤ → ℕ
@@ -82,7 +84,11 @@ impl-Values-record_named = record {
 
 abbrev pub impl-Decoder-unsigned {𝓁} : impl-Decoder-unsigned-given {𝓁, _}
 impl-Decoder-unsigned = record {
-  loop-shift = λ now. (now.shift ≤ 70) × (now.shift % 7 ≡ 0);
+  loop-shift = λ now. (now.shift ≤ 70) × (now.shift % 7 ≡ 0)
+    × ((v : ℕ) (rest : List ℕ) → v < 2 ^ 64 → drop now.args.self.old.at now.args.self.old.input ≡ uleb v ++ rest
+      → (now.shift ≤ 63) × (now.value < 2 ^ now.shift) × (now.value + v / 2 ^ now.shift * 2 ^ now.shift ≡ v) × (now.self.old.input ≡ now.args.self.old.input)
+        × (drop now.self.old.at now.self.old.input ≡ uleb (v / 2 ^ now.shift) ++ rest)
+        × (now.self.old.at + length (uleb (v / 2 ^ now.shift)) ≡ now.args.self.old.at + length (uleb v)));
   loop-shift-measure = λ now. 71 - now.shift;
 }
 
@@ -150,19 +156,20 @@ impl-Decoder-skip = record {
 
 abbrev pub put_unsigned {𝓁} : put_unsigned-given {𝓁, _}
 put_unsigned = record {
-  loop-rest = λ now. ⊤;
+  loop-rest = λ now. now.out.old ++ uleb now.rest ≡ now.args.out.old ++ uleb now.args.value;
   loop-rest-measure = λ now. now.rest;
 }
 
 abbrev pub put_signed {𝓁} : put_signed-given {𝓁, _}
 put_signed = record {
-  loop-done = λ now. ⊤;
+  loop-done = λ now. now.out.old ++ sleb now.rest ≡ now.args.out.old ++ sleb now.args.value;
   loop-done-measure = λ now. magnitude now.rest;
 }
 
 abbrev pub put_little_endian {𝓁} : put_little_endian-given {𝓁, _}
 put_little_endian = record {
-  loop-i = λ now. (now.i ≤ now.size) × (now.size ≤ 8);
+  loop-i = λ now. (now.i ≤ now.size) × (now.size ≤ 8)
+    × (now.out.old ++ le (now.size - now.i) (now.value / 2 ^ (8 * now.i)) ≡ now.args.out.old ++ le now.size now.value);
   loop-i-measure = λ now. now.size - now.i;
 }
 

@@ -6,5 +6,180 @@ mod proofs ⦃this_target : ThisTarget⦄ where
 
 from Rattle.core.specs.Lemmas.Auto use auto
 from std.List use append-nil, append_assoc
+from RattleGenerated.Prelude use ◌%◌, ◌+◌, false, inl, inr, length, ltb, true, ◌<◌, ◌≤◌, ◌≢◌, ◌⊎◌
+from native.Bits use bit_laws
+from Rattle.candid.crate.needs use put_unsigned-returns-then-rest-eq0-goal, put_unsigned-loop-rest-preserved-goal
+from Rattle.candid.crate.proofs.Leb use div-byte, flag128, le-step, low7, low8, uleb-large, uleb-small
+from Rattle.candid.crate.needs use put_little_endian-loop-i-preserved-goal, put_signed-returns-then-done-goal,
+    put_signed-loop-done-preserved-goal
+from Rattle.candid.crate.proofs.Leb use sleb-done, sleb-more
+from Rattle.candid.crate.needs use impl-Decoder-byte-returns-clause-reads-goal
+from native.List use get_elem?-eq-get_or
+from Rattle.candid.crate.needs use impl-Decoder-unsigned-returns-in_err-byte-goal,
+    impl-Decoder-unsigned-returns-then-low-gt1-goal, impl-Decoder-unsigned-returns-then-byte-eq0-goal,
+    impl-Decoder-unsigned-loop-shift-preserved-goal
+from Rattle.candid.crate.proofs.Leb use below-next, bit128, div-seven, length-uleb-large, length-uleb-small,
+    or-add, read-last, read-more, room, shifted-fits, step-sum
+from Rattle.candid.specs use uleb
+from RattleGenerated.Prelude use ◌-◌, ◌^◌, ◌/◌, ◌*◌, ◌≡◌
+
+pub mod Leb
 
 pub ruleset default_tactic = (auto, append-nil, append_assoc)
+
+pub put_unsigned-returns-then-rest-eq0 {𝓁} : put_unsigned-returns-then-rest-eq0-goal {𝓁}
+put_unsigned-returns-then-rest-eq0 known =
+    let small : known.loop-rest.rest < 128 = omega (known.rest.is, known.if-rest-eq0.is) in
+    grind (known.push.ensures.value, known.loop-rest.invariant, known.low.is, low7 known.loop-rest.rest,
+      uleb-small known.loop-rest.rest small, append_assoc)
+
+pub put_unsigned-loop-rest-preserved {𝓁} : put_unsigned-loop-rest-preserved-goal {𝓁}
+put_unsigned-loop-rest-preserved known =
+    let big : 128 ≤ known.loop-rest.rest = omega (known.rest.is, known.if-rest-eq0.is) in
+    let low : known.low.result < 128 = omega (known.low.is, low7 known.loop-rest.rest) in
+    grind (known.push-2.ensures.value, known.loop-rest.invariant, known.low.is, known.rest.is,
+      low7 known.loop-rest.rest, flag128 known.low.result low, uleb-large known.loop-rest.rest big, append_assoc)
+
+pub put_little_endian-loop-i-preserved {𝓁} : put_little_endian-loop-i-preserved-goal {𝓁}
+put_little_endian-loop-i-preserved known =
+    let i = known.loop-i.i in
+    let x = known.args.value / 2 ^ (8 * i) in
+    let left : 0 < known.args.size - i = omega (known.loop-i-test.is) in
+    let fewer : known.args.size - i - 1 ≡ known.args.size - known.i.result = omega (known.i.is) in
+    grind (known.push.ensures.value, known.loop-i.invariant, known.i.is, known.loop-i-test.is, low8 x,
+      le-step (known.args.size - i) x left, fewer, div-byte known.args.value i, append_assoc)
+
+pub put_signed-returns-then-done {𝓁} : put_signed-returns-then-done-goal {𝓁}
+put_signed-returns-then-done known =
+    elim known.after-if-rest-eq0.branch [
+      inl way ↦
+        let stops = sleb-done known.loop-done.rest known.rest.result known.cast_unsigned.result
+          known.low.result known.cast_unsigned.ensures.value known.low.is known.rest.is
+          (elim way.after-if-rest-eq0-2.branch [
+            inl w ↦ inl (w.if-rest-eq0.is, w.if-low-eq0.is)
+          | inr w ↦ inr (w.if-rest-eq.is, w.if-low-ne0.is)
+          ]) in
+        grind (known.push.ensures.value, known.loop-done.invariant, known.low.is, stops, append_assoc)
+    | inr way ↦ absurd (cc (way.done-is, known.if-done.is))
+    ]
+
+pub put_signed-loop-done-preserved {𝓁} : put_signed-loop-done-preserved-goal {𝓁}
+put_signed-loop-done-preserved known =
+    elim known.after-if-rest-eq0.branch [
+      inl way ↦ absurd (cc (way.done-is, known.if-done.is))
+    | inr way ↦
+        let goes-on = sleb-more known.loop-done.rest known.rest.result known.cast_unsigned.result
+          known.low.result known.cast_unsigned.ensures.value known.low.is known.rest.is
+          (elim way.not-then-rest-eq0.branch [
+            inl w ↦ inl w.if-rest-eq0.is
+          | inr w ↦ inr (w.if-rest-eq0.is, w.if-low-eq0.is)
+          ])
+          (elim way.not-then-rest-eq.branch [
+            inl w ↦ inl w.if-rest-eq.is
+          | inr w ↦ inr (w.if-rest-eq.is, w.if-low-ne0.is)
+          ]) in
+        grind (known.push-2.ensures.value, known.loop-done.invariant, known.low.is, goes-on, append_assoc)
+    ]
+
+pub impl-Decoder-byte-returns-clause-reads {𝓁} : impl-Decoder-byte-returns-clause-reads-goal {𝓁}
+impl-Decoder-byte-returns-clause-reads known fits =
+    let input = known.args.self.old.input in
+    let at = known.args.self.old.at in
+    let some-byte = get_elem?-eq-get_or input 0 fits in
+    elim known.match-get.branch [
+      inl way ↦ grind (known.get.ensures.value, way.in-Some.is, known.deref.ensures.value, some-byte, way.value-is)
+    | inr way ↦ absurd (grind (known.get.ensures.value, way.in-None.is, known.deref.ensures.value, fits))
+    ]
+
+-- `unsigned`: the number still to read, `v / 2 ^ shift`, is the next byte's last one or not.
+pub impl-Decoder-unsigned-returns-in_err-byte {𝓁} : impl-Decoder-unsigned-returns-in_err-byte-goal {𝓁}
+impl-Decoder-unsigned-returns-in_err-byte known v rest p q =
+    let i = known.loop-shift.invariant.2 v rest p q in
+    let s = known.loop-shift.shift in
+    let x = v / 2 ^ s in
+    let cases : (ltb x 128 ≡ true) ⊎ (ltb x 128 ≡ false) = grind in
+    let there : known.loop-shift.self.at < length known.loop-shift.self.input = elim cases [
+        inl small ↦ (read-last known.loop-shift.self.input rest known.loop-shift.self.at x (grind small) i.4).0
+      | inr large ↦ (read-more known.loop-shift.self.input rest known.loop-shift.self.at x (grind large) i.4).0
+      ] in
+    absurd (cc (known.byte-byte.ensures.reads there, known.in_err-byte.is))
+
+pub impl-Decoder-unsigned-returns-then-low-gt1 {𝓁} : impl-Decoder-unsigned-returns-then-low-gt1-goal {𝓁}
+impl-Decoder-unsigned-returns-then-low-gt1 known v rest p q =
+    let i = known.loop-shift.invariant.2 v rest p q in
+    let s = known.loop-shift.shift in
+    let x = v / 2 ^ s in
+    let top : x < 2 = grind (known.if-shift-eq63.is, p) in
+    let r = read-last known.loop-shift.self.input rest known.loop-shift.self.at x (omega top) i.4 in
+    let read : known.in_ok-byte.field-0 ≡ x = cc (known.byte-byte.ensures.reads r.0, known.in_ok-byte.is, r.1) in
+    absurd (grind (known.low.is, known.if-low-gt1.is, read, top, bit_laws))
+
+pub impl-Decoder-unsigned-returns-then-byte-eq0 {𝓁} : impl-Decoder-unsigned-returns-then-byte-eq0-goal {𝓁}
+impl-Decoder-unsigned-returns-then-byte-eq0 known v rest p q =
+    let i = known.loop-shift.invariant.2 v rest p q in
+    let s = known.loop-shift.shift in
+    let at = known.loop-shift.self.at in
+    let l = known.loop-shift.self.input in
+    let x = v / 2 ^ s in
+    let cases : (ltb x 128 ≡ true) ⊎ (ltb x 128 ≡ false) = grind in
+    elim cases [
+      inl small ↦
+        let lt : x < 128 = grind small in
+        let r = read-last l rest at x lt i.4 in
+        let read : known.in_ok-byte.field-0 ≡ x = cc (known.byte-byte.ensures.reads r.0, known.in_ok-byte.is, r.1) in
+        let moved = known.byte-byte.ensures.value known.in_ok-byte.field-0 known.in_ok-byte.is in
+        let low : known.low.result ≡ x = grind (known.low.is, read, lt, bit_laws) in
+        let fits : x * 2 ^ s % 2 ^ 64 ≡ x * 2 ^ s = shifted-fits s v x p (omega) in
+        elim known.if-shift-gt63.branch [
+          inl way ↦ absurd (omega (way.if-shift-gt63.is, i.0))
+        | inr way ↦
+            let value : known.if-shift-gt63.value ≡ v =
+              grind (way.value-is, way.value.is, low, fits, or-add s known.loop-shift.value x i.1, i.2) in
+            grind (value, moved, known.end-self, i.3, i.5, length-uleb-small x lt)
+        ]
+    | inr large ↦
+        let ge : 128 ≤ x = grind large in
+        let r = read-more l rest at x ge i.4 in
+        let read : known.in_ok-byte.field-0 ≡ x % 128 + 128 =
+          cc (known.byte-byte.ensures.reads r.0, known.in_ok-byte.is, r.1) in
+        absurd (grind (known.if-byte-eq0.is, read, bit128 (x % 128 + 128) (omega), bit_laws))
+    ]
+
+pub impl-Decoder-unsigned-loop-shift-preserved {𝓁} : impl-Decoder-unsigned-loop-shift-preserved-goal {𝓁}
+impl-Decoder-unsigned-loop-shift-preserved known =
+    (omega (known.if-shift-gt70.is), grind (known.shift.is, known.loop-shift.invariant.1),
+     λ v rest p q.
+       let i = known.loop-shift.invariant.2 v rest p q in
+       let s = known.loop-shift.shift in
+       let at = known.loop-shift.self.at in
+       let l = known.loop-shift.self.input in
+       let x = v / 2 ^ s in
+       let cases : (ltb x 128 ≡ true) ⊎ (ltb x 128 ≡ false) = grind in
+       elim cases [
+         inl small ↦
+           let lt : x < 128 = grind small in
+           let r = read-last l rest at x lt i.4 in
+           let read : known.in_ok-byte.field-0 ≡ x = cc (known.byte-byte.ensures.reads r.0, known.in_ok-byte.is, r.1) in
+           absurd (grind (known.if-byte-eq0.is, read, bit128 x (omega), lt, bit_laws))
+       | inr large ↦
+           let ge : 128 ≤ x = grind large in
+           let r = read-more l rest at x ge i.4 in
+           let read : known.in_ok-byte.field-0 ≡ x % 128 + 128 =
+             cc (known.byte-byte.ensures.reads r.0, known.in_ok-byte.is, r.1) in
+           let moved = known.byte-byte.ensures.value known.in_ok-byte.field-0 known.in_ok-byte.is in
+           let more = room v s p ge in
+           let low : known.low.result ≡ x % 128 = grind (known.low.is, read, bit_laws) in
+           let fits : x % 128 * 2 ^ s % 2 ^ 64 ≡ x % 128 * 2 ^ s = shifted-fits s v (x % 128) p (omega) in
+           elim known.if-shift-gt63.branch [
+             inl way ↦ absurd (omega (way.if-shift-gt63.is, i.0))
+           | inr way ↦
+               let value : known.if-shift-gt63.value ≡ known.loop-shift.value + x % 128 * 2 ^ s =
+                 grind (way.value-is, way.value.is, low, fits, or-add s known.loop-shift.value (x % 128) i.1) in
+               (omega (known.shift.is, more),
+                grind (value, known.shift.is, below-next s known.loop-shift.value (x % 128) i.1 (omega)),
+                grind (value, known.shift.is, step-sum v s known.loop-shift.value i.2),
+                grind (moved, i.3),
+                grind (moved, r.2, known.shift.is, div-seven v s),
+                grind (moved, known.shift.is, div-seven v s, i.5, length-uleb-large x ge))
+           ]
+       ])
