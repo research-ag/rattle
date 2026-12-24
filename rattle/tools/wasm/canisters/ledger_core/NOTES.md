@@ -997,6 +997,37 @@ No code changes, so no module changes: the ledger's is 425,472 bytes, the same b
 paths. On the tip, with each stage's wall time: the proofs pass; `bazel test //tools/wasm/...` 305 pass (cached);
 `tests/check.sh` 392 ok (24 s); `canisters/check.sh` 1971 ok (78 s); DFINITY's suite 8/8 (4 s).
 
+## Candid: the getters (S4b3, last part)
+
+`round_trip` said that values written and read back are written as the same bytes. It now says that they are the same
+values, as far as the getters can tell.
+
+- Each getter has a contract that says what it gives for a node: `as_bool`, `as_nat`, `as_int`, `as_opt`, `count` and
+  `as_variant` (`as_bytes`, `item` and `get` had theirs). `field` gives the item in the place of the field so named, and
+  `Types::case` the place of the case so named, where the ids rise. The builders `text`, `blob`, `principal` and `none`
+  say what they add, as the others did. All are proved with no lemma.
+- `Same` says that two nodes of a type give the same through the getters, down to their last parts: numbers, truth
+  values and bytes are equal; both options are there or neither; lists and records have the same count, and variants
+  the same case, with parts that are `Same`. Of a `reserved` it says nothing, as it has no value to tell.
+- `enc-same` (`proofs/Same.antt`): two values of one type written as the same bytes are `Same`. It is proved for bytes
+  with anything after them, as a value's bytes have to end where they end: `uleb`, `sleb` and fixed-size numbers are
+  each shown to be read in one way only.
+- `Decoder::arguments` has a new contract `same`: under the hypotheses of `reads`, each argument read back is `Same` as
+  the one written. `round_trip` has it too. It is `arguments`' contract because one crate can't use another's proofs.
+
+**Not covered:** `record_named`, which builds a record from named fields, has no contract; the shell uses it for its
+replies. Nor has the encoder's converse: that `encode` refuses what `enc` has no bytes for is held by tests (below).
+The shell is still not proved, so that it uses the getters rightly is read and tested, not checked.
+
+Bites, one in each of seven functions, all refused: `as_bool` negating, `as_nat` giving 0, `as_opt` giving nothing for
+a null, `count` giving the first index, `as_variant` swapping its two numbers, `field` giving the first item, and `blob`
+starting at 0. A false step planted in `enc-same`, the two variants' items swapped, is refused too.
+
+No code changes, so no module changes: the ledger's is 425,472 bytes, the same bytes over the unproved crates on both
+paths. On the tip, with each stage's wall time: the proofs pass (20 s); `bazel test //tools/wasm/...` 305 pass (2 s,
+cached); then at the same time `tests/check.sh` 392 ok (26 s), `canisters/check.sh` 1971 ok (76 s) and DFINITY's suite
+8/8 (2 s).
+
 ## Every empty `vec` is a blob (pull request 13, F1)
 
 The decoder read an empty `vec` as a blob only when its element type was `empty`. Candid's coercion of values says

@@ -311,7 +311,13 @@ impl Types {
     }
 
     /// The position of the case with this name in a variant type.
-    pub fn case(&self, variant: Type, name: &[u8]) -> Option<usize> {
+    pub fn case(&self, variant: Type, name: &[u8]) -> Option<usize>
+        ensures named {
+            (first count k : ℕ) (f : _) → specs.shape self.now variant ≡ specs.variant_shape first count → k < count
+              → specs.Increasing self.now first count → specs.field_at self.now first k ≡ Ok f
+              → specs.hash_of name.now ≡ f.id → result ≡ Some k
+        }
+    {
         match self.shape(variant) {
             Ok(Shape::Variant(first, count)) => self.find(first, count, hash(name)),
             _ => None,
@@ -477,23 +483,46 @@ impl Values {
     }
 
     /// A text. The encoder checks that it is UTF-8.
-    pub fn text(&mut self, text: &[u8]) -> usize {
+    pub fn text(&mut self, text: &[u8]) -> usize
+        ensures {
+            (result ≡ length self.old.nodes)
+              × (self.new.nodes ≡ self.old.nodes ++ [ specs.text_of (length self.old.bytes) (length text.now) ])
+              × (self.new.items ≡ self.old.items) × (self.new.bytes ≡ self.old.bytes ++ text.now)
+        }
+    {
         let first = self.add_bytes(text);
         self.add(Value::Text(first, text.len()))
     }
 
-    pub fn blob(&mut self, bytes: &[u8]) -> usize {
+    pub fn blob(&mut self, bytes: &[u8]) -> usize
+        ensures {
+            (result ≡ length self.old.nodes)
+              × (self.new.nodes ≡ self.old.nodes ++ [ specs.blob_of (length self.old.bytes) (length bytes.now) ])
+              × (self.new.items ≡ self.old.items) × (self.new.bytes ≡ self.old.bytes ++ bytes.now)
+        }
+    {
         let first = self.add_bytes(bytes);
         self.add(Value::Blob(first, bytes.len()))
     }
 
     /// A principal, from its bytes: at most 29.
-    pub fn principal(&mut self, bytes: &[u8]) -> usize {
+    pub fn principal(&mut self, bytes: &[u8]) -> usize
+        ensures {
+            (result ≡ length self.old.nodes)
+              × (self.new.nodes ≡ self.old.nodes ++ [ specs.principal_of (length self.old.bytes) (length bytes.now) ])
+              × (self.new.items ≡ self.old.items) × (self.new.bytes ≡ self.old.bytes ++ bytes.now)
+        }
+    {
         let first = self.add_bytes(bytes);
         self.add(Value::Principal(first, bytes.len()))
     }
 
-    pub fn none(&mut self) -> usize {
+    pub fn none(&mut self) -> usize
+        ensures {
+            (result ≡ length self.old.nodes) × (self.new.nodes ≡ self.old.nodes ++ [ specs.absent ])
+              × (self.new.items ≡ self.old.items) × (self.new.bytes ≡ self.old.bytes)
+        }
+    {
         self.add(Value::Absent)
     }
 
@@ -580,21 +609,27 @@ impl Values {
         }
     }
 
-    pub fn as_bool(&self, node: usize) -> Option<bool> {
+    pub fn as_bool(&self, node: usize) -> Option<bool>
+        ensures { result ≡ specs.bool_of (specs.node_at self.now node) }
+    {
         match self.get(node) {
             Some(Value::Bool(value)) => Some(value),
             _ => None,
         }
     }
 
-    pub fn as_nat(&self, node: usize) -> Option<u64> {
+    pub fn as_nat(&self, node: usize) -> Option<u64>
+        ensures { result ≡ specs.nat_of (specs.node_at self.now node) }
+    {
         match self.get(node) {
             Some(Value::Nat(value)) => Some(value),
             _ => None,
         }
     }
 
-    pub fn as_int(&self, node: usize) -> Option<i64> {
+    pub fn as_int(&self, node: usize) -> Option<i64>
+        ensures { result ≡ specs.int_of (specs.node_at self.now node) }
+    {
         match self.get(node) {
             Some(Value::Int(value)) => Some(value),
             _ => None,
@@ -618,7 +653,9 @@ impl Values {
     }
 
     /// The value of an `opt`: `Some(None)` is `null`.
-    pub fn as_opt(&self, node: usize) -> Option<Option<usize>> {
+    pub fn as_opt(&self, node: usize) -> Option<Option<usize>>
+        ensures { result ≡ specs.opt_of (specs.node_at self.now node) }
+    {
         match self.get(node) {
             Some(Value::Absent) => Some(None),
             Some(Value::Present(inner)) => Some(Some(inner)),
@@ -627,7 +664,9 @@ impl Values {
     }
 
     /// The number of items of a vector, or of fields of a record.
-    pub fn count(&self, node: usize) -> Option<usize> {
+    pub fn count(&self, node: usize) -> Option<usize>
+        ensures { result ≡ specs.count_of (specs.node_at self.now node) }
+    {
         match self.get(node) {
             Some(Value::List(_, count)) | Some(Value::Record(_, count)) => Some(count),
             _ => None,
@@ -657,7 +696,13 @@ impl Values {
     }
 
     /// A record's field by name, given the record's type.
-    pub fn field(&self, types: &Types, ty: Type, node: usize, name: &[u8]) -> Option<usize> {
+    pub fn field(&self, types: &Types, ty: Type, node: usize, name: &[u8]) -> Option<usize>
+        ensures named {
+            (first count k : ℕ) (f : _) → specs.shape types.now ty ≡ specs.record_shape first count → k < count
+              → specs.Increasing types.now first count → specs.field_at types.now first k ≡ Ok f
+              → specs.hash_of name.now ≡ f.id → result ≡ specs.item_of self.now (specs.node_at self.now node) k
+        }
+    {
         match types.shape(ty) {
             Ok(Shape::Record(first, count)) => match types.find(first, count, hash(name)) {
                 Some(index) => self.item(node, index),
@@ -668,7 +713,9 @@ impl Values {
     }
 
     /// A variant's case and value.
-    pub fn as_variant(&self, node: usize) -> Option<(usize, usize)> {
+    pub fn as_variant(&self, node: usize) -> Option<(usize, usize)>
+        ensures { result ≡ specs.case_of (specs.node_at self.now node) }
+    {
         match self.get(node) {
             Some(Value::Variant(case, value)) => Some((case, value)),
             _ => None,
@@ -1132,6 +1179,13 @@ impl Decoder {
               → (ns : List ℕ) × (result ≡ Ok ns) × (length ns ≡ length expected.now)
                 × (specs.args_from types.now expected.now values.new ns 0 (length expected.now) ≡ Some (bs, cost))
                 × specs.Grows values.old values.new
+        }
+        ensures same {
+            (vs : _) (nodes0 bs : List ℕ) (cost : ℕ) → self.old.wire ≡ types.now → self.old.arguments ≡ expected.now
+              → specs.WellFormed types.now
+              → specs.args_from types.now expected.now vs nodes0 0 (length expected.now) ≡ Some (bs, cost)
+              → self.old.at ≤ length self.old.input → drop self.old.at self.old.input ≡ bs → cost ≤ self.old.budget
+              → (ns : List ℕ) × (result ≡ Ok ns) × specs.ArgsSame types.now expected.now vs nodes0 values.new ns
         }
     {
         let mut nodes = Vec::new();

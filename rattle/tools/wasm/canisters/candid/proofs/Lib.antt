@@ -101,6 +101,8 @@ from native.List use take-set_of_le, take_of_length-le, take_left
 from Rattle.candid.types use Field
 from Rattle.candid.crate.needs use impl-Types-id_at-returns-goal
 from Rattle.candid.crate.needs use impl-Decoder-arguments-loop-k-init-goal, impl-Decoder-arguments-returns-in_err-node-clause-reads-goal, impl-Decoder-arguments-loop-k-preserved-goal
+from Rattle.candid.crate.needs use impl-Decoder-arguments-returns-clause-same-goal, impl-Decoder-arguments-returns-in_err-node-clause-same-goal
+from Rattle.candid.crate.proofs.Same use args-same
 from Rattle.candid.crate.proofs.Header use args-extend, args-snoc, args-unfold
 from Rattle.candid.crate.needs use impl-Decoder-new-returns-in_err-header-clause-reads-goal, impl-Decoder-new-returns-clause-reads-goal
 from Rattle.candid.crate.proofs.Header use types-ext
@@ -150,6 +152,7 @@ pub mod Leb
 pub mod Sleb
 pub mod Fixed
 pub mod Utf8
+pub mod Same
 from Rattle.core.specs.Numbers.Int use signed
 from RattleGenerated.Prelude use bit_and
 from Rattle.candid.crate.proofs.Fixed use le-low1, le-low2, le-low4, le-low8, sext8, sext16, sext32, sext64
@@ -3826,6 +3829,34 @@ impl-Decoder-arguments-loop-k-init known =
 
 pub impl-Decoder-arguments-returns-in_err-node-clause-reads {𝓁} : impl-Decoder-arguments-returns-in_err-node-clause-reads-goal {𝓁}
 impl-Decoder-arguments-returns-in_err-node-clause-reads known vs nodes0 bs cost h1 h2 h3 h4 h5 h6 h7 =
+    let L = known.loop-k in
+    let T = known.args.types.now in
+    let E = known.args.expected.now in
+    let iv = L.invariant.1 vs nodes0 bs cost h1 h2 h3 h4 h5 h6 h7 in
+    let lt : L.k < length E = omega (known.loop-k-test.is, known.len.ensures.value) in
+    let left : length E - L.k ≡ suc (length E - suc L.k) = omega (lt) in
+    let i5 = iv.5 in
+    let i5' = rw left at i5 in
+    let s = args-step T E vs nodes0 L.k (length E - suc L.k) iv.1 iv.3 i5' in
+    let c0 = sym (args-unfold T E vs nodes0 L.k (length E - suc L.k) s.0 s.1 s.6 s.7) ∙ i5' in
+    let c1 = rw (s.8, s.9) at c0 in
+    let ce : iv.3 ≡ s.4 + s.5 = ap (λ o. elim o [ None ↦ iv.3 | Some z ↦ z.1 ]) (sym c1) in
+    let wa : known.in-Some.field-0.now ≡ s.0 = grind (known.get.ensures.value, known.in-Some.is, s.6) in
+    let d = known.decode-node.ensures.reads vs s.1 s.2 s.3 s.4 iv.12
+      (grind (wa, known.get-2.ensures.value, known.in-Some-get.is, known.deref.ensures.value, iv.13, s.6)) h3
+      (rw wa s.8) (iv.9 ∙ s.10) (omega (iv.11, ce)) in
+    absurd (grind (d.1, known.in_err-node.is))
+
+-- What the arguments read back give through the getters: the same as those written, as their bytes are the same.
+pub impl-Decoder-arguments-returns-clause-same {𝓁} : impl-Decoder-arguments-returns-clause-same-goal {𝓁}
+impl-Decoder-arguments-returns-clause-same known vs nodes0 bs cost h1 h2 h3 h4 h5 h6 h7 =
+    let iv = known.loop-k-2.invariant vs nodes0 bs cost h1 h2 h3 h4 h5 h6 h7 in
+    (known.loop-k.nodes, refl, λ k lt.
+      rw known.end-values (args-same known.args.types.now known.args.expected.now vs known.loop-k.values nodes0 known.loop-k.nodes 0
+        (length known.args.expected.now) bs bs [] [] cost cost h4 iv.1 refl k (omega) (omega (lt))))
+
+pub impl-Decoder-arguments-returns-in_err-node-clause-same {𝓁} : impl-Decoder-arguments-returns-in_err-node-clause-same-goal {𝓁}
+impl-Decoder-arguments-returns-in_err-node-clause-same known vs nodes0 bs cost h1 h2 h3 h4 h5 h6 h7 =
     let L = known.loop-k in
     let T = known.args.types.now in
     let E = known.args.expected.now in

@@ -96,6 +96,33 @@ bytes_of values (Some (Value.Blob first count)) = piece values.bytes first count
 bytes_of values (Some (Value.Principal first count)) = piece values.bytes first count
 bytes_of values _ = None
 
+-- What the other getters give for a node's value: `as_bool`, `as_nat`, `as_int`, `as_opt`, `count` and `as_variant`.
+abbrev pub bool_of : Option Value → Option Bool
+bool_of (Some (Value.Bool b)) = Some b
+bool_of _ = None
+
+abbrev pub nat_of : Option Value → Option ℕ
+nat_of (Some (Value.Nat n)) = Some n
+nat_of _ = None
+
+abbrev pub int_of : Option Value → Option ℤ
+int_of (Some (Value.Int z)) = Some z
+int_of _ = None
+
+abbrev pub opt_of : Option Value → Option (Option ℕ)
+opt_of (Some Value.Absent) = Some None
+opt_of (Some (Value.Present n)) = Some (Some n)
+opt_of _ = None
+
+abbrev pub count_of : Option Value → Option ℕ
+count_of (Some (Value.List first count)) = Some count
+count_of (Some (Value.Record first count)) = Some count
+count_of _ = None
+
+abbrev pub case_of : Option Value → Option (ℕ × ℕ)
+case_of (Some (Value.Variant case item)) = Some (case, item)
+case_of _ = None
+
 -- The fields of the record `node` from the `k`-th on, `left` of them, one after another, each encoded by `e` as
 -- the field's type, as `put_value`'s loop writes them.
 abbrev pub enc_rest :
@@ -251,6 +278,38 @@ enc zero types ty values node = None
 enc (suc fuel) types ty values node =
     enc_value (λ t n. enc fuel types t values n) types values node (shape types ty) (node_at values node)
 
+-- Whether two nodes' values of one shape are the same through the getters, where `rel` says it of the nodes they
+-- name. A `reserved` has no value to tell.
+abbrev pub SameParts : («Type» → ℕ → ℕ → Type 0) → Types → Values → Option Value → Values → Option Value
+    → Result Shape Error → Type 0
+SameParts rel types a v b w (Ok (Shape.Primitive «Type».Reserved)) = ⊤
+SameParts rel types a v b w (Ok (Shape.Primitive t)) =
+    (bool_of v ≡ bool_of w) × (nat_of v ≡ nat_of w) × (int_of v ≡ int_of w) × (bytes_of a v ≡ bytes_of b w)
+SameParts rel types a v b w (Ok (Shape.Opt inner)) =
+    ((opt_of v ≡ Some None) × (opt_of w ≡ Some None))
+    ⊎ ((i : ℕ) × (j : ℕ) × (opt_of v ≡ Some (Some i)) × (opt_of w ≡ Some (Some j)) × rel inner i j)
+SameParts rel types a v b w (Ok (Shape.Vec inner)) =
+    ((p : List ℕ) × (bytes_of a v ≡ Some p) × (bytes_of b w ≡ Some p))
+    ⊎ ((count : ℕ) × (count_of v ≡ Some count) × (count_of w ≡ Some count)
+        × ((k : ℕ) → k < count
+            → (i : ℕ) × (j : ℕ) × (item_of a v k ≡ Some i) × (item_of b w k ≡ Some j) × rel inner i j))
+SameParts rel types a v b w (Ok (Shape.Record first count)) =
+    (count_of v ≡ Some count) × (count_of w ≡ Some count)
+    × ((k : ℕ) → k < count
+        → (f : Field) × (i : ℕ) × (j : ℕ) × (field_at types first k ≡ Ok f) × (item_of a v k ≡ Some i)
+          × (item_of b w k ≡ Some j) × rel f.ty i j)
+SameParts rel types a v b w (Ok (Shape.Variant first count)) =
+    (case : ℕ) × (f : Field) × (i : ℕ) × (j : ℕ) × (field_at types first case ≡ Ok f)
+    × (case_of v ≡ Some (case, i)) × (case_of w ≡ Some (case, j)) × rel f.ty i j
+SameParts rel types a v b w (Err e) = ⊥
+
+-- The value `n` of `a` and the value `m` of `b`, both of the type `ty`, are the same through the getters, down to
+-- `fuel` levels of nesting.
+abbrev pub Same : ℕ → Types → «Type» → Values → ℕ → Values → ℕ → Type 0
+Same zero types ty a n b m = ⊥
+Same (suc fuel) types ty a n b m =
+    SameParts (λ t i j. Same fuel types t a i b j) types a (node_at a n) b (node_at b m) (shape types ty)
+
 -- `after` holds all that `before` holds, and perhaps more at the end of each list.
 abbrev pub Grows : Values → Values → Type 0
 Grows before after =
@@ -276,6 +335,19 @@ abbrev pub Increasing : Types → ℕ → ℕ → Type 0
 Increasing types first count =
     (i j : ℕ) (a b : Field) → i < j → j < count → field_at types first i ≡ Ok a → field_at types first j ≡ Ok b
       → a.id < b.id
+
+-- A record's and a variant's shape, for the contracts.
+abbrev pub record_shape : ℕ → ℕ → Result Shape Error
+record_shape first count = Ok (Shape.Record first count)
+
+abbrev pub variant_shape : ℕ → ℕ → Result Shape Error
+variant_shape first count = Ok (Shape.Variant first count)
+
+abbrev pub blob_of : ℕ → ℕ → Value
+blob_of first count = Value.Blob first count
+
+abbrev pub absent : Value
+absent = Value.Absent
 
 abbrev pub text_type : «Type»
 text_type = «Type».Text
@@ -448,6 +520,13 @@ args_from types args values nodes k (suc left) = elim (get_elem? args k) [
       | Some n ↦ join (enc 65 types t values n) (args_from types args values nodes (suc k) left)
       ]
   ]
+
+-- Each argument's value in `a`, by `ns`, is the same through the getters as in `b`, by `ms`.
+abbrev pub ArgsSame : Types → List «Type» → Values → List ℕ → Values → List ℕ → Type 0
+ArgsSame types args a ns b ms =
+    (k : ℕ) → k < length args
+      → (t : «Type») × (n : ℕ) × (m : ℕ) × (get_elem? args k ≡ Some t) × (get_elem? ns k ≡ Some n)
+        × (get_elem? ms k ≡ Some m) × Same 65 types t a n b m
 
 -- The primitive types by their codes, `-1` first: `-18` to `-23` are none.
 abbrev pub primitives : List (Option «Type»)
