@@ -116,6 +116,8 @@ PROGRAMS = [
     ("byte_order", 75),
     ("rotates_narrow", 76),
     ("signed_edges", 77),
+    # The intrinsic `Select` (NOTES-select.md)
+    ("selects", 89),
 ]
 
 # Programs whose statics are built by a `const fn`.
@@ -234,6 +236,8 @@ WASM = [name for name, _ in PROGRAMS[:17]] + [
     "checked_mul",
     "saturating_all",
     "carrying",
+    # The intrinsic `Select` (NOTES-select.md)
+    "selects",
 ]
 
 [
