@@ -1764,3 +1764,46 @@ the tool and its encoder changed with the ledger branch (305 at H5; the six more
 upgrades'). `tests/check.sh`: 397 ok. `canisters/check.sh`: 2852 ok, none failed (2340 at H5; the 512 more are the
 canisters that the ledger branch's merge brought, and no line of `../cases.txt` changed here). DFINITY's suite:
 8/8 on the release module. The 21 planted mistakes were run again on this tip, with the same outcomes.
+
+### A trial with Candid's builders' lemmas (after H6)
+
+"What it needed from Candid (H5)" named two things that would shorten the shell. The Candid session has written
+both: `candid/lemmas/Building.antt` on `wasm-backend-candid-builders` at `8d9ec500a`, which is in no branch of the
+ledger's. For this trial that commit was merged into a local copy of this branch, and the writers' proofs were
+written again on it. None of it is kept here: this branch has neither the lemmas nor the trial's lines.
+
+They fit as they are. The first attempt passed the prover's trial.
+
+- **A builder's node.** `Made`, `MadeBytes` and `MadeItems` are what the builders ensure, word for word, so a
+  builder's fact goes to `nat-made`, `text-made`, `blob-made`, `principal-made`, `null-made`, `none-made`,
+  `some-made`, `variant-made`, `list-made` and `record-made` as it is, and to `made-grows`, `bytes-grows` and
+  `items-grows` for `Grows`. The shell's ten lemmas of `proofs/Writers.antt` go.
+- **`record_named`.** `named-built` takes `record_named`'s clause `fills` as it is, once it is given the place and
+  the count of the record's fields. For the three records of two fields (the account, the standard, the
+  `GenericError`) the two tests, `names` and `in_places`, are `refl` under the interface's table, whatever the
+  order of the entries in the source. The shell's sections on a record of one and of two named fields go.
+- **A helper that takes the type as an argument.** `one_field` builds a record of one `nat` field for the type and
+  the name that it is given, so there the tests don't compute. Its contract's hypothesis, `specs.OneField`, was
+  restated as the two tests (`names types first 1 (hash_of name ∷ []) ≡ true`, and `in_places` of one tree giving
+  that tree), which its five callers prove by `refl`; `named-built` is then called with the table as it is. That
+  changes a spec of the shell, not a lemma of Candid's. `specs/Lib.antt` then names `names` and `in_places`, which
+  are in `candid/lemmas/`.
+
+| | Before | In the trial |
+|---|---|---|
+| `proofs/Writers.antt` | 454 lines | 78 |
+| `proofs/Lib.antt` | 1165 lines | 1209 |
+
+So 332 lines of proof fewer. What stays in `Writers.antt` is the shell's own: `zero-step`, `cased` (now three
+lines on `variant-made`), the interface's cases, and `one-case`. The calls in `proofs/Lib.antt` grew by 44 lines:
+the shell's lemmas gave `Holds` and `Grows` at once, and Candid's are two calls, the second with the node's
+`Value` written out.
+
+Checked on the trial's tree: the prover's trial and `bazel build //tools/wasm/canisters/...` pass; the ledger's
+module is the same bytes (`cmp`); H5's 26 planted mistakes have the same outcomes, 25 refused and the writer that
+fails always passing. Not run there: `bazel test`, the two `check.sh` and DFINITY's suite, as no code changed.
+
+Nothing has to change in Candid's statements. Two things would shorten a caller, neither needed: `made-grows`,
+`bytes-grows` and `items-grows` could take the node, the `Value` and the bytes or items as implicit arguments, as
+the `Made` that they are given fixes them; and `received-more` in `candid/lemmas/` (above).
+
