@@ -192,6 +192,7 @@ from Rattle.candid.specs.Lemmas.Reading use code-opt, code-vec, entries-done, en
 from Rattle.candid.specs.Lemmas.Numbers use flag-more, le-more, means-ok, put-bits, sleb-more', uleb-more, unsigned-bits
 pub mod Message
 pub mod Arguments
+pub mod Building
 pub mod Ledger
 
 pub ruleset default_tactic = (auto, append-nil, append_assoc)

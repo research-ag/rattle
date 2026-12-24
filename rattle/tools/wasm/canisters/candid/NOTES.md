@@ -521,7 +521,8 @@ model in Candid's repository:
 - `reserved`, a missing option and `null` are three trees, where the model has one value, since the decoder gives three
   different nodes.
 - Reading and fitting have fuel, a number of levels, where the model has relations. `received-more`
-  (`proofs/Message.antt`) proves that a message which gives trees gives the same ones with more fuel.
+  (`lemmas/Fuel.antt`) proves that a message which gives trees gives the same ones with more fuel, and `received-same`
+  that any two fuels which are enough give the same trees, so a caller can name one tree for all of them.
 - At an option without an end, `type T = opt T`, a `nat` fits at no fuel (`endless-undefined`). The decoder refuses
   it by its depth limit.
 - The types that the crate can't express, `func`, `service` and later ones, can be sent but not expected.
@@ -740,6 +741,32 @@ Refused too, but at a name or a case that moved, so they say less: an empty list
 empty blob as a list; an empty list as a blob at any type. In the specification: an expected blob that stays a list; a blob at `vec nat16`; a blob without its bytes; a
 blob held by a text. A change of a comment passes, in both.
 
+## A value built, and the tree it holds
+
+`lemmas/Building.antt`, for a canister's proof that its reply is a message of a certain value. The builders' contracts say
+which node they add; these lemmas go from there to `Holds`, without a look into `Values`.
+
+- **A builder's node holds its tree.** One lemma for each builder: `null-made`, `boolean-made`, `nat-made`, `int-made`,
+  `text-made`, `blob-made`, `principal-made`, `none-made`, `some-made`, `variant-made`, `list-made` and `record-made`. Each
+  takes the builder's `ensures` as it is (`Made`, `MadeBytes` or `MadeItems`) and, where the value has parts, that these are
+  held. What was there before stays: `made-grows`, `bytes-grows` and `items-grows`, with `holds-grows` of
+  `lemmas/Holding.antt`. These three find the node, its value and what it adds from the `ensures` that they are given.
+- **`Fills` for names that are written out.** `names-fill` gives it from a test, `names`: the fields' ids rise, no name comes
+  twice, each is a field's, and each field has one. The nodes have to be below 2^64 - 1, which the builders ensure.
+- **`record_named` in one step.** `named-built` takes the names, the nodes, the trees that these hold, and the clause that
+  `record_named` ensures. It gives the node, and that it holds the trees in the order of the fields (`in_places`). For a
+  table that is written out, both computations are `refl`.
+
+`proofs/Building.antt` has examples. A crate of its own, not kept, had a function that builds a text, a number and a record
+of the two with `record_named`, and its proof was these lemmas alone. Refused there: the two nodes swapped in the code; a
+name that is no field's; a field left out; another number claimed; the trees in the order of the names.
+
+The ledger's shell has tried them on its replies, not kept in this branch: they fit as they are, `Writers.antt` goes from
+454 lines to 78, and the `refl`s of `named-built` compute over its table of 23 entries and 41 fields without a visible cost.
+
+No code changed. `variant-made` takes the case's index as it is: that the index is the right one for a name is
+`position`'s contract.
+
 ## Checks
 
 No contract or proof changes a module: at each step the ledger's module over `candid.unproved` was the same bytes, on
@@ -753,8 +780,8 @@ refuses 136 messages that Candid reads: with a float where one is expected (116)
 bits, or more bytes than those need (19); and one that reaches the depth limit before it fails to fit an `opt`. Before
 the types below were read it refused 188 more.
 
-On this branch, with `wasm-backend` at 8956df5a4 merged and each stage's wall time: `bazel test //tools/wasm/...` 311 pass
-(9 s, most of them cached); then at the same time `tests/check.sh` 397 ok (34 s) and `canisters/check.sh` 2179 ok (96 s).
+On this branch, with `wasm-backend` at 6d948cf35 and each stage's wall time: `bazel test //tools/wasm/...` 311 pass
+(9 s, most of them cached); then at the same time `tests/check.sh` 397 ok (17 s) and `canisters/check.sh` 2179 ok (68 s).
 
 The demo's modules before `wasm-opt`, by the changes of the code:
 
@@ -768,9 +795,6 @@ The demo's modules before `wasm-opt`, by the changes of the code:
 
 ## For `BACKEND.md`
 
-It has what this crate's first readers and `vectors-spec.sh` need. New on this branch:
-
-- The whole decoder is proved against the specification of a message, not only its first readers: values (F5, F6), and
-  `Decoder::new` and `arguments` for a whole message (F7). A caller has to show that its own type table is `Sound`; the
-  crate has the lemmas for that. When an error is one of a limit is not covered.
-- No canister's proof in `wasm-backend` uses this yet.
+It has what the decoder's proof needs. New on this branch: lemmas for a caller that builds a value (`lemmas/Building.antt`),
+from the builders' contracts to the tree that a node holds, and `lemmas/Fuel.antt`, by which the specification gives one
+tree for every fuel that is enough. No code changed, and no canister in `wasm-backend` uses them yet.
