@@ -791,6 +791,24 @@ has a float's value here, as no node holds one.
 `enc-sent` that it is sent and read back. Refused there: a text that isn't known to be UTF-8; a `nat8` below 2^9; another
 number received; one level of depth for a record, which takes two; ids that aren't known to rise.
 
+## What a receiver gets has its type
+
+`lemmas/Received.antt`, for a canister that keeps what it was sent and sends it back later: it has the facts that
+`enc-sent` needs.
+
+- **`taken-typed`**: if `taken` gives trees from the arguments' bytes, each is `Typed` as the type expected in its place,
+  one level deeper than the fuel. It asks that every byte is below 256, `Bytes`, which `grind` proves of a slice of `u8`,
+  and nothing of either table. It says nothing of `Small`: a `nat` can be larger than 64 bits in a message, though
+  the decoder refuses those.
+- **One level deeper**, as a missing field is `null` or absent without a value to read, also where the fuel is at its end.
+- **Taking a tree apart**: `record-tree`, `field-tree`, `fields-end`, `text-tree`, `principal-tree` and `nat8-tree` go from
+  `Typed` at a tree that is a variable to the form that it has.
+- `lemmas/Rest.antt`: what a reader of the specification leaves unread is still bytes, for each reader.
+
+`proofs/Received.antt` takes a record of a `nat8` and a text apart. The same in a crate of its own, not kept, proved it of a
+function's `&[u8]`. Refused there: a `nat8` below 2^7; bytes that can be 256; a `nat16` expected, claimed below 2^8; a table
+whose record has one field, claimed to give two.
+
 ## Checks
 
 No contract or proof changes a module: at each step the ledger's module over `candid.unproved` was the same bytes, on
@@ -821,5 +839,5 @@ The demo's modules before `wasm-opt`, by the changes of the code:
 
 It has what the decoder's proof needs, the lemmas for a caller that builds a value (`lemmas/Building.antt`), and
 `lemmas/Fuel.antt`, by which the specification gives one tree for every fuel that is enough. New on this branch:
-`lemmas/Sent.antt`, by which a value that has its type is sent and read back. No code changed, and no canister in
-`wasm-backend` uses it yet.
+`lemmas/Sent.antt`, by which a value that has its type is sent and read back, and `lemmas/Received.antt`, by which what a
+receiver gets has its type. No code changed, and no canister in `wasm-backend` uses them yet.

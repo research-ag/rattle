@@ -1,0 +1,503 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- What a receiver gets has the type that it expects: `taken-typed`.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use Bool, Err, List, None, Ok, Option, Result, Some, [], cond, eqb, false, inl, inr, leb,
+    length, ltb, refl, true, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌⊎◌
+from RattleIntegers.Integer use negsuc, pos, ℤ
+from native.Bool use eqb-eq-true_iff, ltb-eq-true_iff
+from native.List use drop, get_elem?, get_elem?-eq-none, take
+from native.Nat use pow-add
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.candid.specs use ⊤, field_at, fits, is_byte, shape, utf8
+from Rattle.candid.specs.Lemmas.Fitting use find-sound
+from Rattle.candid.specs.Lemmas.Header use some-inj
+from Rattle.candid.specs.Lemmas.Reading use and-some, if-some
+from Rattle.candid.specs.Lemmas.Rest use Bytes, bytes-tail, keeps-uleb, keeps-value
+from Rattle.candid.specs.Lemmas.Sent use byte-is, not-byte
+from Rattle.candid.specs.Lemmas.Sleb use bool-cases
+from Rattle.candid.specs.Lemmas.Sound use provided-is
+from Rattle.candid.specs.Lemmas.Typed use Leaf, Typed, TypedFields, TypedItems, TypedShape
+from Rattle.candid.specs.Message use Fit, Read, as_blob, Tree, Trees, and_then, as_list, byte_items, find_id, fit,
+    fit_args, fit_case, fit_field, fit_fields, fit_items, fit_opt, fit_primitive, fit_shape, fit_then, kept, missing,
+    of_le, optional, provided, rank, read_args, read_blob, read_byte, read_bytes, read_fields, read_items,
+    read_primitive, read_principal, read_shape, read_sleb, read_text, read_uleb, read_value, signed_of, taken, tree_at
+from Rattle.candid.types use Service as KindService
+from Rattle.candid.types use Error, Field, Shape, Types, «Type»
+
+-- ---- Numbers of a fixed size
+
+of-le-lt : (n : ℕ) (bs : List ℕ) → Bytes bs → of_le (take n bs) < 2 ^ (8 * n)
+of-le-lt zero bs b = omega
+of-le-lt (suc n) [] b = let p : 0 < 2 ^ (8 * suc n) = grind in p
+of-le-lt (suc n) (x ∷ bs) b =
+    let one : x < 256 = b 0 x refl in
+    let more = of-le-lt n bs (bytes-tail x bs b) in
+    let e : 2 ^ (8 * suc n) ≡ 2 ^ (8 * n) * 256 = ap (λ k. 2 ^ k) (omega) ∙ pow-add 2 (8 * n) 8 in
+    rw e (omega (one, more))
+
+signed-fits : (half whole u : ℕ) → whole ≡ half + half → u < whole
+  → ((n : ℕ) × (cond (ltb u half) (pos u) (negsuc (whole - 1 - u)) ≡ pos n) × (ltb n half ≡ true))
+    ⊎ ((n : ℕ) × (cond (ltb u half) (pos u) (negsuc (whole - 1 - u)) ≡ negsuc n) × (ltb n half ≡ true))
+signed-fits half whole u w lt = elim (bool-cases (ltb u half)) [
+    inl t ↦ inl (u, rw t refl, t)
+  | inr f ↦ let ge : half ≤ u = grind (f) in inr (whole - 1 - u, rw f refl, (ltb-eq-true_iff (whole - 1 - u) half).1 (omega (w, lt, ge)))
+  ]
+
+fits-of : (bits : ℕ) (z : ℤ) → ((n : ℕ) × (z ≡ pos n) × (ltb n (2 ^ bits) ≡ true)) ⊎ ((n : ℕ) × (z ≡ negsuc n) × (ltb n (2 ^ bits) ≡ true))
+  → fits bits z ≡ true
+fits-of bits z (inl a) = rw a.1 a.2
+fits-of bits z (inr a) = rw a.1 a.2
+
+-- ---- What is read at a primitive type is of it
+
+read-taken : (n : ℕ) (bs : List ℕ) (r : List ℕ × List ℕ) → read_bytes n bs ≡ Some r → take n bs ≡ r.0
+read-taken n bs r h = ap (λ p. p.0) (some-inj (take n bs, drop n bs) r (if-some (leb n (length bs)) (Some (take n bs, drop n bs)) r h))
+
+mapped : {A : Type 0} (o : Read A) (g : A → Tree) (v : Tree) (rest : List ℕ) → and_then {B = Tree × List ℕ} o (λ r. Some (g r.0, r.1)) ≡ Some (v, rest)
+  → (r : A × List ℕ) × (o ≡ Some r) × (g r.0 ≡ v)
+mapped o g v rest h = let a = and-some o (λ r. Some (g r.0, r.1)) (v, rest) h in
+    (a.0, a.1, ap (λ p. p.0) (some-inj (g a.0.0, a.0.1) (v, rest) a.2))
+
+nat-lt : (n : ℕ) (bs : List ℕ) (v : Tree) (rest : List ℕ) → Bytes bs
+  → and_then {B = Tree × List ℕ} (read_bytes n bs) (λ r. Some (Tree.Nat (of_le r.0), r.1)) ≡ Some (v, rest)
+  → (x : ℕ) × (v ≡ Tree.Nat x) × (x < 2 ^ (8 * n))
+nat-lt n bs v rest b h =
+    let a = mapped (read_bytes n bs) (λ p. Tree.Nat (of_le p)) v rest h in
+    (of_le a.0.0, sym a.2, subst (λ p. of_le p < 2 ^ (8 * n)) (read-taken n bs a.0 a.1) (of-le-lt n bs b))
+
+int-lt : (n : ℕ) (bs : List ℕ) (v : Tree) (rest : List ℕ) → Bytes bs
+  → and_then {B = Tree × List ℕ} (read_bytes n bs) (λ r. Some (Tree.Int (signed_of n (of_le r.0)), r.1)) ≡ Some (v, rest)
+  → (x : ℕ) × (v ≡ Tree.Int (signed_of n x)) × (x < 2 ^ (8 * n))
+int-lt n bs v rest b h =
+    let a = mapped (read_bytes n bs) (λ p. Tree.Int (signed_of n (of_le p))) v rest h in
+    (of_le a.0.0, sym a.2, subst (λ p. of_le p < 2 ^ (8 * n)) (read-taken n bs a.0 a.1) (of-le-lt n bs b))
+
+principal-short : (bs : List ℕ) (r : List ℕ × List ℕ) → read_principal bs ≡ Some r → leb (length r.0) 29 ≡ true
+principal-short bs r h =
+    let a = and-some (read_byte bs) _ r h in
+    let b = and-some (read_uleb a.0.1) _ r (if-some _ _ r a.2) in
+    let few = provided-is (leb b.0.0 29) (read_bytes b.0.0 b.0.1) r b.2 in
+    let got = if-some (leb b.0.0 29) (read_bytes b.0.0 b.0.1) r b.2 in
+    let e = read-taken b.0.0 b.0.1 r got in
+    let l : length (take b.0.0 b.0.1) ≤ b.0.0 = take-short b.0.0 b.0.1 in
+    let few' : b.0.0 ≤ 29 = grind (few) in
+    let m : length r.0 ≤ 29 = subst (λ p. length p ≤ 29) e (omega (l, few')) in
+    grind (m)
+  where
+    take-short : (n : ℕ) (l : List ℕ) → length (take n l) ≤ n
+    take-short zero l = omega
+    take-short (suc n) [] = omega
+    take-short (suc n) (x ∷ l) = let i = take-short n l in omega (i)
+
+leaf-read : (t : «Type») (bs : List ℕ) (v : Tree) (rest : List ℕ) → Bytes bs → read_primitive t bs ≡ Some (v, rest) → Leaf t v
+leaf-read «Type».Null bs v rest b h = let e : Tree.Null ≡ v = ap (λ p. p.0) (some-inj _ _ h) in rw (← e) tt
+leaf-read «Type».Reserved bs v rest b h = let e : Tree.Reserved ≡ v = ap (λ p. p.0) (some-inj _ _ h) in rw (← e) tt
+leaf-read «Type».Bool bs v rest b h =
+    let a = and-some (read_byte bs) (λ r. provided (leb r.0 1) (Some (Tree.Boolean (eqb r.0 1), r.1))) (v, rest) h in
+    let e : Tree.Boolean (eqb a.0.0 1) ≡ v = ap (λ p. p.0) (some-inj _ _ (if-some _ _ (v, rest) a.2)) in rw (← e) tt
+leaf-read «Type».Nat bs v rest b h = let a = mapped (read_uleb bs) (λ n. Tree.Nat n) v rest h in rw (← a.2) tt
+leaf-read «Type».Int bs v rest b h = let a = mapped (read_sleb bs) (λ n. Tree.Int n) v rest h in rw (← a.2) tt
+leaf-read «Type».Float32 bs v rest b h = let a = mapped (read_bytes 4 bs) (λ n. Tree.Float n) v rest h in rw (← a.2) tt
+leaf-read «Type».Float64 bs v rest b h = let a = mapped (read_bytes 8 bs) (λ n. Tree.Float n) v rest h in rw (← a.2) tt
+leaf-read «Type».Text bs v rest b h =
+    let a = mapped (read_text bs) (λ p. Tree.Text p) v rest h in
+    let c = and-some (read_blob bs) (λ r. provided (utf8 r.0) (Some r)) a.0 a.1 in
+    let e = some-inj c.0 a.0 (if-some (utf8 c.0.0) (Some c.0) a.0 c.2) in
+    rw (← a.2, ← e) (provided-is (utf8 c.0.0) (Some c.0) a.0 c.2)
+leaf-read «Type».Principal bs v rest b h =
+    let a = mapped (read_principal bs) (λ p. Tree.Principal p) v rest h in rw (← a.2) (principal-short bs a.0 a.1)
+leaf-read «Type».Nat8 bs v rest b h = let a = nat-lt 1 bs v rest b h in rw a.1 ((ltb-eq-true_iff a.0 (2 ^ 8)).1 a.2)
+leaf-read «Type».Nat16 bs v rest b h = let a = nat-lt 2 bs v rest b h in rw a.1 ((ltb-eq-true_iff a.0 (2 ^ 16)).1 a.2)
+leaf-read «Type».Nat32 bs v rest b h = let a = nat-lt 4 bs v rest b h in rw a.1 ((ltb-eq-true_iff a.0 (2 ^ 32)).1 a.2)
+leaf-read «Type».Nat64 bs v rest b h = let a = nat-lt 8 bs v rest b h in rw a.1 ((ltb-eq-true_iff a.0 (2 ^ 64)).1 a.2)
+leaf-read «Type».Int8 bs v rest b h =
+    let a = int-lt 1 bs v rest b h in rw a.1 (fits-of 7 (signed_of 1 a.0) (signed-fits (2 ^ 7) (2 ^ 8) a.0 refl a.2))
+leaf-read «Type».Int16 bs v rest b h =
+    let a = int-lt 2 bs v rest b h in rw a.1 (fits-of 15 (signed_of 2 a.0) (signed-fits (2 ^ 15) (2 ^ 16) a.0 refl a.2))
+leaf-read «Type».Int32 bs v rest b h =
+    let a = int-lt 4 bs v rest b h in rw a.1 (fits-of 31 (signed_of 4 a.0) (signed-fits (2 ^ 31) (2 ^ 32) a.0 refl a.2))
+leaf-read «Type».Int64 bs v rest b h =
+    let a = int-lt 8 bs v rest b h in rw a.1 (fits-of 63 (signed_of 8 a.0) (signed-fits (2 ^ 63) (2 ^ 64) a.0 refl a.2))
+leaf-read «Type».Empty bs v rest b h = absurd (cc h)
+leaf-read («Type».At i) bs v rest b h = absurd (cc h)
+
+abbrev found : Field → Result Field Error
+found f = Ok f
+
+field-inj : (a b : Field) → found a ≡ found b → a ≡ b
+field-inj a b h = cc h
+
+-- ---- The parts of a value that was read were read
+
+-- `v` was read from some bytes, as the type `t` of the message's table.
+abbrev WasRead : Types → «Type» → Tree → Type 0
+WasRead W t v = (fuel : ℕ) × (bs : List ℕ) × (rest : List ℕ) × Bytes bs × (read_value fuel W t bs ≡ Some (v, rest))
+
+-- The same one level down, as the shape `s`.
+abbrev HasShape : Types → Result Shape Error → Tree → Type 0
+HasShape W s v = (fuel : ℕ) × (bs : List ℕ) × (rest : List ℕ) × Bytes bs × (read_shape (λ t b. read_value fuel W t b) W s bs ≡ Some (v, rest))
+
+opened : (W : Types) (t : «Type») (v : Tree) → WasRead W t v → HasShape W (shape W t) v
+opened W t v (zero, bs, rest, b, h) = absurd (cc h)
+opened W t v (suc fuel, bs, rest, b, h) = (fuel, bs, rest, b, h)
+
+inner-read : (W : Types) (inner : «Type») (v : Tree) → HasShape W (Ok (Shape.Opt inner)) (Tree.Present v) → WasRead W inner v
+inner-read W inner v (fuel, bs, rest, b, h) = go bs b h
+  where
+    go : (bs : List ℕ) → Bytes bs → read_shape (λ t b. read_value fuel W t b) W (Ok (Shape.Opt inner)) bs ≡ Some (Tree.Present v, rest)
+      → WasRead W inner v
+    go [] b h = absurd (cc h)
+    go (x ∷ bs) b h = elim (bool-cases (eqb x 0)) [
+        inl t ↦ absurd (cc (rw t at h))
+      | inr f ↦
+          let a = mapped (read_value fuel W inner bs) (λ w. Tree.Present w) (Tree.Present v) rest (if-some (eqb x 1) _ _ (rw f at h)) in
+          let e : a.0.0 ≡ v = cc a.2 in
+          (fuel, bs, a.0.1, bytes-tail x bs b, a.1 ∙ ap (λ w. Some (w, a.0.1)) e)
+      ]
+
+abbrev AllRead : Types → «Type» → Trees → Type 0
+AllRead W t Trees.End = ⊤
+AllRead W t (Trees.More v vs) = WasRead W t v × AllRead W t vs
+
+mapped-all : {A : Type 0} (o : Read A) (g : A → Trees) (v : Trees) (rest : List ℕ)
+  → and_then {B = Trees × List ℕ} o (λ r. Some (g r.0, r.1)) ≡ Some (v, rest) → (r : A × List ℕ) × (o ≡ Some r) × (g r.0 ≡ v)
+mapped-all o g v rest h = let a = and-some o (λ r. Some (g r.0, r.1)) (v, rest) h in
+    (a.0, a.1, ap (λ p. p.0) (some-inj (g a.0.0, a.0.1) (v, rest) a.2))
+
+items-read : (fuel : ℕ) (W : Types) (t : «Type») (n : ℕ) (bs : List ℕ) (vs : Trees) (rest : List ℕ) → Bytes bs
+  → read_items (λ b. read_value fuel W t b) n bs ≡ Some (vs, rest) → AllRead W t vs
+items-read fuel W t zero bs vs rest b h = let e : Trees.End ≡ vs = ap (λ p. p.0) (some-inj _ _ h) in rw (← e) tt
+items-read fuel W t (suc n) bs vs rest b h =
+    let a = and-some (read_value fuel W t bs) _ (vs, rest) h in
+    let c = mapped-all (read_items (λ b. read_value fuel W t b) n a.0.1) (λ ws. Trees.More a.0.0 ws) vs rest a.2 in
+    rw (← c.2) ((fuel, bs, a.0.1, b, a.1), items-read fuel W t n a.0.1 c.0.0 c.0.1 (keeps-value fuel W t bs a.0 b a.1) c.1)
+
+list-read : (W : Types) (t : «Type») (vs : Trees) → HasShape W (Ok (Shape.Vec t)) (Tree.Vec vs) → AllRead W t vs
+list-read W t vs (fuel, bs, rest, b, h) =
+    let a = and-some (read_uleb bs) _ (Tree.Vec vs, rest) h in
+    let c = mapped (read_items (λ b. read_value fuel W t b) a.0.0 a.0.1) (λ ws. Tree.Vec ws) (Tree.Vec vs) rest a.2 in
+    let e : c.0.0 ≡ vs = cc c.2 in
+    items-read fuel W t a.0.0 a.0.1 vs c.0.1 (keeps-uleb bs a.0 b a.1) (c.1 ∙ ap (λ w. Some (w, c.0.1)) e)
+
+-- The tree at a field's place was read as the field's type.
+fields-read : (fuel : ℕ) (W : Types) (first k left : ℕ) (bs : List ℕ) (vs : Trees) (rest : List ℕ) → Bytes bs
+  → read_fields (λ t b. read_value fuel W t b) W first k left bs ≡ Some (vs, rest)
+  → (j : ℕ) (g : Field) (v : Tree) → field_at W first (k + j) ≡ Ok g → tree_at vs j ≡ Some v → WasRead W g.ty v
+fields-read fuel W first k zero bs vs rest b h j g v f at =
+    let e : Trees.End ≡ vs = ap (λ p. p.0) (some-inj _ _ h) in absurd (cc (rw (← e) at at))
+fields-read fuel W first k (suc left) bs vs rest b h j g v f at =
+    go (λ cs c us s q i. fields-read fuel W first (suc k) left cs us s c q i g v) (field_at W first k) refl j f at
+  where
+    go : ((cs : List ℕ) → Bytes cs → (us : Trees) (s : List ℕ) → read_fields (λ t b. read_value fuel W t b) W first (suc k) left cs ≡ Some (us, s)
+        → (i : ℕ) → field_at W first (suc k + i) ≡ Ok g → tree_at us i ≡ Some v → WasRead W g.ty v)
+      → (o : Result Field Error) → field_at W first k ≡ o
+      → (j : ℕ) → field_at W first (k + j) ≡ Ok g → tree_at vs j ≡ Some v → WasRead W g.ty v
+    go ih (Err x) q j f at = absurd (cc (rw q at h))
+    go ih (Ok p) q j f at =
+        let h2 : and_then (read_value fuel W p.ty bs) (λ v. and_then (read_fields (λ t b. read_value fuel W t b) W first (suc k) left v.1) (λ vs.
+              Some (Trees.More v.0 vs.0, vs.1))) ≡ Some (vs, rest) = rw q at h in
+        let a = and-some (read_value fuel W p.ty bs) _ (vs, rest) h2 in
+        let c = mapped-all (read_fields (λ t b. read_value fuel W t b) W first (suc k) left a.0.1) (λ ws. Trees.More a.0.0 ws) vs rest a.2 in
+        place ih p q a.0.0 a.0.1 a.1 c.0.0 c.0.1 c.1 j f (rw (← c.2) at at)
+      where
+        place : ((cs : List ℕ) → Bytes cs → (us : Trees) (s : List ℕ) → read_fields (λ t b. read_value fuel W t b) W first (suc k) left cs ≡ Some (us, s)
+            → (i : ℕ) → field_at W first (suc k + i) ≡ Ok g → tree_at us i ≡ Some v → WasRead W g.ty v)
+          → (p : Field) → field_at W first k ≡ Ok p → (x : Tree) (next : List ℕ) → read_value fuel W p.ty bs ≡ Some (x, next)
+          → (us : Trees) (s : List ℕ) → read_fields (λ t b. read_value fuel W t b) W first (suc k) left next ≡ Some (us, s)
+          → (j : ℕ) → field_at W first (k + j) ≡ Ok g → tree_at (Trees.More x us) j ≡ Some v → WasRead W g.ty v
+        place ih p q x next r us s rs zero f at =
+            let z : k + 0 ≡ k = omega in
+            let pg : p ≡ g = field-inj p g (sym q ∙ (rw z at f)) in
+            rw (← pg) (fuel, bs, next, b, r ∙ ap (λ w. Some (w, next)) (some-inj x v at))
+        place ih p q x next r us s rs (suc i) f at =
+            let m : k + suc i ≡ suc k + i = omega in
+            ih next (keeps-value fuel W p.ty bs (x, next) b r) us s rs i (rw m at f) at
+
+record-read : (W : Types) (first count : ℕ) (vs : Trees) → HasShape W (Ok (Shape.Record first count)) (Tree.Record vs)
+  → (j : ℕ) (g : Field) (v : Tree) → field_at W first j ≡ Ok g → tree_at vs j ≡ Some v → WasRead W g.ty v
+record-read W first count vs (fuel, bs, rest, b, h) j g v f at =
+    let c = mapped (read_fields (λ t b. read_value fuel W t b) W first 0 count bs) (λ ws. Tree.Record ws) (Tree.Record vs) rest h in
+    let e : c.0.0 ≡ vs = cc c.2 in
+    let z : 0 + j ≡ j = omega in
+    fields-read fuel W first 0 count bs vs c.0.1 b (c.1 ∙ ap (λ w. Some (w, c.0.1)) e) j g v (rw z f) at
+
+abbrev told : Tree × List ℕ → Read Tree
+told r = Some r
+
+case-read : (W : Types) (first count case : ℕ) (v : Tree) → HasShape W (Ok (Shape.Variant first count)) (Tree.Variant case v)
+  → (g : Field) → field_at W first case ≡ Ok g → WasRead W g.ty v
+case-read W first count case v (fuel, bs, rest, b, h) g f =
+    let a = and-some (read_uleb bs) _ (Tree.Variant case v, rest) h in
+    go a.0.0 a.0.1 (keeps-uleb bs a.0 b a.1) (if-some (ltb a.0.0 count) _ _ a.2) (field_at W first a.0.0) refl
+  where
+    go : (c : ℕ) (cs : List ℕ) → Bytes cs → elim (field_at W first c) [
+          Err _ ↦ None
+        | Ok f ↦ and_then (read_value fuel W f.ty cs) (λ v. Some (Tree.Variant c v.0, v.1)) ] ≡ told (Tree.Variant case v, rest)
+      → (o : Result Field Error) → field_at W first c ≡ o → WasRead W g.ty v
+    go c cs k h (Err x) q = absurd (cc (rw q at h))
+    go c cs k h (Ok p) q =
+        let d = mapped (read_value fuel W p.ty cs) (λ w. Tree.Variant c w) (Tree.Variant case v) rest (rw q at h) in
+        let e : (c ≡ case) × (d.0.0 ≡ v) = (cc d.2, cc d.2) in
+        let pg : p ≡ g = field-inj p g (sym q ∙ (rw e.0 f)) in
+        rw (← pg) (fuel, cs, d.0.1, k, d.1 ∙ ap (λ w. Some (w, d.0.1)) e.1)
+
+-- ---- What fits has the type that is expected
+
+then-fits : {A B : Type 0} (o : Fit A) (f : A → Fit B) (y : B) → fit_then o f ≡ Fit.Fits y → (x : A) × (o ≡ Fit.Fits x) × (f x ≡ Fit.Fits y)
+then-fits (Fit.Fits x) f y h = (x, refl, h)
+then-fits Fit.Misfit f y h = absurd (cc h)
+then-fits Fit.Undefined f y h = absurd (cc h)
+
+fits-inj : {A : Type 0} (a b : A) → Fit.Fits a ≡ Fit.Fits b → a ≡ b
+fits-inj a b h = cc h
+
+-- The primitive types by their ranks.
+abbrev ranked : List «Type»
+ranked = [ «Type».Null, «Type».Bool, «Type».Nat, «Type».Int, «Type».Nat8, «Type».Nat16, «Type».Nat32, «Type».Nat64, «Type».Int8, «Type».Int16,
+    «Type».Int32, «Type».Int64, «Type».Float32, «Type».Float64, «Type».Text, «Type».Reserved, «Type».Empty, «Type».Principal ]
+
+ranked-at : (t : «Type») → (get_elem? ranked (rank t) ≡ Some t) ⊎ (get_elem? ranked (rank t) ≡ None)
+ranked-at («Type».At i) = let far : length ranked ≤ 18 + i = omega in inr (get_elem?-eq-none ranked far)
+ranked-at t = inl refl
+
+leaf-ranked : (t : «Type») (v : Tree) → Leaf t v → get_elem? ranked (rank t) ≡ Some t
+leaf-ranked («Type».At i) v l = absurd l
+leaf-ranked t v l = refl
+
+rank-same : (have want : «Type») (v : Tree) → Leaf have v → eqb (rank have) (rank want) ≡ true → have ≡ want
+rank-same have want v l h =
+    let e : rank have ≡ rank want = (eqb-eq-true_iff (rank have) (rank want)).0 h in
+    let a = rw e at (leaf-ranked have v l) in
+    elim (ranked-at want) [
+        inl b ↦ some-inj have want (sym a ∙ b)
+      | inr n ↦ absurd (cc (sym a ∙ n))
+      ]
+
+if-fits : (b : Bool) (v w : Tree) → cond b (Fit.Fits v) Fit.Misfit ≡ Fit.Fits w → (b ≡ true) × (v ≡ w)
+if-fits true v w h = (refl, fits-inj v w h)
+if-fits false v w h = absurd (cc h)
+
+primitive-fits : (have want : «Type») (v w : Tree) → Leaf have v → fit_primitive have want v ≡ Fit.Fits w → Leaf want w
+primitive-fits «Type».Nat «Type».Int (Tree.Nat n) w l h = rw (← fits-inj (Tree.Int (pos n)) w h) tt
+primitive-fits «Type».Nat «Type».Int v w l h = absurd l
+primitive-fits have want v w l h =
+    let a = if-fits (eqb (rank have) (rank want)) v w h in
+    subst (λ t. Leaf t w) (rank-same have want v l a.0) (subst (λ x. Leaf have x) a.1 l)
+
+-- One level: `c` gives trees of the expected type from trees that were read.
+abbrev Fitting : ℕ → (W T : Types) → («Type» → «Type» → Tree → Fit Tree) → Type 0
+Fitting d W T c = (t u : «Type») (v w : Tree) → WasRead W t v → c t u v ≡ Fit.Fits w → Typed d T u w
+
+missing-typed : (d : ℕ) (T : Types) (u : «Type») (w : Tree) → missing (shape T u) ≡ Fit.Fits w → Typed (suc d) T u w
+missing-typed d T u w h = go (shape T u) refl
+  where
+    go : (o : Result Shape Error) → shape T u ≡ o → Typed (suc d) T u w
+    go (Ok (Shape.Opt inner)) q = rw (q, ← fits-inj Tree.Absent w (rw q at h)) tt
+    go (Ok (Shape.Primitive «Type».Null)) q = rw (q, ← fits-inj Tree.Null w (rw q at h)) tt
+    go (Ok (Shape.Primitive «Type».Reserved)) q = rw (q, ← fits-inj Tree.Reserved w (rw q at h)) tt
+    go o q = absurd (cc (rw q at h))
+
+items-fit : (d : ℕ) (W T : Types) (c : «Type» → «Type» → Tree → Fit Tree) → Fitting d W T c → (t u : «Type») (vs ws : Trees) → AllRead W t vs
+  → fit_items (c t u) vs ≡ Fit.Fits ws → TypedItems (λ w. Typed d T u w) ws
+items-fit d W T c f t u Trees.End ws r h = rw (← fits-inj Trees.End ws h) tt
+items-fit d W T c f t u (Trees.More v vs) ws r h =
+    let a = then-fits (c t u v) _ ws h in
+    let b = then-fits (fit_items (c t u) vs) _ ws a.2 in
+    rw (← fits-inj (Trees.More a.0 b.0) ws b.2) (f t u v a.0 r.0 a.1, items-fit d W T c f t u vs b.0 r.1 b.1)
+
+field-fit : (d : ℕ) (W T : Types) (c : «Type» → «Type» → Tree → Fit Tree) → Fitting (suc d) W T c → (have count : ℕ) (vs : Trees)
+  → HasShape W (Ok (Shape.Record have count)) (Tree.Record vs) → (f : Field) (w : Tree)
+  → fit_field c W T have count vs f ≡ Fit.Fits w → Typed (suc d) T f.ty w
+field-fit d W T c fitting have count vs r f w h = go (find_id W have 0 count f.id) refl
+  where
+    go : (o : Option ℕ) → find_id W have 0 count f.id ≡ o → Typed (suc d) T f.ty w
+    go None q = missing-typed d T f.ty w (rw q at h)
+    go (Some j) q = sent (field_at W have j) refl (tree_at vs j) refl
+      where
+        sent : (o : Result Field Error) → field_at W have j ≡ o → (p : Option Tree) → tree_at vs j ≡ p → Typed (suc d) T f.ty w
+        sent (Err x) a p b = absurd (cc (rw (q, a) at h))
+        sent (Ok g) a None b = absurd (cc (rw (q, a, b) at h))
+        sent (Ok g) a (Some v) b = fitting g.ty f.ty v w (record-read W have count vs r j g v a b) (rw (q, a, b) at h)
+
+fields-fit : (d : ℕ) (W T : Types) (c : «Type» → «Type» → Tree → Fit Tree) → Fitting (suc d) W T c → (have count : ℕ) (vs : Trees)
+  → HasShape W (Ok (Shape.Record have count)) (Tree.Record vs) → (first k left : ℕ) (ws : Trees)
+  → fit_fields c W T have count vs first k left ≡ Fit.Fits ws → TypedFields (λ t w. Typed (suc d) T t w) T first k left ws
+fields-fit d W T c f have count vs r first k zero ws h = rw (← fits-inj Trees.End ws h) tt
+fields-fit d W T c f have count vs r first k (suc left) ws h =
+    go (λ us g. fields-fit d W T c f have count vs r first (suc k) left us g) (field_at T first k) refl
+  where
+    go : ((us : Trees) → fit_fields c W T have count vs first (suc k) left ≡ Fit.Fits us
+        → TypedFields (λ t w. Typed (suc d) T t w) T first (suc k) left us)
+      → (o : Result Field Error) → field_at T first k ≡ o → TypedFields (λ t w. Typed (suc d) T t w) T first k (suc left) ws
+    go ih (Err x) q = absurd (cc (rw q at h))
+    go ih (Ok g) q =
+        let a = then-fits (fit_field c W T have count vs g) _ ws (rw q at h) in
+        let b = then-fits (fit_fields c W T have count vs first (suc k) left) _ ws a.2 in
+        rw (← fits-inj (Trees.More a.0 b.0) ws b.2, q) (field-fit d W T c f have count vs r g a.0 a.1, ih b.0 b.1)
+
+optional-fits : (o : Fit Tree) (w : Tree) → optional o ≡ Fit.Fits w → (w ≡ Tree.Absent) ⊎ ((x : Tree) × (o ≡ Fit.Fits x) × (w ≡ Tree.Present x))
+optional-fits (Fit.Fits x) w h = inr (x, refl, sym (fits-inj (Tree.Present x) w h))
+optional-fits Fit.Misfit w h = inl (sym (fits-inj Tree.Absent w h))
+optional-fits Fit.Undefined w h = absurd (cc h)
+
+abbrev Optional : ℕ → Types → «Type» → Tree → Type 0
+Optional d T inner w = TypedShape (λ t w. Typed d T t w) T (Ok (Shape.Opt inner)) w
+
+opt-fit : (d : ℕ) (W T : Types) (c : «Type» → «Type» → Tree → Fit Tree) → Fitting d W T c → (s : Result Shape Error) (t inner : «Type»)
+  (v w : Tree) → WasRead W t v → HasShape W s v → fit_opt c s t inner v ≡ Fit.Fits w → Optional d T inner w
+opt-fit d W T c f s t inner v w r r' h = go s v r r' h
+  where
+    absent : Fit.Fits Tree.Absent ≡ Fit.Fits w → Optional d T inner w
+    absent e = rw (← fits-inj Tree.Absent w e) tt
+    held : (t : «Type») (v : Tree) → WasRead W t v → optional (c t inner v) ≡ Fit.Fits w → Optional d T inner w
+    held t v r h = elim (optional-fits (c t inner v) w h) [
+        inl e ↦ rw e tt
+      | inr p ↦ rw p.2 (f t inner v p.0 r p.1)
+      ]
+    go : (s : Result Shape Error) (v : Tree) → WasRead W t v → HasShape W s v → fit_opt c s t inner v ≡ Fit.Fits w → Optional d T inner w
+    go (Ok (Shape.Opt have)) (Tree.Present v) r r' h = held have v (inner-read W have v r') h
+    go (Ok (Shape.Opt have)) v r r' h = absent h
+    go (Ok (Shape.Primitive «Type».Null)) v r r' h = absent h
+    go (Ok (Shape.Primitive «Type».Reserved)) v r r' h = absent h
+    go s v r r' h = held t v r h
+
+list-typed : (d : ℕ) (T : Types) (want : «Type») (ws : Trees) (w : Tree) → TypedItems (λ x. Typed (suc d) T want x) ws
+  → as_list want ws ≡ Fit.Fits w → TypedShape (λ t x. Typed (suc d) T t x) T (Ok (Shape.Vec want)) w
+list-typed d T want ws w i h = elim (bool-cases (is_byte want)) [
+    inl t ↦
+      let e = byte-is want t in
+      bytes (byte_items ws) (rw e at h) t
+  | inr f ↦ let off = not-byte want f in rw (← fits-inj (Tree.Vec ws) w (rw off.0 at h)) (f, i)
+  ]
+  where
+    bytes : (o : Option (List ℕ)) → as_blob o ≡ Fit.Fits w → is_byte want ≡ true → TypedShape (λ t x. Typed (suc d) T t x) T (Ok (Shape.Vec want)) w
+    bytes None h t = absurd (cc h)
+    bytes (Some p) h t = rw (← fits-inj (Tree.Blob p) w h) (t, inr refl)
+
+case-fit : (d : ℕ) (W T : Types) (c : «Type» → «Type» → Tree → Fit Tree) → Fitting d W T c → (have have_count first count case : ℕ) (v w : Tree)
+  → HasShape W (Ok (Shape.Variant have have_count)) (Tree.Variant case v) → fit_case c W T have first count case v ≡ Fit.Fits w
+  → TypedShape (λ t x. Typed d T t x) T (Ok (Shape.Variant first count)) w
+case-fit d W T c f have have_count first count case v w r h = go (field_at W have case) refl
+  where
+    go : (o : Result Field Error) → field_at W have case ≡ o → TypedShape (λ t x. Typed d T t x) T (Ok (Shape.Variant first count)) w
+    go (Err x) q = absurd (cc (rw q at h))
+    go (Ok g) q = at (find_id T first 0 count g.id) refl
+      where
+        at : (o : Option ℕ) → find_id T first 0 count g.id ≡ o → TypedShape (λ t x. Typed d T t x) T (Ok (Shape.Variant first count)) w
+        at None p = absurd (cc (rw (q, p) at h))
+        at (Some k) p =
+            let s = find-sound T first count 0 g.id k p in
+            let a = then-fits (c g.ty s.2.ty v) (λ x. Fit.Fits (Tree.Variant k x)) w (rw (q, p, s.3) at h) in
+            let lt : k < count = omega (s.1) in
+            rw (← fits-inj (Tree.Variant k a.0) w a.2, s.3)
+              ((ltb-eq-true_iff k count).1 lt, f g.ty s.2.ty v a.0 (case-read W have have_count case v r g q) a.1)
+
+shape-fit : (d : ℕ) (W T : Types) (c : «Type» → «Type» → Tree → Fit Tree) → Fitting (suc d) W T c → (s : Result Shape Error) (t : «Type»)
+  (o : Result Shape Error) (v w : Tree) → WasRead W t v → HasShape W s v → fit_shape c W T s t o v ≡ Fit.Fits w
+  → TypedShape (λ t x. Typed (suc d) T t x) T o w
+shape-fit d W T c f s t (Err e) v w r q h = absurd (cc h)
+shape-fit d W T c f s t (Ok (Shape.Foreign kind)) v w r q h = absurd (cc h)
+shape-fit d W T c f s t (Ok (Shape.Primitive «Type».Reserved)) v w r q h = rw (← fits-inj Tree.Reserved w h) tt
+shape-fit d W T c f s t (Ok (Shape.Opt inner)) v w r q h = opt-fit (suc d) W T c f s t inner v w r q h
+shape-fit d W T c f (Ok (Shape.Primitive have)) t (Ok (Shape.Primitive want)) v w r (fuel, bs, rest, b, q) h =
+    primitive-fits have want v w (leaf-read have bs v rest b q) h
+shape-fit d W T c f (Ok (Shape.Foreign KindService)) t (Ok (Shape.Primitive «Type».Principal)) (Tree.Service p) w r (fuel, bs, rest, b, q) h =
+    let a = mapped (read_principal bs) (λ p. Tree.Service p) (Tree.Service p) rest q in
+    let e : a.0.0 ≡ p = cc a.2 in
+    rw (← fits-inj (Tree.Principal p) w h) (rw e at (principal-short bs a.0 a.1))
+shape-fit d W T c f (Ok (Shape.Vec have)) t (Ok (Shape.Vec want)) (Tree.Vec vs) w r q h =
+    let a = then-fits (fit_items (c have want) vs) (as_list want) w h in
+    list-typed d T want a.0 w (items-fit (suc d) W T c f have want vs a.0 (list-read W have vs q) a.1) a.2
+shape-fit d W T c f (Ok (Shape.Record have have_count)) t (Ok (Shape.Record first count)) (Tree.Record vs) w r q h =
+    let a = then-fits (fit_fields c W T have have_count vs first 0 count) (λ ws. Fit.Fits (Tree.Record ws)) w h in
+    rw (← fits-inj (Tree.Record a.0) w a.2) (fields-fit d W T c f have have_count vs q first 0 count a.0 a.1)
+shape-fit d W T c f (Ok (Shape.Variant have have_count)) t (Ok (Shape.Variant first count)) (Tree.Variant case v) w r q h =
+    case-fit (suc d) W T c f have have_count first count case v w q h
+shape-fit d W T c f s t (Ok o) v w r q h = absurd (cc h)
+
+-- A value that was read, fitted to `u`, has the type `u`: a level deeper than the fuel, as `null` for a missing field
+-- takes none.
+pub fit-typed : (fuel : ℕ) (W T : Types) (t u : «Type») (v w : Tree) → WasRead W t v → fit fuel W T t u v ≡ Fit.Fits w → Typed (suc fuel) T u w
+fit-typed zero W T t u v w r h = absurd (cc h)
+fit-typed (suc fuel) W T t u v w r h =
+    shape-fit fuel W T (λ a b x. fit fuel W T a b x) (λ a b x y p q. fit-typed fuel W T a b x y p q) (shape W t) t (shape T u) v w r (opened W t v r) h
+
+-- ---- The arguments
+
+-- One tree for each expected type, of that type.
+abbrev pub TypedArgs : ℕ → Types → List «Type» → Trees → Type 0
+TypedArgs depth T [] Trees.End = ⊤
+TypedArgs depth T (u ∷ us) (Trees.More w ws) = Typed depth T u w × TypedArgs depth T us ws
+TypedArgs depth T _ _ = ⊥
+
+abbrev ArgsRead : Types → List «Type» → Trees → Type 0
+ArgsRead W [] Trees.End = ⊤
+ArgsRead W (t ∷ ts) (Trees.More v vs) = WasRead W t v × ArgsRead W ts vs
+ArgsRead W _ _ = ⊥
+
+args-read : (fuel : ℕ) (W : Types) (ts : List «Type») (bs : List ℕ) (vs : Trees) (rest : List ℕ) → Bytes bs
+  → read_args fuel W ts bs ≡ Some (vs, rest) → ArgsRead W ts vs
+args-read fuel W [] bs vs rest b h = let e : Trees.End ≡ vs = ap (λ p. p.0) (some-inj _ _ h) in rw (← e) tt
+args-read fuel W (t ∷ ts) bs vs rest b h =
+    let a = and-some (read_value fuel W t bs) _ (vs, rest) h in
+    let c = mapped-all (read_args fuel W ts a.0.1) (λ ws. Trees.More a.0.0 ws) vs rest a.2 in
+    rw (← c.2) ((fuel, bs, a.0.1, b, a.1), args-read fuel W ts a.0.1 c.0.0 c.0.1 (keeps-value fuel W t bs a.0 b a.1) c.1)
+
+args-fit : (fuel : ℕ) (W T : Types) (ts : List «Type») (vs : Trees) (us : List «Type») (ws : Trees) → ArgsRead W ts vs
+  → fit_args fuel W T ts vs us ≡ Fit.Fits ws → TypedArgs (suc fuel) T us ws
+args-fit fuel W T ts vs [] ws r h = rw (← fits-inj Trees.End ws h) tt
+args-fit fuel W T (t ∷ ts) (Trees.More v vs) (u ∷ us) ws r h =
+    let a = then-fits (fit fuel W T t u v) _ ws h in
+    let b = then-fits (fit_args fuel W T ts vs us) _ ws a.2 in
+    rw (← fits-inj (Trees.More a.0 b.0) ws b.2) (fit-typed fuel W T t u v a.0 r.0 a.1, args-fit fuel W T ts vs us b.0 r.1 b.1)
+args-fit fuel W T [] Trees.End (u ∷ us) ws r h =
+    let a = then-fits (missing (shape T u)) _ ws h in
+    let b = then-fits (fit_args fuel W T [] Trees.End us) _ ws a.2 in
+    rw (← fits-inj (Trees.More a.0 b.0) ws b.2) (missing-typed fuel T u a.0 a.1, args-fit fuel W T [] Trees.End us b.0 tt b.1)
+args-fit fuel W T ts vs (u ∷ us) ws r h = absurd r
+
+-- What is taken from the arguments' bytes has the expected types. `sent` is the message's table: any.
+pub taken-typed : (fuel : ℕ) (sent types : Types) (ts us : List «Type») (bs : List ℕ) (ws : Trees) → Bytes bs
+  → taken fuel sent types ts us bs ≡ Some ws → TypedArgs (suc fuel) types us ws
+taken-typed fuel W T ts us bs ws b h =
+    let a = and-some (read_args fuel W ts bs) (λ vs. provided (eqb (length vs.1) 0) (kept (fit_args fuel W T ts vs.0 us))) ws h in
+    let k = if-some (eqb (length a.0.1) 0) (kept (fit_args fuel W T ts a.0.0 us)) ws a.2 in
+    args-fit fuel W T ts a.0.0 us ws (args-read fuel W ts bs a.0.0 a.0.1 b a.1) (unkept (fit_args fuel W T ts a.0.0 us) k)
+  where
+    unkept : (o : Fit Trees) → kept o ≡ Some ws → o ≡ Fit.Fits ws
+    unkept (Fit.Fits x) k = ap (λ t. Fit.Fits t) (some-inj x ws k)
+    unkept Fit.Misfit k = absurd (cc k)
+    unkept Fit.Undefined k = absurd (cc k)
+
+-- ---- The tree of a type that is written out, from `Typed` at a tree that isn't
+
+pub text-tree : (v : Tree) → Leaf «Type».Text v → (p : List ℕ) × (v ≡ Tree.Text p) × (utf8 p ≡ true)
+text-tree (Tree.Text p) l = (p, refl, l)
+text-tree v l = absurd l
+
+pub nat8-tree : (v : Tree) → Leaf «Type».Nat8 v → (n : ℕ) × (v ≡ Tree.Nat n) × (ltb n (2 ^ 8) ≡ true)
+nat8-tree (Tree.Nat n) l = (n, refl, l)
+nat8-tree v l = absurd l
+
+pub principal-tree : (v : Tree) → Leaf «Type».Principal v → (p : List ℕ) × (v ≡ Tree.Principal p) × (leb (length p) 29 ≡ true)
+principal-tree (Tree.Principal p) l = (p, refl, l)
+principal-tree v l = absurd l
+
+pub record-tree : (has : «Type» → Tree → Type 0) (T : Types) (first count : ℕ) (v : Tree) → TypedShape has T (Ok (Shape.Record first count)) v
+  → (vs : Trees) × (v ≡ Tree.Record vs) × TypedFields has T first 0 count vs
+record-tree has T first count (Tree.Record vs) h = (vs, refl, h)
+record-tree has T first count v h = absurd h
+
+pub field-tree : (has : «Type» → Tree → Type 0) (T : Types) (first k left : ℕ) (f : Field) (vs : Trees) → field_at T first k ≡ Ok f
+  → TypedFields has T first k (suc left) vs
+  → (w : Tree) × (ws : Trees) × (vs ≡ Trees.More w ws) × has f.ty w × TypedFields has T first (suc k) left ws
+field-tree has T first k left f Trees.End q h = absurd h
+field-tree has T first k left f (Trees.More w ws) q h =
+    let u : has f.ty w × TypedFields has T first (suc k) left ws = rw q at h in (w, ws, refl, u.0, u.1)
+
+pub fields-end : (has : «Type» → Tree → Type 0) (T : Types) (first k : ℕ) (vs : Trees) → TypedFields has T first k 0 vs → vs ≡ Trees.End
+fields-end has T first k Trees.End h = refl
+fields-end has T first k (Trees.More w ws) h = absurd h

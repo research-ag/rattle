@@ -17,6 +17,7 @@ from Rattle.candid.specs use ⊤, Increasing, WellFormed, count_of, enc, enc_ite
 from Rattle.candid.specs.Lemmas.Back use Size, blob-back, bytes-back, int-back, le-back, of-le, sleb-back, uleb-back
 from Rattle.candid.specs.Lemmas.Holding use size
 from Rattle.candid.specs.Lemmas.Header use get-some, some-inj
+from Rattle.candid.specs.Lemmas.Shapes use blob-fit, blob-read, bytes-back as items-bytes, bytes_as
 from Rattle.candid.specs.Lemmas.Tables use get-lt, list-enc, piece-length
 from Rattle.candid.specs.Lemmas.Typed use Leaf, Small, Smalls, Typed, TypedFields, TypedItems, TypedShape
 from Rattle.candid.specs.Message use Fit, Holds, HoldsItems, Tree, Trees, and_then, byte_items, find_id, fit, fit_fields,
@@ -208,34 +209,11 @@ fitted-fields c T first count k (suc left) whole (Trees.More s ss) (Trees.More w
 
 -- ---- A blob, which is read as a list of `nat8`
 
-abbrev nats : List ℕ → Trees
-nats [] = Trees.End
-nats (b ∷ p) = Trees.More (Tree.Nat b) (nats p)
-
-nats-read : (fuel : ℕ) (T : Types) (p rest : List ℕ)
-  → read_items (λ b. read_value (suc fuel) T «Type».Nat8 b) (length p) (p ++ rest) ≡ Some (nats p, rest)
-nats-read fuel T [] rest = refl
-nats-read fuel T (b ∷ p) rest =
-    let one : read_value (suc fuel) T «Type».Nat8 (b ∷ (p ++ rest)) ≡ Some (Tree.Nat b, p ++ rest) =
-      let r : read_bytes 1 (b ∷ (p ++ rest)) ≡ Some ([ b ], p ++ rest) = bytes-back [ b ] (p ++ rest) 1 refl in
-      let e : b + 256 * 0 ≡ b = omega in
-      rw r (ap (λ x. Some (Tree.Nat x, p ++ rest)) e) in
-    rw (one, nats-read fuel T p rest) refl
-
-nats-fit : (fuel : ℕ) (T : Types) (p : List ℕ)
-  → fit_items (λ s. fit (suc fuel) T T «Type».Nat8 «Type».Nat8 s) (nats p) ≡ Fit.Fits (nats p)
-nats-fit fuel T [] = refl
-nats-fit fuel T (b ∷ p) = rw (nats-fit fuel T p) refl
-
-nats-bytes : (p : List ℕ) → byte_items (nats p) ≡ Some p
-nats-bytes [] = refl
-nats-bytes (b ∷ p) = rw (nats-bytes p) refl
-
-byte-is : (t : «Type») → is_byte t ≡ true → t ≡ «Type».Nat8
+pub byte-is : (t : «Type») → is_byte t ≡ true → t ≡ «Type».Nat8
 byte-is «Type».Nat8 h = refl
 byte-is t h = absurd (cc h)
 
-not-byte : (t : «Type») → is_byte t ≡ false → (eqb (rank t) 4 ≡ false) × (t ≡ «Type».Nat8 → ⊥)
+pub not-byte : (t : «Type») → is_byte t ≡ false → (eqb (rank t) 4 ≡ false) × (t ≡ «Type».Nat8 → ⊥)
 not-byte t h = (rank-off t h, λ e. cc (rw e at h))
   where
     rank-off : (t : «Type») → is_byte t ≡ false → eqb (rank t) 4 ≡ false
@@ -298,14 +276,15 @@ level d T V wf below ty (Ok (Shape.Vec inner)) n (Tree.Blob p) q h t s =
     let l = piece-length V.bytes h.0 h.1 p g in
     rw i (uleb h.1 ++ p, 1 + h.1, rw (h.2, g) refl, λ fuel rest le.
       let r = items fuel rest le t.1 in
-      (Tree.Vec (nats p), rw (append_assoc (uleb h.1) p rest, uleb-back h.1 (p ++ rest), ← l, r.0) refl, rw (r.1, nats-bytes p) refl))
+      (Tree.Vec (bytes_as p), rw (append_assoc (uleb h.1) p rest, uleb-back h.1 (p ++ rest), ← l, r.0) refl, rw (r.1, items-bytes p) refl))
   where
     items : (fuel : ℕ) (rest : List ℕ) → d ≤ fuel → (p ≡ []) ⊎ Typed d T «Type».Nat8 (Tree.Nat 0)
-      → (read_items (λ b. read_value fuel T «Type».Nat8 b) (length p) (p ++ rest) ≡ Some (nats p, rest))
-        × (fit_items (λ s. fit fuel T T «Type».Nat8 «Type».Nat8 s) (nats p) ≡ Fit.Fits (nats p))
+      → (read_items (λ b. read_value fuel T «Type».Nat8 b) (length p) (p ++ rest) ≡ Some (bytes_as p, rest))
+        × (fit_items (λ s. fit fuel T T «Type».Nat8 «Type».Nat8 s) (bytes_as p) ≡ Fit.Fits (bytes_as p))
     items fuel rest le (inl e) = rw e (refl, refl)
     items zero rest le (inr u) = let z : d ≡ 0 = omega (le) in absurd (rw z at u)
-    items (suc fuel) rest le (inr u) = (nats-read fuel T p rest, nats-fit fuel T p)
+    items (suc fuel) rest le (inr u) = (blob-read fuel T «Type».Nat8 (length p) (p ++ rest) (inl refl) ∙ (rw (bytes-back p rest (length p) refl) refl),
+         blob-fit fuel T T «Type».Nat8 p (inl refl))
 level d T V wf below ty (Ok (Shape.Vec inner)) n (Tree.Vec vs) q h t s =
     let i = not-byte inner t.0 in
     let count : h.1 ≡ size vs = some-inj h.1 (size vs) (rw h.2 at (whole-count V n vs h.3)) in
