@@ -268,13 +268,18 @@ const ANY: &str = "$ANY";
 
 /// The text that a wildcard `$ANY` becomes before an expected reply is parsed, and that `fits` takes for any value. A
 /// pattern can spell this text itself, with an escape such as `"\00$ANY"` or `"\u{0}$ANY"`: `matches_pattern` refuses
-/// such a pattern, so a text the author wrote is never taken for a wildcard.
+/// such a pattern, wherever its `$ANY`s stand, so a text the author wrote is never taken for a wildcard.
 const WILDCARD: &str = "\u{0}$ANY";
 
 /// A pattern with each wildcard `$ANY` written as the text `WILDCARD`, and how many it had. Only a `$ANY` that
 /// stands alone outside quotes is a wildcard: not one in a text, such as `"costs $ANY"`, nor one that starts a longer
 /// word, such as `$ANYTHING`.
 fn wildcards(pattern: &str) -> (String, usize) {
+    wildcards_as(pattern, "\"\\00$ANY\"")
+}
+
+/// A pattern with each wildcard `$ANY` written as `stand_in`, and how many it had.
+fn wildcards_as(pattern: &str, stand_in: &str) -> (String, usize) {
     let mut out = String::new();
     let mut found = 0;
     let (mut quoted, mut escaped) = (false, false);
@@ -297,7 +302,7 @@ fn wildcards(pattern: &str) -> (String, usize) {
             && !pattern[..at].chars().next_back().is_some_and(word)
             && !rest[ANY.len()..].chars().next().is_some_and(word)
         {
-            out.push_str("\"\\00$ANY\"");
+            out.push_str(stand_in);
             found += 1;
             at += ANY.len();
             continue;
@@ -310,10 +315,17 @@ fn wildcards(pattern: &str) -> (String, usize) {
 
 /// Whether a reply has the values of a pattern, an expected reply in which `$ANY` stands for any one value.
 fn matches_pattern(pattern: &str, reply: &[u8]) -> Result<bool, String> {
+    // Parsed with each `$ANY` written as another text, a text equal to `WILDCARD` can only be one the author wrote.
+    let other = wildcards_as(pattern, "\"\\00$NOT_ANY\"").0;
+    let written = candid_parser::parse_idl_args(&other).map_err(|error| format!("{pattern} is not Candid: {error}"))?;
+    if written.args.iter().map(texts_like_wildcard).sum::<usize>() > 0 {
+        return Err(format!("{pattern} has a text that the runner uses for {ANY}; write it some other way"));
+    }
     let (text, count) = wildcards(pattern);
     let wanted = candid_parser::parse_idl_args(&text).map_err(|error| format!("{pattern} is not Candid: {error}"))?;
+    // Each `$ANY` is then a text value, but one in the place of a label or a blob's bytes, which is no value.
     if wanted.args.iter().map(texts_like_wildcard).sum::<usize>() != count {
-        return Err(format!("{pattern} has a text that the runner uses for {ANY}; write it some other way"));
+        return Err(format!("{pattern} has a {ANY} where no value can stand, such as a field's name"));
     }
     let got = candid::IDLArgs::from_bytes(reply).map_err(|error| format!("reply {} (not Candid: {error})", hex(reply)))?;
     Ok(wanted.args.len() == got.args.len()
@@ -598,6 +610,16 @@ mod tests {
         assert!(matches_pattern(r#"("\u{0}$ANY", $ANY)"#, &reply).is_err());
         assert!(matches_pattern(r#"("\00$ANY")"#, &bytes("(42 : nat)").unwrap()).is_err());
         assert!(matches_pattern(r#"(record { a = vec { "\u{0}$ANY" }; b = $ANY })"#, &reply).is_err());
+        // The count of wildcards can't be balanced by a `$ANY` in a place that is no value.
+        let reply = bytes(r#"(record { "\00$ANY" = 1 : nat }, 42 : nat)"#).unwrap();
+        let corner = matches_pattern(r#"(record { $ANY = 1 : nat }, "\00$ANY")"#, &reply);
+        assert!(corner.unwrap_err().contains("uses for"));
+        let blob = matches_pattern(r#"(blob $ANY, "\00$ANY")"#, &bytes(r#"(blob "a", 42 : nat)"#).unwrap());
+        assert!(blob.unwrap_err().contains("uses for"));
+        // A `$ANY` in a field name's place alone is refused, with its own message.
+        let alone = matches_pattern(r#"(record { $ANY = 1 : nat })"#, &bytes(r#"(record { a = 1 : nat })"#).unwrap());
+        assert!(alone.unwrap_err().contains("where no value can stand"));
+        let reply = bytes(r#"("wrong", 7 : nat)"#).unwrap();
         // Without the escape, it fits only what it says.
         assert!(!matches_pattern(r#"("$ANY", $ANY)"#, &reply).unwrap());
         // A NUL elsewhere in a text is an ordinary text.
