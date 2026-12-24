@@ -978,6 +978,25 @@ No code changes, so no module changes: the ledger's is 425,472 bytes, the same b
 paths. On the tip, with each stage's wall time: the proofs pass; `bazel test //tools/wasm/...` 305 pass (cached);
 `tests/check.sh` 392 ok (21 s); `canisters/check.sh` 1971 ok (77 s); DFINITY's suite 8/8 (3 s).
 
+## Candid: the floats, refused (S4b3, seventh part)
+
+This library reads and writes no `float32` or `float64`: there is no float value, `type_code` has no code for them,
+and the decoder answers `Unsupported`. The user chose to prove that refusal rather than add floats; the ledger has
+none. So `enc` has no bytes for a float, and now:
+
+- New contract `float` on `decode`: where the wanted type is a float, the result is an error.
+- New contract `float` on `primitive_value`, which it rests on, and on `put_value`: the encoder refuses one too.
+- All three are proved with no lemma. That the type table refuses them was already proved: `type_code` gives none.
+
+**Not covered yet:** the getters. Every kind of value is now covered, by a round trip or by a proved refusal.
+
+Bites, each failing its `float` goal: `primitive_value` making a null for a `float32`; `put_value` writing nothing
+for a `float64`; `decode` passing the wire's type for the wanted one to `primitive_value`.
+
+No code changes, so no module changes: the ledger's is 425,472 bytes, the same bytes over the unproved crates on both
+paths. On the tip, with each stage's wall time: the proofs pass; `bazel test //tools/wasm/...` 305 pass (cached);
+`tests/check.sh` 392 ok (24 s); `canisters/check.sh` 1971 ok (78 s); DFINITY's suite 8/8 (4 s).
+
 ## Every empty `vec` is a blob (pull request 13, F1)
 
 The decoder read an empty `vec` as a blob only when its element type was `empty`. Candid's coercion of values says

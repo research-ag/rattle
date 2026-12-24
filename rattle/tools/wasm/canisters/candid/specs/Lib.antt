@@ -242,8 +242,9 @@ enc_value e types values node _ _ = None
 -- The bytes that `put_value` writes for the value `node` of `values` as the type `ty` of `types`, with `fuel`
 -- levels of nesting left, and how much of its budget the decoder spends to read them back: one for each value, and
 -- a blob's length too, which it checks against the budget. `None` where `put_value` refuses, and, until each kind
--- of value is proved, for the kinds not yet covered (the floats), and for a list of `nat8`, which the decoder reads
--- back as a blob rather than a list. `empty` has no values, so `None` is exact for it: `decode` refuses it. A `reserved` has no bytes, whatever its value, and costs two: `decode`
+-- of value is proved, for a list of `nat8`, which the decoder reads back as a blob rather than a list. `empty` has no
+-- values, so `None` is exact for it: `decode` refuses it. The floats are none of this library's: `decode` and
+-- `put_value` refuse them. A `reserved` has no bytes, whatever its value, and costs two: `decode`
 -- spends one, and `skip` one more.
 abbrev pub enc : ℕ → Types → «Type» → Values → ℕ → Option (List ℕ × ℕ)
 enc zero types ty values node = None
@@ -291,6 +292,16 @@ empty_type = «Type».Empty
 
 abbrev pub empty_shape : Result Shape Error
 empty_shape = Ok (Shape.Primitive «Type».Empty)
+
+-- Whether a type is a float, which this library doesn't read or write.
+abbrev pub is_float : «Type» → Bool
+is_float «Type».Float32 = true
+is_float «Type».Float64 = true
+is_float t = false
+
+-- The shape of a primitive type.
+abbrev pub primitive_shape : «Type» → Result Shape Error
+primitive_shape t = Ok (Shape.Primitive t)
 
 -- An outcome that is an error.
 abbrev pub Refused : {A : Type 0} → Result A Error → Type 0

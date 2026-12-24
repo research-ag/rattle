@@ -1180,6 +1180,9 @@ impl Decoder {
                 × specs.Grows values.old values.new
         }
         ensures empty { specs.shape types.now want ≡ specs.empty_shape → specs.Refused result }
+        ensures float {
+            (t : _) → specs.shape types.now want ≡ specs.primitive_shape t → specs.is_float t ≡ true → specs.Refused result
+        }
     {
         if depth > MAX_DEPTH {
             return Err(Error::TooDeep);
@@ -1376,6 +1379,7 @@ impl Decoder {
                 × (self.new.arguments ≡ self.old.arguments) × (self.new.budget ≡ self.old.budget)
         }
         ensures empty { want ≡ specs.empty_type → specs.Refused result }
+        ensures float { specs.is_float want ≡ true → specs.Refused result }
         ensures prim {
             (p rest : List ℕ) (v : _) → have ≡ want → specs.prim_bytes want v ≡ Some p
               → drop self.old.at self.old.input ≡ p ++ rest
@@ -1754,6 +1758,9 @@ fn put_value(types: &Types, ty: Type, values: &Values, node: usize, out: &mut Ve
     ensures writes {
         (bs : List ℕ) (cost : ℕ) → specs.enc (65 - depth) types.now ty values.now node ≡ Some (bs, cost)
           → (result ≡ Ok tt) × (out.new ≡ out.old ++ bs)
+    }
+    ensures float {
+        (t : _) → specs.shape types.now ty ≡ specs.primitive_shape t → specs.is_float t ≡ true → specs.Refused result
     }
 {
     if depth > MAX_DEPTH {
