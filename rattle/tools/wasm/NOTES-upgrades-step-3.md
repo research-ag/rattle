@@ -12,7 +12,7 @@ that it wrote before.
 
 The steps are listed in [`NOTES-upgrades-step-1.md`](NOTES-upgrades-step-1.md). Steps 0, 1 and 2 are in
 `wasm-backend`. This step is built on `wasm-backend` at 8956df5a4, on a branch of its own,
-`wasm-backend-upgrades-step-3`, which is not pushed.
+`wasm-backend-upgrades-step-3`.
 
 Step 4 gives the author a way to say what is kept, `ic0::Kept<T>`. Step 5 checks what this step still leaves to the
 author: the types of the kept values, and the pointers in them.
