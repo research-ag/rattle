@@ -39,14 +39,14 @@ abbrev pub MadeItems : Values → Values → ℕ → Value → List ℕ → Type
 MadeItems a b n v items = (n ≡ length a.nodes) × (b.nodes ≡ a.nodes ++ [ v ]) × (b.items ≡ a.items ++ items) × (b.bytes ≡ a.bytes) × (n < 18446744073709551615)
 
 -- What was there stays, so `holds-grows` and `all-grow` of `Holding` carry it on.
-pub made-grows : (a b : Values) (n : ℕ) (v : Value) → Made a b n v → Grows a b
-made-grows a b n v m = grows-node a b v m.1 m.2 m.3
+pub made-grows : (a b : Values) {n : ℕ} {v : Value} → Made a b n v → Grows a b
+made-grows a b {v = v} m = grows-node a b v m.1 m.2 m.3
 
-pub bytes-grows : (a b : Values) (n : ℕ) (v : Value) (p : List ℕ) → MadeBytes a b n v p → Grows a b
-bytes-grows a b n v p m = ((v ∷ [], m.1), ([], m.2 ∙ sym (append-nil a.items)), (p, m.3))
+pub bytes-grows : (a b : Values) {n : ℕ} {v : Value} {p : List ℕ} → MadeBytes a b n v p → Grows a b
+bytes-grows a b {v = v} {p = p} m = ((v ∷ [], m.1), ([], m.2 ∙ sym (append-nil a.items)), (p, m.3))
 
-pub items-grows : (a b : Values) (n : ℕ) (v : Value) (items : List ℕ) → MadeItems a b n v items → Grows a b
-items-grows a b n v items m = grows-items a b v items m.1 m.2 m.3
+pub items-grows : (a b : Values) {n : ℕ} {v : Value} {items : List ℕ} → MadeItems a b n v items → Grows a b
+items-grows a b {v = v} {items = items} m = grows-items a b v items m.1 m.2 m.3
 
 last-is : (a b : Values) (n : ℕ) (v : Value) → n ≡ length a.nodes → b.nodes ≡ a.nodes ++ [ v ] → node_at b n ≡ Some v
 last-is a b n v e m = rw e (node-last a b v m)
@@ -85,23 +85,23 @@ pub none-made : (a b : Values) (n : ℕ) → Made a b n Value.Absent → Holds b
 none-made a b n m = last-is a b n Value.Absent m.0 m.1
 
 pub some-made : (a b : Values) (n x : ℕ) (v : Tree) → Made a b n (Value.Present x) → Holds a x v → Holds b n (Tree.Present v)
-some-made a b n x v m h = (x, last-is a b n (Value.Present x) m.0 m.1, holds-grows a b x v (made-grows a b n (Value.Present x) m) h)
+some-made a b n x v m h = (x, last-is a b n (Value.Present x) m.0 m.1, holds-grows a b x v (made-grows a b m) h)
 
 pub variant-made : (a b : Values) (n case x : ℕ) (v : Tree) → Made a b n (Value.Variant case x) → Holds a x v → Holds b n (Tree.Variant case v)
 variant-made a b n case x v m h =
-    (x, last-is a b n (Value.Variant case x) m.0 m.1, holds-grows a b x v (made-grows a b n (Value.Variant case x) m) h)
+    (x, last-is a b n (Value.Variant case x) m.0 m.1, holds-grows a b x v (made-grows a b m) h)
 
 pub list-made : (a b : Values) (n : ℕ) (items : List ℕ) (vs : Trees) → MadeItems a b n (Value.List (length a.items) (length items)) items
   → HoldsAll a items vs → Holds b n (Tree.Vec vs)
 list-made a b n items vs m h =
     list-holds b n a.items items vs (last-is a b n (Value.List (length a.items) (length items)) m.0 m.1) m.2
-      (all-grow a b items vs (items-grows a b n (Value.List (length a.items) (length items)) items m) h)
+      (all-grow a b items vs (items-grows a b m) h)
 
 pub record-made : (a b : Values) (n : ℕ) (items : List ℕ) (vs : Trees) → MadeItems a b n (Value.Record (length a.items) (length items)) items
   → HoldsAll a items vs → Holds b n (Tree.Record vs)
 record-made a b n items vs m h =
     record-holds b n a.items items vs (last-is a b n (Value.Record (length a.items) (length items)) m.0 m.1) m.2
-      (all-grow a b items vs (items-grows a b n (Value.Record (length a.items) (length items)) items m) h)
+      (all-grow a b items vs (items-grows a b m) h)
 
 -- ---- `record_named`: the names
 

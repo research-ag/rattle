@@ -521,7 +521,8 @@ model in Candid's repository:
 - `reserved`, a missing option and `null` are three trees, where the model has one value, since the decoder gives three
   different nodes.
 - Reading and fitting have fuel, a number of levels, where the model has relations. `received-more`
-  (`proofs/Message.antt`) proves that a message which gives trees gives the same ones with more fuel.
+  (`lemmas/Fuel.antt`) proves that a message which gives trees gives the same ones with more fuel, and `received-same`
+  that any two fuels which are enough give the same trees, so a caller can name one tree for all of them.
 - At an option without an end, `type T = opt T`, a `nat` fits at no fuel (`endless-undefined`). The decoder refuses
   it by its depth limit.
 - The types that the crate can't express, `func`, `service` and later ones, can be sent but not expected.
@@ -749,7 +750,7 @@ which node they add; these lemmas go from there to `Holds`, without a look into 
   `text-made`, `blob-made`, `principal-made`, `none-made`, `some-made`, `variant-made`, `list-made` and `record-made`. Each
   takes the builder's `ensures` as it is (`Made`, `MadeBytes` or `MadeItems`) and, where the value has parts, that these are
   held. What was there before stays: `made-grows`, `bytes-grows` and `items-grows`, with `holds-grows` of
-  `lemmas/Holding.antt`.
+  `lemmas/Holding.antt`. These three find the node, its value and what it adds from the `ensures` that they are given.
 - **`Fills` for names that are written out.** `names-fill` gives it from a test, `names`: the fields' ids rise, no name comes
   twice, each is a field's, and each field has one. The nodes have to be below 2^64 - 1, which the builders ensure.
 - **`record_named` in one step.** `named-built` takes the names, the nodes, the trees that these hold, and the clause that
@@ -759,6 +760,9 @@ which node they add; these lemmas go from there to `Holds`, without a look into 
 `proofs/Building.antt` has examples. A crate of its own, not kept, had a function that builds a text, a number and a record
 of the two with `record_named`, and its proof was these lemmas alone. Refused there: the two nodes swapped in the code; a
 name that is no field's; a field left out; another number claimed; the trees in the order of the names.
+
+The ledger's shell has tried them on its replies, not kept in this branch: they fit as they are, `Writers.antt` goes from
+454 lines to 78, and the `refl`s of `named-built` compute over its table of 23 entries and 41 fields without a visible cost.
 
 No code changed. `variant-made` takes the case's index as it is: that the index is the right one for a name is
 `position`'s contract.
@@ -792,4 +796,5 @@ The demo's modules before `wasm-opt`, by the changes of the code:
 ## For `BACKEND.md`
 
 It has what the decoder's proof needs. New on this branch: lemmas for a caller that builds a value (`lemmas/Building.antt`),
-from the builders' contracts to the tree that a node holds. No code changed, and no canister in `wasm-backend` uses them yet.
+from the builders' contracts to the tree that a node holds, and `lemmas/Fuel.antt`, by which the specification gives one
+tree for every fuel that is enough. No code changed, and no canister in `wasm-backend` uses them yet.

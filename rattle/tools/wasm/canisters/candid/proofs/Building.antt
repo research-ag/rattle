@@ -44,7 +44,7 @@ example-built : (a b c d : Values) (text : List ℕ) (number x y : ℕ) (r : Res
   → (Fills (pairs x y) id_of value_of person 0 2 → MadeNamed c d r (pairs x y) id_of value_of person 0 2)
   → (n : ℕ) × (r ≡ Ok n) × Holds d n (Tree.Record (Trees.More (Tree.Nat number) (Trees.More (Tree.Text text) Trees.End))) × Grows c d
 example-built a b c d text number x y r one two three =
-    let t = holds-grows b c x (Tree.Text text) (made-grows b c y (Value.Nat number) two) (text-made a b x text one) in
+    let t = holds-grows b c x (Tree.Text text) (made-grows b c two) (text-made a b x text one) in
     named-built c d r [ [ 110, 97, 109, 101 ], [ 97, 103, 101 ] ] [ x, y ] person person 0 2
       (Trees.More (Tree.Text text) (Trees.More (Tree.Nat number) Trees.End)) (Trees.More (Tree.Nat number) (Trees.More (Tree.Text text) Trees.End))
       three refl refl (one.4, (two.4, tt)) (t, (nat-made b c y number two, tt)) refl
