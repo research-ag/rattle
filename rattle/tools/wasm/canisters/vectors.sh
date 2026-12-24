@@ -9,7 +9,7 @@
 # reads, by its error, and how many aren't run, by the reason.
 #
 # The vectors aren't part of this repository. `CANDID_REPOSITORY` names a clone of Candid's, `dfinity/candid`, at the
-# commit below, and `POCKET_IC_BIN` the PocketIC server. Run it from `rattle/`; it needs Cargo and Python 3 on the
+# commit below, and `POCKET_IC_BIN` the PocketIC server. Run it from `rattle/`; it needs Cargo and Python 3.10 or later on the
 # `PATH`. With `--update` it writes the counts to `vectors-expected.txt`.
 
 set -uo pipefail
