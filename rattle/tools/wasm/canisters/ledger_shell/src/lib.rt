@@ -12,14 +12,16 @@
 //! Every reject comes before the state changes; where the reply to a transfer can't be made, the state has changed,
 //! and the answer is a trap, which makes the Internet Computer undo the change.
 //!
-//! All of it is proved total, and the state and the actions have contracts (`../ledger_core/NOTES.md`, H2 and H3).
-//! An install's token is the argument's token opened, then its initial balances minted in their order, each a request
-//! from the minting account that the core carried out at time 0 (`specs.Made`). A transfer that is rejected leaves
-//! the token as it was; one that gets a reply is the core's answer to a request of the message's caller, at the
-//! message's time (`specs.Answered`). The table of types that every method reads and writes with is the interface's,
-//! written out in the specs (`specs.interface`). The reply of a query for a text or a number is a Candid message of
-//! that text or number of the token under that table (`specs.TextReply`, `specs.NumberReply`). Which argument's
-//! fields the request and the token have, and the bytes of the other replies, have no contract yet.
+//! All of it is proved total, and the state, the actions and the readers have contracts (`../ledger_core/NOTES.md`,
+//! H2 to H4). An install's token is the argument's token opened, then its initial balances minted in their order,
+//! each a request from the minting account that the core carried out at time 0 (`specs.Made`). A transfer that is
+//! rejected leaves the token as it was; one that gets a reply is the core's answer to a request of the message's
+//! caller, at the message's time (`specs.Answered`). The table of types that every method reads and writes with is
+//! the interface's, written out in the specs (`specs.interface`). The reply of a query for a text or a number is a
+//! Candid message of that text or number of the token under that table (`specs.TextReply`, `specs.NumberReply`). The
+//! argument of a transfer, of an install and of `icrc1_balance_of` is the one that the decoded values hold at the
+//! node that the decoder gave, field by field (`specs.transfer_arg_of`, `specs.init_arg_of`, `specs.account_of`).
+//! That those values are the ones of the argument's bytes, and the bytes of the other replies, have no contract yet.
 
 #![total]
 
@@ -186,7 +188,12 @@ fn read_none(types: &Types, argument: Vec<u8>) -> Result<(), Error> {
 }
 
 /// The owner and the subaccount of an `Account` value, as they came.
-fn account_parts<'v>(types: &Types, account_type: Type, values: &'v Values, node: usize) -> Option<(&'v [u8], Option<&'v [u8]>)> {
+fn account_parts<'v>(types: &Types, account_type: Type, values: &'v Values, node: usize) -> Option<(&'v [u8], Option<&'v [u8]>)>
+    ensures {
+        types.now ≡ specs.interface → account_type ≡ specs.account_type
+          → specs.account_seen (λ it. it.now) result ≡ specs.account_of values.now node
+    }
+{
     let owner = values.field(types, account_type, node, b"owner")?;
     let subaccount = values.field(types, account_type, node, b"subaccount")?;
     let subaccount = match values.as_opt(subaccount)? {
@@ -206,7 +213,9 @@ fn owned(bytes: &[u8]) -> Vec<u8>
 }
 
 /// A copy of bytes that may be missing.
-fn owned_opt(bytes: Option<&[u8]>) -> Option<Vec<u8>> {
+fn owned_opt(bytes: Option<&[u8]>) -> Option<Vec<u8>>
+    ensures { result ≡ specs.seen (λ it. it.now) bytes }
+{
     match bytes {
         Some(bytes) => Some(owned(bytes)),
         None => None,
@@ -224,7 +233,9 @@ fn copied_opt(bytes: &Option<Vec<u8>>) -> Option<Vec<u8>>
 }
 
 /// The bytes of an `opt blob` value: `Some(None)` is `null`.
-fn opt_bytes<'v>(values: &'v Values, node: usize) -> Option<Option<&'v [u8]>> {
+fn opt_bytes<'v>(values: &'v Values, node: usize) -> Option<Option<&'v [u8]>>
+    ensures { specs.seen_opt (λ it. it.now) result ≡ specs.opt_bytes_of values.now node }
+{
     match values.as_opt(node)? {
         Some(blob) => Some(Some(values.as_bytes(blob)?)),
         None => Some(None),
@@ -232,7 +243,9 @@ fn opt_bytes<'v>(values: &'v Values, node: usize) -> Option<Option<&'v [u8]>> {
 }
 
 /// The number of an `opt nat` or `opt nat64` value: `Some(None)` is `null`.
-fn opt_nat(values: &Values, node: usize) -> Option<Option<u64>> {
+fn opt_nat(values: &Values, node: usize) -> Option<Option<u64>>
+    ensures { result ≡ specs.opt_nat_of values.now node }
+{
     match values.as_opt(node)? {
         Some(number) => Some(Some(values.as_nat(number)?)),
         None => Some(None),
@@ -240,12 +253,22 @@ fn opt_nat(values: &Values, node: usize) -> Option<Option<u64>> {
 }
 
 /// The bytes of a record's field: a text, a blob or a principal.
-fn bytes_field<'v>(types: &Types, ty: Type, values: &'v Values, node: usize, name: &[u8]) -> Option<&'v [u8]> {
+fn bytes_field<'v>(types: &Types, ty: Type, values: &'v Values, node: usize, name: &[u8]) -> Option<&'v [u8]>
+    ensures {
+        (k : ℕ) → specs.FieldAt types.now ty name.now k
+          → specs.seen (λ it. it.now) result ≡ specs.bytes_at values.now (specs.item_at values.now node k)
+    }
+{
     values.as_bytes(values.field(types, ty, node, name)?)
 }
 
 /// The number of a record's field.
-fn nat_field(types: &Types, ty: Type, values: &Values, node: usize, name: &[u8]) -> Option<u64> {
+fn nat_field(types: &Types, ty: Type, values: &Values, node: usize, name: &[u8]) -> Option<u64>
+    ensures {
+        (k : ℕ) → specs.FieldAt types.now ty name.now k
+          → result ≡ specs.nat_at values.now (specs.item_at values.now node k)
+    }
+{
     values.as_nat(values.field(types, ty, node, name)?)
 }
 
@@ -262,7 +285,9 @@ struct TransferArg {
 }
 
 /// The fields of the `TransferArg` value at `node`, or `None` if one can't be read.
-fn transfer_arg(built: &Built, values: &Values, node: usize) -> Option<TransferArg> {
+fn transfer_arg(built: &Built, values: &Values, node: usize) -> Option<TransferArg>
+    ensures { built.now ≡ specs.built → result ≡ specs.transfer_arg_of values.now node }
+{
     let types = &built.types;
     let ty = built.transfer_arg;
     let from_subaccount = opt_bytes(values, values.field(types, ty, node, b"from_subaccount")?)?;
@@ -304,7 +329,14 @@ struct InitArg {
 }
 
 /// The fields of the `InitArgs` value at `node`, or the text of what can't be read.
-fn init_arg(built: &Built, values: &Values, node: usize) -> Result<InitArg, &'static [u8]> {
+fn init_arg(built: &Built, values: &Values, node: usize) -> Result<InitArg, &'static [u8]>
+    ensures reads {
+        (arg : _) → built.now ≡ specs.built → result ≡ Ok arg → specs.init_arg_of values.now node ≡ Some arg
+    }
+    ensures refuses {
+        (text : _) → built.now ≡ specs.built → result ≡ Err text → specs.init_arg_of values.now node ≡ None
+    }
+{
     let types = &built.types;
     let ty = built.init;
     let name = bytes_field(types, ty, values, node, b"token_name").ok_or(b"init: no token_name".as_slice())?;

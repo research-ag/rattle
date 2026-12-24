@@ -1,0 +1,209 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Reading an argument: what the readers' proofs take from the interface's table, each by computing, and the steps of
+-- a reading that can fail.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], false, leb, length, ltb, refl, true, ℕ, ◌&&◌, ◌+◌, ◌++◌, ◌-◌,
+    ◌<◌, ◌≡◌, ◌≤◌, ◌∷◌
+from Rattle.candid.specs use Increasing, field_at, hash_of, item_of, node_at, record_shape, rising, shape
+from Rattle.candid.types use Error, Field, Types, Values, «Type»
+from Rattle.ledger_shell.specs use
+    FieldAt, ReadSoFar, account_type, and_then, built, holding_of, holdings_from, interface, item_at, name_amount,
+    name_created_at_time, name_decimals, name_fee, name_from_subaccount, name_initial_balances, name_memo,
+    name_minting_account, name_to, name_token_name, name_token_symbol, name_transfer_fee
+from Rattle.ledger_shell.types use Built, Holding
+from std.List use append-nil, append_assoc
+from native.Decide use dec_lt
+from std.Path use ap, sym, ◌∙◌
+
+-- ---- Ids that rise
+--
+-- Candid's test of a record's fields, `rising`, gives what `Values::field` asks of them, `Increasing`. Candid proves
+-- that in its own proofs (`rising-sound` of `candid/proofs/Table.antt`), which another crate can't import, so the part
+-- of it that the readers need is written again here.
+
+and-split : (a b : Bool) → a && b ≡ true → (a ≡ true) × (b ≡ true)
+and-split true b h = (refl, h)
+and-split false b h = absurd (cc h)
+
+same-ok : (r : Result Field Error) (a b : Field) → r ≡ Ok a → r ≡ Ok b → a ≡ b
+same-ok r a b p q = ap (λ x. elim x [ Ok z ↦ z | Err _ ↦ a ]) (sym p ∙ q)
+
+rising-open : (types : Types) (first low k left : ℕ) → rising types first low k (suc left) ≡ true
+  → (f : Field) × (field_at types first k ≡ Ok f) × (low ≤ f.id) × (rising types first (suc f.id) (suc k) left ≡ true)
+rising-open types first low k left h = go (field_at types first k) refl
+  where
+    go : (r : Result Field Error) → field_at types first k ≡ r
+      → (f : Field) × (field_at types first k ≡ Ok f) × (low ≤ f.id)
+        × (rising types first (suc f.id) (suc k) left ≡ true)
+    go (Err e) q = absurd (cc (rw q at h))
+    go (Ok f) q =
+        let rest = ltb f.id 4294967296 && rising types first (suc f.id) (suc k) left in
+        let a = and-split (leb low f.id) rest (rw q at h) in
+        let b = and-split (ltb f.id 4294967296) (rising types first (suc f.id) (suc k) left) a.1 in
+        (f, q, grind (a.0), b.1)
+
+rising-from : (types : Types) (first low k left : ℕ) → rising types first low k left ≡ true
+  → (j : ℕ) (f : Field) → k ≤ j → j < k + left → field_at types first j ≡ Ok f → low ≤ f.id
+rising-from types first low k zero h j f kj jl hf = absurd (omega (kj, jl))
+rising-from types first low k (suc left) h j f kj jl hf =
+    let o = rising-open types first low k left h in
+    elim (dec_lt k j) [
+        yes lt ↦ omega (rising-from types first (suc o.0.id) (suc k) left o.3 j f (omega (lt)) (omega (jl)) hf, o.2)
+      | no ge ↦
+          let e : k ≡ j = omega (ge, kj) in
+          let same : o.0 ≡ f = same-ok (field_at types first j) o.0 f (rw e at o.1) hf in
+          rw (sym same) o.2
+      ]
+
+rising-between : (types : Types) (first low k left : ℕ) → rising types first low k left ≡ true
+  → (i j : ℕ) (a b : Field) → k ≤ i → i < j → j < k + left
+  → field_at types first i ≡ Ok a → field_at types first j ≡ Ok b → a.id < b.id
+rising-between types first low k zero h i j a b ki ij jl ha hb = absurd (omega (ki, ij, jl))
+rising-between types first low k (suc left) h i j a b ki ij jl ha hb =
+    let o = rising-open types first low k left h in
+    elim (dec_lt k i) [
+        yes lt ↦ rising-between types first (suc o.0.id) (suc k) left o.3 i j a b (omega (lt)) ij (omega (jl)) ha hb
+      | no ge ↦
+          let e : k ≡ i = omega (ge, ki) in
+          let same : o.0 ≡ a = same-ok (field_at types first i) o.0 a (rw e at o.1) ha in
+          let r = rising-from types first (suc o.0.id) (suc k) left o.3 j b (omega (ge, ki, ij)) (omega (jl)) hb in
+          omega (r, ap (λ x. x.id) same)
+      ]
+
+pub rising-increasing : (types : Types) (first count : ℕ) → rising types first 0 0 count ≡ true
+  → Increasing types first count
+rising-increasing types first count h i j a b ij jc ha hb =
+    rising-between types first 0 0 count h i j a b (omega) ij (omega (jc)) ha hb
+
+-- ---- A reading that can fail
+
+pub then-some : {A B : Type 0} (o : Option A) (a : A) (next : A → Option B) → o ≡ Some a → and_then o next ≡ next a
+then-some o a next e = rw e refl
+
+pub then-none : {A B : Type 0} (o : Option A) (next : A → Option B) → o ≡ None → and_then o next ≡ None
+then-none o next e = rw e refl
+
+-- ---- The records that the readers read
+
+-- What `Values::field` ensures of its result `r`, for the record value at `n` and a field's name.
+abbrev pub Named : Types → «Type» → List ℕ → Values → ℕ → Option ℕ → Type 0
+Named T ty name V n r =
+    (first count k : ℕ) (f : Field) → shape T ty ≡ record_shape first count → k < count → Increasing T first count
+      → field_at T first k ≡ Ok f → hash_of name ≡ f.id → r ≡ item_of V (node_at V n) k
+
+by-name : (T : Types) (ty : «Type») (name : List ℕ) (V : Values) (n : ℕ) (r : Option ℕ) (k : ℕ)
+  → Named T ty name V n r → FieldAt T ty name k → r ≡ item_at V n k
+by-name T ty name V n r k named at = named at.0 at.1 k at.2 at.3 at.4 at.5 at.6 at.7
+
+-- The field `name` is the field `k` of `TransferArg`, as `interface()` built it.
+transfer-at : (B : Built) (name : List ℕ) (k : ℕ) (f : Field) → B ≡ built → k < 6
+  → field_at interface 2 k ≡ Ok f → hash_of name ≡ f.id → FieldAt B.types B.transfer_arg name k
+transfer-at B name k f e lt hf hh = rw e (2, 6, f, refl, lt, rising-increasing interface 2 6 refl, hf, hh)
+
+-- So `Values::field` gives the item `k` of a `TransferArg` value.
+transfer-field : (B : Built) (name : List ℕ) (V : Values) (n : ℕ) (k : ℕ) (f : Field) → B ≡ built → k < 6
+  → field_at interface 2 k ≡ Ok f → hash_of name ≡ f.id
+  → (r : Option ℕ) → Named B.types B.transfer_arg name V n r → r ≡ item_at V n k
+transfer-field B name V n k f e lt hf hh r named =
+    by-name B.types B.transfer_arg name V n r k named (transfer-at B name k f e lt hf hh)
+
+-- Where `transfer_arg` finds each field of the `TransferArg` at `n`: the item that `Values::field` gives for
+-- `from_subaccount`, `to`, `fee`, `memo` and `created_at_time`, the place of `amount`, and the table's two parts that
+-- the reader of an account asks for.
+abbrev pub TransferPlaces : Built → Values → ℕ → Type 0
+TransferPlaces B V n =
+    ((r : Option ℕ) → Named B.types B.transfer_arg name_from_subaccount V n r → r ≡ item_at V n 3)
+    × ((r : Option ℕ) → Named B.types B.transfer_arg name_to V n r → r ≡ item_at V n 0)
+    × ((r : Option ℕ) → Named B.types B.transfer_arg name_fee V n r → r ≡ item_at V n 1)
+    × ((r : Option ℕ) → Named B.types B.transfer_arg name_memo V n r → r ≡ item_at V n 2)
+    × ((r : Option ℕ) → Named B.types B.transfer_arg name_created_at_time V n r → r ≡ item_at V n 4)
+    × FieldAt B.types B.transfer_arg name_amount 5
+    × (B.types ≡ interface) × (B.account ≡ account_type)
+
+pub transfer-places : (B : Built) (V : Values) (n : ℕ) → B ≡ built → TransferPlaces B V n
+transfer-places B V n e =
+    ( transfer-field B name_from_subaccount V n 3 _ e (omega) refl refl,
+      transfer-field B name_to V n 0 _ e (omega) refl refl,
+      transfer-field B name_fee V n 1 _ e (omega) refl refl,
+      transfer-field B name_memo V n 2 _ e (omega) refl refl,
+      transfer-field B name_created_at_time V n 4 _ e (omega) refl refl,
+      transfer-at B name_amount 5 _ e (omega) refl refl,
+      ap (λ b. b.types) e, ap (λ b. b.account) e )
+
+-- The same for `InitArgs`.
+init-at : (B : Built) (name : List ℕ) (k : ℕ) (f : Field) → B ≡ built → k < 6
+  → field_at interface 27 k ≡ Ok f → hash_of name ≡ f.id → FieldAt B.types B.init name k
+init-at B name k f e lt hf hh = rw e (27, 6, f, refl, lt, rising-increasing interface 27 6 refl, hf, hh)
+
+init-field : (B : Built) (name : List ℕ) (V : Values) (n : ℕ) (k : ℕ) (f : Field) → B ≡ built → k < 6
+  → field_at interface 27 k ≡ Ok f → hash_of name ≡ f.id
+  → (r : Option ℕ) → Named B.types B.init name V n r → r ≡ item_at V n k
+init-field B name V n k f e lt hf hh r named =
+    by-name B.types B.init name V n r k named (init-at B name k f e lt hf hh)
+
+-- Where `init_arg` finds each field of the `InitArgs` at `n`: the places of `token_name`, `token_symbol`, `decimals`
+-- and `transfer_fee`, the item that `Values::field` gives for `minting_account` and `initial_balances`, and the
+-- table's two parts that the reader of an account asks for.
+abbrev pub InitPlaces : Built → Values → ℕ → Type 0
+InitPlaces B V n =
+    FieldAt B.types B.init name_token_name 5
+    × FieldAt B.types B.init name_token_symbol 1
+    × FieldAt B.types B.init name_decimals 0
+    × FieldAt B.types B.init name_transfer_fee 2
+    × ((r : Option ℕ) → Named B.types B.init name_minting_account V n r → r ≡ item_at V n 3)
+    × ((r : Option ℕ) → Named B.types B.init name_initial_balances V n r → r ≡ item_at V n 4)
+    × (B.types ≡ interface) × (B.account ≡ account_type)
+
+pub init-places : (B : Built) (V : Values) (n : ℕ) → B ≡ built → InitPlaces B V n
+init-places B V n e =
+    ( init-at B name_token_name 5 _ e (omega) refl refl,
+      init-at B name_token_symbol 1 _ e (omega) refl refl,
+      init-at B name_decimals 0 _ e (omega) refl refl,
+      init-at B name_transfer_fee 2 _ e (omega) refl refl,
+      init-field B name_minting_account V n 3 _ e (omega) refl refl,
+      init-field B name_initial_balances V n 4 _ e (omega) refl refl,
+      ap (λ b. b.types) e, ap (λ b. b.account) e )
+
+-- ---- The loop that reads the initial balances
+
+-- One more read, after those that are: the two joins are one.
+joined : (o : Option (List Holding)) (done : List Holding) (h : Holding)
+  → and_then (and_then o (λ rest. Some (h ∷ rest))) (λ rest. Some (done ++ rest))
+    ≡ and_then o (λ rest. Some ((done ++ [ h ]) ++ rest))
+joined None done h = refl
+joined (Some rest) done h = ap Some (grind only (append_assoc))
+
+-- The loop's step: the balance `k` is read, and joins those done.
+pub read-step : (V : Values) (list count k : ℕ) (done : List Holding) (h : Holding) → ReadSoFar V list count k done
+  → k < count → holding_of V list k ≡ Some h → ReadSoFar V list count (k + 1) (done ++ [ h ])
+read-step V list count k done h was lt is =
+    let left : count - k ≡ suc (count - (k + 1)) = omega (lt) in
+    let next : suc k ≡ k + 1 = omega in
+    let one : holdings_from V list k (count - k)
+        ≡ and_then (holdings_from V list (k + 1) (count - (k + 1))) (λ rest. Some (h ∷ rest)) =
+      ap (holdings_from V list k) left ∙ then-some (holding_of V list k) h _ is
+      ∙ ap (λ m. and_then (holdings_from V list m (count - (k + 1))) (λ rest. Some (h ∷ rest))) next in
+    ( omega (lt),
+      was.1 ∙ ap (λ o. and_then o (λ rest. Some (done ++ rest))) one
+        ∙ joined (holdings_from V list (k + 1) (count - (k + 1))) done h )
+
+-- The loop stops at a balance that can't be read: then the list can't be.
+pub read-stop : (V : Values) (list count k : ℕ) (done : List Holding) → ReadSoFar V list count k done → k < count
+  → holding_of V list k ≡ None → holdings_from V list 0 count ≡ None
+read-stop V list count k done was lt is =
+    let left : count - k ≡ suc (count - (k + 1)) = omega (lt) in
+    let one : holdings_from V list k (count - k) ≡ None =
+      ap (holdings_from V list k) left ∙ then-none (holding_of V list k) _ is in
+    was.1 ∙ then-none _ _ one
+
+-- The loop ends after the last: what it read is the list.
+pub read-end : (V : Values) (list count k : ℕ) (done : List Holding) → ReadSoFar V list count k done → count ≤ k
+  → holdings_from V list 0 count ≡ Some done
+read-end V list count k done was ge =
+    let none : count - k ≡ zero = omega (ge) in
+    was.1 ∙ ap (λ m. and_then (holdings_from V list k m) (λ rest. Some (done ++ rest))) none
+      ∙ ap Some (append-nil done)

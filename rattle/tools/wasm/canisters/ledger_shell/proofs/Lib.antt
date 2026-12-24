@@ -15,16 +15,32 @@ from Rattle.ledger_shell.crate.needs use
     interface-returns-goal, number_reply-returns-goal, text_reply-returns-goal,
     token_of-loop-holding-preserved-goal, token_of-returns-clause-made-goal
 from Rattle.ledger_shell.crate.proofs.Interface use Upto, fielded, placed-is, plain
+from Rattle.ledger_shell.crate.proofs.Readers use init-places, read-end, read-step, read-stop, transfer-places
+from Rattle.ledger_shell.crate.needs use
+    transfer_arg-returns-in_err-to-goal, transfer_arg-returns-in_err-to_owner-goal,
+    transfer_arg-returns-in_err-amount-goal, transfer_arg-returns-in_err-field-2-goal,
+    transfer_arg-returns-in_err-fee-goal, transfer_arg-returns-in_err-field-3-goal,
+    transfer_arg-returns-in_err-memo-goal, transfer_arg-returns-in_err-field-4-goal,
+    transfer_arg-returns-in_err-created_at_time-goal, transfer_arg-returns-goal,
+    init_arg-returns-in_err-name-clause-refuses-goal, init_arg-returns-in_err-symbol-clause-refuses-goal,
+    init_arg-returns-in_err-decimals-clause-refuses-goal, init_arg-returns-in_err-fee-clause-refuses-goal,
+    init_arg-returns-in_err-minting-clause-refuses-goal, init_arg-returns-in_err-minter_owner-clause-refuses-goal,
+    init_arg-returns-in_err-list-clause-refuses-goal, init_arg-returns-in_err-count-clause-refuses-goal,
+    init_arg-returns-in_err-holding-clause-refuses-goal, init_arg-returns-in_err-account-clause-refuses-goal,
+    init_arg-returns-in_err-amount-clause-refuses-goal, init_arg-returns-in_err-amount-2-clause-refuses-goal,
+    init_arg-returns-in_err-owner-clause-refuses-goal, init_arg-loop-k-preserved-goal,
+    init_arg-returns-clause-reads-goal
 from Rattle.ledger_shell.specs use
     Minted, MintedAll, account_fields, bad_burn_fields, bad_fee_fields, duplicate_fields, entry_fields, error_cases,
-    generic_fields, holding_fields, in_future_fields, init_fields, insufficient_fields, interface, result_cases,
-    standard_fields, transfer_arg_fields, value_cases
+    generic_fields, holding_fields, holding_of, in_future_fields, init_fields, insufficient_fields, interface,
+    result_cases, standard_fields, transfer_arg_fields, value_cases
 from Rattle.ledger_shell.types use Holding, Token
-from RattleGenerated.Prelude use List, Some, [], length, refl, ◌++◌, ◌∷◌, ◌≡◌
+from RattleGenerated.Prelude use List, None, Some, [], length, refl, ◌++◌, ◌∷◌, ◌≡◌
 from std.List use append-nil, append_assoc
-from std.Path use subst
+from std.Path use ap, subst
 
 pub mod Interface
+pub mod Readers
 
 pub ruleset default_tactic = (auto)
 
@@ -195,3 +211,245 @@ interface-returns known =
   let all : known.borrow-opt-4.new ≡ interface = types-ext _ _ s23.1.0 s23.1.1 in
   rw (all, s1.0, s2.0, s3.0, s6.0, s13.0, s14.0, s17.0, s20.0, s18.0, s21.0, s22.0, s23.0, s7.0, s8.0, s9.0, s10.0,
       s11.0, s12.0) refl
+
+-- ---- Reading an argument
+
+-- `transfer_arg`. Each goal is a place where the function returns: `p` says where the table has each field, the
+-- list gives the calls made so far what they ensure with that, and the rest is the spec's steps, one for one.
+pub transfer_arg-returns-in_err-to {𝓁} : transfer_arg-returns-in_err-to-goal {𝓁}
+transfer_arg-returns-in_err-to known hb =
+    let p = transfer-places known.args.built.now known.args.values.now known.args.node hb in
+    grind (p.0 _ known.field.ensures.named, p.1 _ known.field-to.ensures.named)
+
+pub transfer_arg-returns-in_err-to_owner {𝓁} : transfer_arg-returns-in_err-to_owner-goal {𝓁}
+transfer_arg-returns-in_err-to_owner known hb =
+    let p = transfer-places known.args.built.now known.args.values.now known.args.node hb in
+    grind
+      ( p.0 _ known.field.ensures.named, p.1 _ known.field-to.ensures.named,
+        known.account_parts-to_owner.ensures.value p.6 p.7 )
+
+pub transfer_arg-returns-in_err-amount {𝓁} : transfer_arg-returns-in_err-amount-goal {𝓁}
+transfer_arg-returns-in_err-amount known hb =
+    let p = transfer-places known.args.built.now known.args.values.now known.args.node hb in
+    grind
+      ( p.0 _ known.field.ensures.named, p.1 _ known.field-to.ensures.named,
+        known.account_parts-to_owner.ensures.value p.6 p.7, known.nat_field-amount.ensures.value 5 p.5 )
+
+pub transfer_arg-returns-in_err-field-2 {𝓁} : transfer_arg-returns-in_err-field-2-goal {𝓁}
+transfer_arg-returns-in_err-field-2 known hb =
+    let p = transfer-places known.args.built.now known.args.values.now known.args.node hb in
+    grind
+      ( p.0 _ known.field.ensures.named, p.1 _ known.field-to.ensures.named,
+        known.account_parts-to_owner.ensures.value p.6 p.7, known.nat_field-amount.ensures.value 5 p.5,
+        p.2 _ known.field-2.ensures.named )
+
+pub transfer_arg-returns-in_err-fee {𝓁} : transfer_arg-returns-in_err-fee-goal {𝓁}
+transfer_arg-returns-in_err-fee known hb =
+    let p = transfer-places known.args.built.now known.args.values.now known.args.node hb in
+    grind
+      ( p.0 _ known.field.ensures.named, p.1 _ known.field-to.ensures.named,
+        known.account_parts-to_owner.ensures.value p.6 p.7, known.nat_field-amount.ensures.value 5 p.5,
+        p.2 _ known.field-2.ensures.named )
+
+pub transfer_arg-returns-in_err-field-3 {𝓁} : transfer_arg-returns-in_err-field-3-goal {𝓁}
+transfer_arg-returns-in_err-field-3 known hb =
+    let p = transfer-places known.args.built.now known.args.values.now known.args.node hb in
+    grind
+      ( p.0 _ known.field.ensures.named, p.1 _ known.field-to.ensures.named,
+        known.account_parts-to_owner.ensures.value p.6 p.7, known.nat_field-amount.ensures.value 5 p.5,
+        p.2 _ known.field-2.ensures.named, p.3 _ known.field-3.ensures.named )
+
+pub transfer_arg-returns-in_err-memo {𝓁} : transfer_arg-returns-in_err-memo-goal {𝓁}
+transfer_arg-returns-in_err-memo known hb =
+    let p = transfer-places known.args.built.now known.args.values.now known.args.node hb in
+    grind
+      ( p.0 _ known.field.ensures.named, p.1 _ known.field-to.ensures.named,
+        known.account_parts-to_owner.ensures.value p.6 p.7, known.nat_field-amount.ensures.value 5 p.5,
+        p.2 _ known.field-2.ensures.named, p.3 _ known.field-3.ensures.named )
+
+pub transfer_arg-returns-in_err-field-4 {𝓁} : transfer_arg-returns-in_err-field-4-goal {𝓁}
+transfer_arg-returns-in_err-field-4 known hb =
+    let p = transfer-places known.args.built.now known.args.values.now known.args.node hb in
+    grind
+      ( p.0 _ known.field.ensures.named, p.1 _ known.field-to.ensures.named,
+        known.account_parts-to_owner.ensures.value p.6 p.7, known.nat_field-amount.ensures.value 5 p.5,
+        p.2 _ known.field-2.ensures.named, p.3 _ known.field-3.ensures.named, p.4 _ known.field-4.ensures.named )
+
+pub transfer_arg-returns-in_err-created_at_time {𝓁} : transfer_arg-returns-in_err-created_at_time-goal {𝓁}
+transfer_arg-returns-in_err-created_at_time known hb =
+    let p = transfer-places known.args.built.now known.args.values.now known.args.node hb in
+    grind
+      ( p.0 _ known.field.ensures.named, p.1 _ known.field-to.ensures.named,
+        known.account_parts-to_owner.ensures.value p.6 p.7, known.nat_field-amount.ensures.value 5 p.5,
+        p.2 _ known.field-2.ensures.named, p.3 _ known.field-3.ensures.named, p.4 _ known.field-4.ensures.named )
+
+pub transfer_arg-returns {𝓁} : transfer_arg-returns-goal {𝓁}
+transfer_arg-returns known hb =
+    let p = transfer-places known.args.built.now known.args.values.now known.args.node hb in
+    grind
+      ( p.0 _ known.field.ensures.named, p.1 _ known.field-to.ensures.named,
+        known.account_parts-to_owner.ensures.value p.6 p.7, known.nat_field-amount.ensures.value 5 p.5,
+        p.2 _ known.field-2.ensures.named, p.3 _ known.field-3.ensures.named, p.4 _ known.field-4.ensures.named )
+
+-- `init_arg`, in the same way. In the loop, the invariant says what is read so far: a balance that can't be read
+-- stops the list (`read-stop`), one that is read joins it (`read-step`), and after the last the list is read
+-- (`read-end`).
+pub init_arg-returns-in_err-name-clause-refuses {𝓁} : init_arg-returns-in_err-name-clause-refuses-goal {𝓁}
+init_arg-returns-in_err-name-clause-refuses known text hb is =
+    let p = init-places known.args.built.now known.args.values.now known.args.node hb in
+    grind (known.bytes_field.ensures.value 5 p.0)
+
+pub init_arg-returns-in_err-symbol-clause-refuses {𝓁} : init_arg-returns-in_err-symbol-clause-refuses-goal {𝓁}
+init_arg-returns-in_err-symbol-clause-refuses known text hb is =
+    let p = init-places known.args.built.now known.args.values.now known.args.node hb in
+    grind (known.bytes_field.ensures.value 5 p.0, known.bytes_field-2.ensures.value 1 p.1)
+
+pub init_arg-returns-in_err-decimals-clause-refuses {𝓁} : init_arg-returns-in_err-decimals-clause-refuses-goal {𝓁}
+init_arg-returns-in_err-decimals-clause-refuses known text hb is =
+    let p = init-places known.args.built.now known.args.values.now known.args.node hb in
+    grind
+      ( known.bytes_field.ensures.value 5 p.0, known.bytes_field-2.ensures.value 1 p.1,
+        known.nat_field.ensures.value 0 p.2 )
+
+pub init_arg-returns-in_err-fee-clause-refuses {𝓁} : init_arg-returns-in_err-fee-clause-refuses-goal {𝓁}
+init_arg-returns-in_err-fee-clause-refuses known text hb is =
+    let p = init-places known.args.built.now known.args.values.now known.args.node hb in
+    grind
+      ( known.bytes_field.ensures.value 5 p.0, known.bytes_field-2.ensures.value 1 p.1,
+        known.nat_field.ensures.value 0 p.2, known.nat_field-2.ensures.value 2 p.3 )
+
+pub init_arg-returns-in_err-minting-clause-refuses {𝓁} : init_arg-returns-in_err-minting-clause-refuses-goal {𝓁}
+init_arg-returns-in_err-minting-clause-refuses known text hb is =
+    let p = init-places known.args.built.now known.args.values.now known.args.node hb in
+    grind
+      ( known.bytes_field.ensures.value 5 p.0, known.bytes_field-2.ensures.value 1 p.1,
+        known.nat_field.ensures.value 0 p.2, known.nat_field-2.ensures.value 2 p.3, p.4 _ known.field.ensures.named )
+
+pub init_arg-returns-in_err-minter_owner-clause-refuses {𝓁} :
+    init_arg-returns-in_err-minter_owner-clause-refuses-goal {𝓁}
+init_arg-returns-in_err-minter_owner-clause-refuses known text hb is =
+    let p = init-places known.args.built.now known.args.values.now known.args.node hb in
+    grind
+      ( known.bytes_field.ensures.value 5 p.0, known.bytes_field-2.ensures.value 1 p.1,
+        known.nat_field.ensures.value 0 p.2, known.nat_field-2.ensures.value 2 p.3, p.4 _ known.field.ensures.named,
+        known.account_parts.ensures.value p.6 p.7 )
+
+pub init_arg-returns-in_err-list-clause-refuses {𝓁} : init_arg-returns-in_err-list-clause-refuses-goal {𝓁}
+init_arg-returns-in_err-list-clause-refuses known text hb is =
+    let p = init-places known.args.built.now known.args.values.now known.args.node hb in
+    grind
+      ( known.bytes_field.ensures.value 5 p.0, known.bytes_field-2.ensures.value 1 p.1,
+        known.nat_field.ensures.value 0 p.2, known.nat_field-2.ensures.value 2 p.3, p.4 _ known.field.ensures.named,
+        known.account_parts.ensures.value p.6 p.7, p.5 _ known.field-2.ensures.named )
+
+pub init_arg-returns-in_err-count-clause-refuses {𝓁} : init_arg-returns-in_err-count-clause-refuses-goal {𝓁}
+init_arg-returns-in_err-count-clause-refuses known text hb is =
+    let p = init-places known.args.built.now known.args.values.now known.args.node hb in
+    grind
+      ( known.bytes_field.ensures.value 5 p.0, known.bytes_field-2.ensures.value 1 p.1,
+        known.nat_field.ensures.value 0 p.2, known.nat_field-2.ensures.value 2 p.3, p.4 _ known.field.ensures.named,
+        known.account_parts.ensures.value p.6 p.7, p.5 _ known.field-2.ensures.named )
+
+pub init_arg-returns-in_err-holding-clause-refuses {𝓁} : init_arg-returns-in_err-holding-clause-refuses-goal {𝓁}
+init_arg-returns-in_err-holding-clause-refuses known text hb is =
+    let p = init-places known.args.built.now known.args.values.now known.args.node hb in
+    let V = known.args.values.now in
+    let list = known.in_ok-list.field-0 in
+    let count = known.in_ok-count.field-0 in
+    let k = known.loop-k.k in
+    let done = known.loop-k.holdings in
+    let none : holding_of V list k ≡ None = grind in
+    let stop = read-stop V list count k done (known.loop-k.invariant hb) known.loop-k-test.is none in
+    grind
+      ( known.bytes_field.ensures.value 5 p.0, known.bytes_field-2.ensures.value 1 p.1,
+        known.nat_field.ensures.value 0 p.2, known.nat_field-2.ensures.value 2 p.3, p.4 _ known.field.ensures.named,
+        known.account_parts.ensures.value p.6 p.7, p.5 _ known.field-2.ensures.named, stop )
+
+pub init_arg-returns-in_err-account-clause-refuses {𝓁} : init_arg-returns-in_err-account-clause-refuses-goal {𝓁}
+init_arg-returns-in_err-account-clause-refuses known text hb is =
+    let p = init-places known.args.built.now known.args.values.now known.args.node hb in
+    let V = known.args.values.now in
+    let list = known.in_ok-list.field-0 in
+    let count = known.in_ok-count.field-0 in
+    let k = known.loop-k.k in
+    let done = known.loop-k.holdings in
+    let none : holding_of V list k ≡ None = grind in
+    let stop = read-stop V list count k done (known.loop-k.invariant hb) known.loop-k-test.is none in
+    grind
+      ( known.bytes_field.ensures.value 5 p.0, known.bytes_field-2.ensures.value 1 p.1,
+        known.nat_field.ensures.value 0 p.2, known.nat_field-2.ensures.value 2 p.3, p.4 _ known.field.ensures.named,
+        known.account_parts.ensures.value p.6 p.7, p.5 _ known.field-2.ensures.named, stop )
+
+pub init_arg-returns-in_err-amount-clause-refuses {𝓁} : init_arg-returns-in_err-amount-clause-refuses-goal {𝓁}
+init_arg-returns-in_err-amount-clause-refuses known text hb is =
+    let p = init-places known.args.built.now known.args.values.now known.args.node hb in
+    let V = known.args.values.now in
+    let list = known.in_ok-list.field-0 in
+    let count = known.in_ok-count.field-0 in
+    let k = known.loop-k.k in
+    let done = known.loop-k.holdings in
+    let none : holding_of V list k ≡ None = grind in
+    let stop = read-stop V list count k done (known.loop-k.invariant hb) known.loop-k-test.is none in
+    grind
+      ( known.bytes_field.ensures.value 5 p.0, known.bytes_field-2.ensures.value 1 p.1,
+        known.nat_field.ensures.value 0 p.2, known.nat_field-2.ensures.value 2 p.3, p.4 _ known.field.ensures.named,
+        known.account_parts.ensures.value p.6 p.7, p.5 _ known.field-2.ensures.named, stop )
+
+pub init_arg-returns-in_err-amount-2-clause-refuses {𝓁} : init_arg-returns-in_err-amount-2-clause-refuses-goal {𝓁}
+init_arg-returns-in_err-amount-2-clause-refuses known text hb is =
+    let p = init-places known.args.built.now known.args.values.now known.args.node hb in
+    let V = known.args.values.now in
+    let list = known.in_ok-list.field-0 in
+    let count = known.in_ok-count.field-0 in
+    let k = known.loop-k.k in
+    let done = known.loop-k.holdings in
+    let none : holding_of V list k ≡ None = grind in
+    let stop = read-stop V list count k done (known.loop-k.invariant hb) known.loop-k-test.is none in
+    grind
+      ( known.bytes_field.ensures.value 5 p.0, known.bytes_field-2.ensures.value 1 p.1,
+        known.nat_field.ensures.value 0 p.2, known.nat_field-2.ensures.value 2 p.3, p.4 _ known.field.ensures.named,
+        known.account_parts.ensures.value p.6 p.7, p.5 _ known.field-2.ensures.named, stop )
+
+pub init_arg-returns-in_err-owner-clause-refuses {𝓁} : init_arg-returns-in_err-owner-clause-refuses-goal {𝓁}
+init_arg-returns-in_err-owner-clause-refuses known text hb is =
+    let p = init-places known.args.built.now known.args.values.now known.args.node hb in
+    let V = known.args.values.now in
+    let list = known.in_ok-list.field-0 in
+    let count = known.in_ok-count.field-0 in
+    let k = known.loop-k.k in
+    let done = known.loop-k.holdings in
+    let none : holding_of V list k ≡ None = grind (known.account_parts-2.ensures.value p.6 p.7) in
+    let stop = read-stop V list count k done (known.loop-k.invariant hb) known.loop-k-test.is none in
+    grind
+      ( known.bytes_field.ensures.value 5 p.0, known.bytes_field-2.ensures.value 1 p.1,
+        known.nat_field.ensures.value 0 p.2, known.nat_field-2.ensures.value 2 p.3, p.4 _ known.field.ensures.named,
+        known.account_parts.ensures.value p.6 p.7, p.5 _ known.field-2.ensures.named, stop )
+
+pub init_arg-loop-k-preserved {𝓁} : init_arg-loop-k-preserved-goal {𝓁}
+init_arg-loop-k-preserved known hb =
+    let V = known.args.values.now in
+    let list = known.in_ok-list.field-0 in
+    let count = known.in_ok-count.field-0 in
+    let k = known.loop-k.k in
+    let done = known.loop-k.holdings in
+    let h : Holding = record {
+      owner = known.owned.result; subaccount = known.owned_opt.result; amount = known.in_ok-amount-2.field-0;
+    } in
+    let read = known.account_parts-2.ensures.value (ap (λ b. b.types) hb) (ap (λ b. b.account) hb) in
+    let some : holding_of V list k ≡ Some h = grind (read) in
+    rw (known.k.is, known.push.ensures.value)
+      (read-step V list count k done h (known.loop-k.invariant hb) known.loop-k-test.is some)
+
+pub init_arg-returns-clause-reads {𝓁} : init_arg-returns-clause-reads-goal {𝓁}
+init_arg-returns-clause-reads known arg hb is =
+    let p = init-places known.args.built.now known.args.values.now known.args.node hb in
+    let V = known.args.values.now in
+    let list = known.in_ok-list.field-0 in
+    let count = known.in_ok-count.field-0 in
+    let k = known.loop-k.k in
+    let done = known.loop-k.holdings in
+    let all = read-end V list count k done (known.loop-k.invariant hb) known.loop-k-test.is in
+    grind
+      ( known.bytes_field.ensures.value 5 p.0, known.bytes_field-2.ensures.value 1 p.1,
+        known.nat_field.ensures.value 0 p.2, known.nat_field-2.ensures.value 2 p.3, p.4 _ known.field.ensures.named,
+        known.account_parts.ensures.value p.6 p.7, p.5 _ known.field-2.ensures.named, all )

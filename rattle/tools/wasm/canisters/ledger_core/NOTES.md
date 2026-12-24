@@ -9,7 +9,8 @@ it, since H1 (see "The shell's shape"), `../ledger_shell` decodes the argument, 
 encodes the answer, and `../ledger_canister` keeps the state and reads the caller and the time from the host. Both
 are proved total. Since H2 (see "The state and the actions") the shell's contracts say what an install makes, what
 a transfer does to the state, and which text or number a query's reply carries. Since H3 ("The interface's
-table") the table of types that the methods use is written out in the specs. The entry file isn't proved.
+table") the table of types that the methods use is written out in the specs. Since H4 ("The readers") the
+argument that a method works with is, field by field, what the decoded values hold. The entry file isn't proved.
 
 The crate is proved (the default), `#![total]`, with `//library/std` as its only dep. It has no `unsafe`, no axiom
 and no unproved module. It keeps the balances in `std::collections::BTreeMap<[u8; 62], u64>`, as the probe of
@@ -1162,5 +1163,194 @@ H3 is contracts, specs and proofs, and no code. The ledger's modules are the fil
 the release module is the same 176,664 bytes, all compared with `cmp`.
 
 On the tip of H3: `bazel build //tools/wasm/canisters/...` passes, `bazel test //tools/wasm/...` 305 pass,
+`tests/check.sh` 397 ok, `canisters/check.sh` 2340 ok, DFINITY's suite 8/8 on the release module. No
+line of `../cases.txt` changed.
+
+## The readers (H4)
+
+A method that takes an argument decodes it into a `Values` and then takes the fields out of it: `account_parts`,
+`transfer_arg` and `init_arg`, with five small helpers. Since H4 the specs say what each of them reads, and each is
+proved to read exactly that.
+
+The specs read the same `Values`, with Candid's own specs of its getters (`item_of`, `opt_of`, `bytes_of`,
+`nat_of`, `count_of`) and nothing of the table but H3's lists of fields:
+
+- `field_of fields name values node` is the item of the record value at `node` that stands at the name's place
+  among `fields` in the order of their ids. The place is computed: `place_from (hash_of name) (sorted fields) 0`.
+- `account_of values node` is the owner's bytes and the subaccount's, if there is one: `owner` and `subaccount` of
+  `account_fields`.
+- `transfer_arg_of values node` is the seven fields of a `TransferArg`, each from the field of that name of
+  `transfer_arg_fields`, the account of `to` by `account_of`.
+- `init_arg_of values node` is the fields of an `InitArgs`, and its initial balances by `holdings_from`: `count`
+  of them, the item `k` of the list for each `k`, an account at its place 0 and an amount at 1, in their order.
+
+Each is `None` where a field can't be read, and the readers' contracts are equations with them:
+
+```rattle
+fn account_parts<'v>(types: &Types, account_type: Type, values: &'v Values, node: usize) -> Option<(…)>
+    ensures {
+        types.now ≡ specs.interface → account_type ≡ specs.account_type
+          → specs.account_seen (λ it. it.now) result ≡ specs.account_of values.now node
+    }
+
+fn transfer_arg(built: &Built, values: &Values, node: usize) -> Option<TransferArg>
+    ensures { built.now ≡ specs.built → result ≡ specs.transfer_arg_of values.now node }
+
+fn init_arg(built: &Built, values: &Values, node: usize) -> Result<InitArg, &'static [u8]>
+    ensures reads {
+        (arg : _) → built.now ≡ specs.built → result ≡ Ok arg → specs.init_arg_of values.now node ≡ Some arg
+    }
+    ensures refuses {
+        (text : _) → built.now ≡ specs.built → result ≡ Err text → specs.init_arg_of values.now node ≡ None
+    }
+```
+
+So a reader gives an argument exactly when the spec does, and then the same one: no field is taken from another
+field's place, none is dropped or defaulted, and a value that the spec reads isn't refused. The hypothesis, that
+the table is the interface's, is what `interface` ensures (H3), so every caller has it.
+
+The three methods with an argument carry that on. `Answered`, `Made` and `BalanceReply` (H2, H3) said "some
+argument" and "some account". They now say which: there are values and a node at which the spec reads the
+argument that the method worked with.
+
+```
+Answered old new caller now =
+    (values : Values) × (node : ℕ) × (arg : TransferArg) × (outcome : Result ℕ Refused)
+    × (transfer_arg_of values node ≡ Some arg)
+    × Handled old.core new.core (request caller arg) now (Some outcome) × Kept old new
+```
+
+`Made` has `init_arg_of values node ≡ Some arg` in the same way, and `BalanceReply` has
+`account_of values node ≡ Some (owner, subaccount)`.
+
+### What the contracts don't say (H4)
+
+- **That the values are the argument's.** The values are those that `read_one` filled from the argument's bytes,
+  and the node is the one it gave, but `read_one` has no contract, as Candid's `Decoder::new` and `arguments` have
+  none for a caller yet. So "there are values" is all that a method's contract says of them, and a mistake in the
+  decoding step passes: `icrc1_transfer` decoding its argument as an `Account` is planted below, and the prover
+  takes it. That link is H6's, with what the next section asks of Candid.
+- **Which text a reject has.** `init_arg`'s `refuses` says that the spec reads nothing, not which of the eight
+  texts comes.
+- **That the specs' lists are the `.did` file's.** As at H3, that is read, not proved.
+- The replies' bytes (H5) and the rest of "What the contracts don't say (H2)" stand as they are.
+
+### For the Candid session: the clause that the shell wants of `Decoder::new` and `arguments` (H4)
+
+The shell decodes in one place, `read`: `Decoder::new(argument)?`, then `decoder.arguments(types, expected,
+values)`. The table is `specs.interface`, `expected` is `[]` or one type of the table (`account_type`,
+`transfer_arg_type`, `init_type`), and `values` is fresh from `Values::new()`.
+
+**The clause.** In the names of `candid/specs/Message.antt` as it is on `wasm-backend-candid-reads` at 82b8e79af,
+for the two calls together, with `bytes` the argument and `ns` the nodes:
+
+```
+result ≡ Ok ns  → (trees : Trees) × (received fuel bytes types.now expected.now ≡ Some trees)
+                  × HoldsAll values.new ns trees
+result ≡ Err e  → (received fuel bytes types.now expected.now ≡ None) ⊎ (limit e ≡ true)
+```
+
+for one `fuel` that the contract names, under no hypothesis but `Sound types.now` and what a closed table and a
+closed list of expected types compute. The form that the Candid session reports for F7 is this one (`formed` of
+`new`, `gives` of `arguments`, joined by `takes-received`); I have not seen its code, which isn't on GitHub.
+Against what the readers need:
+
+1. **It fits the readers as they are.** `Holds` puts a record's fields at their places in the expected type, by
+   `item_of`; a number of any size at `Value.Nat`; a text's and a principal's bytes at `bytes_of`; an option at
+   `Value.Absent` or `Value.Present`; a list's length at `count_of`. Those are the getters' specs that
+   `transfer_arg_of`, `init_arg_of` and `account_of` are written with, so a lemma for each record will go from
+   `Holds values node tree` to "the spec reads the argument of this tree", with no change to H4's specs.
+2. **One clause doesn't fit: a blob.** `Holds values node (Tree.Vec vs)` is one of two: a `Value.Blob` with the
+   bytes `byte_items vs`, or a `Value.List`. The readers take a subaccount and a memo with `as_bytes`, which reads
+   a `Value.Blob` and nothing of a `Value.List`. With "one of two" the shell can show that what it read was sent,
+   and can't show that a subaccount or a memo that was sent is read. Wanted: where the expected type's shape is
+   `Shape.Vec «Type».Nat8`, as `Types::blob` makes it, `Ok` gives the first of the two. The decoder's code does
+   that (`inner == Type::Nat8 && (have == Type::Nat8 || count == 0)`), and I believe that with a count above 0
+   nothing else fits a `nat8`; that is Candid's to state.
+3. **The hypotheses have to compute for the ledger's table.** `Sound specs.interface` by `tabled-sound T refl
+   (closes-closed T refl)`, as reported, is the right form: H3's `interface-tabled` is `refl` already. Not tried:
+   `closes` isn't on GitHub. For it to work from another crate, `closes`, `Closed`, `Sound` and `KnownTypes` have
+   to be `abbrev`, or come with the lemma that a user needs, since a plain definition doesn't unfold for its
+   users; and the lemmas have to be in `lemmas/`, which is all of `candid/` that another crate can import (see
+   "What it needed from Candid (H4)").
+4. **`KnownTypes types expected`** is new to me. For `[]` and for one type of a closed table it should be `refl`
+   or one line; if it isn't, that is a second lemma to ask for.
+5. **`at ≤ length input`** has to follow from what `Decoder::new` ensures of its result, with no fact about the
+   decoder's fields from the caller: the shell never looks inside a `Decoder`.
+6. **`values.old`.** A clause that asks for an empty `values.old` is enough for the shell. If `HoldsAll` is of
+   `values.new` whatever `values.old` held, it is enough too.
+7. **Limits.** `Err e` with `limit e ≡ true` says nothing of the message, so a decoder that always gave `TooMany`
+   would keep the contract, as the report says. The shell rejects on every `Err`, so what it can claim then is
+   "refused by Candid's rules, or at a limit of the decoder", and no more. That is enough for H6.
+
+**`Sound` for the ledger's table, by computing.** On GitHub (`wasm-backend-candid-decode` at d4d9d5368) `Sound
+types` is `WellFormed types`. What holds today in the ledger branch:
+
+- `Tabled specs.interface` is `refl` (`interface-tabled`, H3): `laid` computes over the 23 entries and 41 fields.
+- `rising specs.interface first 0 0 count ≡ true` is `refl` for the two records that H4 needs it for,
+  `TransferArg` and `InitArgs`; the prover's trial of the whole crate takes a few seconds with them.
+- `WellFormed specs.interface` itself I haven't proved. It follows from `Tabled` by Candid's `laid-readable` and
+  `readable-wf`; the first is in `candid/proofs/Table.antt`, which the shell can't import.
+
+So for `Sound` as it is on GitHub: yes, once `laid-readable` or a lemma `Tabled T → WellFormed T` is in
+`lemmas/`. For `Sound` with `Closed`: the same should hold, as `closes` is a test over the same closed lists, but
+it is not tried until the code is in the ledger branch.
+
+### What it needed from Candid (H4)
+
+The getters' contracts as they are since Candid's merge are enough: `field`, `item`, `count`, `as_nat`,
+`as_bytes` and `as_opt`. Nothing new is asked of them.
+
+One lemma had to be written again. `Values::field` asks that the record's ids rise (`Increasing`), and for a
+closed table that comes from Candid's test `rising` by `rising-sound`. That lemma is in `candid/proofs/Table.antt`;
+a crate that uses `candid` can import `candid/lemmas/` and not `candid/proofs/` (the import is refused: "module
+`Rattle.candid.crate`: not found"). `proofs/Readers.antt` has the part that the readers need, 61 lines, as
+`rising-increasing`. Asked of Candid: `rising-sound` and `laid-readable` in `lemmas/`, or a lemma from `Sound T`
+to `WellFormed T` there; then those 61 lines go.
+
+### The proofs bite (H4)
+
+The tactic takes the five helpers, `account_parts`, and the three methods' new claims by itself. It leaves 10 of
+`transfer_arg`'s goals and 15 of `init_arg`'s, one for each place where they return and one for the loop. Each
+answer in `../ledger_shell/proofs/Lib.antt` lists what the calls made so far ensure, each with the place that the
+table gives its field (`transfer-places` and `init-places` of `proofs/Readers.antt`, closed, so `refl`), and
+`grind` does the spec's steps. `init_arg`'s loop has an invariant, `specs.ReadSoFar`: what is left to read, after
+the balances read so far, makes the whole list. Three lemmas carry it: `read-step`, `read-stop` and `read-end`.
+
+`specs/` is 560 lines (405 at H3) and `proofs/` 760 (292): 258 more in the answers and 209 in `Readers.antt`.
+The plan put 60 to 150 proof lines on this step.
+
+Each of these, planted, is refused by the prover (`bazel run …:ledger_shell.dev` exits with 1), and the last is
+taken:
+
+| Planted | In | Outcome |
+|---|---|---|
+| `fee` read from the field `amount` | `transfer_arg` | refused |
+| The two subaccounts swapped in the `TransferArg` | `transfer_arg` | refused |
+| `created_at_time: None` | `transfer_arg` | refused |
+| `owner` read from the field `subaccount` | `account_parts` | refused |
+| The subaccount dropped: `None` | `account_parts` | refused |
+| An `opt nat` that is there read as `null` | `opt_nat` | refused |
+| The account from an initial balance's item 1, the amount from 0 | `init_arg` | refused |
+| `decimals` read from the field `transfer_fee` | `init_arg` | refused |
+| The last initial balance not read: `while k + 1 < count` | `init_arg` | refused |
+| `minter_subaccount: None` | `init_arg` | refused |
+| The two subaccounts swapped on the way to the core | `icrc1_transfer` | refused |
+| `None` for the fee on the way to the core | `icrc1_transfer` | refused |
+| `None` for `created_at_time` on the way to the core | `icrc1_transfer` | refused |
+| The key made without the subaccount | `icrc1_balance_of` | refused |
+| The argument decoded as an `Account` | `icrc1_transfer` | **taken**: the decoding step has no contract |
+
+The first three are the plan's. The second passed the prover at H2, where the argument was "some argument". A
+`grind` answer's refusal comes as "prove a part of the goal as a lemma of its own" and not as values that break
+the goal; the same answers pass on the code as it is.
+
+### Same bytes (H4)
+
+H4 is contracts, specs and proofs, and no code. The ledger's modules are the files of "After Candid's merge":
+439,713 bytes on the default path and 447,278 on the plain path, the same as `icrc1_ledger.unproved_core`'s, and
+the release module is the same 176,664 bytes, all compared with `cmp`.
+
+On the tip of H4: `bazel build //tools/wasm/canisters/...` passes, `bazel test //tools/wasm/...` 305 pass,
 `tests/check.sh` 397 ok, `canisters/check.sh` 2340 ok, DFINITY's suite 8/8 on the release module. No
 line of `../cases.txt` changed.

@@ -5,10 +5,13 @@
 -- core's answer to it. Of an install: the token that it makes, as initial balances minted one after the other. Of the
 -- table of types: each entry and each field of the interface. Of a query's reply: the value that the message carries,
 -- under that table.
-from RattleGenerated.Prelude use Err, List, None, Ok, Option, Result, Some, [], length, ℕ, ◌++◌, ◌∷◌, ◌≡◌, ◌⊎◌
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Err, List, None, Ok, Option, Result, Some, [], cond, eqb, length, ℕ, ◌++◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌⊎◌
 from Rattle.candid.specs use
-    args_from, at_type, blob_entry, header_bytes, named, nat_value, node_at, opt_entry, piece, record_entry, sorted,
-    text_of, variant_entry, vec_entry
+    Increasing, args_from, at_type, blob_entry, bytes_of, count_of, field_at, hash_of, header_bytes, item_of, named,
+    nat_of, nat_value, node_at, opt_entry, opt_of, piece, record_entry, record_shape, shape, sorted, text_of,
+    variant_entry, vec_entry
 from Rattle.candid.types use Entry, Field, Types, Values, «Type»
 from Rattle.ledger_core.specs use Ledger, Request, Transferred, balance_of, key_of, request_of
 from Rattle.ledger_core.types use Refused
@@ -36,13 +39,6 @@ abbrev pub request : List ℕ → TransferArg → Option Request
 request caller arg =
     request_of caller arg.from_subaccount arg.to_owner arg.to_subaccount arg.amount arg.fee arg.memo
       arg.created_at_time
-
--- A transfer that got a reply: the core answered the request of this caller with some argument, at this time, and
--- nothing else of the token changed.
-abbrev pub Answered : Token → Token → List ℕ → ℕ → Type 0
-Answered old new caller now =
-    (arg : TransferArg) × (outcome : Result ℕ Refused)
-    × Handled old.core new.core (request caller arg) now (Some outcome) × Kept old new
 
 -- ---- An install
 
@@ -88,10 +84,6 @@ MintedAll old new (first ∷ rest) = (between : Token) × Minted old between fir
 -- then those.
 abbrev pub Installed : InitArg → List Holding → Token → Type 0
 Installed arg done token = (opened : Token) × Opened arg opened × MintedAll opened token done
-
--- What an install makes: the token of some argument with all its initial balances minted.
-abbrev pub Made : Token → Type 0
-Made token = (arg : InitArg) × Installed arg arg.holdings token
 
 -- An initial balance that can't be minted: an account has no key, or the core refuses the request.
 abbrev pub Unminted : Token → Holding → Type 0
@@ -372,6 +364,167 @@ built = record {
   generic = generic_type;
 }
 
+-- ---- Reading an argument
+
+-- The next step of a reading that can fail.
+abbrev pub and_then : {A B : Type 0} → Option A → (A → Option B) → Option B
+and_then None next = None
+and_then (Some a) next = next a
+
+-- What an option of a view shows: for bytes that a function gives as a reference, the bytes.
+abbrev pub seen : {A B : Type 0} → (A → B) → Option A → Option B
+seen show None = None
+seen show (Some a) = Some (show a)
+
+abbrev pub seen_opt : {A B : Type 0} → (A → B) → Option (Option A) → Option (Option B)
+seen_opt show None = None
+seen_opt show (Some inner) = Some (seen show inner)
+
+-- The item `k` of the list or record value at `node`.
+abbrev pub item_at : Values → ℕ → ℕ → Option ℕ
+item_at values node k = item_of values (node_at values node) k
+
+-- What the two references of an account show.
+abbrev pub account_seen : {A : Type 0} → (A → List ℕ) → Option (A × Option A) → Option (List ℕ × Option (List ℕ))
+account_seen show None = None
+account_seen show (Some pair) = Some (show pair.0, seen show pair.1)
+
+-- The bytes of the text, blob or principal at a node that a reading gave, and the number there.
+abbrev pub bytes_at : Values → Option ℕ → Option (List ℕ)
+bytes_at values at = and_then at (λ node. bytes_of values (node_at values node))
+
+abbrev pub nat_at : Values → Option ℕ → Option ℕ
+nat_at values at = and_then at (λ node. nat_of (node_at values node))
+
+-- The bytes of the `opt blob` at a node: `Some None` for `null`, and none if the value isn't an `opt` of bytes.
+abbrev pub bytes_in : Values → Option ℕ → Option (Option (List ℕ))
+bytes_in values None = Some None
+bytes_in values (Some blob) = and_then (bytes_of values (node_at values blob)) (λ bytes. Some (Some bytes))
+
+abbrev pub opt_bytes_of : Values → ℕ → Option (Option (List ℕ))
+opt_bytes_of values node = and_then (opt_of (node_at values node)) (bytes_in values)
+
+-- The number of the `opt nat` or `opt nat64` at a node, in the same way.
+abbrev pub nat_in : Values → Option ℕ → Option (Option ℕ)
+nat_in values None = Some None
+nat_in values (Some number) = and_then (nat_of (node_at values number)) (λ n. Some (Some n))
+
+abbrev pub opt_nat_of : Values → ℕ → Option (Option ℕ)
+opt_nat_of values node = and_then (opt_of (node_at values node)) (nat_in values)
+
+-- The field `name` is at the place `k` of the record type `ty` of the table `types`, whose fields' ids rise: what
+-- `Values::field` asks, to give the item `k` of a record value.
+abbrev pub FieldAt : Types → «Type» → List ℕ → ℕ → Type 0
+FieldAt types ty name k =
+    (first count : ℕ) × (f : Field) × (shape types ty ≡ record_shape first count) × (k < count)
+    × Increasing types first count × (field_at types first k ≡ Ok f) × (hash_of name ≡ f.id)
+
+-- Where the field with this id stands among `fs`, counted from `k`.
+abbrev pub place_from : ℕ → List Field → ℕ → Option ℕ
+place_from id [] k = None
+place_from id (f ∷ fs) k = cond (eqb id f.id) (Some k) (place_from id fs (suc k))
+
+-- The node of the field `name` of the record value at `node`, for a record type of the fields `fs`: the item at the
+-- name's place among them in the order of their ids.
+abbrev pub field_of : List Field → List ℕ → Values → ℕ → Option ℕ
+field_of fs name values node =
+    and_then (place_from (hash_of name) (sorted fs) 0) (item_at values node)
+
+-- The owner and the subaccount of the `Account` value at `node`, as they came.
+abbrev pub account_of : Values → ℕ → Option (List ℕ × Option (List ℕ))
+account_of values node =
+    and_then (field_of account_fields name_owner values node) (λ owner.
+    and_then (field_of account_fields name_subaccount values node) (λ sub.
+    and_then (opt_bytes_of values sub) (λ subaccount.
+    and_then (bytes_of values (node_at values owner)) (λ bytes. Some (bytes, subaccount)))))
+
+-- The fields of the `TransferArg` value at `node`, as they came, or none if one can't be read.
+abbrev pub transfer_arg_of : Values → ℕ → Option TransferArg
+transfer_arg_of values node =
+    and_then (field_of transfer_arg_fields name_from_subaccount values node) (λ from.
+    and_then (opt_bytes_of values from) (λ from_subaccount.
+    and_then (field_of transfer_arg_fields name_to values node) (λ to.
+    and_then (account_of values to) (λ account.
+    and_then (nat_at values (field_of transfer_arg_fields name_amount values node)) (λ amount.
+    and_then (field_of transfer_arg_fields name_fee values node) (λ fee_node.
+    and_then (opt_nat_of values fee_node) (λ fee.
+    and_then (field_of transfer_arg_fields name_memo values node) (λ memo_node.
+    and_then (opt_bytes_of values memo_node) (λ memo.
+    and_then (field_of transfer_arg_fields name_created_at_time values node) (λ time_node.
+    and_then (opt_nat_of values time_node) (λ created_at_time.
+    Some (record {
+      from_subaccount = from_subaccount;
+      to_owner = account.0;
+      to_subaccount = account.1;
+      amount = amount;
+      fee = fee;
+      memo = memo;
+      created_at_time = created_at_time;
+    }))))))))))))
+
+-- An initial balance: the item `k` of the list at `list`, a record of an account and an amount at 0 and 1.
+abbrev pub holding_of : Values → ℕ → ℕ → Option Holding
+holding_of values list k =
+    and_then (item_at values list k) (λ pair.
+    and_then (item_at values pair 0) (λ account.
+    and_then (nat_at values (item_at values pair 1)) (λ amount.
+    and_then (account_of values account) (λ parts.
+    Some (record { owner = parts.0; subaccount = parts.1; amount = amount })))))
+
+-- The initial balances from the item `k` on, `left` of them, in their order.
+abbrev pub holdings_from : Values → ℕ → ℕ → ℕ → Option (List Holding)
+holdings_from values list k zero = Some []
+holdings_from values list k (suc left) =
+    and_then (holding_of values list k) (λ first.
+    and_then (holdings_from values list (suc k) left) (λ rest. Some (first ∷ rest)))
+
+-- The loop that reads the initial balances has read `done`, the first `k` of the `count` at `list`: what is left to
+-- read, after `done`, makes all of them.
+abbrev pub ReadSoFar : Values → ℕ → ℕ → ℕ → List Holding → Type 0
+ReadSoFar values list count k done =
+    (k ≤ count)
+    × (holdings_from values list 0 count
+        ≡ and_then (holdings_from values list k (count - k)) (λ rest. Some (done ++ rest)))
+
+-- The fields of the `InitArgs` value at `node`, as they came, or none if one can't be read.
+abbrev pub init_arg_of : Values → ℕ → Option InitArg
+init_arg_of values node =
+    and_then (bytes_at values (field_of init_fields name_token_name values node)) (λ name.
+    and_then (bytes_at values (field_of init_fields name_token_symbol values node)) (λ symbol.
+    and_then (nat_at values (field_of init_fields name_decimals values node)) (λ decimals.
+    and_then (nat_at values (field_of init_fields name_transfer_fee values node)) (λ fee.
+    and_then (field_of init_fields name_minting_account values node) (λ minting.
+    and_then (account_of values minting) (λ minter.
+    and_then (field_of init_fields name_initial_balances values node) (λ list.
+    and_then (count_of (node_at values list)) (λ count.
+    and_then (holdings_from values list 0 count) (λ holdings.
+    Some (record {
+      name = name;
+      symbol = symbol;
+      decimals = decimals;
+      fee = fee;
+      minter_owner = minter.0;
+      minter_subaccount = minter.1;
+      holdings = holdings;
+    }))))))))))
+
+-- ---- What a method does with its argument
+
+-- A transfer that got a reply: its argument is the `TransferArg` that some decoded values hold at a node, the core
+-- answered the request of this caller with it, at this time, and nothing else of the token changed.
+abbrev pub Answered : Token → Token → List ℕ → ℕ → Type 0
+Answered old new caller now =
+    (values : Values) × (node : ℕ) × (arg : TransferArg) × (outcome : Result ℕ Refused)
+    × (transfer_arg_of values node ≡ Some arg)
+    × Handled old.core new.core (request caller arg) now (Some outcome) × Kept old new
+
+-- What an install makes: the token of the `InitArgs` that some decoded values hold at a node, with all its initial
+-- balances minted.
+abbrev pub Made : Token → Type 0
+Made token =
+    (values : Values) × (node : ℕ) × (arg : InitArg) × (init_arg_of values node ≡ Some arg)
+    × Installed arg arg.holdings token
+
 -- ---- A query's reply
 
 -- A Candid message of one argument of the type `ty`: the header under the table `types`, then the value at `node`.
@@ -398,8 +551,10 @@ nat_type = «Type».Nat
 abbrev pub nat8_type : «Type»
 nat8_type = «Type».Nat8
 
--- The balance that `icrc1_balance_of` replies with: that of the key of some account, under the interface's table.
+-- The balance that `icrc1_balance_of` replies with: that of the key of the `Account` that some decoded values hold at
+-- a node, under the interface's table.
 abbrev pub BalanceReply : Token → List ℕ → Type 0
 BalanceReply token bytes =
-    (owner : List ℕ) × (subaccount : Option (List ℕ)) × (key : List ℕ) × (key_of owner subaccount ≡ Some key)
+    (values : Values) × (node : ℕ) × (owner : List ℕ) × (subaccount : Option (List ℕ)) × (key : List ℕ)
+    × (account_of values node ≡ Some (owner, subaccount)) × (key_of owner subaccount ≡ Some key)
     × NumberReply interface nat_type (balance_of key token.core.book.balances) bytes
