@@ -835,6 +835,7 @@ shape-at-record types i f c h = go (get_elem? types.entries i) refl
     go (Some (Entry.Opt t)) e = absurd (cc (rw e at h))
     go (Some (Entry.Vec t)) e = absurd (cc (rw e at h))
     go (Some (Entry.Variant f2 c2)) e = absurd (cc (rw e at h))
+    go (Some (Entry.Foreign k)) e = absurd (cc (rw e at h))
 
 -- A record's shape comes from an entry of the table.
 pub shape-record : (types : Types) (ty : «Type») (f c : ℕ) → shape types ty ≡ Ok (Shape.Record f c)
@@ -854,6 +855,7 @@ shape-at-variant types i f c h = go (get_elem? types.entries i) refl
     go (Some (Entry.Opt t)) e = absurd (cc (rw e at h))
     go (Some (Entry.Vec t)) e = absurd (cc (rw e at h))
     go (Some (Entry.Record f2 c2)) e = absurd (cc (rw e at h))
+    go (Some (Entry.Foreign k)) e = absurd (cc (rw e at h))
 
 -- A variant's shape comes from an entry of the table.
 pub shape-variant : (types : Types) (ty : «Type») (f c : ℕ) → shape types ty ≡ Ok (Shape.Variant f c)
