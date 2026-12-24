@@ -57,9 +57,12 @@
 //! the proved imports of `host`. This file only reads a call's Candid, calls that one function, and writes the
 //! answer.
 //!
-//! The ledger keeps all of it in its heap, as this backend has no stable memory yet, so an upgrade would lose it: the
-//! ledger refuses every upgrade instead, by a `canister_post_upgrade` that traps, which makes the Internet Computer
-//! keep the old module and its state. To change the module, reinstall the canister, which starts a new ledger. The
+//! The ledger keeps all of it in its heap, as this backend has no stable memory yet, so an upgrade would lose it. Both
+//! upgrade hooks trap, and a trap in either makes the Internet Computer refuse the upgrade and keep the old module
+//! and its state. `canister_pre_upgrade` runs on the installed ledger, so it refuses every upgrade of a ledger, to any
+//! module; `canister_post_upgrade` runs on the incoming module, so it refuses every upgrade of any canister to this
+//! one. The controllers can still upgrade with `skip_pre_upgrade`, which loses the state, reinstall, which starts a
+//! new ledger, or uninstall. The
 //! recent transfers are in a map in the order of their times, and dropped from the front once out of the window.
 
 use std::vec::Vec;
@@ -289,11 +292,19 @@ pub extern "C" fn init() {
 
 // ---- Upgrade
 
-/// Traps, so that the Internet Computer refuses every upgrade and the ledger keeps its module and its state: an
-/// upgrade replaces the memory, which holds all of the state, as this backend has no stable memory.
+/// Traps, on the installed ledger, so that the Internet Computer refuses every upgrade of it, to any module, and the
+/// ledger keeps its module and its state: an upgrade replaces the memory, which holds all of the state, as this
+/// backend has no stable memory. An upgrade with `skip_pre_upgrade` doesn't run it.
+#[unsafe(export_name = "canister_pre_upgrade")]
+pub extern "C" fn pre_upgrade() {
+    ic0::trap(b"pre_upgrade: the ledger has no stable memory, so an upgrade would lose its state; reinstall it instead");
+}
+
+/// Traps, on the incoming module, so that every upgrade to the ledger is refused, `skip_pre_upgrade` or not: the new
+/// instance would have no state, as `canister_init` doesn't run then.
 #[unsafe(export_name = "canister_post_upgrade")]
 pub extern "C" fn post_upgrade() {
-    ic0::trap(b"post_upgrade: the ledger has no stable memory, so an upgrade would lose its state; reinstall it instead");
+    ic0::trap(b"post_upgrade: the ledger has no stable memory, so an upgrade to it would start from no state; install it instead");
 }
 
 fn set_up(built: &Built, values: &Values, init: usize) -> Result<(), &'static [u8]> {
@@ -342,8 +353,9 @@ fn set_up(built: &Built, values: &Values, init: usize) -> Result<(), &'static [u
 }
 
 /// What every method answers if `canister_init` hasn't set the ledger up, when the proved part has no state and
-/// answers `NotReady`. The canister doesn't get there: `canister_init` runs at the install, and it refuses every
-/// upgrade, which would replace the memory without running it. The proved part's functions are total all the same.
+/// answers `NotReady`. The canister doesn't get there: `canister_init` runs at the install, and no upgrade to this
+/// module succeeds, as its `canister_post_upgrade` traps, so it never runs without `canister_init` having run. The
+/// proved part's functions are total all the same.
 const NOT_READY: &[u8] = b"the ledger is not initialized";
 
 /// Whether the ledger is set up; if not, rejects the call with `NOT_READY`.

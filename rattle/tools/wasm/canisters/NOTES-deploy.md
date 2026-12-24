@@ -183,7 +183,13 @@ It exits with status 0 when the answer is yes and 1 when it is no.
 
 ## Upgrades
 
-The ledger refuses every upgrade: its `canister_post_upgrade` traps with "the ledger has no stable memory, so an
-upgrade would lose its state; reinstall it instead", and the Internet Computer then keeps the old module and its
-state. To deploy a new module, reinstall the canister (`dfx canister install --mode reinstall`), which starts a new
-ledger from the install argument; its balances and transfers are gone.
+The ledger has no stable memory, so both upgrade hooks trap, and the Internet Computer then refuses the upgrade and
+keeps the old module and its state:
+- `canister_pre_upgrade` runs on the installed ledger: every upgrade of a ledger, to any module, is refused, with
+  "pre_upgrade: the ledger has no stable memory, so an upgrade would lose its state; reinstall it instead".
+- `canister_post_upgrade` runs on the incoming module: every upgrade of any canister to the ledger is refused, with
+  "post_upgrade: the ledger has no stable memory, so an upgrade to it would start from no state; install it instead".
+
+What stays possible for the controllers: an upgrade with `skip_pre_upgrade` (to a module whose `post_upgrade`
+doesn't trap), which loses the ledger's state; a reinstall (`dfx canister install --mode reinstall`), which starts a
+new ledger from the install argument, its balances and transfers gone; and an uninstall.

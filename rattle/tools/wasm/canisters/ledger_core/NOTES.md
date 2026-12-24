@@ -861,3 +861,20 @@ cases fail when any of the checks is removed (3, 1, 2 and 3 cases on each of the
 
 The values at the edge (a valid text, a principal of 29 bytes, 255 at `nat8`, -128 at `int8`) are encoded. No code
 of the Candid crate changed.
+
+## Both upgrade hooks trap (pull request 15's review)
+
+The first fix of the upgrade (F2 above) made the ledger's `canister_post_upgrade` trap. That hook runs from the
+incoming module, so it refuses every upgrade *to* the ledger, but not an upgrade of a ledger to another module, which
+succeeds and loses the state. The hook that runs on the installed ledger is `canister_pre_upgrade`, and the tool now
+exports it too (`../../NOTES-post-upgrade.md`).
+
+- The ledger exports both, and both trap. `pre_upgrade` refuses every upgrade of a ledger, to any module;
+  `post_upgrade` refuses every upgrade of any canister to the ledger.
+- What stays possible for the controllers: an upgrade with `skip_pre_upgrade` to a module whose `post_upgrade`
+  doesn't trap, which loses the state; a reinstall, which starts a new ledger; an uninstall.
+- `NotReady` is still a path that the canister doesn't take: no upgrade to the ledger's module succeeds, so the
+  module never runs without its `canister_init` having run.
+- Cases: an upgrade of `L2` to itself and to `upgrade_mark` are refused by `pre_upgrade`, and the ledger answers as
+  before; an upgrade of an `upgrade_mark` canister to the ledger is refused by `post_upgrade`, and that canister
+  keeps its value.

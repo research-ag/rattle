@@ -446,15 +446,24 @@ update@hqgi5-iic L2 icrc1_transfer (record { to = record { owner = principal "jm
 update@hqgi5-iic L2 icrc1_transfer (record { to = record { owner = principal "jmf34-nyd" }; amount = 2 : nat; created_at_time = opt $NOW; memo = opt (vec {} : vec bool) }) reply (variant { Err = variant { Duplicate = record { duplicate_of = 16 : nat } } })
 update@hqgi5-iic L2 icrc1_transfer (record { to = record { owner = principal "jmf34-nyd" }; amount = 2 : nat; created_at_time = opt $NOW; memo = opt vec { true; false } }) reply (variant { Err = variant { Duplicate = record { duplicate_of = 15 : nat } } })
 
-# The ledger refuses every upgrade: its `canister_post_upgrade` traps, so the Internet Computer keeps the old module
-# and its state, and the ledger answers as before.
-upgrade L2 icrc1_ledger - refused post_upgrade: the ledger has no stable memory, so an upgrade would lose its state; reinstall it instead
+# The ledger has no stable memory, so both upgrade hooks trap. Its pre_upgrade, on the installed ledger, refuses an
+# upgrade of it to any module: to itself, and to upgrade_mark, whose own hooks would succeed. The Internet Computer
+# keeps the old module and its state, and the ledger answers as before.
+upgrade L2 icrc1_ledger - refused pre_upgrade: the ledger has no stable memory, so an upgrade would lose its state; reinstall it instead
+upgrade L2 upgrade_mark - refused pre_upgrade: the ledger has no stable memory, so an upgrade would lose its state; reinstall it instead
 query L2 icrc1_name () reply ("Two")
 query L2 icrc1_fee () reply (10 : nat)
 query L2 icrc1_total_supply () reply (18446744073709551525 : nat)
 query L2 icrc1_balance_of (record { owner = principal "jmf34-nyd" }) reply (5 : nat)
 update@hqgi5-iic L2 icrc1_transfer (record { to = record { owner = principal "jmf34-nyd" }; amount = 3 : nat }) reply (variant { Ok = 17 : nat })
 query L2 icrc1_balance_of (record { owner = principal "jmf34-nyd" }) reply (8 : nat)
+# Its post_upgrade, on the incoming module, refuses an upgrade of another canister to the ledger: that canister keeps
+# its module and its value.
+install lm upgrade_mark -
+update lm set 0700000000000000 reply 0700000000000000
+upgrade lm icrc1_ledger - refused post_upgrade: the ledger has no stable memory, so an upgrade to it would start from no state; install it instead
+query lm get - reply 0700000000000000
+update lm set 0800000000000000 reply 0800000000000000
 
 # sorts: the library's sorts, which reach the intrinsic Select (NOTES-select.md). Both sorts hand 20 items or
 # fewer to insertion sort, so the cases of 64 and 200 items run quicksort and the stable sort's merge.
