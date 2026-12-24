@@ -23,8 +23,8 @@ from Rattle.candid.specs use Grows, SlotsEmpty, SlotsRead, WellFormed, Distinct,
 from Rattle.candid.specs use args_from, codes_from, counts, entries_from, fields_from, header_parts, header_tail, Ids, magic,
     Readable, laid, rising
 from Prim.Native.Nat use suc
-from Rattle.candid.specs.Message use and_then, before, functions, of_le, read_entries, read_header, read_ids, read_magic, read_methods, read_sleb,
-    read_types, read_uleb
+from Rattle.candid.specs.Message use and_then, before, functions, of_le, read_entries, read_header, read_fields, read_ids, read_items, read_magic, read_methods, read_sleb,
+    read_types, read_uleb, read_value
 from RattleGenerated.Prelude use None
 from Rattle.candid.specs.Lemmas.Reading use didl, last_name, low_id, starts
 from Rattle.candid.specs.Lemmas.Numbers use joined, rest_of
@@ -390,9 +390,20 @@ impl-Decoder-little_endian = record {
 
 abbrev pub impl-Decoder-skip {𝓁} : impl-Decoder-skip-given {𝓁, _}
 impl-Decoder-skip = record {
-  loop-k = λ now. now.k ≤ now.count;
+  -- The items, or the fields, before `k` are skipped: what the rest leaves is what the whole value leaves.
+  loop-k = λ now. (now.k ≤ now.count) × ((now.self.old.input ≡ now.args.self.old.input) × (now.self.old.wire ≡ now.args.self.old.wire)
+      × (now.self.old.arguments ≡ now.args.self.old.arguments))
+    × (now.args.self.old.at ≤ length now.args.self.old.input → now.self.old.at ≤ length now.self.old.input)
+    × ((f : ℕ) → 64 ≤ f + now.args.depth → now.args.self.old.at ≤ length now.args.self.old.input
+      → rest_of (read_value (suc f) now.args.self.old.wire now.args.wire (drop now.args.self.old.at now.args.self.old.input))
+        ≡ rest_of (read_items (read_value f now.args.self.old.wire now.inner) (now.count - now.k) (drop now.self.old.at now.self.old.input)));
   loop-k-measure = λ now. now.count - now.k;
-  loop-k-in-Record = λ now. now.k ≤ now.count;
+  loop-k-in-Record = λ now. (now.k ≤ now.count) × ((now.self.old.input ≡ now.args.self.old.input) × (now.self.old.wire ≡ now.args.self.old.wire)
+      × (now.self.old.arguments ≡ now.args.self.old.arguments))
+    × (now.args.self.old.at ≤ length now.args.self.old.input → now.self.old.at ≤ length now.self.old.input)
+    × ((f : ℕ) → 64 ≤ f + now.args.depth → now.args.self.old.at ≤ length now.args.self.old.input
+      → rest_of (read_value (suc f) now.args.self.old.wire now.args.wire (drop now.args.self.old.at now.args.self.old.input))
+        ≡ rest_of (read_fields (read_value f now.args.self.old.wire) now.args.self.old.wire now.first now.k (now.count - now.k) (drop now.self.old.at now.self.old.input)));
   loop-k-in-Record-measure = λ now. now.count - now.k;
 }
 

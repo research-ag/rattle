@@ -1375,6 +1375,9 @@ impl Decoder {
     /// The shape of a type of the message's table: a type that isn't in it is malformed.
     fn wire_shape(&self, ty: Type) -> Result<Shape, Error>
         ensures { (s : _) → specs.shape self.now.wire ty ≡ Ok s → result ≡ Ok s }
+        ensures agrees {
+            result ≡ elim (specs.shape self.now.wire ty) [ Ok s ↦ Ok s | Err _ ↦ Err specs.bad_type ]
+        }
     {
         match self.wire.shape(ty) {
             Ok(shape) => Ok(shape),
@@ -1385,6 +1388,9 @@ impl Decoder {
     /// A field of the message's table, `offset` places after `first`.
     fn wire_field(&self, first: usize, offset: usize) -> Result<Field, Error>
         ensures { (f : _) → specs.field_at self.now.wire first offset ≡ Ok f → result ≡ Ok f }
+        ensures agrees {
+            result ≡ elim (specs.field_at self.now.wire first offset) [ Ok f ↦ Ok f | Err _ ↦ Err specs.bad_type ]
+        }
     {
         match self.wire.field_at(first, offset) {
             Ok(field) => Ok(field),
@@ -1400,6 +1406,11 @@ impl Decoder {
                 × (self.new.input ≡ self.old.input) × (self.new.wire ≡ self.old.wire)
                 × (self.new.arguments ≡ self.old.arguments)
         }
+        ensures keeps {
+            (self.new.input ≡ self.old.input) × (self.new.wire ≡ self.old.wire)
+              × (self.new.arguments ≡ self.old.arguments) × (self.new.at ≡ self.old.at)
+        }
+        ensures fails { (e : _) → result ≡ Err e → specs.message.limit e ≡ true }
     {
         if self.budget == 0 {
             return Err(Error::TooMany);
@@ -1848,6 +1859,15 @@ impl Decoder {
                 × (self.new.wire ≡ self.old.wire) × (self.new.arguments ≡ self.old.arguments)
                 × (self.new.budget + 1 ≡ self.old.budget)
         }
+        ensures keeps {
+            (self.new.input ≡ self.old.input) × (self.new.wire ≡ self.old.wire) × (self.new.arguments ≡ self.old.arguments)
+        }
+        ensures means {
+            (fuel : ℕ) → 64 < fuel + depth → self.old.at ≤ length self.old.input → specs.message.Skips result
+              (specs.message.read_value fuel self.old.wire wire (drop self.old.at self.old.input))
+              (drop self.new.at self.new.input)
+        }
+        ensures within { self.old.at ≤ length self.old.input → self.new.at ≤ length self.new.input }
     {
         if depth > MAX_DEPTH {
             return Err(Error::TooDeep);

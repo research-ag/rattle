@@ -559,3 +559,9 @@ Gives (Ok n) r fitted values rest =
 Gives (Err e) r fitted values rest =
     (r ≡ None) ⊎ ((limit e ≡ true) ⊎ ((v : Tree) × (after : List ℕ) × (r ≡ Some (v, after))
       × (fitted v ≡ cond (soft e) Fit.Misfit Fit.Undefined)))
+
+-- A function skips what `r` reads, with `rest` left; or gives an error, where `r` reads nothing or the decoder is at a
+-- limit. The error may be `soft` where `r` reads nothing, as for a value of type `empty`.
+abbrev pub Skips : {A : Type 0} → Result ⊤ Error → Read A → List ℕ → Type 0
+Skips (Ok _) r rest = (a : _) × (r ≡ Some (a, rest))
+Skips (Err e) r rest = (r ≡ None) ⊎ (limit e ≡ true)

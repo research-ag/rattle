@@ -595,8 +595,8 @@ annotations of a function, and that each method of a service is a function of th
 - `fields` and `header` give up early where more entries are announced than bytes are left. That is no limit of its own:
   each entry takes a byte at least (`ids-long`, `types-long`, `entries-long` in `lemmas/Reading.antt`), so the
   specification reads nothing there either.
-- As before, the contract doesn't say when an error is one of a limit. The values after the header are not covered yet:
-  `skip`, `decode` and `arguments` have no such contract.
+- As before, the contract doesn't say when an error is one of a limit. The next section covers `skip`; `decode` and
+  `arguments` have no such contract yet.
 
 No code changed. The proofs are in `proofs/Headers.antt`, in `proofs/Lib.antt` for the loops that already had one, and in
 `lemmas/Reading.antt`.
@@ -611,6 +611,33 @@ Planted faults that the checker refuses, by a proof that no longer holds:
 | a variant is kept as a record | `header` |
 | an empty name comes before an empty one; equal ids; `oneway` with results; a later type from another code; methods of any entry; another magic; a `vec` read as an `opt` | the specification |
 
+## Values skipped as specified (F4)
+
+For every message, `skip` passes over the value that the specification reads (`read_value`), and stops at the same byte.
+Where it gives an error, the specification reads no value there, or the error is one of a limit. That covers every type a
+message can have, at the 65 levels that the decoder allows.
+
+- `Skips result r rest` (`specs/Message.antt`): `Ok` is that `r` reads some value and leaves `rest`. An error may be one
+  that an `opt` turns into `null`, as `Mismatch` for a value of type `empty`: the specification reads nothing there, and
+  `attempt`, which skips the value again, gets the same error.
+- The loops over a vector's items and a record's fields keep what is left after the whole value the same as what is left
+  after the rest of the items (`rest_of`), so they don't name the values already passed.
+- A signed number is skipped as an unsigned one: both end at the same byte (`sleb-rest`).
+- `wire_shape` and `wire_field` ensure exactly what the table has, or `BadType`; `spend`'s error is one of a limit.
+
+The contract doesn't say when an error is one of a limit, and not that the value fits the type a receiver expects: that is
+for `decode`, `decode_opt`, `attempt` and `arguments`.
+
+No code changed. The proofs are in `proofs/Skips.antt` and `lemmas/Skipping.antt`.
+
+Planted faults that the checker refuses, by a proof that no longer holds:
+
+| Change | Where |
+|---|---|
+| a variant's case, or a record's field, is always the first; a vector's first item isn't skipped; a later type's references aren't skipped | `skip` |
+| an empty budget gives `BadValue` | `spend` |
+| a `bool` may be 2; a `func` without a method's name; a `service` read as a text; an `opt` without its value; a later type without its references; `empty` has a value; a record read from its second field on | the specification |
+
 ## Checks
 
 No contract or proof changes a module: at each step the ledger's module over `candid.unproved` was the same bytes, on
@@ -624,8 +651,8 @@ refuses 136 messages that Candid reads: with a float where one is expected (116)
 bits, or more bytes than those need (19); and one that reaches the depth limit before it fails to fit an `opt`. Before
 the types below were read it refused 188 more.
 
-On this branch, with each stage's wall time: the proofs pass (20 s); `bazel test //tools/wasm/...` 305 pass; then at the
-same time `tests/check.sh` 392 ok (23 s) and `canisters/check.sh` 1422 ok (62 s).
+On this branch, with each stage's wall time: the proofs pass (31 s); `bazel test //tools/wasm/...` 305 pass; then at the
+same time `tests/check.sh` 392 ok (25 s) and `canisters/check.sh` 1422 ok (69 s).
 
 The demo's modules before `wasm-opt`, by the changes of the code:
 

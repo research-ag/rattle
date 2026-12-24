@@ -178,6 +178,7 @@ from Rattle.candid.crate.proofs.Fixed use le-low1, le-low2, le-low4, le-low8, se
 pub mod Order
 pub mod Meaning
 pub mod Headers
+pub mod Skips
 from Rattle.candid.specs.Message use Added, functions, of_le, read_code, read_entries, read_ids, read_magic
 from Rattle.candid.crate.needs use impl-Decoder-header-known-50
 from Rattle.candid.specs.Lemmas.Reading use code-opt, code-vec, entries-done, entries-more, entries-start, header-list, header-step, ids-step, low-first, low-next, low_id, not-own, reads-ok, reads-start
