@@ -4,7 +4,7 @@
 -- What the contracts of `candid` speak of: the bytes of Candid's numbers.
 
 from Prim.Native.Nat use suc, zero
-from RattleGenerated.Prelude use Bool, true, false, ◌⊎◌, Err, None, Ok, Option, Result, Some, List, cond, eqb, leb, ltb, ◌≤◌, ◌&&◌, ◌++◌, ◌≡◌, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌∷◌, [], ◌<◌, ◌^◌
+from RattleGenerated.Prelude use ⊤, Bool, true, false, ◌⊎◌, Err, None, Ok, Option, Result, Some, List, cond, eqb, leb, ltb, ◌≤◌, ◌&&◌, ◌++◌, ◌≡◌, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌∷◌, [], ◌<◌, ◌^◌
 from RattleIntegers.Integer use modulo, negsuc, pos, ℤ
 from native.List use drop, get_elem?, get_or, length, take
 from Rattle.candid.types use Entry, Error, Field, Shape, Types, Value, Values, «Type»
@@ -242,8 +242,8 @@ enc_value e types values node _ _ = None
 -- The bytes that `put_value` writes for the value `node` of `values` as the type `ty` of `types`, with `fuel`
 -- levels of nesting left, and how much of its budget the decoder spends to read them back: one for each value, and
 -- a blob's length too, which it checks against the budget. `None` where `put_value` refuses, and, until each kind
--- of value is proved, for the kinds not yet covered (empty, the floats), and for a list of `nat8`, which the decoder
--- reads back as a blob rather than a list. A `reserved` has no bytes, whatever its value, and costs two: `decode`
+-- of value is proved, for the kinds not yet covered (the floats), and for a list of `nat8`, which the decoder reads
+-- back as a blob rather than a list. `empty` has no values, so `None` is exact for it: `decode` refuses it. A `reserved` has no bytes, whatever its value, and costs two: `decode`
 -- spends one, and `skip` one more.
 abbrev pub enc : ℕ → Types → «Type» → Values → ℕ → Option (List ℕ × ℕ)
 enc zero types ty values node = None
@@ -284,6 +284,18 @@ text_of first count = Value.Text first count
 
 abbrev pub principal_type : «Type»
 principal_type = «Type».Principal
+
+-- `empty`, the type with no values, and its shape.
+abbrev pub empty_type : «Type»
+empty_type = «Type».Empty
+
+abbrev pub empty_shape : Result Shape Error
+empty_shape = Ok (Shape.Primitive «Type».Empty)
+
+-- An outcome that is an error.
+abbrev pub Refused : {A : Type 0} → Result A Error → Type 0
+Refused (Ok a) = ⊥
+Refused (Err e) = ⊤
 
 abbrev pub variant_value : ℕ → ℕ → Value
 variant_value case item = Value.Variant case item

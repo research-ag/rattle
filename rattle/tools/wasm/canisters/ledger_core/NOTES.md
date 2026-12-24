@@ -959,6 +959,25 @@ No code changes, so no module changes: the ledger's is 425,472 bytes, the same b
 paths. On the tip, with each stage's wall time: the proofs pass; `bazel test //tools/wasm/...` 305 pass (2 s, cached);
 `tests/check.sh` 392 ok (22 s); `canisters/check.sh` 1971 ok (81 s); DFINITY's suite 8/8 (3 s).
 
+## Candid: empty (S4b3, sixth part)
+
+`empty` has no values, so `enc` has no bytes for it, and that is exact rather than a gap: there is nothing to round
+trip. What there is to prove is the other side, that the decoder never makes a value of it.
+
+- New contract `empty` on `decode`: where the wanted type's shape is `empty`, the result is an error.
+- New contract `empty` on `primitive_value`, which it rests on: for a wanted `empty`, the result is an error.
+- Both are proved with no lemma. In an `opt`, an `empty` still reads as null; that is `decode_opt`, and unchanged.
+
+**Not covered yet:** the floats; the getters.
+
+Bites: `primitive_value` making a null for an `empty` is refused in `primitive_value`; `decode` passing the wire's type
+for the wanted one to `primitive_value` fails `decode`'s `empty` goal, among others. Letting a mismatched type through to
+`primitive_value`'s `match` is accepted, rightly: its `empty` arm refuses too.
+
+No code changes, so no module changes: the ledger's is 425,472 bytes, the same bytes over the unproved crates on both
+paths. On the tip, with each stage's wall time: the proofs pass; `bazel test //tools/wasm/...` 305 pass (cached);
+`tests/check.sh` 392 ok (21 s); `canisters/check.sh` 1971 ok (77 s); DFINITY's suite 8/8 (3 s).
+
 ## Every empty `vec` is a blob (pull request 13, F1)
 
 The decoder read an empty `vec` as a blob only when its element type was `empty`. Candid's coercion of values says
