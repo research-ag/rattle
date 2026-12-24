@@ -29,7 +29,11 @@ if [[ $head != $commit* ]]; then
   echo "FAILED: the clone in CANDID_REPOSITORY is at commit $head, not $commit"
   exit 1
 fi
-if [ -n "$(git -C "$CANDID_REPOSITORY" status --porcelain conformance)" ]; then
+if ! changed=$(git -C "$CANDID_REPOSITORY" status --porcelain conformance); then
+  echo "FAILED: git can't say whether the conformance vectors in CANDID_REPOSITORY are changed"
+  exit 1
+fi
+if [ -n "$changed" ]; then
   echo "FAILED: the conformance vectors in CANDID_REPOSITORY are changed"
   exit 1
 fi
