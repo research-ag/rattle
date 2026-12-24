@@ -25,6 +25,8 @@ use wasm_encoder::{
     Code, Custom, Data, Export, Function, Import, Memory, Module, ValType, encode, module_with_table, op,
 };
 
+ghost { from Rattle.wasm_encoder.specs.Instructions use begins };
+
 /// The memory map of section 8.3 of `SPEC-step-2.md`. Below `STACK_LIMIT` nothing lives. The stack grows down
 /// from `STACK_TOP` to `STACK_LIMIT`. The statics start at `STATICS_BASE`.
 pub const STACK_LIMIT: u64 = 65536;
@@ -571,8 +573,10 @@ impl<'c, 't, 'a> Lowering<'c, 't, 'a> {
         }
     }
 
-    /// Opens a `block`, `loop` or `if`.
-    fn begin(&mut self, opcode: u8, is_mir_scope: bool) {
+    /// Opens a `block`, `loop` or `if`. The opcode has to be one of the three, as `Code::begin` asks.
+    fn begin(&mut self, opcode: u8, is_mir_scope: bool)
+        requires { begins opcode ≡ true }
+    {
         self.code.begin(opcode);
         self.frames.push(is_mir_scope);
     }

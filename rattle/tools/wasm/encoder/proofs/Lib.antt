@@ -8,6 +8,22 @@ from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.wasm_encoder.crate.needs use
     encode-returns-goal, function_section-loop-j-preserved-goal, signed-loop-is_done-preserved-goal,
     signed-returns-then-is_done-goal, unsigned-loop-rest-preserved-goal, unsigned-returns-then-rest-eq0-goal
+from Rattle.wasm_encoder.crate.needs use
+    impl-Code-op-invariant_of-self-goal,
+    impl-Code-op_index-invariant_of-self-goal,
+    impl-Code-i32_const-invariant_of-self-goal,
+    impl-Code-i64_const-invariant_of-self-goal,
+    impl-Code-begin-invariant_of-self-goal,
+    impl-Code-memory-invariant_of-self-goal,
+    impl-Code-memory_copy-invariant_of-self-goal,
+    impl-Code-memory_init-invariant_of-self-goal,
+    impl-Code-memory_size-invariant_of-self-goal,
+    impl-Code-memory_grow-invariant_of-self-goal,
+    impl-Code-memory_fill-invariant_of-self-goal,
+    impl-Code-append-invariant_of-self-goal
+from Rattle.wasm_encoder.specs.Instructions use
+    Access, Begin, I32Const, I64Const, Indexed, MemoryCopy, MemoryFill, MemoryGrow, MemoryInit, MemorySize, Plain
+from Rattle.wasm_encoder.specs.Lemmas.Whole use encoded-as, encoded-joined, encoded-more
 from Rattle.wasm_encoder.crate.proofs.Sections use indices-next, written, written_as
 use Rattle.wasm_encoder.specs.Module as spec
 from Rattle.wasm_encoder.crate.proofs.Steps use flag128, low7, sleb-done, sleb-more
@@ -119,3 +135,111 @@ encode-returns known =
     let code = written counted known.code_section.ensures.value known.in_ok-code_section.is in
     let segment = written code known.data_section.ensures.value known.in_ok-data_section.is in
     sym (written segment known.custom_sections.ensures.value known.in_ok-custom_sections.is)
+
+-- ---- `Code`
+
+-- After each method the bytes are still those of whole instructions: the ones that were there, and one more.
+
+pub impl-Code-op-invariant_of-self {𝓁} : impl-Code-op-invariant_of-self-goal {𝓁}
+impl-Code-op-invariant_of-self known =
+    record {
+      encoded =
+        encoded-as (grind (known.push.ensures.value, append_assoc))
+          (encoded-more (Plain known.args.opcode) known.requires known.ranges.self-invariant.encoded);
+    }
+
+pub impl-Code-op_index-invariant_of-self {𝓁} : impl-Code-op_index-invariant_of-self-goal {𝓁}
+impl-Code-op_index-invariant_of-self known =
+    record {
+      encoded =
+        encoded-as (grind (known.push.ensures.value, known.unsigned.ensures.value, append_assoc))
+          (encoded-more (Indexed known.args.opcode known.args.index) (known.requires, known.ranges.index)
+            known.ranges.self-invariant.encoded);
+    }
+
+pub impl-Code-i32_const-invariant_of-self {𝓁} : impl-Code-i32_const-invariant_of-self-goal {𝓁}
+impl-Code-i32_const-invariant_of-self known =
+    record {
+      encoded =
+        encoded-as (grind (known.push.ensures.value, known.signed.ensures.value, append_assoc))
+          (encoded-more (I32Const known.args.n) known.ranges.n known.ranges.self-invariant.encoded);
+    }
+
+pub impl-Code-i64_const-invariant_of-self {𝓁} : impl-Code-i64_const-invariant_of-self-goal {𝓁}
+impl-Code-i64_const-invariant_of-self known =
+    record {
+      encoded =
+        encoded-as (grind (known.push.ensures.value, known.signed.ensures.value, append_assoc))
+          (encoded-more (I64Const known.args.n) known.ranges.n known.ranges.self-invariant.encoded);
+    }
+
+pub impl-Code-begin-invariant_of-self {𝓁} : impl-Code-begin-invariant_of-self-goal {𝓁}
+impl-Code-begin-invariant_of-self known =
+    record {
+      encoded =
+        encoded-as (grind (known.push.ensures.value, known.push-2.ensures.value, append_assoc))
+          (encoded-more (Begin known.args.opcode) known.requires known.ranges.self-invariant.encoded);
+    }
+
+pub impl-Code-memory-invariant_of-self {𝓁} : impl-Code-memory-invariant_of-self-goal {𝓁}
+impl-Code-memory-invariant_of-self known =
+    record {
+      encoded =
+        encoded-as
+          (grind (known.push.ensures.value, known.push-2.ensures.value, known.push-3.ensures.value, append_assoc))
+          (encoded-more (Access known.args.opcode) known.requires known.ranges.self-invariant.encoded);
+    }
+
+pub impl-Code-memory_copy-invariant_of-self {𝓁} : impl-Code-memory_copy-invariant_of-self-goal {𝓁}
+impl-Code-memory_copy-invariant_of-self known =
+    record {
+      encoded =
+        encoded-as
+          (grind (known.push.ensures.value, known.push-2.ensures.value, known.push-3.ensures.value,
+            known.push-4.ensures.value, append_assoc))
+          (encoded-more MemoryCopy tt known.ranges.self-invariant.encoded);
+    }
+
+pub impl-Code-memory_init-invariant_of-self {𝓁} : impl-Code-memory_init-invariant_of-self-goal {𝓁}
+impl-Code-memory_init-invariant_of-self known =
+    record {
+      encoded =
+        encoded-as
+          (grind (known.push.ensures.value, known.push-2.ensures.value, known.push-3.ensures.value,
+            known.push-4.ensures.value, append_assoc))
+          (encoded-more MemoryInit tt known.ranges.self-invariant.encoded);
+    }
+
+pub impl-Code-memory_size-invariant_of-self {𝓁} : impl-Code-memory_size-invariant_of-self-goal {𝓁}
+impl-Code-memory_size-invariant_of-self known =
+    record {
+      encoded =
+        encoded-as (grind (known.push.ensures.value, known.push-2.ensures.value, append_assoc))
+          (encoded-more MemorySize tt known.ranges.self-invariant.encoded);
+    }
+
+pub impl-Code-memory_grow-invariant_of-self {𝓁} : impl-Code-memory_grow-invariant_of-self-goal {𝓁}
+impl-Code-memory_grow-invariant_of-self known =
+    record {
+      encoded =
+        encoded-as (grind (known.push.ensures.value, known.push-2.ensures.value, append_assoc))
+          (encoded-more MemoryGrow tt known.ranges.self-invariant.encoded);
+    }
+
+pub impl-Code-memory_fill-invariant_of-self {𝓁} : impl-Code-memory_fill-invariant_of-self-goal {𝓁}
+impl-Code-memory_fill-invariant_of-self known =
+    record {
+      encoded =
+        encoded-as
+          (grind (known.push.ensures.value, known.push-2.ensures.value, known.push-3.ensures.value, append_assoc))
+          (encoded-more MemoryFill tt known.ranges.self-invariant.encoded);
+    }
+
+-- Two `Code`s, joined.
+pub impl-Code-append-invariant_of-self {𝓁} : impl-Code-append-invariant_of-self-goal {𝓁}
+impl-Code-append-invariant_of-self known =
+    record {
+      encoded =
+        encoded-as (grind (auto, known.deref.ensures.value, known.extend_from_slice.ensures.value))
+          (encoded-joined known.ranges.self-invariant.encoded known.ranges.other-invariant.encoded);
+    }

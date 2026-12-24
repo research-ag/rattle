@@ -1,0 +1,22 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.mir_to_wasm_proved.crate.given use lower-impl-Lowering-c-t-a-compare_bytes-given
+from Rattle.wasm_encoder.specs.Instructions use plain
+from RattleGenerated.Prelude use Bool, List, true, ℕ, ⊤, ◌&&◌, ◌∷◌, ◌≡◌, []
+
+-- Is each opcode of the list an instruction of one byte?
+abbrev pub all_plain : List ℕ → Bool
+all_plain [] = true
+all_plain (opcode ∷ rest) = plain opcode && all_plain rest
+
+-- The comparison of two ranges of bytes takes `i32.gt_u` and then `i32.lt_u` from an array. What is left in it are
+-- instructions of one byte, which `Code::op` asks for.
+abbrev pub lower-impl-Lowering-c-t-a-compare_bytes {𝓁} : lower-impl-Lowering-c-t-a-compare_bytes-given {𝓁, _}
+lower-impl-Lowering-c-t-a-compare_bytes = record {
+  loop-opcode = λ now. all_plain now.opcode-iterator ≡ true;
+  loop-side = λ now. ⊤;
+}

@@ -1,72 +1,130 @@
 -- Copyright 2026 Anthropic PBC
 -- SPDX-License-Identifier: Apache-2.0
 
--- The bytes of the instructions that `Code` writes, as the binary format of the WebAssembly specification gives
--- them (its section on instructions), with the bulk memory operations. An index is unsigned LEB128, and the number of
--- a constant is signed LEB128.
+-- The instructions that `Code` writes, as values, and their bytes as the binary format of the WebAssembly
+-- specification gives them (its section on instructions), with the bulk memory operations. An index is unsigned
+-- LEB128, and the number of a constant is signed LEB128.
 
-from RattleGenerated.Prelude use List, ℕ, ℤ, ◌∷◌, []
+from RattleGenerated.Prelude use
+    Bool, List, eqb, leb, true, ℕ, ℤ, ⊤, ◌&&◌, ◌++◌, ◌-◌, ◌<◌, ◌^◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≤ℤ◌, []
+from RattleIntegers.Integer use negsuc, pos
 from Rattle.wasm_encoder.specs.Numbers use sleb, uleb
 
--- An instruction with one index: of a local, a global, a function or a label.
-abbrev pub indexed : ℕ → ℕ → List ℕ
-indexed opcode index = opcode ∷ uleb index
+-- ---- Which opcode has which form
 
-abbrev pub br : ℕ → List ℕ
-br depth = indexed 0x0c depth
+-- Is `opcode` an instruction of one byte, with nothing after it? These are `unreachable`, `nop` and `return`, the
+-- `else` and the `end` of a block, `drop` and `select`, and every numeric instruction from `i32.eqz` (0x45) to
+-- `i64.extend32_s` (0xc4): the comparisons, the arithmetic, the conversions and the sign extensions.
+abbrev pub plain : ℕ → Bool
+plain opcode =
+    eqb opcode 0x00 || eqb opcode 0x01 || eqb opcode 0x05 || eqb opcode 0x0b || eqb opcode 0x0f || eqb opcode 0x1a
+      || eqb opcode 0x1b || (leb 0x45 opcode && leb opcode 0xc4)
 
-abbrev pub br_if : ℕ → List ℕ
-br_if depth = indexed 0x0d depth
+-- Is `opcode` followed by one index? `br`, `br_if` and `call`, and the five instructions of locals and globals.
+abbrev pub takes_index : ℕ → Bool
+takes_index opcode = eqb opcode 0x0c || eqb opcode 0x0d || eqb opcode 0x10 || (leb 0x20 opcode && leb opcode 0x24)
 
-abbrev pub call : ℕ → List ℕ
-call function = indexed 0x10 function
+-- `block`, `loop` or `if`.
+abbrev pub begins : ℕ → Bool
+begins opcode = leb 0x02 opcode && leb opcode 0x04
 
-abbrev pub local_get : ℕ → List ℕ
-local_get index = indexed 0x20 index
+-- A load (0x28 to 0x35) or a store (0x36 to 0x3e).
+abbrev pub accesses : ℕ → Bool
+accesses opcode = leb 0x28 opcode && leb opcode 0x3e
 
-abbrev pub local_set : ℕ → List ℕ
-local_set index = indexed 0x21 index
+-- ---- The instructions
 
-abbrev pub local_tee : ℕ → List ℕ
-local_tee index = indexed 0x22 index
+-- An instruction, by its form. `Code` writes no other.
+pub data Instruction : Type 0 where
+  -- One byte, and nothing after it.
+  Plain : ℕ → Instruction
+  -- An opcode and one index: of a label, a function, a local or a global.
+  Indexed : ℕ → ℕ → Instruction
+  -- `i32.const` and `i64.const`, with the number.
+  I32Const : ℤ → Instruction
+  I64Const : ℤ → Instruction
+  -- `block`, `loop` or `if`, with the empty block type.
+  Begin : ℕ → Instruction
+  -- A load or a store, with the alignment hint 0 and the offset 0.
+  Access : ℕ → Instruction
+  -- `memory.init` of data segment 0 into memory 0.
+  MemoryInit : Instruction
+  -- `memory.copy` within memory 0.
+  MemoryCopy : Instruction
+  -- `memory.fill` in memory 0.
+  MemoryFill : Instruction
+  -- `memory.size` and `memory.grow` of memory 0.
+  MemorySize : Instruction
+  MemoryGrow : Instruction
 
-abbrev pub global_get : ℕ → List ℕ
-global_get index = indexed 0x23 index
+abbrev pub br : ℕ → Instruction
+br depth = Indexed 0x0c depth
 
-abbrev pub global_set : ℕ → List ℕ
-global_set index = indexed 0x24 index
+abbrev pub br_if : ℕ → Instruction
+br_if depth = Indexed 0x0d depth
 
--- `i32.const` and `i64.const`.
-abbrev pub i32_const : ℤ → List ℕ
-i32_const n = 0x41 ∷ sleb n
+abbrev pub call : ℕ → Instruction
+call function = Indexed 0x10 function
 
-abbrev pub i64_const : ℤ → List ℕ
-i64_const n = 0x42 ∷ sleb n
+abbrev pub local_get : ℕ → Instruction
+local_get index = Indexed 0x20 index
 
--- `block`, `loop` or `if`, followed by the empty block type.
-abbrev pub begin : ℕ → List ℕ
-begin opcode = [ opcode, 0x40 ]
+abbrev pub local_set : ℕ → Instruction
+local_set index = Indexed 0x21 index
 
--- A load or a store, followed by the alignment hint 0 and the offset 0.
-abbrev pub memory_access : ℕ → List ℕ
-memory_access opcode = [ opcode, 0x00, 0x00 ]
+abbrev pub local_tee : ℕ → Instruction
+local_tee index = Indexed 0x22 index
 
--- `memory.init`: the prefix, the operation, data segment 0 and memory 0.
-abbrev pub memory_init : List ℕ
-memory_init = [ 0xfc, 0x08, 0x00, 0x00 ]
+abbrev pub global_get : ℕ → Instruction
+global_get index = Indexed 0x23 index
 
--- `memory.copy`: the prefix, the operation, and memory 0 as the target and as the source.
-abbrev pub memory_copy : List ℕ
-memory_copy = [ 0xfc, 0x0a, 0x00, 0x00 ]
+abbrev pub global_set : ℕ → Instruction
+global_set index = Indexed 0x24 index
 
--- `memory.fill`: the prefix, the operation and memory 0.
-abbrev pub memory_fill : List ℕ
-memory_fill = [ 0xfc, 0x0b, 0x00 ]
+-- ---- The bytes
 
--- `memory.size` of memory 0.
-abbrev pub memory_size : List ℕ
-memory_size = [ 0x3f, 0x00 ]
+-- The bytes of an instruction. After the opcode: an index, a number, the empty block type 0x40, or the zeros that
+-- stand for the alignment and the offset, for a memory, or for a data segment. The bulk operations start with the
+-- prefix 0xfc.
+abbrev pub instruction : Instruction → List ℕ
+instruction (Plain opcode) = [ opcode ]
+instruction (Indexed opcode index) = opcode ∷ uleb index
+instruction (I32Const n) = 0x41 ∷ sleb n
+instruction (I64Const n) = 0x42 ∷ sleb n
+instruction (Begin opcode) = [ opcode, 0x40 ]
+instruction (Access opcode) = [ opcode, 0x00, 0x00 ]
+instruction MemoryInit = [ 0xfc, 0x08, 0x00, 0x00 ]
+instruction MemoryCopy = [ 0xfc, 0x0a, 0x00, 0x00 ]
+instruction MemoryFill = [ 0xfc, 0x0b, 0x00 ]
+instruction MemorySize = [ 0x3f, 0x00 ]
+instruction MemoryGrow = [ 0x40, 0x00 ]
 
--- `memory.grow` of memory 0.
-abbrev pub memory_grow : List ℕ
-memory_grow = [ 0x40, 0x00 ]
+-- The bytes of instructions, one after the other.
+abbrev pub instructions : List Instruction → List ℕ
+instructions [] = []
+instructions (it ∷ rest) = instruction it ++ instructions rest
+
+-- ---- Whole instructions
+
+-- Is it an instruction of the format? Its opcode has to be one of its form, an index has to fit 32 bits, and a
+-- number its type.
+abbrev pub Whole : Instruction → Type 0
+Whole (Plain opcode) = plain opcode ≡ true
+Whole (Indexed opcode index) = (takes_index opcode ≡ true) × (index < 2 ^ 32)
+Whole (I32Const n) = (negsuc (2 ^ 31 - 1) ≤ℤ n) × (n ≤ℤ pos (2 ^ 31 - 1))
+Whole (I64Const n) = (negsuc (2 ^ 63 - 1) ≤ℤ n) × (n ≤ℤ pos (2 ^ 63 - 1))
+Whole (Begin opcode) = begins opcode ≡ true
+Whole (Access opcode) = accesses opcode ≡ true
+Whole MemoryInit = ⊤
+Whole MemoryCopy = ⊤
+Whole MemoryFill = ⊤
+Whole MemorySize = ⊤
+Whole MemoryGrow = ⊤
+
+abbrev pub AllWhole : List Instruction → Type 0
+AllWhole [] = ⊤
+AllWhole (it ∷ rest) = Whole it × AllWhole rest
+
+-- What holds of the bytes of every `Code`: they are the bytes of whole instructions, one after the other.
+abbrev pub Encoded : List ℕ → Type 0
+Encoded bytes = (list : List Instruction) × AllWhole list × (bytes ≡ instructions list)

@@ -8,7 +8,7 @@ from Rattle.wasm_encoder.crate.given use
     code_section-given, custom_sections-given, element_section-given, export_section-given, function_section-given,
     impl-Function-body-given, import_section-given, signed-given, type_section-given, unsigned-given,
     value_types-given
-use Rattle.wasm_encoder.specs.Instructions as instruction
+use Rattle.wasm_encoder.specs.Instructions as code
 use Rattle.wasm_encoder.specs.Module as spec
 from Rattle.wasm_encoder.specs.Numbers use sleb, uleb
 from RattleGenerated.Prelude use List, Some, length, ℕ, ℤ, ◌+◌, ◌++◌, ◌∷◌, ◌≡◌, []
@@ -86,7 +86,7 @@ abbrev pub element_section {𝓁} : element_section-given {𝓁, _}
 element_section = record {
   loop-function = λ now.
       now.elements ++ spec.element_indices now.function-iterator
-        ≡ uleb 1 ++ [ 0x00 ] ++ instruction.i32_const (pos 1) ++ [ 0x0b ] ++ uleb (length now.table.now)
+        ≡ uleb 1 ++ [ 0x00 ] ++ code.instruction (code.I32Const (pos 1)) ++ [ 0x0b ] ++ uleb (length now.table.now)
           ++ spec.element_indices now.table.now;
 }
 

@@ -9,7 +9,7 @@ from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
     List, None, Option, Some, cond, eqb, length, ltb, ℕ, ℤ, ◌+◌, ◌++◌, ◌/◌, ◌^◌, ◌∷◌, ◌≤◌, ◌⊎◌, ⊤, []
 from RattleIntegers.Integer use negsuc, pos
-from Rattle.wasm_encoder.specs.Instructions use i32_const, i64_const
+from Rattle.wasm_encoder.specs.Instructions use I32Const, I64Const, instruction
 from Rattle.wasm_encoder.specs.Numbers use uleb
 from Rattle.wasm_encoder.types use
     Active, Custom, Data, Export, Function, I32, I64, Import, Memory, Module, Passive, ValType
@@ -130,7 +130,8 @@ element_section table =
     cond (eqb (length table) 0)
       (Some [])
       (section 9
-        (uleb 1 ++ [ 0x00 ] ++ i32_const (pos 1) ++ [ 0x0b ] ++ uleb (length table) ++ element_indices table))
+        (uleb 1 ++ [ 0x00 ] ++ instruction (I32Const (pos 1)) ++ [ 0x0b ] ++ uleb (length table)
+          ++ element_indices table))
 
 -- ---- The memory and the global
 
@@ -163,7 +164,8 @@ memory_section (Some size) = section 5 (uleb 1 ++ [ 0x04 ] ++ uleb size)
 
 -- The global section: one mutable (0x01) `i64`, the stack pointer, which starts at `stack_top`.
 abbrev pub global_section : ℤ → Option (List ℕ)
-global_section stack_top = section 6 (uleb 1 ++ [ value_type I64, 0x01 ] ++ i64_const stack_top ++ [ 0x0b ])
+global_section stack_top =
+    section 6 (uleb 1 ++ [ value_type I64, 0x01 ] ++ instruction (I64Const stack_top) ++ [ 0x0b ])
 
 -- ---- Exports and the start function
 
@@ -226,7 +228,7 @@ data_section Active data_base bytes =
       (Some [])
       (cond (ltb data_base (2 ^ 63))
         (section_of 11
-          (both (Some (uleb 1 ++ [ 0x00 ] ++ i64_const (pos data_base) ++ [ 0x0b ])) (sized bytes)))
+          (both (Some (uleb 1 ++ [ 0x00 ] ++ instruction (I64Const (pos data_base)) ++ [ 0x0b ])) (sized bytes)))
         None)
 
 -- ---- Custom sections

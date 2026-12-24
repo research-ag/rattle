@@ -5,7 +5,7 @@
 
 -- The bytes of numbers.
 pub mod Numbers
--- The bytes of the instructions that `Code` writes.
+-- The instructions that `Code` writes, as values, and their bytes.
 pub mod Instructions
 -- The bytes of a module.
 pub mod Module
@@ -13,7 +13,5 @@ pub mod Module
 pub mod Lemmas
 
 pub from Rattle.wasm_encoder.specs.Numbers use above, read_sleb, read_uleb, sleb, uleb
-pub from Rattle.wasm_encoder.specs.Instructions use
-    begin, br, br_if, call, global_get, global_set, i32_const, i64_const, indexed, local_get, local_set, local_tee,
-    memory_access, memory_copy, memory_fill, memory_grow, memory_init, memory_size
+pub from Rattle.wasm_encoder.specs.Instructions use *
 pub from Rattle.wasm_encoder.specs.Module use *
