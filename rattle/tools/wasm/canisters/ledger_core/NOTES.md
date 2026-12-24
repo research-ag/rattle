@@ -965,11 +965,26 @@ it is by decision; this is what holds.
   oldest first before it looks for a duplicate. Nothing else drops them, so a ledger that then sees only transfers
   without one, or none, keeps them, out of the window or not.
 - How many are in the window at once is bounded by nothing but the number of transfers made over it: a record's time
-  may be from `WINDOW + DRIFT` before the ledger's time to `DRIFT` after it, 24 hours and 2 minutes. Each costs the caller a fee, so the fee is what prices them; with a fee of 0 they are free,
-  and a caller can fill the heap with them.
+  may be from `WINDOW + DRIFT` before the ledger's time to `DRIFT` after it, 24 hours and 2 minutes. What a record
+  costs its caller depends on the transfer: one from a plain transfer costs the fee, so with a fee of 0 it is free and
+  a caller can fill the heap with them; one from a mint costs nothing, but only the minting account can mint; one from
+  a burn costs the burned amount, which is at least the fee (`classify` expects a fee of 0 for a mint and a burn).
 - The usual remedy, as in DFINITY's ledger, is a cap on the number of records, past which a transfer with a
   `created_at_time` gets `TemporarilyUnavailable` until some fall out of the window. It isn't built: the ledger
   never answers `TemporarilyUnavailable`.
+
+## A text never stands for `$ANY` (pull request 13's review)
+
+The runner writes each `$ANY` of an expected reply as the text `"\00$ANY"` before it parses the reply, and `fits`
+takes that text for any value. A pattern could spell the same text itself, `"\00$ANY"` or `"\u{0}$ANY"`, and it was
+then a wildcard too: `("\00$ANY", $ANY)` fitted `("wrong", 7 : nat)`. Now the runner counts, in the parsed pattern,
+the texts equal to its stand-in, and refuses the pattern with an error if there are more than the `$ANY`s it wrote.
+
+Refusing rather than comparing such a text as the text it is: a stand-in that no text can spell would need a value
+outside Candid's text form, or a second parse to tell the two apart. The text is a NUL character then `$ANY`, which
+no case needs; an error says so plainly, and a case that wants it can write it another way. A pattern without `$ANY`
+is compared as written, so there the text is an ordinary one. Tests: CodeRabbit's case, the `\u{0}` spelling, one
+inside a record, and the wildcard tests as before.
 
 ## The encoder's refusals, held by tests
 

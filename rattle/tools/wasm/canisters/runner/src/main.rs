@@ -36,7 +36,8 @@
 //! that is encoded. In an expected reply, `$ANY` stands for any one value, of any type, such as the time in
 //! `(variant { Err = variant { CreatedInFuture = record { ledger_time = $ANY } } })`: the reply then passes if it has
 //! the same values everywhere else, compared value by value. Only a `$ANY` that stands alone outside quotes is that:
-//! in a text, as in `"costs $ANY"`, it is those characters. An untyped number there, such as `5`, takes the type of
+//! in a text, as in `"costs $ANY"`, it is those characters. A pattern with a text that spells the runner's own
+//! stand-in for `$ANY`, `"\00$ANY"` or `"\u{0}$ANY"`, is refused. An untyped number there, such as `5`, takes the type of
 //! the reply's value, as it would if it were encoded: it fits `5 : nat` and `5 : nat8`.
 //! `TEXT` is the rest of the line, which the reject message has to contain; `*` alone is any message. A `memory`
 //! case passes when the memory size that PocketIC reports for the canister is at most `BYTES`, a decimal number, and
@@ -220,7 +221,7 @@ fn judge(outcome: Result<Vec<u8>, RejectResponse>, expected: &[&str], line: &str
             Ok(reply) => Ok(Some(hex(reply))),
             Err(_) => Err(got(&outcome)),
         },
-        ["reply", wanted] if wanted.starts_with('(') && wildcards(wanted).1 => match &outcome {
+        ["reply", wanted] if wanted.starts_with('(') && wildcards(wanted).1 > 0 => match &outcome {
             Ok(reply) => match matches_pattern(wanted, reply) {
                 Ok(true) => Ok(None),
                 Ok(false) => Err(format!("reply {}", canonical(reply).unwrap_or_else(|_| hex(reply)))),
@@ -265,16 +266,17 @@ fn judge(outcome: Result<Vec<u8>, RejectResponse>, expected: &[&str], line: &str
 /// The word that stands for any one value in an expected reply.
 const ANY: &str = "$ANY";
 
-/// The text that a wildcard `$ANY` becomes before an expected reply is parsed, and that `fits` takes for any value: a
-/// text that starts with a NUL character, so that no ordinary text in quotes is taken for it.
+/// The text that a wildcard `$ANY` becomes before an expected reply is parsed, and that `fits` takes for any value. A
+/// pattern can spell this text itself, with an escape such as `"\00$ANY"` or `"\u{0}$ANY"`: `matches_pattern` refuses
+/// such a pattern, so a text the author wrote is never taken for a wildcard.
 const WILDCARD: &str = "\u{0}$ANY";
 
-/// A pattern with each wildcard `$ANY` written as the text `WILDCARD`, and whether it had one. Only a `$ANY` that
+/// A pattern with each wildcard `$ANY` written as the text `WILDCARD`, and how many it had. Only a `$ANY` that
 /// stands alone outside quotes is a wildcard: not one in a text, such as `"costs $ANY"`, nor one that starts a longer
 /// word, such as `$ANYTHING`.
-fn wildcards(pattern: &str) -> (String, bool) {
+fn wildcards(pattern: &str) -> (String, usize) {
     let mut out = String::new();
-    let mut found = false;
+    let mut found = 0;
     let (mut quoted, mut escaped) = (false, false);
     let word = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '$';
     let mut at = 0;
@@ -296,7 +298,7 @@ fn wildcards(pattern: &str) -> (String, bool) {
             && !rest[ANY.len()..].chars().next().is_some_and(word)
         {
             out.push_str("\"\\00$ANY\"");
-            found = true;
+            found += 1;
             at += ANY.len();
             continue;
         }
@@ -308,11 +310,27 @@ fn wildcards(pattern: &str) -> (String, bool) {
 
 /// Whether a reply has the values of a pattern, an expected reply in which `$ANY` stands for any one value.
 fn matches_pattern(pattern: &str, reply: &[u8]) -> Result<bool, String> {
-    let text = wildcards(pattern).0;
+    let (text, count) = wildcards(pattern);
     let wanted = candid_parser::parse_idl_args(&text).map_err(|error| format!("{pattern} is not Candid: {error}"))?;
+    if wanted.args.iter().map(texts_like_wildcard).sum::<usize>() != count {
+        return Err(format!("{pattern} has a text that the runner uses for {ANY}; write it some other way"));
+    }
     let got = candid::IDLArgs::from_bytes(reply).map_err(|error| format!("reply {} (not Candid: {error})", hex(reply)))?;
     Ok(wanted.args.len() == got.args.len()
         && wanted.args.iter().zip(got.args.iter()).all(|(wanted, got)| fits(&plain(wanted), &plain(got))))
+}
+
+/// How many texts in a value are `WILDCARD`.
+fn texts_like_wildcard(value: &candid::IDLValue) -> usize {
+    use candid::IDLValue::*;
+    match value {
+        Text(text) if text == WILDCARD => 1,
+        Opt(inner) => texts_like_wildcard(inner),
+        Vec(items) => items.iter().map(texts_like_wildcard).sum(),
+        Record(fields) => fields.iter().map(|field| texts_like_wildcard(&field.val)).sum(),
+        Variant(variant) => texts_like_wildcard(&variant.0.val),
+        _ => 0,
+    }
 }
 
 /// Whether a value fits a pattern: `$ANY` fits any value, and otherwise the two have the same shape, labels and
@@ -570,6 +588,20 @@ mod tests {
         let pattern = r#"("a \" $ANY", $ANY)"#;
         assert!(matches_pattern(pattern, &bytes(r#"("a \" $ANY", 1 : nat)"#).unwrap()).unwrap());
         assert!(!matches_pattern(pattern, &bytes(r#"("a \" b", 1 : nat)"#).unwrap()).unwrap());
+    }
+
+    #[test]
+    fn a_text_spelled_as_the_wildcard_is_refused() {
+        // CodeRabbit's case: a text written with the escape that the runner uses for `$ANY` is not a wildcard.
+        let reply = bytes(r#"("wrong", 7 : nat)"#).unwrap();
+        assert!(matches_pattern(r#"("\00$ANY", $ANY)"#, &reply).is_err());
+        assert!(matches_pattern(r#"("\u{0}$ANY", $ANY)"#, &reply).is_err());
+        assert!(matches_pattern(r#"("\00$ANY")"#, &bytes("(42 : nat)").unwrap()).is_err());
+        assert!(matches_pattern(r#"(record { a = vec { "\u{0}$ANY" }; b = $ANY })"#, &reply).is_err());
+        // Without the escape, it fits only what it says.
+        assert!(!matches_pattern(r#"("$ANY", $ANY)"#, &reply).unwrap());
+        // A NUL elsewhere in a text is an ordinary text.
+        assert!(matches_pattern(r#"("\00x", $ANY)"#, &bytes(r#"("\00x", 7 : nat)"#).unwrap()).unwrap());
     }
 
     #[test]
