@@ -55,6 +55,21 @@ from Rattle.candid.crate.needs use impl-Decoder-decode-returns-in_err-count-clau
 from Rattle.candid.specs use Grows, piece, uleb
 from native.List use drop
 from std.List use append-nil
+from Rattle.candid.crate.needs use impl-Decoder-decode-loop-k-in-Record-preserved-goal,
+    impl-Decoder-decode-loop-k-in-Record-2-init-goal
+from Rattle.candid.crate.proofs.Tables use enc-record-cases, get-append, grows-refl
+from Rattle.candid.crate.needs use impl-Decoder-decode-returns-in_err-have-clause-reads-goal, impl-Decoder-decode-returns-in_err-skip-2-clause-reads-goal, impl-Decoder-decode-returns-in_err-field-clause-reads-goal, impl-Decoder-decode-returns-in_err-node-clause-reads-goal
+from Rattle.candid.crate.proofs.Tables use enc_rest-at, enc_rest-step, shape-record
+from Rattle.candid.crate.needs use impl-Decoder-decode-loop-k-in-Record-2-preserved-goal
+from Rattle.candid.crate.needs use impl-Decoder-decode-returns-in_err-field-2-clause-reads-goal, impl-Decoder-decode-returns-in_err-node-2-clause-reads-goal,
+    impl-Decoder-decode-loop-k-in-Record-3-preserved-goal
+from Rattle.candid.crate.needs use impl-Decoder-decode-returns-clause-reads-goal
+from Rattle.candid.crate.proofs.Tables use enc-principal-cost, get-append-right, rest-rebuild
+from Rattle.candid.specs use enc_opt, record_of
+from RattleGenerated.Prelude use leb, ltb, eqb
+from Rattle.candid.crate.proofs.Tables use enc-node, get-set-other, get-set-same
+from native.List use drop-drop, drop_left, length-set, set
+from Rattle.candid.specs use Increasing
 from Rattle.candid.crate.proofs.Tables use blob-wire, enc-blob-cost, enc-cases, piece-end
 from Rattle.candid.crate.proofs.Leb use drop-cons
 from Rattle.candid.specs use principal_of
@@ -1142,4 +1157,474 @@ impl-Decoder-decode-returns-then-count-eq0-clause-reads known vs n bs rest cost 
          omega (ap (λ x. x.budget) known.end-self, kt.3, kz.3, sp.1, cc1),
          omega (ap (λ x. x.budget) known.end-self, kt.3, kz.3, sp.1),
          grows-trans vals.old mid vals.new g1 (grows-node mid vals.new v ad.1 ad.2 ad.3))
+    ]
+
+-- ---- `decode`: a record.
+
+pub impl-Decoder-decode-loop-k-in-Record-preserved {𝓁} : impl-Decoder-decode-loop-k-in-Record-preserved-goal {𝓁}
+impl-Decoder-decode-loop-k-in-Record-preserved known =
+    let inv = known.loop-k-in-Record.invariant in
+    let sl = known.loop-k-in-Record.slots in
+    let pu = known.push-in-Record.ensures.value in
+    (omega (known.k.is, known.loop-k-in-Record-test.is),
+     grind (pu, known.k.is, inv.1, length-append sl (18446744073709551615 ∷ [])),
+     λ j lt. elim (dec_lt j known.loop-k-in-Record.k) [
+         yes p ↦ rw pu (get-append sl (18446744073709551615 ∷ []) j 18446744073709551615 (inv.2 j p))
+       | no q ↦
+           let jk : j ≡ length sl = omega (q, lt, known.k.is, inv.1) in
+           rw (pu, jk) (get-last sl 18446744073709551615)
+       ])
+
+pub impl-Decoder-decode-loop-k-in-Record-2-init {𝓁} : impl-Decoder-decode-loop-k-in-Record-2-init-goal {𝓁}
+impl-Decoder-decode-loop-k-in-Record-2-init known =
+    (omega, λ vs n bs rest cost hw hi wf he hd hb.
+      let d = known.args.depth in
+      let T = known.args.types.now in
+      let old = known.args.self.old in
+      let ec = enc-cases d T known.args.want vs n bs cost he in
+      let sp = known.spend.ensures.value (omega (ec.1, hb)) in
+      let wsh : shape T known.args.want ≡ Ok (Shape.Record known.in-Record.field-0 known.in-Record.field-1) =
+        grind (known.shape-want_shape.ensures.value, known.in_ok-want_shape.is, known.in-Record.is) in
+      let rc = enc-record-cases d T known.args.want vs n bs cost known.in-Record.field-0 known.in-Record.field-1 he wsh in
+      let z : known.in-Record.field-1 - 0 ≡ known.in-Record.field-1 = omega in
+      let inv = known.loop-k-in-Record.invariant in
+      let slen : length known.loop-k-in-Record.slots ≡ known.in-Record.field-1 =
+        omega (inv.1, inv.0, known.loop-k-in-Record-test.is) in
+      (bs, rc.3, rw z rc.4, rw (sp.2, sp.3) hd, omega (sp.2), omega (sp.1, rc.5, hb), omega (sp.1, rc.5),
+       omega (sp.1), sp.3, sp.4, sp.5,
+       grows-refl known.args.values.old,
+       (slen, λ j p q. inv.2 j (omega (q, slen, inv.1))),
+       λ j lt. absurd (omega (lt))))
+
+-- `decode`, a record: under the hypotheses each field is found, and read.
+
+pub impl-Decoder-decode-returns-in_err-have-clause-reads {𝓁} : impl-Decoder-decode-returns-in_err-have-clause-reads-goal {𝓁}
+impl-Decoder-decode-returns-in_err-have-clause-reads known vs n bs rest cost hw hi wf he hd hb =
+    let d = known.args.depth in
+    let T = known.args.types.now in
+    let E : «Type» → ℕ → Option (List ℕ × ℕ) = λ t m. enc (64 - d) T t vs m in
+    let ec = enc-cases d T known.args.want vs n bs cost he in
+    let sp = known.spend.ensures.value (omega (ec.1, hb)) in
+    let f0 = known.in-Record.field-0 in
+    let c0 = known.in-Record.field-1 in
+    let wsh : shape T known.args.want ≡ Ok (Shape.Record f0 c0) =
+      grind (known.shape-want_shape.ensures.value, known.in_ok-want_shape.is, known.in-Record.is) in
+    let wsh2 : shape known.borrow-spend.new.wire known.args.wire ≡ Ok (Shape.Record f0 c0) = rw (sp.4, hw, hi) wsh in
+    let wr = known.wire_shape-wire_shape.ensures.value (Shape.Record f0 c0) wsh2 in
+    let hf : known.in-Record-wire_shape.field-0 ≡ f0 = grind (wr, known.in_ok-wire_shape.is, known.in-Record-wire_shape.is) in
+    let hc : known.in-Record-wire_shape.field-1 ≡ c0 = grind (wr, known.in_ok-wire_shape.is, known.in-Record-wire_shape.is) in
+    let sr = shape-record T known.args.want f0 c0 wsh in
+    let inc : Increasing T f0 c0 = wf sr.0 f0 c0 sr.1 in
+    let L = known.loop-k-in-Record-2 in
+    let k = L.k in
+    let iv = L.invariant.1 vs n bs rest cost hw hi wf he hd hb in
+    let lt : k < c0 = omega (known.loop-k-in-Record-2-test.is, hc) in
+    let left : c0 - k ≡ suc (c0 - suc k) = omega (lt) in
+    let er : enc_rest E T vs n f0 k (suc (c0 - suc k)) ≡ Some (iv.0, iv.1) = rw left at iv.2 in
+    let fa = enc_rest-at E T vs n f0 k (suc (c0 - suc k)) iv.0 iv.1 er k (omega) (omega (lt)) in
+    let st = enc_rest-step E T vs n f0 k (c0 - suc k) iv.0 iv.1 fa.0 fa.1 fa.4 fa.5 er in
+    let wf1 = known.wire_field-have.ensures.value fa.0 (rw (iv.9, hw, hf) fa.4) in
+    absurd (grind (wf1, known.in_err-have.is))
+
+pub impl-Decoder-decode-returns-in_err-skip-2-clause-reads {𝓁} : impl-Decoder-decode-returns-in_err-skip-2-clause-reads-goal {𝓁}
+impl-Decoder-decode-returns-in_err-skip-2-clause-reads known vs n bs rest cost hw hi wf he hd hb =
+    let d = known.args.depth in
+    let T = known.args.types.now in
+    let E : «Type» → ℕ → Option (List ℕ × ℕ) = λ t m. enc (64 - d) T t vs m in
+    let ec = enc-cases d T known.args.want vs n bs cost he in
+    let sp = known.spend.ensures.value (omega (ec.1, hb)) in
+    let f0 = known.in-Record.field-0 in
+    let c0 = known.in-Record.field-1 in
+    let wsh : shape T known.args.want ≡ Ok (Shape.Record f0 c0) =
+      grind (known.shape-want_shape.ensures.value, known.in_ok-want_shape.is, known.in-Record.is) in
+    let wsh2 : shape known.borrow-spend.new.wire known.args.wire ≡ Ok (Shape.Record f0 c0) = rw (sp.4, hw, hi) wsh in
+    let wr = known.wire_shape-wire_shape.ensures.value (Shape.Record f0 c0) wsh2 in
+    let hf : known.in-Record-wire_shape.field-0 ≡ f0 = grind (wr, known.in_ok-wire_shape.is, known.in-Record-wire_shape.is) in
+    let hc : known.in-Record-wire_shape.field-1 ≡ c0 = grind (wr, known.in_ok-wire_shape.is, known.in-Record-wire_shape.is) in
+    let sr = shape-record T known.args.want f0 c0 wsh in
+    let inc : Increasing T f0 c0 = wf sr.0 f0 c0 sr.1 in
+    let L = known.loop-k-in-Record-2 in
+    let k = L.k in
+    let iv = L.invariant.1 vs n bs rest cost hw hi wf he hd hb in
+    let lt : k < c0 = omega (known.loop-k-in-Record-2-test.is, hc) in
+    let left : c0 - k ≡ suc (c0 - suc k) = omega (lt) in
+    let er : enc_rest E T vs n f0 k (suc (c0 - suc k)) ≡ Some (iv.0, iv.1) = rw left at iv.2 in
+    let fa = enc_rest-at E T vs n f0 k (suc (c0 - suc k)) iv.0 iv.1 er k (omega) (omega (lt)) in
+    let st = enc_rest-step E T vs n f0 k (c0 - suc k) iv.0 iv.1 fa.0 fa.1 fa.4 fa.5 er in
+    let wf1 = known.wire_field-have.ensures.value fa.0 (rw (iv.9, hw, hf) fa.4) in
+    let have : known.in_ok-have.field-0 ≡ fa.0 = grind (wf1, known.in_ok-have.is) in
+    let fd = known.find.ensures.finds k fa.0 lt inc fa.4 (ap (λ x. x.id) have) in
+    absurd (grind (fd, known.in-None-find.is))
+
+pub impl-Decoder-decode-returns-in_err-field-clause-reads {𝓁} : impl-Decoder-decode-returns-in_err-field-clause-reads-goal {𝓁}
+impl-Decoder-decode-returns-in_err-field-clause-reads known vs n bs rest cost hw hi wf he hd hb =
+    let d = known.args.depth in
+    let T = known.args.types.now in
+    let E : «Type» → ℕ → Option (List ℕ × ℕ) = λ t m. enc (64 - d) T t vs m in
+    let ec = enc-cases d T known.args.want vs n bs cost he in
+    let sp = known.spend.ensures.value (omega (ec.1, hb)) in
+    let f0 = known.in-Record.field-0 in
+    let c0 = known.in-Record.field-1 in
+    let wsh : shape T known.args.want ≡ Ok (Shape.Record f0 c0) =
+      grind (known.shape-want_shape.ensures.value, known.in_ok-want_shape.is, known.in-Record.is) in
+    let wsh2 : shape known.borrow-spend.new.wire known.args.wire ≡ Ok (Shape.Record f0 c0) = rw (sp.4, hw, hi) wsh in
+    let wr = known.wire_shape-wire_shape.ensures.value (Shape.Record f0 c0) wsh2 in
+    let hf : known.in-Record-wire_shape.field-0 ≡ f0 = grind (wr, known.in_ok-wire_shape.is, known.in-Record-wire_shape.is) in
+    let hc : known.in-Record-wire_shape.field-1 ≡ c0 = grind (wr, known.in_ok-wire_shape.is, known.in-Record-wire_shape.is) in
+    let sr = shape-record T known.args.want f0 c0 wsh in
+    let inc : Increasing T f0 c0 = wf sr.0 f0 c0 sr.1 in
+    let L = known.loop-k-in-Record-2 in
+    let k = L.k in
+    let iv = L.invariant.1 vs n bs rest cost hw hi wf he hd hb in
+    let lt : k < c0 = omega (known.loop-k-in-Record-2-test.is, hc) in
+    let left : c0 - k ≡ suc (c0 - suc k) = omega (lt) in
+    let er : enc_rest E T vs n f0 k (suc (c0 - suc k)) ≡ Some (iv.0, iv.1) = rw left at iv.2 in
+    let fa = enc_rest-at E T vs n f0 k (suc (c0 - suc k)) iv.0 iv.1 er k (omega) (omega (lt)) in
+    let st = enc_rest-step E T vs n f0 k (c0 - suc k) iv.0 iv.1 fa.0 fa.1 fa.4 fa.5 er in
+    let wf1 = known.wire_field-have.ensures.value fa.0 (rw (iv.9, hw, hf) fa.4) in
+    let have : known.in_ok-have.field-0 ≡ fa.0 = grind (wf1, known.in_ok-have.is) in
+    let fd = known.find.ensures.finds k fa.0 lt inc fa.4 (ap (λ x. x.id) have) in
+    let idx : known.in-Some.field-0 ≡ k = grind (fd, known.in-Some.is) in
+    let fld : known.field_at-field.result ≡ Ok fa.0 = grind (known.field_at-field.ensures.value, idx, fa.4) in
+    absurd (grind (fld, known.in_err-field.is))
+
+pub impl-Decoder-decode-returns-in_err-node-clause-reads {𝓁} : impl-Decoder-decode-returns-in_err-node-clause-reads-goal {𝓁}
+impl-Decoder-decode-returns-in_err-node-clause-reads known vs n bs rest cost hw hi wf he hd hb =
+    let d = known.args.depth in
+    let T = known.args.types.now in
+    let E : «Type» → ℕ → Option (List ℕ × ℕ) = λ t m. enc (64 - d) T t vs m in
+    let ec = enc-cases d T known.args.want vs n bs cost he in
+    let sp = known.spend.ensures.value (omega (ec.1, hb)) in
+    let f0 = known.in-Record.field-0 in
+    let c0 = known.in-Record.field-1 in
+    let wsh : shape T known.args.want ≡ Ok (Shape.Record f0 c0) =
+      grind (known.shape-want_shape.ensures.value, known.in_ok-want_shape.is, known.in-Record.is) in
+    let wsh2 : shape known.borrow-spend.new.wire known.args.wire ≡ Ok (Shape.Record f0 c0) = rw (sp.4, hw, hi) wsh in
+    let wr = known.wire_shape-wire_shape.ensures.value (Shape.Record f0 c0) wsh2 in
+    let hf : known.in-Record-wire_shape.field-0 ≡ f0 = grind (wr, known.in_ok-wire_shape.is, known.in-Record-wire_shape.is) in
+    let hc : known.in-Record-wire_shape.field-1 ≡ c0 = grind (wr, known.in_ok-wire_shape.is, known.in-Record-wire_shape.is) in
+    let sr = shape-record T known.args.want f0 c0 wsh in
+    let inc : Increasing T f0 c0 = wf sr.0 f0 c0 sr.1 in
+    let L = known.loop-k-in-Record-2 in
+    let k = L.k in
+    let iv = L.invariant.1 vs n bs rest cost hw hi wf he hd hb in
+    let lt : k < c0 = omega (known.loop-k-in-Record-2-test.is, hc) in
+    let left : c0 - k ≡ suc (c0 - suc k) = omega (lt) in
+    let er : enc_rest E T vs n f0 k (suc (c0 - suc k)) ≡ Some (iv.0, iv.1) = rw left at iv.2 in
+    let fa = enc_rest-at E T vs n f0 k (suc (c0 - suc k)) iv.0 iv.1 er k (omega) (omega (lt)) in
+    let st = enc_rest-step E T vs n f0 k (c0 - suc k) iv.0 iv.1 fa.0 fa.1 fa.4 fa.5 er in
+    let wf1 = known.wire_field-have.ensures.value fa.0 (rw (iv.9, hw, hf) fa.4) in
+    let have : known.in_ok-have.field-0 ≡ fa.0 = grind (wf1, known.in_ok-have.is) in
+    let fd = known.find.ensures.finds k fa.0 lt inc fa.4 (ap (λ x. x.id) have) in
+    let idx : known.in-Some.field-0 ≡ k = grind (fd, known.in-Some.is) in
+    let fld : known.field_at-field.result ≡ Ok fa.0 = grind (known.field_at-field.ensures.value, idx, fa.4) in
+    let fq : known.in_ok-field.field-0 ≡ fa.0 = grind (fld, known.in_ok-field.is) in
+    let e65 : 65 - (d + 1) ≡ 64 - d = omega (ec.0) in
+    let dr = known.decode-node.ensures.reads vs fa.1 st.0 (st.2 ++ rest) st.1 (iv.9 ∙ hw)
+      (ap (λ x. x.ty) (have ∙ sym fq)) wf (rw (e65, fq) st.4)
+      (iv.3 ∙ ap (λ l. l ++ rest) st.6 ∙ append_assoc st.0 st.2 rest) (omega (iv.5, st.7)) in
+    absurd (grind (dr.1, known.in_err-node.is))
+
+pub impl-Decoder-decode-loop-k-in-Record-2-preserved {𝓁} : impl-Decoder-decode-loop-k-in-Record-2-preserved-goal {𝓁}
+impl-Decoder-decode-loop-k-in-Record-2-preserved known =
+  (omega (known.k.is, known.loop-k-in-Record-2-test.is),
+   λ vs n bs rest cost hw hi wf he hd hb.
+      let d = known.args.depth in
+      let T = known.args.types.now in
+      let E : «Type» → ℕ → Option (List ℕ × ℕ) = λ t m. enc (64 - d) T t vs m in
+      let ec = enc-cases d T known.args.want vs n bs cost he in
+      let sp = known.spend.ensures.value (omega (ec.1, hb)) in
+      let f0 = known.in-Record.field-0 in
+      let c0 = known.in-Record.field-1 in
+      let wsh : shape T known.args.want ≡ Ok (Shape.Record f0 c0) =
+        grind (known.shape-want_shape.ensures.value, known.in_ok-want_shape.is, known.in-Record.is) in
+      let wsh2 : shape known.borrow-spend.new.wire known.args.wire ≡ Ok (Shape.Record f0 c0) = rw (sp.4, hw, hi) wsh in
+      let wr = known.wire_shape-wire_shape.ensures.value (Shape.Record f0 c0) wsh2 in
+      let hf : known.in-Record-wire_shape.field-0 ≡ f0 = grind (wr, known.in_ok-wire_shape.is, known.in-Record-wire_shape.is) in
+      let hc : known.in-Record-wire_shape.field-1 ≡ c0 = grind (wr, known.in_ok-wire_shape.is, known.in-Record-wire_shape.is) in
+      let sr = shape-record T known.args.want f0 c0 wsh in
+      let inc : Increasing T f0 c0 = wf sr.0 f0 c0 sr.1 in
+      let L = known.loop-k-in-Record-2 in
+      let k = L.k in
+      let iv = L.invariant.1 vs n bs rest cost hw hi wf he hd hb in
+      let lt : k < c0 = omega (known.loop-k-in-Record-2-test.is, hc) in
+      let left : c0 - k ≡ suc (c0 - suc k) = omega (lt) in
+      let er : enc_rest E T vs n f0 k (suc (c0 - suc k)) ≡ Some (iv.0, iv.1) = rw left at iv.2 in
+      let fa = enc_rest-at E T vs n f0 k (suc (c0 - suc k)) iv.0 iv.1 er k (omega) (omega (lt)) in
+      let st = enc_rest-step E T vs n f0 k (c0 - suc k) iv.0 iv.1 fa.0 fa.1 fa.4 fa.5 er in
+      let wf1 = known.wire_field-have.ensures.value fa.0 (rw (iv.9, hw, hf) fa.4) in
+      let have : known.in_ok-have.field-0 ≡ fa.0 = grind (wf1, known.in_ok-have.is) in
+      let fd = known.find.ensures.finds k fa.0 lt inc fa.4 (ap (λ x. x.id) have) in
+      elim known.match-find.branch [
+        inr way ↦ absurd (grind (fd, way.in-None-find.is))
+      | inl way ↦
+          let idx : way.in-Some.field-0 ≡ k = grind (fd, way.in-Some.is) in
+          let fld : way.field_at-field.result ≡ Ok fa.0 = grind (way.field_at-field.ensures.value, idx, fa.4) in
+          let fq : way.in_ok-field.field-0 ≡ fa.0 = grind (fld, way.in_ok-field.is) in
+          let e65 : 65 - (d + 1) ≡ 64 - d = omega (ec.0) in
+          let dh : drop L.self.at L.self.input ≡ st.0 ++ (st.2 ++ rest) =
+            iv.3 ∙ ap (λ l. l ++ rest) st.6 ∙ append_assoc st.0 st.2 rest in
+          let dr = way.decode-node.ensures.reads vs fa.1 st.0 (st.2 ++ rest) st.1 (iv.9 ∙ hw)
+            (ap (λ x. x.ty) (have ∙ sym fq)) wf (rw (e65, fq) st.4)
+            dh (omega (iv.5, st.7)) in
+          let node = way.in_ok-node.field-0 in
+          let nq : dr.0 ≡ node = grind (dr.1, way.in_ok-node.is) in
+          let slen : length L.slots ≡ c0 = iv.12.0 in
+          let newslots : known.match-find.slots ≡ set L.slots k node = elim way.after-match-get_mut.branch [
+              inl w ↦ grind (way.slots-is, way.deref_mut.ensures.before, way.deref_mut.ensures.after,
+                way.get_mut.ensures.value, w.in-Some-get_mut.is, w.end-slot, idx)
+            | inr w ↦ absurd (grind (way.deref_mut.ensures.before, way.get_mut.ensures.value, w.in-None.is, idx, slen, lt))
+            ] in
+          let sf : known.match-find.self ≡ way.borrow-decode-in-Some.new = way.self-is in
+          let vf : known.match-find.values ≡ way.borrow-decode-in-Some-2.new = way.values-is in
+          let kk : known.k.result ≡ suc k = omega (known.k.is) in
+          let V1 = way.borrow-decode-in-Some-2.new in
+          let enc1 : enc (64 - d) T fa.0.ty V1 node ≡ Some (st.0, st.1) =
+            subst (λ x. enc x T fa.0.ty V1 node ≡ Some (st.0, st.1)) e65
+              (subst (λ y. enc (65 - (d + 1)) T y.ty V1 node ≡ Some (st.0, st.1)) fq
+                (subst (λ z. enc (65 - (d + 1)) T way.in_ok-field.field-0.ty V1 z ≡ Some (st.0, st.1)) nq dr.2)) in
+          let big : 2 * length V1.nodes < 2 ^ 64 =
+            omega (way.ranges-returned-values.values-nodes-facts.0, known.wide_words.address_space) in
+          let below : node < 18446744073709551615 = omega (enc-node (64 - d) T fa.0.ty V1 node (st.0, st.1) enc1, big) in
+          let after : drop way.borrow-decode-in-Some.new.at way.borrow-decode-in-Some.new.input ≡ st.2 ++ rest =
+            rw (dr.3, dr.4) (sym (drop-drop (length st.0) L.self.at L.self.input) ∙ ap (drop (length st.0)) dh
+              ∙ drop_left st.0 (st.2 ++ rest)) in
+          (st.2, st.3, rw kk st.5,
+           rw sf after,
+           omega (ap (λ x. x.at) sf, dr.3, iv.4, ap length st.6, length-append st.0 st.2),
+           omega (ap (λ x. x.budget) sf, dr.7, iv.5, st.7),
+           omega (ap (λ x. x.budget) sf, dr.7, iv.6, st.7),
+           omega (ap (λ x. x.budget) sf, dr.8, iv.7),
+           grind (sf, dr.4, iv.8), grind (sf, dr.5, iv.9), grind (sf, dr.6, iv.10),
+           rw vf (grows-trans known.args.values.old L.values V1 iv.11 dr.9),
+           (rw newslots (length-set L.slots k node ∙ slen),
+            λ j p q. rw newslots (get-set-other L.slots k j node (λ e. absurd (omega (e, p, kk))) ∙ iv.12.1 j (omega (p, kk)) q)),
+           λ j lt2 f fat a iat r c ee. elim (dec_lt j k) [
+               yes jl ↦
+                 let o = iv.13 j jl f fat a iat r c ee in
+                 (o.0, rw newslots (get-set-other L.slots k j node (λ e. absurd (omega (e, jl))) ∙ o.1), o.2,
+                  rw vf (enc-grows (64 - d) T f.ty L.values V1 o.0 r c dr.9 o.3))
+             | no jn ↦
+                 let jk : j ≡ k = omega (jn, lt2, kk) in
+                 let ff : f ≡ fa.0 = grind (rw jk at fat, fa.4) in
+                 let aa : a ≡ fa.1 = grind (rw jk at iat, fa.5) in
+                 let ee2 : enc (64 - d) T fa.0.ty vs fa.1 ≡ Some (r, c) = rw (ff, aa) at ee in
+                 let same : Some (st.0, st.1) ≡ Some (r, c) = sym st.4 ∙ ee2 in
+                 (node, rw (newslots, jk) (get-set-same L.slots k node (omega (lt, slen))), below,
+                  rw (vf, ff) (enc1 ∙ same))
+             ])
+      ])
+
+-- `decode`, a record: under the hypotheses no field is missing.
+
+pub impl-Decoder-decode-returns-in_err-field-2-clause-reads {𝓁} : impl-Decoder-decode-returns-in_err-field-2-clause-reads-goal {𝓁}
+impl-Decoder-decode-returns-in_err-field-2-clause-reads known vs n bs rest cost hw hi wf he hd hb =
+    let d = known.args.depth in
+    let T = known.args.types.now in
+    let E : «Type» → ℕ → Option (List ℕ × ℕ) = λ t m. enc (64 - d) T t vs m in
+    let f0 = known.in-Record.field-0 in
+    let c0 = known.in-Record.field-1 in
+    let wsh : shape T known.args.want ≡ Ok (Shape.Record f0 c0) =
+      grind (known.shape-want_shape.ensures.value, known.in_ok-want_shape.is, known.in-Record.is) in
+    let rc = enc-record-cases d T known.args.want vs n bs cost f0 c0 he wsh in
+    let L3 = known.loop-k-in-Record-3 in
+    let k = L3.k in
+    let iv = L3.invariant.1 vs n bs rest cost hw hi wf he hd hb in
+    let lt : k < c0 = known.loop-k-in-Record-3-test.is in
+    let fa = enc_rest-at E T vs n f0 0 c0 bs rc.3 rc.4 k (omega) (omega (lt)) in
+    let sl = iv.2 k lt fa.0 fa.4 fa.1 fa.5 fa.2 fa.3 fa.6 in
+    let notmissing : known.match-get.missing ≡ false = elim known.match-get.branch [
+        inl w ↦ grind (w.missing-is, w.missing.is, w.in-Some-get.is, known.get.ensures.value, known.deref.ensures.value,
+          sl.1, sl.2)
+      | inr w ↦ w.missing-is
+      ] in
+    absurd (grind (notmissing, known.if-missing.is))
+
+pub impl-Decoder-decode-returns-in_err-node-2-clause-reads {𝓁} : impl-Decoder-decode-returns-in_err-node-2-clause-reads-goal {𝓁}
+impl-Decoder-decode-returns-in_err-node-2-clause-reads known vs n bs rest cost hw hi wf he hd hb =
+    let d = known.args.depth in
+    let T = known.args.types.now in
+    let E : «Type» → ℕ → Option (List ℕ × ℕ) = λ t m. enc (64 - d) T t vs m in
+    let f0 = known.in-Record.field-0 in
+    let c0 = known.in-Record.field-1 in
+    let wsh : shape T known.args.want ≡ Ok (Shape.Record f0 c0) =
+      grind (known.shape-want_shape.ensures.value, known.in_ok-want_shape.is, known.in-Record.is) in
+    let rc = enc-record-cases d T known.args.want vs n bs cost f0 c0 he wsh in
+    let L3 = known.loop-k-in-Record-3 in
+    let k = L3.k in
+    let iv = L3.invariant.1 vs n bs rest cost hw hi wf he hd hb in
+    let lt : k < c0 = known.loop-k-in-Record-3-test.is in
+    let fa = enc_rest-at E T vs n f0 0 c0 bs rc.3 rc.4 k (omega) (omega (lt)) in
+    let sl = iv.2 k lt fa.0 fa.4 fa.1 fa.5 fa.2 fa.3 fa.6 in
+    let notmissing : known.match-get.missing ≡ false = elim known.match-get.branch [
+        inl w ↦ grind (w.missing-is, w.missing.is, w.in-Some-get.is, known.get.ensures.value, known.deref.ensures.value,
+          sl.1, sl.2)
+      | inr w ↦ w.missing-is
+      ] in
+    absurd (grind (notmissing, known.if-missing.is))
+
+pub impl-Decoder-decode-loop-k-in-Record-3-preserved {𝓁} : impl-Decoder-decode-loop-k-in-Record-3-preserved-goal {𝓁}
+impl-Decoder-decode-loop-k-in-Record-3-preserved known =
+  (omega (known.k.is, known.loop-k-in-Record-3-test.is),
+   λ vs n bs rest cost hw hi wf he hd hb.
+      let d = known.args.depth in
+      let T = known.args.types.now in
+      let E : «Type» → ℕ → Option (List ℕ × ℕ) = λ t m. enc (64 - d) T t vs m in
+      let f0 = known.in-Record.field-0 in
+      let c0 = known.in-Record.field-1 in
+      let wsh : shape T known.args.want ≡ Ok (Shape.Record f0 c0) =
+        grind (known.shape-want_shape.ensures.value, known.in_ok-want_shape.is, known.in-Record.is) in
+      let rc = enc-record-cases d T known.args.want vs n bs cost f0 c0 he wsh in
+      let L3 = known.loop-k-in-Record-3 in
+      let k = L3.k in
+      let iv = L3.invariant.1 vs n bs rest cost hw hi wf he hd hb in
+      let lt : k < c0 = known.loop-k-in-Record-3-test.is in
+      let fa = enc_rest-at E T vs n f0 0 c0 bs rc.3 rc.4 k (omega) (omega (lt)) in
+      let sl = iv.2 k lt fa.0 fa.4 fa.1 fa.5 fa.2 fa.3 fa.6 in
+      let notmissing : known.match-get.missing ≡ false = elim known.match-get.branch [
+          inl w ↦ grind (w.missing-is, w.missing.is, w.in-Some-get.is, known.get.ensures.value, known.deref.ensures.value,
+            sl.1, sl.2)
+        | inr w ↦ w.missing-is
+        ] in
+      elim known.if-missing.branch [
+        inl way ↦ absurd (grind (notmissing, way.if-missing.is))
+      | inr way ↦ rw (way.values-is, way.slots-is) iv
+      ])
+
+-- `decode`: each kind of value that `enc` covers is read back.
+pub impl-Decoder-decode-returns-clause-reads {𝓁} : impl-Decoder-decode-returns-clause-reads-goal {𝓁}
+impl-Decoder-decode-returns-clause-reads known vs n bs rest cost hw hi wf he hd hb =
+    let d = known.args.depth in
+    let T = known.args.types.now in
+    let old = known.args.self.old in
+    let E : «Type» → ℕ → Option (List ℕ × ℕ) = λ t m. enc (64 - d) T t vs m in
+    let ec = enc-cases d T known.args.want vs n bs cost he in
+    let sp = known.spend.ensures.value (omega (ec.1, hb)) in
+    let s1 = known.borrow-spend.new in
+    let fuel : 65 - d ≡ suc (64 - d) = omega (ec.0) in
+    let wsh : shape T known.args.want ≡ Ok known.in_ok-want_shape.field-0 =
+      grind (known.shape-want_shape.ensures.value, known.in_ok-want_shape.is) in
+    let wsh2 : shape s1.wire known.args.wire ≡ Ok known.in_ok-want_shape.field-0 = rw (sp.4, hw, hi) wsh in
+    let wr = known.wire_shape-wire_shape.ensures.value known.in_ok-want_shape.field-0 wsh2 in
+    let wsw : known.in_ok-wire_shape.field-0 ≡ known.in_ok-want_shape.field-0 = grind (wr, known.in_ok-wire_shape.is) in
+    let Vn = known.args.values.new in
+    elim known.match-want_shape.branch [
+      inl way ↦ elim way.match-want_shape-in-Primitive.branch [
+          inl w ↦ elim ec.4 [
+            inl p ↦ absurd (grind (p.2, wsh, way.in-Primitive.is, w.in-Reserved.is))
+          | inr (inl p) ↦ absurd (grind (p.2, wsh, way.in-Primitive.is, w.in-Reserved.is))
+          | inr (inr (inl p)) ↦ absurd (grind (p.1, wsh, way.in-Primitive.is, w.in-Reserved.is))
+          | inr (inr (inr (inl p))) ↦ absurd (grind (p.2, wsh, way.in-Primitive.is, w.in-Reserved.is))
+          | inr (inr (inr (inr p))) ↦ absurd (grind (p.4, wsh, way.in-Primitive.is, w.in-Reserved.is))
+          ]
+        | inr w ↦ elim w.match-wire_shape.branch [
+              inr u ↦ absurd (grind (wsw, way.in-Primitive.is, u.in_default-wire_shape.is))
+            | inl u ↦ elim ec.4 [
+                  inr (inl p) ↦ absurd (grind (p.2, wsh, way.in-Primitive.is))
+                | inr (inr (inl p)) ↦ absurd (grind (p.1, wsh, way.in-Primitive.is))
+                | inr (inr (inr (inl p))) ↦ absurd (grind (p.2, wsh, way.in-Primitive.is))
+                | inr (inr (inr (inr p))) ↦ absurd (grind (p.4, wsh, way.in-Primitive.is))
+                | inl p ↦
+                    let pw : way.in-Primitive.field-0 ≡ «Type».Principal = grind (p.2, wsh, way.in-Primitive.is) in
+                    let hv : u.in-Primitive-wire_shape.field-0 ≡ «Type».Principal =
+                      grind (p.2, wsh, way.in-Primitive.is, wsw, u.in-Primitive-wire_shape.is) in
+                    let h2 : enc_value E T vs n (Ok (Shape.Primitive «Type».Principal)) (Some (Value.Principal p.0 p.1))
+                        ≡ Some (bs, cost) = rw (p.2, p.3) at ec.5 in
+                    let ep = enc-principal E T vs n p.0 p.1 bs cost h2 in
+                    let pp = ep.0 in
+                    let epc = enc-principal-cost E T vs n p.0 p.1 bs cost h2 in
+                    let small : length pp ≤ 29 = grind (epc.0, ep.3) in
+                    let hd2 : drop s1.at s1.input ≡ ((1 ∷ uleb (length pp)) ++ pp) ++ rest =
+                      rw (sp.2, sp.3) (hd ∙ ap (λ b. b ++ rest) (ep.2 ∙ ap (λ c. (1 ∷ uleb c) ++ pp) (sym ep.3))) in
+                    let pv = u.primitive_value.ensures.principal pp rest hv pw small hd2 in
+                    let pe : piece Vn.bytes (length known.args.values.old.bytes) (length pp) ≡ Some pp =
+                      rw pv.3 (piece-end known.args.values.old.bytes pp) in
+                    let lebt : leb (length pp) 29 ≡ true = rw ep.3 epc.0 in
+                    (pv.0, grind (way.value-is, w.value-is, u.value-is, pv.1),
+                     rw (fuel, p.2, pv.2, pe, lebt, ep.3, ep.2, epc.1) refl,
+                     grind (pv.5, sp.2, ep.2, ep.3), grind (pv.6, sp.3), grind (pv.7, sp.4), grind (pv.8, sp.5),
+                     omega (pv.9, sp.1, epc.1), omega (pv.9, sp.1),
+                     pv.4)
+                ]
+            ]
+        ]
+    | inr (inl way) ↦
+        let e5 = ec.5 in
+        let eo : enc_opt d T way.in-Opt.field-0 vs n ≡ Some (bs, cost) = rw ec.3 (rw (wsh, way.in-Opt.is) at e5) in
+        let dopt = way.decode_opt.ensures.reads vs n bs rest cost (sp.4 ∙ hw) (grind (wsw, way.in-Opt.is)) wf eo
+          (rw (sp.2, sp.3) hd) (omega (sp.1, hb)) in
+        (dopt.0, grind (way.value-is, dopt.1),
+         rw (fuel, wsh, way.in-Opt.is) dopt.2,
+         grind (dopt.3, sp.2), grind (dopt.4, sp.3), grind (dopt.5, sp.4), grind (dopt.6, sp.5),
+         omega (dopt.7, sp.1), omega (dopt.8, sp.1),
+         dopt.9)
+    | inr (inr (inl way)) ↦ elim way.match-wire_shape-in-Vec.branch [
+          inr w ↦ absurd (grind (wsw, way.in-Vec.is, w.in_default-wire_shape-2.is))
+        | inl w ↦ elim ec.4 [
+              inl p ↦ absurd (grind (p.2, wsh, way.in-Vec.is))
+            | inr (inr (inl p)) ↦ absurd (grind (p.1, wsh, way.in-Vec.is))
+            | inr (inr (inr (inl p))) ↦ absurd (grind (p.2, wsh, way.in-Vec.is))
+            | inr (inr (inr (inr p))) ↦ absurd (grind (p.4, wsh, way.in-Vec.is))
+            | inr (inl p) ↦
+                let inner : way.in-Vec.field-0 ≡ «Type».Nat8 = grind (p.2, wsh, way.in-Vec.is) in
+                let have : w.in-Vec-wire_shape.field-0 ≡ «Type».Nat8 =
+                  grind (p.2, wsh, way.in-Vec.is, wsw, w.in-Vec-wire_shape.is) in
+                elim w.not-then-eq.branch [
+                  inl x ↦ absurd (grind (x.if-eq.is, w.eq.ensures.value, inner))
+                | inr (inl x) ↦ absurd (grind (x.if-eq-then-eq.is, x.eq-then-eq.ensures.value, have))
+                | inr (inr x) ↦ absurd (grind (x.if-eq-else-eq.is, x.eq-else-eq.ensures.value, have))
+                ]
+            ]
+        ]
+    | inr (inr (inr (inl way))) ↦ elim way.match-wire_shape-in-Record.branch [
+          inr w ↦ absurd (grind (wsw, way.in-Record.is, w.in_default-wire_shape-3.is))
+        | inl w ↦
+            let f0 = way.in-Record.field-0 in
+            let c0 = way.in-Record.field-1 in
+            let wshr : shape T known.args.want ≡ Ok (Shape.Record f0 c0) = grind (wsh, way.in-Record.is) in
+            let rc = enc-record-cases d T known.args.want vs n bs cost f0 c0 he wshr in
+            let hc : w.in-Record-wire_shape.field-1 ≡ c0 = grind (wsw, way.in-Record.is, w.in-Record-wire_shape.is) in
+            let L2 = w.loop-k-in-Record-2 in
+            let iv2 = L2.invariant.1 vs n bs rest cost hw hi wf he hd hb in
+            let L3 = w.loop-k-in-Record-3 in
+            let iv3 = L3.invariant.1 vs n bs rest cost hw hi wf he hd hb in
+            let z : c0 - L2.k ≡ 0 = omega (L2.invariant.0, w.loop-k-in-Record-2-test.is, hc) in
+            let e0 = iv2.2 in
+            let e1 : Some ([], 0) ≡ Some (iv2.0, iv2.1) = rw z at e0 in
+            let rk0 : iv2.0 ≡ [] = sym (ap (λ o. elim o [ None ↦ [] | Some q ↦ q.0 ]) e1) in
+            let ck0 : iv2.1 ≡ 0 = sym (ap (λ o. elim o [ None ↦ 0 | Some q ↦ q.1 ]) e1) in
+            let self : known.args.self.new ≡ L2.self = way.end-self ∙ w.self-is in
+            let V3 = L3.values in
+            let rec = w.record.ensures.value in
+            let itq : w.as_slice-in-Record.result.now ≡ L3.slots = w.as_slice-in-Record.ensures.value in
+            let LI = length V3.items in
+            let LN = length w.as_slice-in-Record.result.now in
+            let lnq : LN ≡ c0 = grind (itq, iv3.0) in
+            let last : node_at Vn w.record.result ≡ Some (record_of LI LN) = rw rec.0 (node-last V3 Vn (record_of LI LN) rec.1) in
+            let g3 : Grows V3 Vn = ((record_of LI LN ∷ [], rec.1), (w.as_slice-in-Record.result.now, rec.2),
+              ([], rec.3 ∙ sym (append-nil V3.bytes))) in
+            let E2 : «Type» → ℕ → Option (List ℕ × ℕ) = λ t m. enc (64 - d) T t Vn m in
+            let rebuilt : enc_rest E2 T Vn w.record.result f0 0 c0 ≡ Some (bs, rc.3) =
+              rest-rebuild E E2 T vs Vn n w.record.result f0 0 c0 bs rc.3
+                (λ j p q f fat a iat r2 c2 ee.
+                  let o = iv3.2 j (omega (q)) f fat a iat r2 c2 ee in
+                  let ltbt : ltb j LN ≡ true = grind (lnq, q) in
+                  (o.0, rw (last, ltbt, rec.2, itq, get-append-right V3.items L3.slots j) o.1,
+                   enc-grows (64 - d) T f.ty V3 Vn o.0 r2 c2 g3 o.3))
+                rc.4 in
+            let eqt : eqb LN c0 ≡ true = grind (lnq) in
+            (w.record.result, grind (way.value-is, w.value-is),
+             rw (fuel, wshr, last, eqt, rebuilt, rc.5) refl,
+             omega (ap (λ x. x.at) self, iv2.4, ap length rk0),
+             grind (self, iv2.8), grind (self, iv2.9), grind (self, iv2.10),
+             omega (ap (λ x. x.budget) self, iv2.6, ck0), omega (ap (λ x. x.budget) self, iv2.7),
+             grows-trans known.args.values.old V3 Vn iv3.1 g3)
+        ]
+    | inr (inr (inr (inr way))) ↦ elim ec.4 [
+        inl p ↦ absurd (grind (p.2, wsh, way.in-Variant.is))
+      | inr (inl p) ↦ absurd (grind (p.2, wsh, way.in-Variant.is))
+      | inr (inr (inl p)) ↦ absurd (grind (p.1, wsh, way.in-Variant.is))
+      | inr (inr (inr (inl p))) ↦ absurd (grind (p.2, wsh, way.in-Variant.is))
+      | inr (inr (inr (inr p))) ↦ absurd (grind (p.4, wsh, way.in-Variant.is))
+      ]
     ]

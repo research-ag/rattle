@@ -14,7 +14,9 @@ from Rattle.candid.crate.given use
     impl-Decoder-skip-size-type, put_value-size-type
 from RattleIntegers.Integer use floor_div, modulo, negsuc, pos, ℤ
 from Rattle.candid.specs use Increasing, enc, enc_rest, field_at, fits64, le, sleb, uleb
-from Rattle.candid.types use Field
+from Rattle.candid.specs use Grows, SlotsEmpty, SlotsRead, WellFormed
+from Rattle.candid.types use Field, Values
+from native.List use get_elem?
 from native.List use drop, take
 from RattleGenerated.Prelude use Ok, Some, List, length, ◌++◌, ℕ, ⊤, ◌%◌, ◌/◌, ◌^◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≤◌, ◌⊎◌
 
@@ -143,11 +145,38 @@ abbrev pub impl-Decoder-decode {𝓁} : impl-Decoder-decode-given {𝓁, _}
 impl-Decoder-decode = record {
   loop-k = λ now. now.k ≤ now.count;
   loop-k-measure = λ now. now.count - now.k;
-  loop-k-in-Record = λ now. now.k ≤ now.count;
+  -- Every slot so far waits for its field.
+  loop-k-in-Record = λ now. (now.k ≤ now.count) × (length now.slots ≡ now.k)
+    × ((j : ℕ) → j < now.k → get_elem? now.slots j ≡ Some 18446744073709551615);
   loop-k-in-Record-measure = λ now. now.count - now.k;
-  loop-k-in-Record-2 = λ now. now.k ≤ now.have_count;
+  -- Under `decode`'s hypotheses, the fields before `k` are read, and what is left of the input is the rest's bytes.
+  loop-k-in-Record-2 = λ now. (now.k ≤ now.have_count)
+    × ((vs : Values) (n : ℕ) (bs rest : List ℕ) (cost : ℕ) → now.args.self.old.wire ≡ now.args.types.now
+      → now.args.wire ≡ now.args.want → WellFormed now.args.types.now
+      → enc (65 - now.args.depth) now.args.types.now now.args.want vs n ≡ Some (bs, cost)
+      → drop now.args.self.old.at now.args.self.old.input ≡ bs ++ rest → cost ≤ now.args.self.old.budget
+      → (rk : List ℕ) × (ck : ℕ)
+        × (enc_rest (λ t m. enc (64 - now.args.depth) now.args.types.now t vs m) now.args.types.now vs n now.first now.k
+            (now.count - now.k) ≡ Some (rk, ck))
+        × (drop now.self.old.at now.self.old.input ≡ rk ++ rest)
+        × (now.self.old.at + length rk ≡ now.args.self.old.at + length bs)
+        × (ck ≤ now.self.old.budget) × (now.args.self.old.budget + ck ≤ now.self.old.budget + cost)
+        × (now.self.old.budget ≤ now.args.self.old.budget)
+        × (now.self.old.input ≡ now.args.self.old.input) × (now.self.old.wire ≡ now.args.self.old.wire)
+        × (now.self.old.arguments ≡ now.args.self.old.arguments)
+        × Grows now.args.values.old now.values.old
+        × SlotsEmpty now.k now.count now.slots
+        × SlotsRead now.args.depth now.args.types.now vs n now.first now.k now.slots now.values.old);
   loop-k-in-Record-2-measure = λ now. now.have_count - now.k;
-  loop-k-in-Record-3 = λ now. now.k ≤ now.count;
+  -- Under `decode`'s hypotheses no field is missing, so the slots and the values stay.
+  loop-k-in-Record-3 = λ now. (now.k ≤ now.count)
+    × ((vs : Values) (n : ℕ) (bs rest : List ℕ) (cost : ℕ) → now.args.self.old.wire ≡ now.args.types.now
+      → now.args.wire ≡ now.args.want → WellFormed now.args.types.now
+      → enc (65 - now.args.depth) now.args.types.now now.args.want vs n ≡ Some (bs, cost)
+      → drop now.args.self.old.at now.args.self.old.input ≡ bs ++ rest → cost ≤ now.args.self.old.budget
+      → (length now.slots ≡ now.count)
+        × Grows now.args.values.old now.values.old
+        × SlotsRead now.args.depth now.args.types.now vs n now.first now.count now.slots now.values.old);
   loop-k-in-Record-3-measure = λ now. now.count - now.k;
 }
 
