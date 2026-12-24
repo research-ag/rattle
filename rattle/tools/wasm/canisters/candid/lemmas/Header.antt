@@ -6,7 +6,7 @@
 
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use List, None, Option, Some, [], length, refl, ℕ, ◌+◌, ◌++◌, ◌≡◌, ◌∷◌, ◌≤◌, ◌-◌, ◌<◌, ◌⊎◌, inl, inr
-from Rattle.candid.crate.proofs.Sleb use bool-cases, length-sleb-last, length-sleb-more, small
+from Rattle.candid.specs.Lemmas.Sleb use bool-cases, length-sleb-last, length-sleb-more, small
 from RattleIntegers.Integer use negsuc, pos, ℤ
 from std.Path use ap, subst, sym, ◌∙◌
 from native.List use drop, drop-drop, drop_left, get_elem?, get_or, length-append, length-drop, take
@@ -14,7 +14,7 @@ from std.List use append-nil, append_assoc
 from Rattle.candid.specs use args_from, cat, code_bytes, codes_from, enc, entries_from, entry_bytes, fields_from, header_parts, join, magic,
     sleb, type_code, uleb, counts, fits64, header_tail, width, Grows
 from Rattle.candid.types use Entry, Field, Types, Values, «Type»
-from Rattle.candid.crate.proofs.Tables use enc-grows, get-append, join-some, uleb-nonempty
+from Rattle.candid.specs.Lemmas.Tables use enc-grows, get-append, join-some, uleb-nonempty
 
 pub some-inj : {A : Type 0} (a b : A) → Some a ≡ Some b → a ≡ b
 some-inj a b h = ap (λ o. elim o [ None ↦ a | Some z ↦ z ]) h

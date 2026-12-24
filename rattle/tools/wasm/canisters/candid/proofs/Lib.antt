@@ -4,7 +4,7 @@
 from Rattle.candid.crate.needs use impl-Decoder-decode-loop-k-init-goal, impl-Decoder-decode-loop-k-preserved-goal,
     put_value-loop-k-init-goal, put_value-loop-k-preserved-goal, impl-Decoder-decode-returns-in_err-decode-clause-reads-goal,
     impl-Decoder-decode-returns-in_err-wire_shape-clause-reads-goal
-from Rattle.candid.crate.proofs.Tables use enc-list-cases, enc-list, list-enc, enc_items-step, enc_items-zero, enc_items-at,
+from Rattle.candid.specs.Lemmas.Tables use enc-list-cases, enc-list, list-enc, enc_items-step, enc_items-zero, enc_items-at,
     items-rebuild, items-count, get-append-left, matches-ok
 from Rattle.candid.specs use enc_items, ItemsRead, list_of, reserved_shape
 from RattleGenerated.Prelude use ThisTarget, usize_bits
@@ -18,7 +18,7 @@ from std.Path use ap, ◌∙◌
 from Rattle.candid.crate.needs use impl-Decoder-primitive_value-returns-in_err-start-clause-text-goal, impl-Decoder-primitive_value-returns-in_err-bytes-clause-text-goal,
     impl-Decoder-primitive_value-returns-then-not-is_utf8-clause-text-goal, impl-Decoder-primitive_value-returns-clause-text-goal
 from Rattle.candid.specs use text_of
-from Rattle.candid.crate.proofs.Tables use blob-wire
+from Rattle.candid.specs.Lemmas.Tables use blob-wire
 from Rattle.candid.crate.needs use is_utf8-returns-else-first-eq244-goal, is_utf8-loop-k-init-goal, is_utf8-loop-k-preserved-goal,
     is_utf8-returns-then-byte-highest-goal, is_utf8-loop-i-preserved-goal
 from Rattle.candid.crate.proofs.Utf8 use false-and, true-and, follows-high, follows-low, follows-ok, lead-1, lead-2, lead-3, lead-4,
@@ -27,50 +27,50 @@ from Rattle.candid.specs use follows, lead, utf8, utf8_from
 from RattleGenerated.Prelude use ◌&&◌
 from Rattle.candid.crate.needs use impl-Decoder-decode-returns-in_err-field-3-clause-reads-goal, impl-Decoder-decode-returns-in_err-node-3-clause-reads-goal
 from Rattle.candid.crate.needs use put_unsigned-returns-then-rest-eq0-goal, put_unsigned-loop-rest-preserved-goal
-from Rattle.candid.crate.proofs.Leb use div-byte, flag128, le-step, low7, low8, uleb-large, uleb-small
+from Rattle.candid.specs.Lemmas.Leb use div-byte, flag128, le-step, low7, low8, uleb-large, uleb-small
 from Rattle.candid.crate.needs use put_little_endian-loop-i-preserved-goal, put_signed-returns-then-done-goal,
     put_signed-loop-done-preserved-goal
-from Rattle.candid.crate.proofs.Leb use sleb-done, sleb-more
+from Rattle.candid.specs.Lemmas.Leb use sleb-done, sleb-more
 from Rattle.candid.crate.needs use impl-Decoder-byte-returns-clause-reads-goal
 from native.List use get_elem?-eq-get_or, get_or, take
 from Rattle.candid.crate.needs use impl-Decoder-unsigned-returns-in_err-byte-goal,
     impl-Decoder-unsigned-returns-then-low-gt1-goal, impl-Decoder-unsigned-returns-then-byte-eq0-goal,
     impl-Decoder-unsigned-loop-shift-preserved-goal
-from Rattle.candid.crate.proofs.Leb use below-next, bit128, div-seven, length-uleb-large, length-uleb-small,
+from Rattle.candid.specs.Lemmas.Leb use below-next, bit128, div-seven, length-uleb-large, length-uleb-small,
     or-add, read-last, read-more, room, shifted-fits, step-sum
 from Rattle.candid.specs use uleb
 from Rattle.candid.crate.needs use impl-Decoder-little_endian-loop-i-preserved-goal, put_bytes-loop-i-preserved-goal,
     put_bytes-returns-goal
 from native.List use take-length, take-suc
-from Rattle.candid.crate.proofs.Leb use byte-below, le-at, length-le, or-byte, shifted-byte-fits
+from Rattle.candid.specs.Lemmas.Leb use byte-below, le-at, length-le, or-byte, shifted-byte-fits
 from Rattle.candid.crate.needs use impl-Decoder-signed-returns-in_err-byte-goal,
     impl-Decoder-signed-returns-then-low-ne127-goal, impl-Decoder-signed-returns-then-shift-eq63-goal,
     impl-Decoder-signed-returns-then-last-goal, impl-Decoder-signed-loop-shift-preserved-goal
-from Rattle.candid.crate.proofs.Sleb use at-63, bool-cases, byte-bits, cast-back, floor_div-step, last-neg, last-pos,
+from Rattle.candid.specs.Lemmas.Sleb use at-63, bool-cases, byte-bits, cast-back, floor_div-step, last-neg, last-pos,
     length-sleb-last, length-sleb-more, modulo-lt, small, sread-last, sread-more, value-or
 from RattleIntegers.Integer use floor_div, modulo
 from RattleGenerated.Prelude use ◌-◌, ◌^◌, ◌/◌, ◌*◌, ◌≡◌, ℕ, Option, List, refl
 from Rattle.candid.crate.needs use impl-Values-get-returns-goal, impl-Types-shape-returns-goal,
     impl-Types-field_at-returns-goal, impl-Types-field_at-returns-in-None-goal, impl-Values-item-returns-goal
-from Rattle.candid.crate.proofs.Tables use enc_rest-step, enc_rest-zero, item_of-cases, item_of-items, shape-cases
+from Rattle.candid.specs.Lemmas.Tables use enc_rest-step, enc_rest-zero, item_of-cases, item_of-items, shape-cases
 from Rattle.candid.crate.needs use put_value-loop-k-in-Record-preserved-goal, put_value-returns-clause-writes-goal
-from Rattle.candid.crate.proofs.Tables use enc-absent, enc-blob, enc-present, enc-principal, enc-step, fixed-int-of, fixed-nat-of, matches, enc-variant, enc-text, text-enc, matches-variant, shape-variant, prim-back, prim-bs, prim-enc, variant-enc, prim-int, prim-nat
+from Rattle.candid.specs.Lemmas.Tables use enc-absent, enc-blob, enc-present, enc-principal, enc-step, fixed-int-of, fixed-nat-of, matches, enc-variant, enc-text, text-enc, matches-variant, shape-variant, prim-back, prim-bs, prim-enc, variant-enc, prim-int, prim-nat
 from Rattle.candid.specs use bytes_of, enc_value, shape
 from Rattle.candid.crate.needs use impl-Types-find-returns-in-None-clause-finds-goal,
     impl-Types-find-returns-then-id-id-clause-finds-goal, impl-Types-find-returns-in-None-2-clause-finds-goal
-from Rattle.candid.crate.proofs.Tables use field_at-in, field_at-of-get
+from Rattle.candid.specs.Lemmas.Tables use field_at-in, field_at-of-get
 from native.Decide use dec_lt
 from Rattle.candid.crate.needs use impl-Decoder-primitive_value-returns-then-byte-ne1-clause-principal-goal, impl-Decoder-primitive_value-returns-in_err-count-2-clause-principal-goal, impl-Decoder-primitive_value-returns-then-count-gt29-clause-principal-goal, impl-Decoder-primitive_value-returns-in_err-start-2-clause-principal-goal, impl-Decoder-primitive_value-returns-in_err-bytes-2-clause-principal-goal,
     impl-Decoder-primitive_value-returns-clause-principal-goal, impl-Decoder-primitive_value-returns-clause-prim-goal,
     impl-Decoder-primitive_value-returns-in_err-raw-clause-prim-goal
-from Rattle.candid.crate.proofs.Tables use cond-bit, fits-64, ltb-lt, prim-null-inv, prim-bool-inv, prim-nat-inv, prim-int-inv, prim-Nat8-inv, prim-Nat16-inv,
+from Rattle.candid.specs.Lemmas.Tables use cond-bit, fits-64, ltb-lt, prim-null-inv, prim-bool-inv, prim-nat-inv, prim-int-inv, prim-Nat8-inv, prim-Nat16-inv,
     prim-Nat32-inv, prim-Nat64-inv, prim-Int8-inv, prim-Int16-inv, prim-Int32-inv, prim-Int64-inv
-from Rattle.candid.crate.proofs.Tables use get-last, principal-wire
+from Rattle.candid.specs.Lemmas.Tables use get-last, principal-wire
 from Rattle.candid.crate.needs use impl-Decoder-attempt-returns-clause-reads-goal
-from Rattle.candid.crate.proofs.Tables use enc-grows, grows-node, grows-trans, node-last
+from Rattle.candid.specs.Lemmas.Tables use enc-grows, grows-node, grows-trans, node-last
 from Rattle.candid.specs use le, present
 from Rattle.candid.crate.needs use impl-Decoder-decode_opt-returns-clause-reads-goal
-from Rattle.candid.crate.proofs.Tables use matches-opt
+from Rattle.candid.specs.Lemmas.Tables use matches-opt
 from Rattle.candid.crate.needs use impl-Decoder-decode-returns-in_err-count-clause-reads-goal, impl-Decoder-decode-returns-then-count-budget-clause-reads-goal, impl-Decoder-decode-returns-in_err-start-clause-reads-goal, impl-Decoder-decode-returns-in_err-bytes-clause-reads-goal, impl-Decoder-decode-returns-then-count-eq0-clause-reads-goal
 from Rattle.candid.specs use Grows, piece, uleb
 from native.List use drop
@@ -78,25 +78,29 @@ from std.List use append-nil
 from Rattle.candid.crate.needs use impl-Decoder-decode-loop-k-in-Record-preserved-goal,
     impl-Decoder-decode-loop-k-in-Record-2-init-goal
 from Rattle.candid.crate.needs use encode-loop-k-2-preserved-goal, encode-returns-in_err-ty-2-clause-message-goal, encode-loop-k-3-preserved-goal, encode-returns-in_err-put_value-clause-message-goal
-from Rattle.candid.crate.proofs.Header use args-step, codes-step
+from Rattle.candid.specs.Lemmas.Header use args-step, codes-step
 from Rattle.candid.crate.needs use encode-loop-k-preserved-goal, encode-loop-f-init-goal, encode-loop-f-preserved-goal, encode-returns-in_err-ty-clause-message-goal
-from Rattle.candid.crate.proofs.Header use entries-step, entry-fields, entry-inner, fields-step, header-entries, reassoc3,
+from Rattle.candid.specs.Lemmas.Header use entries-step, entry-fields, entry-inner, fields-step, header-entries, reassoc3,
     some-inj
 from Rattle.candid.specs use uleb
 from RattleIntegers.Integer use negsuc
 from Rattle.candid.types use Entry
 from RattleStatements.ThisTarget use usize_bits_cases
 from RattleGenerated.Prelude use Err
-from Rattle.candid.crate.proofs.Build use readable-wf
+from Rattle.candid.specs.Lemmas.Build use readable-wf
 from Rattle.candid.crate.needs use hash-loop-i-preserved-goal, hash-returns-goal
 from native.List use drop-eq-get_or-cons, drop_of_length-le, get_elem?-eq-get_or
 from Rattle.candid.specs use hash_from
 from Rattle.candid.crate.needs use impl-Types-opt-returns-goal, impl-Types-vec-returns-goal, impl-Types-blob-returns-goal, impl-Types-record-returns-goal, impl-Types-variant-returns-goal
-from Rattle.candid.crate.proofs.Build use readable-fields, readable-plain
+from Rattle.candid.specs.Lemmas.Build use readable-fields, readable-plain
 from Rattle.candid.specs use Narrow, Rises
 from Rattle.candid.types use Entry
-from Rattle.candid.crate.needs use impl-Types-add_fields-loop-i-preserved-goal, impl-Types-add_fields-loop-k-init-goal, impl-Types-add_fields-loop-j-preserved-goal, impl-Types-add_fields-loop-k-preserved-goal
-from Rattle.candid.crate.proofs.Sort use appended, distinct-swap, id-of-some, narrow-swap, swap-get, trich
+from native.List use length-take_of_le
+from Rattle.candid.specs use insert, sorted
+from Rattle.candid.crate.proofs.Order use Moving, drop-swap, get-drop, length-sorted, moving-at, moving-done, moving-down,
+    moving-start, ordered-sorted, sorted-suc
+from Rattle.candid.crate.needs use impl-Types-add_fields-loop-j-init-goal, impl-Types-add_fields-returns-goal, impl-Types-add_fields-loop-i-preserved-goal, impl-Types-add_fields-loop-k-init-goal, impl-Types-add_fields-loop-j-preserved-goal, impl-Types-add_fields-loop-k-preserved-goal
+from Rattle.candid.specs.Lemmas.Sort use appended, distinct-swap, id-of-some, narrow-swap, swap-get, trich
 from native.List use take-set_of_le, take_of_length-le, take_left
 from Rattle.candid.types use Field
 from Rattle.candid.crate.needs use impl-Types-id_at-returns-goal
@@ -106,52 +110,52 @@ from Rattle.candid.crate.needs use impl-Decoder-arguments-returns-clause-same-go
 from Rattle.candid.crate.needs use encode-returns-then-first-next-clause-message-goal, encode-returns-then-id-least-clause-message-goal
 from Rattle.candid.crate.proofs.Refusals use fits-up
 from Rattle.candid.crate.proofs.Table use Part, drop-get, header-both, header-laid, laid-close, laid-open, laid-readable, readable-laid, rising-step, rising-open
-from Rattle.candid.crate.proofs.Build use readable-wf
+from Rattle.candid.specs.Lemmas.Build use readable-wf
 from Rattle.candid.specs use laid, rising
-from Rattle.candid.crate.proofs.Tables use list-enc
+from Rattle.candid.specs.Lemmas.Tables use list-enc
 from RattleIntegers.Integer use negative_part, negsuc, pos, positive_part
 from RattleGenerated.Prelude use leb, eqb, ℤ
 from native.Nat use mod-eq_of_lt
 from Rattle.candid.crate.needs use put_value-returns-clause-only-goal, encode-returns-clause-only-goal, impl-Values-as_bytes-returns-clause-only-goal
 from Rattle.candid.crate.proofs.Refusals use args-written, cat-written, code-written, codes-written, enc-written, entries-written, fields-written, guarded, header-written, items-written, rest-written
-from Rattle.candid.crate.proofs.Tables use lt-ltb, variant-enc, text-enc
+from Rattle.candid.specs.Lemmas.Tables use lt-ltb, variant-enc, text-enc
 from Rattle.candid.specs use Written, codes_from, args_from, fields_from, entries_from, entry_bytes, code_bytes, enc_rest, fits
-from Rattle.candid.crate.proofs.Same use args-same, filled-all, filled-set
+from Rattle.candid.specs.Lemmas.Same use args-same, filled-all, filled-set
 from Rattle.candid.crate.needs use impl-Values-record_named-loop-k-2-preserved-goal, impl-Values-record_named-returns-then-eq-clause-fills-goal
 from Rattle.candid.specs use Fills, Filled, hash_of
-from Rattle.candid.crate.proofs.Header use args-extend, args-snoc, args-unfold
+from Rattle.candid.specs.Lemmas.Header use args-extend, args-snoc, args-unfold
 from Rattle.candid.crate.needs use impl-Decoder-new-returns-in_err-header-clause-reads-goal, impl-Decoder-new-returns-clause-reads-goal
-from Rattle.candid.crate.proofs.Header use types-ext
+from Rattle.candid.specs.Lemmas.Header use types-ext
 from Rattle.candid.crate.needs use impl-Decoder-header-returns-then-not-eq-clause-reads-goal, impl-Decoder-header-returns-in_err-count-clause-reads-goal, impl-Decoder-header-returns-then-count-left-clause-reads-goal, impl-Decoder-header-loop-k-init-goal, impl-Decoder-header-returns-in_err-opcode-clause-reads-goal, impl-Decoder-header-returns-in_err-type_ref-clause-reads-goal, impl-Decoder-header-returns-in_err-type_ref-2-clause-reads-goal, impl-Decoder-header-returns-in_err-first-clause-reads-goal, impl-Decoder-header-returns-in_err-first-2-clause-reads-goal, impl-Decoder-header-returns-in_err-foreign-clause-reads-goal, impl-Decoder-header-returns-in_err-functions-clause-reads-goal, impl-Decoder-header-loop-k-preserved-goal, impl-Decoder-header-returns-in_err-arguments-clause-reads-goal, impl-Decoder-header-returns-then-arguments-left-clause-reads-goal, impl-Decoder-header-loop-k-2-init-goal, impl-Decoder-header-returns-in_err-ty-clause-reads-goal, impl-Decoder-header-loop-k-2-preserved-goal, impl-Decoder-header-returns-clause-reads-goal
-from Rattle.candid.crate.proofs.Header use codes-length, counts-take-le, counts-take-suc, entries-length, four, get_or-drop,
+from Rattle.candid.specs.Lemmas.Header use codes-length, counts-take-le, counts-take-suc, entries-length, four, get_or-drop,
     header-split, opcode-cases, opcode-fits, opcode-opt, opcode-record, opcode-variant, opcode-vec, opcode_of, reassoc5,
     tail-split, entry-opcode
 from Rattle.candid.specs use byte_at, counts, magic, width
 from native.List use get_or, take, take-length
 from Rattle.candid.crate.needs use impl-Decoder-fields-returns-in_err-fields-clause-reads-goal, impl-Decoder-fields-returns-then-fields-left-clause-reads-goal, impl-Decoder-fields-loop-k-init-goal, impl-Decoder-fields-returns-in_err-id-clause-reads-goal, impl-Decoder-fields-returns-then-id-previous-clause-reads-goal, impl-Decoder-fields-returns-in_err-ty-clause-reads-goal, impl-Decoder-fields-loop-k-preserved-goal
-from Rattle.candid.crate.proofs.Header use drop-length, drop-past, fields-length, get-some, take-get
+from Rattle.candid.specs.Lemmas.Header use drop-length, drop-past, fields-length, get-some, take-get
 from native.List use length-drop, length-take_of_le
 from std.Path use subst
 
-from Rattle.candid.crate.proofs.Tables use enc-record-cases, get-append, grows-refl
+from Rattle.candid.specs.Lemmas.Tables use enc-record-cases, get-append, grows-refl
 from Rattle.candid.crate.needs use impl-Decoder-decode-returns-in_err-have-clause-reads-goal, impl-Decoder-decode-returns-in_err-skip-2-clause-reads-goal, impl-Decoder-decode-returns-in_err-field-clause-reads-goal, impl-Decoder-decode-returns-in_err-node-clause-reads-goal
-from Rattle.candid.crate.proofs.Tables use enc_rest-at, enc_rest-step, shape-record
+from Rattle.candid.specs.Lemmas.Tables use enc_rest-at, enc_rest-step, shape-record
 from Rattle.candid.crate.needs use impl-Decoder-decode-loop-k-in-Record-2-preserved-goal
 from Rattle.candid.crate.needs use impl-Decoder-decode-returns-in_err-field-2-clause-reads-goal, impl-Decoder-decode-returns-in_err-node-2-clause-reads-goal,
     impl-Decoder-decode-loop-k-in-Record-3-preserved-goal
 from Rattle.candid.crate.needs use impl-Decoder-decode-returns-clause-reads-goal
-from Rattle.candid.crate.proofs.Tables use enc-principal-cost, get-append-right, rest-rebuild
+from Rattle.candid.specs.Lemmas.Tables use enc-principal-cost, get-append-right, rest-rebuild
 from Rattle.candid.specs use enc_opt, record_of, sleb, type_code
 from RattleGenerated.Prelude use leb, ltb, eqb
-from Rattle.candid.crate.proofs.Tables use enc-node, get-set-other, get-set-same
+from Rattle.candid.specs.Lemmas.Tables use enc-node, get-set-other, get-set-same
 from native.List use drop-drop, drop_left, length-set, set
 from Rattle.candid.specs use Increasing
-from Rattle.candid.crate.proofs.Tables use blob-wire, enc-blob-cost, enc-cases, piece-end
-from Rattle.candid.crate.proofs.Leb use drop-cons
+from Rattle.candid.specs.Lemmas.Tables use blob-wire, enc-blob-cost, enc-cases, piece-end
+from Rattle.candid.specs.Lemmas.Leb use drop-cons
 from Rattle.candid.specs use principal_of
 from RattleGenerated.Prelude use [], ◌∷◌
 from native.List use length-append
-from Rattle.candid.crate.proofs.Leb use none-or-some
+from Rattle.candid.specs.Lemmas.Leb use none-or-some
 from Rattle.candid.crate.needs use impl-Values-add_bytes-loop-i-preserved-goal, impl-Values-add_bytes-returns-goal,
     impl-Values-add_items-loop-i-preserved-goal, impl-Values-add_items-returns-goal
 from Rattle.candid.types use Shape, Value, «Type»
@@ -164,20 +168,14 @@ from RattleGenerated.Prelude use None, Ok, Some, cond, length, ◌++◌
 from native.List use get_elem?
 from Rattle.candid.specs use item_of
 
-pub mod Leb
-pub mod Sleb
 pub mod Fixed
 pub mod Utf8
-pub mod Same
 pub mod Refusals
 pub mod Table
 from Rattle.core.specs.Numbers.Int use signed
 from RattleGenerated.Prelude use bit_and
 from Rattle.candid.crate.proofs.Fixed use le-low1, le-low2, le-low4, le-low8, sext8, sext16, sext32, sext64
-pub mod Tables
-pub mod Header
-pub mod Sort
-pub mod Build
+pub mod Order
 
 pub ruleset default_tactic = (auto, append-nil, append_assoc)
 
@@ -4126,7 +4124,44 @@ impl-Types-add_fields-loop-k-init known =
       λ D. (λ a c u v fa fc ne ga gc eq.
               D (a - first) (c - first) u v (omega) (omega) (λ e. ne (omega (e, fa, fc)))
                 (sym (appended O In first a iv.2 fa) ∙ ga) (sym (appended O In first c iv.2 fc) ∙ gc) eq,
-            λ a b x y fa ab bf. absurd (omega (fa, ab, bf))))
+            λ a b x y fa ab bf. absurd (omega (fa, ab, bf))),
+      rw iv.2 (let z : length O - length O ≡ 0 = omega in rw z (drop_left O In)))
+
+pub impl-Types-add_fields-loop-j-init {𝓁} : impl-Types-add_fields-loop-j-init-goal {𝓁}
+impl-Types-add_fields-loop-j-init known =
+    let K = known.loop-k in
+    let iv = K.invariant in
+    let F = K.self-fields in
+    let In = known.args.fields.now in
+    let first = known.len-first.result in
+    let n = K.k - first in
+    let P = sorted (take n In) in
+    let lt : K.k < length F = omega (known.loop-k-test.is, known.len-2.ensures.value) in
+    let nl : n < length In = omega (lt, iv.0, iv.2) in
+    let x = get-some In n nl in
+    let len : length P ≡ n = omega (length-sorted (take n In), length-take_of_le n In (omega (nl))) in
+    let m = moving-start (drop first F) P (drop (suc n) In) x.0 n (sym len)
+      (iv.6 ∙ ap (λ q. P ++ q) (drop-get In n x.0 x.1)) in
+    (iv.0, omega, lt, refl, iv.1, iv.2, iv.3, iv.4,
+     λ D. let t = iv.5 D in
+       (t.0, λ a b x y fa ab bk na nb ga gb. t.1 a b x y fa ab (omega (bk, nb)) ga gb,
+        λ b x y jb bk ga gb. absurd (omega (jb, bk))),
+     (x.0, x.1, m.0, m.1, m.2))
+
+pub impl-Types-add_fields-returns {𝓁} : impl-Types-add_fields-returns-goal {𝓁}
+impl-Types-add_fields-returns known =
+    let K = known.loop-k in
+    let iv = K.invariant in
+    let In = known.args.fields.now in
+    let past : length K.self-fields ≤ K.k = omega (known.loop-k-test.is, known.len-2.ensures.value) in
+    let all : length In ≤ K.k - known.len-first.result = omega (past, iv.2) in
+    let done : drop known.len-first.result K.self-fields ≡ sorted In =
+      iv.6 ∙ ap (λ l. sorted l ++ drop (K.k - known.len-first.result) In) (take_of_length-le In all)
+        ∙ ap (λ l. sorted In ++ l) (drop_of_length-le In all) ∙ append-nil (sorted In) in
+    rw (known.end-self)
+    (iv.1, refl, omega (iv.1, iv.2), iv.3,
+     λ D a b x y fa ab bl ga gb. (iv.5 D).1 a b x y fa ab (omega (bl, past)) ga gb,
+     iv.4, done)
 
 pub impl-Types-add_fields-loop-j-preserved {𝓁} : impl-Types-add_fields-loop-j-preserved-goal {𝓁}
 impl-Types-add_fields-loop-j-preserved known =
@@ -4148,6 +4183,25 @@ impl-Types-add_fields-loop-j-preserved known =
     let F2 = set (set F (L.j - 1) sv.1) L.j sv.0 in
     let lf : length F2 ≡ length F = length-set (set F (L.j - 1) sv.1) L.j sv.0 ∙ length-set F (L.j - 1) sv.1 in
     let jr : known.j.result ≡ L.j - 1 = known.j.is in
+    -- The field moves down in the order too.
+    let In = known.args.fields.now in
+    let n = known.loop-k.k - first in
+    let P = sorted (take n In) in
+    let T = drop (suc n) In in
+    let m = L.j - 1 - first in
+    let o = iv.9 in
+    let sm : L.j - first ≡ suc m = omega (jt) in
+    let mv : Moving (drop first F) P T o.0 (suc m) = subst (λ k. Moving (drop first F) P T o.0 k) sm (o.2, o.3, o.4) in
+    let am : first + m ≡ L.j - 1 = omega (jt) in
+    let aj : first + suc m ≡ L.j = omega (jt) in
+    let hz : get_elem? (drop first F) m ≡ Some sv.0 = get-drop F first m ∙ ap (λ k. get_elem? F k) am ∙ hx in
+    let ox : o.0 ≡ sv.1 =
+      some-inj o.0 sv.1 (sym (moving-at (drop first F) P T o.0 (suc m) mv) ∙ get-drop F first (suc m) ∙ ap (λ k. get_elem? F k) aj ∙ hy) in
+    let mv1 : Moving (drop first F) P T sv.1 (suc m) = subst (λ x. Moving (drop first F) P T x (suc m)) ox mv in
+    let ds : drop first F2 ≡ set (set (drop first F) m sv.1) (suc m) sv.0 =
+      ap (λ k. drop first (set (set F (L.j - 1) sv.1) k sv.0)) (sym aj)
+        ∙ ap (λ k. drop first (set (set F k sv.1) (first + suc m) sv.0)) (sym am) ∙ drop-swap F first m sv.1 sv.0 in
+    let dn = moving-down (drop first F) P T sv.1 m sv.0 mv1 hz lt in
     rw (fe, jr)
       (omega (jt), omega (iv.1), omega (iv.2, lf), omega (iv.3, lf), iv.4, omega (iv.5, lf),
        take-set_of_le first (set F (L.j - 1) sv.1) L.j sv.0 (omega (jt))
@@ -4189,7 +4243,8 @@ impl-Types-add_fields-loop-j-preserved known =
             | inr (inr bgt) ↦
                 let gb' = sym (sg.2 b (λ e. absurd (omega (e, bgt))) (λ e. absurd (omega (e, bgt)))) ∙ gb in
                 rw (sym xv) (t.2 b sv.1 y bgt bk hy gb')
-            ]))
+            ]),
+       (sv.1, o.1 ∙ ap (λ x. Some x) ox, dn.0, ds ∙ dn.1, dn.2))
 
 pub impl-Types-add_fields-loop-k-preserved {𝓁} : impl-Types-add_fields-loop-k-preserved-goal {𝓁}
 impl-Types-add_fields-loop-k-preserved known =
@@ -4206,6 +4261,25 @@ impl-Types-add_fields-loop-k-preserved known =
         | inr way ↦ omega (way.if-id_at-id_at.is, way.id_at.ensures.value, way.id_at-then-j-first.ensures.value,
             id-of-some F (L.j - 1) z hz, id-of-some F L.j y hy)
         ] in
+    let In = known.args.fields.now in
+    let n = K.k - first in
+    let P = sorted (take n In) in
+    let T = drop (suc n) In in
+    let o = iv.9 in
+    let mv : Moving (drop first F) P T o.0 (L.j - first) = (o.2, o.3, o.4) in
+    let sn : suc K.k - first ≡ suc n = omega (iv.0, iv.1) in
+    let hx : get_elem? F L.j ≡ Some o.0 =
+      ap (λ k. get_elem? F k) (let e : L.j ≡ first + (L.j - first) = omega (iv.0) in e) ∙ sym (get-drop F first (L.j - first))
+        ∙ moving-at (drop first F) P T o.0 (L.j - first) mv in
+    let rowed : drop first F ≡ insert o.0 P ++ T =
+      moving-done (drop first F) P T o.0 (L.j - first) (ordered-sorted (take n In)) mv (elim (trich first L.j) [
+          inl jt ↦
+            let z = get-some F (L.j - 1) (omega (iv.2, iv.1, jt)) in
+            let e : first + (L.j - first - 1) ≡ L.j - 1 = omega (jt) in
+            inr (z.0, get-drop F first (L.j - first - 1) ∙ ap (λ k. get_elem? F k) e ∙ z.1, omega (jt), below z.0 o.0 jt z.1 hx)
+        | inr (inl q) ↦ inl (omega (q))
+        | inr (inr q) ↦ inl (omega (q))
+        ]) in
     rw kr (omega (iv.0, iv.1), iv.4, iv.5, iv.6, iv.7,
       λ D. let t = iv.8 D in
         (t.0, λ a b x y fa ab bk ga gb. elim (trich a L.j) [
@@ -4235,7 +4309,8 @@ impl-Types-add_fields-loop-k-preserved known =
                   | inr (inr a1) ↦ absurd (omega (a1, alt))
                   ]
               ]
-          ]))
+          ]),
+      rw sn (rowed ∙ ap (λ l. l ++ T) (sym (sorted-suc In n o.0 o.1))))
 
 -- ---- `Types`' builders keep a table `Readable`.
 
@@ -4271,7 +4346,8 @@ impl-Types-record-returns known =
     (grind (a.0, af.1), he, ht, hl,
      λ D R. readable-laid N (readable-fields O N (Entry.Record (length O.fields) n) n he (inl refl) hl ht
        (subst (λ l. Rises l (length O.fields) (length l)) (sym a.2) (subst (λ r. Rises B.fields r (length B.fields)) af.0 (af.4 D)))
-       (subst (λ l. Narrow l (length O.fields)) (sym a.2) (subst (λ r. Narrow B.fields r) af.0 af.5)) (laid-readable O R)))
+       (subst (λ l. Narrow l (length O.fields)) (sym a.2) (subst (λ r. Narrow B.fields r) af.0 af.5)) (laid-readable O R)),
+     ap (λ l. drop (length O.fields) l) a.2 ∙ ap (λ r. drop r B.fields) (sym af.0) ∙ af.6)
 
 pub impl-Types-variant-returns {𝓁} : impl-Types-variant-returns-goal {𝓁}
 impl-Types-variant-returns known =
@@ -4287,7 +4363,8 @@ impl-Types-variant-returns known =
     (grind (a.0, af.1), he, ht, hl,
      λ D R. readable-laid N (readable-fields O N (Entry.Variant (length O.fields) n) n he (inr refl) hl ht
        (subst (λ l. Rises l (length O.fields) (length l)) (sym a.2) (subst (λ r. Rises B.fields r (length B.fields)) af.0 (af.4 D)))
-       (subst (λ l. Narrow l (length O.fields)) (sym a.2) (subst (λ r. Narrow B.fields r) af.0 af.5)) (laid-readable O R)))
+       (subst (λ l. Narrow l (length O.fields)) (sym a.2) (subst (λ r. Narrow B.fields r) af.0 af.5)) (laid-readable O R)),
+     ap (λ l. drop (length O.fields) l) a.2 ∙ ap (λ r. drop r B.fields) (sym af.0) ∙ af.6)
 
 -- ---- `hash`: a field's id from its name.
 

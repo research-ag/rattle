@@ -14,7 +14,7 @@ from Rattle.candid.specs use Written, fits, args_from, cat, code_bytes, codes_fr
     enc_value, entries_from, entry_bytes, field_at, fields_from, header_parts, item_of, join, magic, node_at, shape,
     sleb, type_code, uleb
 from Rattle.candid.types use Entry, Error, Field, Shape, Types, Value, Values, «Type»
-from Rattle.candid.crate.proofs.Tables use enc-step, lt-ltb
+from Rattle.candid.specs.Lemmas.Tables use enc-step, lt-ltb
 
 pub enc-written : (depth : ℕ) (types : Types) (ty : «Type») (values : Values) (node : ℕ) (s : Shape) (v : Value)
   → depth ≤ 64 → shape types ty ≡ Ok s → node_at values node ≡ Some v

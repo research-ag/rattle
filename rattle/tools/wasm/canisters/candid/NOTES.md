@@ -89,7 +89,7 @@ they are, give the number back and move past them:
 Each reader also ensures `at` moves on by the length of the bytes, and the input stays. `byte()` now says which byte it
 gives (`ensures reads`), `take()` and `part()` what they give.
 
-What it took: 924 lines of AnTT, 59 lemmas in `proofs/Leb.antt` and `proofs/Sleb.antt` and 18 answers to goals in
+What it took: 924 lines of AnTT, 59 lemmas in `lemmas/Leb.antt` and `lemmas/Sleb.antt` and 18 answers to goals in
 `proofs/Lib.antt`, and new invariants for the loops of `put_unsigned`, `put_signed`, `put_little_endian`,
 `put_bytes`, `unsigned`, `signed` and `little_endian`. The readers' invariants hold the number still to read
 (`v / 2 ^ shift`, `floor_div z (2 ^ shift)`) and what the bits read so far come to (`value + v / 2 ^ shift * 2 ^ shift ≡
@@ -144,7 +144,7 @@ The writers ensure they write exactly these: `put_value` writes `enc`'s bytes, a
 entries before it, and their ids rise and have 32 bits. The builders keep a table `Readable`: `opt`, `vec` and `blob`
 always, `record` and `variant` when the ids they are given are distinct, since `add_fields` now ensures that it
 appends the fields sorted (the insertion sort is proved: every field up to `k` but the moving one rises, and the
-moving one is below those after it; `proofs/Sort.antt` has what a swap does). `hash` ensures it computes `hash_of`,
+moving one is below those after it; `lemmas/Sort.antt` has what a swap does). `hash` ensures it computes `hash_of`,
 and `field` that it makes the field so named. That the names of a canister's own records hash to distinct ids is for that
 canister to show; `specs.nodup` and `Distinct` are there for it.
 
@@ -157,7 +157,7 @@ calls them once. No canister depends on it.
 **What is not covered.** The budget, `cost ≤ length * 4 + 1024`, is a hypothesis of `round_trip`, not shown from the
 message.
 
-**What it took.** 4,909 lines of AnTT and contracts: 66 lemmas, most in `proofs/Header.antt`, `Sort.antt` and
+**What it took.** 4,909 lines of AnTT and contracts: 66 lemmas, most in `lemmas/Header.antt`, `Sort.antt` and
 `Build.antt`, more in `Tables.antt`, 93 answers to goals in `proofs/Lib.antt`, and 46 new contracts. No axiom.
 
 **What changed in the code:** nothing in `candid` but contracts; `round_trip` is new code in its own crate. Hypotheses
@@ -341,7 +341,7 @@ far as the getters can tell.
 - `Same` says that two nodes of a type give the same through the getters, down to their last parts: numbers, truth
   values and bytes are equal; both options are there or neither; lists and records have the same count, and variants
   the same case, with parts that are `Same`. Of a `reserved` it says nothing, as it has no value to tell.
-- `enc-same` (`proofs/Same.antt`): two values of one type written as the same bytes are `Same`. It is proved for bytes
+- `enc-same` (`lemmas/Same.antt`): two values of one type written as the same bytes are `Same`. It is proved for bytes
   with anything after them, as a value's bytes have to end where they end: `uleb`, `sleb` and fixed-size numbers are
   each shown to be read in one way only.
 - `Decoder::arguments` has a new contract `same`: under the hypotheses of `reads`, each argument read back is `Same` as
@@ -481,6 +481,27 @@ Eleven faults planted in it, one at a time, are each caught by those cases, and 
 `oneway` function with a result taken; `composite_query` refused; names in any order, or two equal ones, or not UTF-8,
 taken; the methods' types not checked, or a service taken for one; a service not read as a principal; a function
 without its name; a later type's bytes left; and code -24 taken for a later type. The vectors catch seven of them.
+
+## Contracts for the proofs of a canister
+
+What the ledger's proof asks of this crate beside the round trip. Only contracts and proofs: no code changed.
+
+| On | Ensures |
+|---|---|
+| `Types::record`, `Types::variant` | the new fields are `sorted` of the ones given: in the order of their ids, equal ids in the order they came in |
+| every builder of `Values`, and `record_named`'s `Ok` | the node is below 2^64 - 1, which `Fills` asks of a value |
+| `position`, `Values::new`, `Error::text` | what they give: the field, no values, `error_text` |
+
+- `sorted` computes on closed lists, so a caller can look up a field of its own table by `refl`. `proofs/Order.antt`
+  proves that the loops of `add_fields` give it: a field that moves down past larger ids is `insert`.
+- The node's bound needs no check in the code. `Vec`'s length has a bound by its items' size, and the prover knows it
+  after the `push`.
+- Another crate's proofs can't import `proofs/`, so the lemmas about `enc`, `Readable` and `Tabled` are now in
+  `lemmas/`, imported as `Rattle.candid.specs.Lemmas.Tables` and so on. `Distinct.antt` is new there: `nodup` fields are
+  `Distinct`.
+
+Refused, one at a time: a sort that swaps equal ids too; an `insert` that puts a field before those of its id; another
+text for an error; a bound of 1,000 on the nodes.
 
 ## Checks
 
