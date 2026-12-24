@@ -176,6 +176,9 @@ from Rattle.core.specs.Numbers.Int use signed
 from RattleGenerated.Prelude use bit_and
 from Rattle.candid.crate.proofs.Fixed use le-low1, le-low2, le-low4, le-low8, sext8, sext16, sext32, sext64
 pub mod Order
+pub mod Meaning
+from Rattle.candid.specs.Message use of_le
+from Rattle.candid.specs.Lemmas.Numbers use flag-more, le-more, means-ok, put-bits, sleb-more', uleb-more, unsigned-bits
 pub mod Message
 
 pub ruleset default_tactic = (auto, append-nil, append_assoc)
@@ -336,12 +339,30 @@ impl-Decoder-unsigned-loop-shift-preserved known =
                 grind (moved, known.shift.is, div-seven v s, i.5, length-uleb-large x ge))
            ]
        ]),
-     grind (known.byte-byte.ensures.keeps, known.loop-shift.invariant.3))
+     grind (known.byte-byte.ensures.keeps, known.loop-shift.invariant.3),
+     (let b = known.in_ok-byte.field-0 in
+      let v = known.loop-shift.value in
+      let s = known.loop-shift.shift in
+      let r = means-ok known.byte-byte.result b _ _ known.byte-byte.ensures.means known.in_ok-byte.is in
+      let more : 128 ≤ b = flag-more b known.ranges-value-field-0.value known.if-byte-eq0.is in
+      let i = known.loop-shift.invariant.4 in
+      let bits : known.if-shift-gt63.value ≡ v + b % 128 * 2 ^ s =
+        unsigned-bits v s b known.low.result known.if-shift-gt63.value i.0 known.loop-shift.invariant.1 known.low.is
+          (elim known.not-then-shift-eq63.branch [ inl w ↦ inl w.if-shift-eq63.is | inr w ↦ inr w.if-low-gt1.is ])
+          (elim known.if-shift-gt63.branch [
+            inl w ↦ inl (w.if-shift-gt63.is, w.if-low-ne0.is, w.value-is)
+          | inr w ↦ inr (w.if-shift-gt63.is, w.value-is ∙ w.value.is)
+          ]) in
+      let to : known.shift.result ≡ s + 7 = known.shift.is in
+      (rw (bits, to) (below-next s v (b % 128) i.0 (omega)),
+       rw to (uleb-more _ _ _ v s b known.if-shift-gt63.value i.1 r more bits),
+       λ h. known.byte-byte.ensures.within (i.2 h))))
 
 -- `little_endian`: byte `i - 1` goes below the bytes read so far.
 pub impl-Decoder-little_endian-loop-i-preserved {𝓁} : impl-Decoder-little_endian-loop-i-preserved-goal {𝓁}
-impl-Decoder-little_endian-loop-i-preserved known v rest pz p8 pv pd =
-    let i = known.loop-i.invariant v rest pz p8 pv pd in
+impl-Decoder-little_endian-loop-i-preserved known =
+   ((λ v rest pz p8 pv pd.
+    let i = known.loop-i.invariant.0 v rest pz p8 pv pd in
     let size = known.args.size in
     let j = known.i.result in
     let below : j < size = omega (known.i.is, known.loop-i-test.is, i.1) in
@@ -358,7 +379,23 @@ impl-Decoder-little_endian-loop-i-preserved known v rest pz p8 pv pd =
             or-byte (v / 2 ^ (8 * (j + 1))) (v / 2 ^ (8 * j) % 256) (omega), byte-below v j) in
         (i.0, omega (known.i.is, i.1), value, i.3, i.4)
     | inr way ↦ absurd (grind (known.get.ensures.value, way.in-None.is, count, below))
-    ]
+    ]),
+    (λ p8.
+      let i = known.loop-i.invariant.1 p8 in
+      let j = known.i.result in
+      let l = known.in_ok-bytes.field-0.now in
+      let up : known.loop-i.i ≡ j + 1 = omega (known.i.is, known.loop-i-test.is) in
+      let below : j < known.args.size = omega (up, i.1) in
+      let value = subst (λ x. known.loop-i.value ≡ of_le (drop x l)) up i.2 in
+      let small = subst (λ x. known.loop-i.value < 2 ^ (8 * (known.args.size - x))) up i.3 in
+      elim known.after-match-get.branch [
+        inl way ↦
+          let there : get_elem? l j ≡ Some way.in-Some.field-0.now = grind (known.get.ensures.value, way.in-Some.is) in
+          let r = le-more l known.args.size j way.in-Some.field-0.now known.loop-i.value known.after-match-get.value p8 below there
+            way.ranges-byte.byte value small (way.value-is ∙ way.value.is) in
+          (i.0, omega (below), r.0, r.1)
+      | inr way ↦ absurd (grind (known.get.ensures.value, way.in-None.is, i.0, below))
+      ]))
 
 -- `put_bytes`: the bytes so far are the first `i`.
 pub put_bytes-loop-i-preserved {𝓁} : put_bytes-loop-i-preserved-goal {𝓁}
@@ -499,7 +536,19 @@ impl-Decoder-signed-loop-shift-preserved known =
             grind (moved, r.2, known.shift.is, floor_div-step z s),
             grind (moved, known.shift.is, floor_div-step z s, i.3, length-sleb-more z' more))
        ]),
-     grind (known.byte-byte.ensures.keeps, known.loop-shift.invariant.3))
+     grind (known.byte-byte.ensures.keeps, known.loop-shift.invariant.3),
+     (let b = known.in_ok-byte.field-0 in
+      let v = known.loop-shift.value in
+      let r = means-ok known.byte-byte.result b _ _ known.byte-byte.ensures.means known.in_ok-byte.is in
+      let more : 128 ≤ b = flag-more b known.ranges-value-field-0.value (λ e. grind (e, known.last.is, known.if-last.is)) in
+      let i = known.loop-shift.invariant.4 in
+      let low : known.low.result ≡ b % 128 = known.low.is ∙ low7 b in
+      let bits : known.value.result ≡ v + b % 128 * 2 ^ s =
+        known.value.is ∙ put-bits v s known.low.result i.0 (inl (omega (low), omega (low-s))) ∙ ap (λ x. v + x * 2 ^ s) low in
+      let to : known.shift.result ≡ s + 7 = known.shift.is in
+      (rw (bits, to) (below-next s v (b % 128) i.0 (omega)),
+       rw to (sleb-more' _ _ _ v s b known.value.result i.1 r more i.0 bits),
+       λ h. known.byte-byte.ensures.within (i.2 h))))
 
 -- ---- The tables' lookups
 

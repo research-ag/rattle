@@ -12,7 +12,7 @@ from RattleGenerated.Prelude use ⊤, Bool, true, false, Err, None, Ok, Option, 
 from RattleIntegers.Integer use negsuc, pos, ℤ
 from native.List use drop, get_elem?, length, take
 from Rattle.candid.types use Entry, Error, Field, Func as KindFunc, Service as KindService, Future as KindFuture, Shape, Types, Value, Values, «Type»
-from Rattle.candid.specs use bytes_of, count_of, field_at, item_of, node_at, primitive_of, shape, size_of, utf8
+from Rattle.candid.specs.Basics use bytes_of, count_of, field_at, item_of, node_at, primitive_of, shape, size_of, utf8
 
 -- ---- Values as trees
 
@@ -514,3 +514,34 @@ abbrev pub HoldsAll : Values → List ℕ → Trees → Type 0
 HoldsAll values [] Trees.End = ⊤
 HoldsAll values (n ∷ ns) (Trees.More v vs) = Holds values n v × HoldsAll values ns vs
 HoldsAll values _ _ = ⊥
+
+-- ---- What the decoder's functions ensure
+
+-- The errors at a limit of the decoder: the message may be a valid one.
+abbrev pub limit : Error → Bool
+limit Error.Range = true
+limit Error.TooDeep = true
+limit Error.TooMany = true
+limit Error.Unsupported = true
+limit _ = false
+
+-- The errors that an `opt` turns into `null`: the value has another type than the expected one.
+abbrev pub soft : Error → Bool
+soft Error.Mismatch = true
+soft Error.Missing = true
+soft _ = false
+
+-- A function gives what `r` reads, with `rest` left; or an error that isn't `soft`, where `r` reads nothing or the
+-- decoder is at a limit.
+abbrev pub Means : {A : Type 0} → Result A Error → Read A → List ℕ → Type 0
+Means (Ok a) r rest = r ≡ Some (a, rest)
+Means (Err e) r rest = (soft e ≡ false) × ((r ≡ None) ⊎ (limit e ≡ true))
+
+-- A function gives a node that holds what `r` reads, fitted by `fitted`, with `rest` left; or an error, where `r` reads
+-- nothing, or the decoder is at a limit, or the value doesn't fit: a `soft` error if it is a misfit, and only then.
+abbrev pub Gives : Result ℕ Error → Read Tree → (Tree → Fit Tree) → Values → List ℕ → Type 0
+Gives (Ok n) r fitted values rest =
+    (v : Tree) × (w : Tree) × (r ≡ Some (v, rest)) × (fitted v ≡ Fit.Fits w) × Holds values n w
+Gives (Err e) r fitted values rest =
+    (r ≡ None) ⊎ ((limit e ≡ true) ⊎ ((v : Tree) × (after : List ℕ) × (r ≡ Some (v, after))
+      × (fitted v ≡ cond (soft e) Fit.Misfit Fit.Undefined)))

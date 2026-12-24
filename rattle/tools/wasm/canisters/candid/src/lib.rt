@@ -946,6 +946,10 @@ impl Decoder {
             (self.new.input ≡ self.old.input) × (self.new.wire ≡ self.old.wire)
               × (self.new.arguments ≡ self.old.arguments) × (self.new.budget ≡ self.old.budget)
         }
+        ensures means {
+            specs.message.Means result (specs.message.read_byte (drop self.old.at self.old.input)) (drop self.new.at self.new.input)
+        }
+        ensures within { self.old.at ≤ length self.old.input → self.new.at ≤ length self.new.input }
     {
         match self.input.get(self.at) {
             Some(byte) => {
@@ -968,6 +972,11 @@ impl Decoder {
             (self.new.input ≡ self.old.input) × (self.new.wire ≡ self.old.wire)
               × (self.new.arguments ≡ self.old.arguments) × (self.new.budget ≡ self.old.budget)
         }
+        ensures means {
+            self.old.at ≤ length self.old.input → specs.message.Means result (specs.message.and_then (specs.message.read_bytes count (drop self.old.at self.old.input)) (λ r. Some (self.old.at, r.1)))
+              (drop self.new.at self.new.input)
+        }
+        ensures within { self.old.at ≤ length self.old.input → self.new.at ≤ length self.new.input }
     {
         let start = self.at;
         if start > self.input.len() || self.input.len() - start < count {
@@ -993,6 +1002,10 @@ impl Decoder {
             (self.new.input ≡ self.old.input) × (self.new.wire ≡ self.old.wire)
               × (self.new.arguments ≡ self.old.arguments) × (self.new.budget ≡ self.old.budget)
         }
+        ensures means {
+            specs.message.Means result (specs.message.read_uleb (drop self.old.at self.old.input)) (drop self.new.at self.new.input)
+        }
+        ensures within { self.old.at ≤ length self.old.input → self.new.at ≤ length self.new.input }
     {
         let mut value: u64 = 0;
         let mut shift: u64 = 0;
@@ -1029,6 +1042,11 @@ impl Decoder {
             (self.new.input ≡ self.old.input) × (self.new.wire ≡ self.old.wire)
               × (self.new.arguments ≡ self.old.arguments) × (self.new.budget ≡ self.old.budget)
         }
+        ensures means {
+            specs.message.Means result (specs.message.read_sleb (drop self.old.at self.old.input))
+              (drop self.new.at self.new.input)
+        }
+        ensures within { self.old.at ≤ length self.old.input → self.new.at ≤ length self.new.input }
     {
         let mut value: u64 = 0;
         let mut shift: u64 = 0;
@@ -1071,6 +1089,11 @@ impl Decoder {
             (self.new.input ≡ self.old.input) × (self.new.wire ≡ self.old.wire)
               × (self.new.arguments ≡ self.old.arguments) × (self.new.budget ≡ self.old.budget)
         }
+        ensures means {
+            specs.message.Means result (specs.message.read_uleb (drop self.old.at self.old.input))
+              (drop self.new.at self.new.input)
+        }
+        ensures within { self.old.at ≤ length self.old.input → self.new.at ≤ length self.new.input }
     {
         let value = self.unsigned()?;
         if value > usize::MAX as u64 {
@@ -1080,7 +1103,17 @@ impl Decoder {
     }
 
     /// Skips an LEB128 number of any length.
-    fn skip_number(&mut self) -> Result<(), Error> {
+    fn skip_number(&mut self) -> Result<(), Error>
+        ensures keeps {
+            (self.new.input ≡ self.old.input) × (self.new.wire ≡ self.old.wire)
+              × (self.new.arguments ≡ self.old.arguments) × (self.new.budget ≡ self.old.budget)
+        }
+        ensures means {
+            specs.message.Means result (specs.message.and_then (specs.message.read_uleb (drop self.old.at self.old.input)) (λ r. Some (_, r.1)))
+              (drop self.new.at self.new.input)
+        }
+        ensures within { self.old.at ≤ length self.old.input → self.new.at ≤ length self.new.input }
+    {
         loop {
             if self.byte()? & 0x80 == 0 {
                 return Ok(());
@@ -1599,6 +1632,16 @@ impl Decoder {
                 × (self.new.input ≡ self.old.input) × (self.new.wire ≡ self.old.wire)
                 × (self.new.arguments ≡ self.old.arguments) × (self.new.budget ≡ self.old.budget)
         }
+        ensures keeps {
+            (self.new.input ≡ self.old.input) × (self.new.wire ≡ self.old.wire)
+              × (self.new.arguments ≡ self.old.arguments) × (self.new.budget ≡ self.old.budget)
+        }
+        ensures grows { (n : ℕ) → result ≡ Ok n → specs.Grows values.old values.new }
+        ensures means {
+            self.old.at ≤ length self.old.input → specs.message.Gives result (specs.message.read_primitive have (drop self.old.at self.old.input))
+              (specs.message.fit_primitive have want) values.new (drop self.new.at self.new.input)
+        }
+        ensures within { self.old.at ≤ length self.old.input → self.new.at ≤ length self.new.input }
     {
         if have == Type::Nat && want == Type::Int {
             let value = self.unsigned()?;
@@ -1680,6 +1723,12 @@ impl Decoder {
             (self.new.input ≡ self.old.input) × (self.new.wire ≡ self.old.wire)
               × (self.new.arguments ≡ self.old.arguments) × (self.new.budget ≡ self.old.budget)
         }
+        ensures small { (v : ℕ) → result ≡ Ok v → size ≤ 8 → v < 2 ^ (8 * size) }
+        ensures means {
+            self.old.at ≤ length self.old.input → size ≤ 8 → specs.message.Means result (specs.message.and_then (specs.message.read_bytes size (drop self.old.at self.old.input)) (λ r. Some (specs.message.of_le r.0, r.1)))
+              (drop self.new.at self.new.input)
+        }
+        ensures within { self.old.at ≤ length self.old.input → self.new.at ≤ length self.new.input }
     {
         let start = self.take(size)?;
         let bytes = part(self.input.as_slice(), start, size).ok_or(Error::Truncated)?;
@@ -1695,7 +1744,17 @@ impl Decoder {
     }
 
     /// Checks and skips a text.
-    fn skip_text(&mut self) -> Result<(), Error> {
+    fn skip_text(&mut self) -> Result<(), Error>
+        ensures keeps {
+            (self.new.input ≡ self.old.input) × (self.new.wire ≡ self.old.wire)
+              × (self.new.arguments ≡ self.old.arguments) × (self.new.budget ≡ self.old.budget)
+        }
+        ensures means {
+            self.old.at ≤ length self.old.input → specs.message.Means result (specs.message.and_then (specs.message.read_text (drop self.old.at self.old.input)) (λ r. Some (_, r.1)))
+              (drop self.new.at self.new.input)
+        }
+        ensures within { self.old.at ≤ length self.old.input → self.new.at ≤ length self.new.input }
+    {
         let count = self.size()?;
         let start = self.take(count)?;
         let bytes = part(self.input.as_slice(), start, count).ok_or(Error::Truncated)?;
@@ -1703,7 +1762,17 @@ impl Decoder {
     }
 
     /// Checks and skips a principal.
-    fn skip_principal(&mut self) -> Result<(), Error> {
+    fn skip_principal(&mut self) -> Result<(), Error>
+        ensures keeps {
+            (self.new.input ≡ self.old.input) × (self.new.wire ≡ self.old.wire)
+              × (self.new.arguments ≡ self.old.arguments) × (self.new.budget ≡ self.old.budget)
+        }
+        ensures means {
+            self.old.at ≤ length self.old.input → specs.message.Means result (specs.message.and_then (specs.message.read_principal (drop self.old.at self.old.input)) (λ r. Some (_, r.1)))
+              (drop self.new.at self.new.input)
+        }
+        ensures within { self.old.at ≤ length self.old.input → self.new.at ≤ length self.new.input }
+    {
         if self.byte()? != 1 {
             return Err(Error::BadValue);
         }

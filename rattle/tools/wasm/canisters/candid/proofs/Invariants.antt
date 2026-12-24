@@ -23,6 +23,8 @@ from Rattle.candid.specs use Grows, SlotsEmpty, SlotsRead, WellFormed, Distinct,
 from Rattle.candid.specs use args_from, codes_from, counts, entries_from, fields_from, header_parts, header_tail, Ids, magic,
     Readable, laid, rising
 from Prim.Native.Nat use suc
+from Rattle.candid.specs.Message use and_then, of_le, read_sleb, read_uleb
+from Rattle.candid.specs.Lemmas.Numbers use joined, rest_of
 from Rattle.candid.types use Field, Types, Values, «Type»
 from native.List use get_elem?
 from native.List use drop, take
@@ -135,7 +137,12 @@ impl-Decoder-unsigned = record {
         × (drop now.self.old.at now.self.old.input ≡ uleb (v / 2 ^ now.shift) ++ rest)
         × (now.self.old.at + length (uleb (v / 2 ^ now.shift)) ≡ now.args.self.old.at + length (uleb v)))
     × ((now.self.old.input ≡ now.args.self.old.input) × (now.self.old.wire ≡ now.args.self.old.wire)
-      × (now.self.old.arguments ≡ now.args.self.old.arguments) × (now.self.old.budget ≡ now.args.self.old.budget));
+      × (now.self.old.arguments ≡ now.args.self.old.arguments) × (now.self.old.budget ≡ now.args.self.old.budget))
+    -- The number of any length is what was read so far and what the rest gives.
+    × ((now.value < 2 ^ now.shift)
+      × (read_uleb (drop now.args.self.old.at now.args.self.old.input)
+          ≡ and_then (read_uleb (drop now.self.old.at now.self.old.input)) (λ r. Some (now.value + 2 ^ now.shift * r.0, r.1)))
+      × (now.args.self.old.at ≤ length now.args.self.old.input → now.self.old.at ≤ length now.self.old.input));
   loop-shift-measure = λ now. 71 - now.shift;
 }
 
@@ -147,13 +154,20 @@ impl-Decoder-signed = record {
         × (drop now.self.old.at now.self.old.input ≡ sleb (floor_div z (2 ^ now.shift)) ++ rest)
         × (now.self.old.at + length (sleb (floor_div z (2 ^ now.shift))) ≡ now.args.self.old.at + length (sleb z)))
     × ((now.self.old.input ≡ now.args.self.old.input) × (now.self.old.wire ≡ now.args.self.old.wire)
-      × (now.self.old.arguments ≡ now.args.self.old.arguments) × (now.self.old.budget ≡ now.args.self.old.budget));
+      × (now.self.old.arguments ≡ now.args.self.old.arguments) × (now.self.old.budget ≡ now.args.self.old.budget))
+    × ((now.value < 2 ^ now.shift)
+      × (read_sleb (drop now.args.self.old.at now.args.self.old.input)
+          ≡ and_then (read_sleb (drop now.self.old.at now.self.old.input)) (λ r. Some (joined now.value now.shift r.0, r.1)))
+      × (now.args.self.old.at ≤ length now.args.self.old.input → now.self.old.at ≤ length now.self.old.input));
   loop-shift-measure = λ now. 63 - now.shift;
 }
 
 abbrev pub impl-Decoder-skip_number {𝓁} : impl-Decoder-skip_number-given {𝓁, _}
 impl-Decoder-skip_number = record {
-  loop-self = λ now. ⊤;
+  loop-self = λ now. ((now.self.old.input ≡ now.args.self.old.input) × (now.self.old.wire ≡ now.args.self.old.wire)
+      × (now.self.old.arguments ≡ now.args.self.old.arguments) × (now.self.old.budget ≡ now.args.self.old.budget))
+    × (rest_of (read_uleb (drop now.args.self.old.at now.args.self.old.input)) ≡ rest_of (read_uleb (drop now.self.old.at now.self.old.input)))
+    × (now.args.self.old.at ≤ length now.args.self.old.input → now.self.old.at ≤ length now.self.old.input);
   loop-self-measure = λ now. length now.self.input - now.self.at;
 }
 
@@ -324,10 +338,12 @@ impl-Decoder-decode = record {
 
 abbrev pub impl-Decoder-little_endian {𝓁} : impl-Decoder-little_endian-given {𝓁, _}
 impl-Decoder-little_endian = record {
-  loop-i = λ now. (v : ℕ) (rest : List ℕ) → 0 < now.size → now.size ≤ 8 → v < 2 ^ (8 * now.size)
+  loop-i = λ now. ((v : ℕ) (rest : List ℕ) → 0 < now.size → now.size ≤ 8 → v < 2 ^ (8 * now.size)
     → drop now.args.self.old.at now.args.self.old.input ≡ le now.size v ++ rest
     → (now.bytes.now ≡ le now.size v) × (now.i ≤ now.size) × (now.value ≡ v / 2 ^ (8 * now.i))
-      × (now.self.old.at ≡ now.args.self.old.at + now.size) × (now.self.old.input ≡ now.args.self.old.input);
+      × (now.self.old.at ≡ now.args.self.old.at + now.size) × (now.self.old.input ≡ now.args.self.old.input))
+    × (now.size ≤ 8 → (length now.bytes.now ≡ now.size) × (now.i ≤ now.size)
+      × (now.value ≡ of_le (drop now.i now.bytes.now)) × (now.value < 2 ^ (8 * (now.size - now.i))));
   loop-i-measure = λ now. now.i;
 }
 

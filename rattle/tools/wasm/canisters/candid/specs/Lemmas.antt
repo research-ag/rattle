@@ -3,7 +3,7 @@
 
 -- The lemmas of `lemmas/`, which the proofs of a crate that uses `candid` can import too: about the numbers (`Leb`,
 -- `Sleb`), the values (`Tables`: `enc-…`; `Same`: `enc-same`), the table (`Header`, `Sort`, `Build`) and fields with
--- different ids (`Distinct`).
+-- different ids (`Distinct`). `Numbers`: numbers of any length.
 
 pub mod Leb
 pub mod Sleb
@@ -13,3 +13,4 @@ pub mod Sort
 pub mod Build
 pub mod Same
 pub mod Distinct
+pub mod Numbers

@@ -507,7 +507,7 @@ text for an error; a bound of 1,000 on the nodes.
 
 The contracts above speak of messages that `encode` writes. `specs/Message.antt` says what any message gives a receiver,
 whatever its table and however its numbers are padded: the first step towards proving that the decoder reads other
-encoders' messages. **No contract of the decoder uses it yet.** It has three parts, after the functions of the formal
+encoders' messages. It has three parts, after the functions of the formal
 model in Candid's repository:
 
 - `read_message`: the header and the values at the message's own types, as trees (`Tree`), or `None`;
@@ -549,6 +549,38 @@ Faults planted in the specification, one at a time:
 
 The service's method needs its own example because no vector has such a message. What `Holds` says is
 tested by one example only; the vectors don't reach it.
+
+## Numbers and primitive values, read as specified (F2)
+
+The first readers of the decoder are proved against that specification, for every input and not only for `encode`'s:
+`byte`, `take`, `unsigned`, `signed`, `size`, `skip_number`, `little_endian`, `skip_text`, `skip_principal` and
+`primitive_value`. Two relations say it (`specs/Message.antt`, last part):
+
+- `Means result r rest`: with `Ok v`, the specification reads `v` and leaves `rest`, the input from the new place on. With
+  an error, it reads nothing, or the error is one of a limit: `Range`, `TooDeep`, `TooMany`, `Unsupported`. The error is
+  never `Mismatch` or `Missing`, which an `opt` turns into `null`.
+- `Gives` is the same for a value at an expected type. Its node holds what was read and fitted. `Mismatch` comes only
+  for a value that is a `Misfit`, or where nothing can be read.
+
+So a number may be padded: `unsigned` gives its value or `Range`, and `skip_number` skips any. At a limit the contract says
+only that the error is `Range`, not when: a decoder that gave `Range` for every number would satisfy these clauses. The older
+clauses exclude that for `encode`'s bytes. `within` says that the place never passes the input's end.
+
+No code changed. The proofs are in `proofs/Meaning.antt` and `lemmas/Numbers.antt`. The definitions that both
+specifications need are in `specs/Basics.antt` now; `specs/Lib.antt` still exports them. Contracts name the specification
+as `specs.message`.
+
+Planted faults that the checker refuses, by a proof that no longer holds:
+
+| Change | Where |
+|---|---|
+| bits above the 64th are dropped, not refused | `unsigned` |
+| the flag of more bytes is another bit | `skip_number` |
+| a `bool` of 2 is `true` | `primitive_value` |
+| a `nat` over 2^63 at an `int` gives `Mismatch` | `primitive_value` |
+| a wrong type gives `BadType` | `primitive_value` |
+| a skipped text isn't checked | `skip_text` |
+| a principal of 30 bytes; another first byte; text that isn't UTF-8; a sign from 63 on | the specification |
 
 ## Checks
 
