@@ -2064,6 +2064,63 @@ bytes; all compared with `cmp`.
 result is the cache's, as no test's inputs changed. `tests/check.sh`: 397 ok. `canisters/check.sh`: 2852 ok, none
 failed. DFINITY's suite: 8/8 on the release module.
 
-Candid's `received-more` and a new `received-same` are in `candid/lemmas/Fuel.antt` on `wasm-backend` at
-`bdbfba8a9`, with the builders' lemmas of the trial above. They aren't on the ledger branch yet, and H7 uses none
-of them.
+### On the ledger branch's new tip (H7)
+
+The ledger branch moved to `4ab32b4e7`: `wasm-backend` at `bdbfba8a9` merged into it. That brings Candid's
+`lemmas/Building.antt` and `lemmas/Fuel.antt` (the builders' lemmas of the trial after H6, `received-more` and
+`received-same`) and the steps A2 and A3 of the proof of the backend's encoder. This branch has that tip merged
+since: no conflict, and no file of the ledger's changed by it. H7 still uses none of the new lemmas. The checks
+below are of the merged tip.
+
+`bazel build //tools/wasm/canisters/...` passes. `bazel test //tools/wasm/...`: 311 pass, 32 of them run anew, as
+the backend's tool changed with the merge. `tests/check.sh`: 397 ok. `canisters/check.sh`: 2852 ok, none failed.
+The ledger's modules are the same bytes as at H6 (439,713, 447,278 on the plain path, and the release module's
+176,664; `cmp`). DFINITY's suite: 8/8 on the release module. The seven planted mistakes and the seven false
+clauses were run again on this tip, with the same outcomes: all refused.
+
+### A trial with Candid's `enc-sent` (after H7)
+
+The Candid session proved T1 and T2 as the one lemma of "The Candid session's reading" above: `enc-sent` in
+`candid/lemmas/Sent.antt`, with `Typed` and `Small` in `candid/lemmas/Typed.antt`, on
+`wasm-backend-candid-replies` at `a67346f3e`. That is in no branch of the ledger's. For this trial it was merged
+into a local copy of this branch, and a file of trial lemmas, 161 lines, was written on it. None of it is kept
+here.
+
+It fits as it is: nothing has to change in its statement, and `reply-received` stays as it is.
+
+- **From `enc-sent` to the shell's two needs.** At depth 65 and the interface's table, with `interface-sound.0` for
+  `WellFormed`, it gives `Back fuel ty t` for every fuel from 65 on in ten lines (`typed-back`), and
+  `args_from interface (ty ∷ []) V (n ∷ []) 0 1 ≡ Some (bs ++ [], c + 0)` in three (`typed-written`), from `Typed
+  65 interface ty t` and `Small t`.
+- **The four trees have their types.** For a tree that the specs write out, `Typed` and `Small` compute to the
+  facts about the leaves, and the proof is a nested tuple of them:
+
+  | Reply | `Typed` asks | `Small` asks |
+  |---|---|---|
+  | the standards | nothing | nothing |
+  | the metadata | the name and the symbol are UTF-8 | the decimals and the fee below `2 ^ 64` |
+  | the minting account | the owner has at most 29 bytes | nothing |
+  | a transfer's result | the ledger's time of a `CreatedInFuture` below `2 ^ 64`: it is a `nat64` | the index, and the number of each refusal, below `2 ^ 64` |
+
+  The subaccount, which is there or not by a test of the specs (`all_zero`), takes one lemma by the test's two
+  cases; a refusal takes its ten cases, a line each.
+- **What a receiver gets.** With these, `reply-received` gives `Received fuel bytes ty tree` from H5's `Reply` for
+  each of the four, under the facts of the table.
+
+Checked on the trial's tree: the prover's trial passes, and `bazel build` of the shell and of the Candid crate.
+Three false steps were planted in the trial's lemmas and each is refused: the metadata's tree without the name's
+UTF-8, the standards' tree at the metadata's type, and the account's tree without the bound on the owner.
+
+One thing for the merge that brings it: `candid/proofs/Lib.antt` has a conflict between the ledger branch and that
+branch, as each adds a `pub mod` line at the same place (`Ledger` here, `Sent` there). Both lines stay.
+
+What is left for the shell once `enc-sent` is on the ledger branch:
+
+- The clauses: `received` on the four methods, and `written` on their writers with the rejects made tighter, as
+  H7 has them for a number and a text.
+- The owner's bound needs nothing from the token: `account_of key` takes at most 29 bytes of the key
+  (`take (min … 29) …`), so the minting account's reply is for every key.
+- A refusal's numbers are `u64`s of the program. That Rattle's ranges give their bounds at `transfer_reply` is
+  expected and not tried yet.
+- The metadata's two texts wait for T3, as the name's and the symbol's replies do. Until then its clauses can name
+  the cause, as `TextRejected` does.
