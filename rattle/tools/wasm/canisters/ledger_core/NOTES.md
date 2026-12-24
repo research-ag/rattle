@@ -688,3 +688,52 @@ the same bytes on both paths.
 
 On the tip of S4a: `bazel test //tools/wasm/...` 302 pass (it builds, and so proves, `candid`), `tests/check.sh` 388
 ok, `canisters/check.sh` 1631 ok, DFINITY's suite 8/8. The 156 ledger lines pass unchanged in all four builds.
+
+## Candid: the numbers read back (S4b1)
+
+The first step of S4b, decode(encode(v)) = v: every reader of a number inverts its writer. `specs/Lib.antt` says what
+the bytes are, and the contracts say that the writers append exactly them and that the readers, at a position where
+they are, give the number back and move past them:
+
+| Bytes (`specs/Lib.antt`) | Writer ensures | Reader ensures, if `drop at input` starts with them |
+|---|---|---|
+| `uleb n`: unsigned LEB128 | `put_unsigned`: `out.new ≡ out.old ++ uleb value` | `unsigned`: `Ok v` for every `v < 2 ^ 64`; `size`: `Ok n` for a count `n ≤ length input` |
+| `sleb z`: signed LEB128, by the sign | `put_signed`: `out.new ≡ out.old ++ sleb value` | `signed`: `Ok z` for every `z` in `i64` (`fits64`) |
+| `le size n`: `size` bytes, least significant first | `put_little_endian`: `out.new ≡ out.old ++ le size value` | `little_endian`: `Ok v` for every `v < 2 ^ (8 size)`, `0 < size ≤ 8` |
+| `uleb (length bs) ++ bs` | `put_bytes` | `size`, then `take` and `part`; `counted-bytes` joins them |
+
+Each reader also ensures `at` moves on by the length of the bytes, and the input stays. `byte()` now says which byte it
+gives (`ensures reads`), `take()` and `part()` what they give.
+
+What it took: 924 lines of AnTT, 59 lemmas in `proofs/Leb.antt` and `proofs/Sleb.antt` and 18 answers to goals in
+`proofs/Lib.antt`, and new invariants for the loops of `put_unsigned`, `put_signed`, `put_little_endian`,
+`put_bytes`, `unsigned`, `signed` and `little_endian`. The readers' invariants hold the number still to read
+(`v / 2 ^ shift`, `floor_div z (2 ^ shift)`) and what the bits read so far come to (`value + v / 2 ^ shift * 2 ^ shift ≡
+v`, `value ≡ modulo z (2 ^ shift)`, `value ≡ v / 2 ^ (8 i)`). Signed LEB128 is the long one: the first byte of `sleb z` is
+`modulo z 128` for both signs, one byte takes `modulo` and `floor_div` from `s` bits to `s + 7`
+(`mod-split`: `m % 2 ^ (s + 7) ≡ m % 2 ^ s + m / 2 ^ s % 128 * 2 ^ s`), the last byte sets the bits above it to ones
+when the number is negative, and at shift 63 only the sign is left.
+
+No code changed: only contracts, a `0 < size` hypothesis in `little_endian`'s (`take(0)` past the end refuses, and every
+fixed size is 1 to 8 bytes), and a count's bound `n ≤ length input` in `size`'s. No axiom.
+
+The proofs bite. Each of these is refused:
+
+| Change | Refused in |
+|---|---|
+| `uleb` stops below 127, not 128 | `put_unsigned` |
+| `sleb_pos` stops below 65, not 64 | `put_signed` |
+| `le` takes the second byte first | `put_little_endian` |
+| `unsigned` refuses a top bit of 1 at shift 63 (`low > 0`) | `unsigned`, on the bit |
+| `signed` extends the sign only below shift 63, not 64 | `signed`, at shift 56 to 63 |
+| `signed` puts the sign at bit 62 | `signed` |
+| `little_endian` shifts by 7 | `little_endian` |
+| `put_bytes` skips the first byte | `put_bytes` |
+
+(the two code bites on `unsigned` and `signed` with their goals' names carried over, so that the proof, not a name,
+refuses them)
+
+The ledger's modules over the crates built without proofs are the same bytes on both paths, as before.
+
+On the tip of S4b1: `bazel test //tools/wasm/...` 302 pass, `tests/check.sh` 388 ok, `canisters/check.sh` 1631 ok,
+DFINITY's suite 8/8.
