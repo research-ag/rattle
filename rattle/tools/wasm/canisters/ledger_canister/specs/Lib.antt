@@ -1,0 +1,15 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- What the canister's proved part promises of a transfer: the request that it hands the core, if the two accounts
+-- have keys, and the core's answer to it.
+from RattleGenerated.Prelude use None, Option, Result, Some, ℕ, ◌≡◌
+from Rattle.ledger_core.specs use Ledger, Request, Transferred
+from Rattle.ledger_core.types use Refused
+
+-- A transfer's outcome: none and the ledger as it was if the request has no keys, and otherwise the core's answer to
+-- the request at `now`.
+abbrev pub Handled : Ledger → Ledger → Option Request → ℕ → Option (Result ℕ Refused) → Type 0
+Handled old new None now result = (result ≡ None) × (new ≡ old)
+Handled old new (Some request) now None = ⊥
+Handled old new (Some request) now (Some outcome) = Transferred old new request now outcome

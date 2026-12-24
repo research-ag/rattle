@@ -20,6 +20,8 @@
 //! skipped ones included, is at most `VALUES_PER_BYTE` per byte of input plus `SPARE_VALUES`. A bad input gives an
 //! `Error`, which a canister turns into a reject; it never traps.
 
+#![total]
+
 use alloc::vec::Vec;
 
 /// How deep types may nest in a message.
@@ -125,7 +127,9 @@ pub struct Field {
 }
 
 /// The id of a field's name.
-pub fn hash(name: &[u8]) -> u32 {
+pub fn hash(name: &[u8]) -> u32
+    ensures { result ≡ specs.hash_of name.now }
+{
     let mut h: u32 = 0;
     let mut i = 0;
     while i < name.len() {
@@ -138,7 +142,9 @@ pub fn hash(name: &[u8]) -> u32 {
 }
 
 /// A field with this name.
-pub fn field(name: &[u8], ty: Type) -> Field {
+pub fn field(name: &[u8], ty: Type) -> Field
+    ensures { result ≡ specs.named name.now ty }
+{
     Field { id: hash(name), ty }
 }
 
@@ -165,31 +171,64 @@ enum Shape {
 }
 
 impl Types {
-    pub fn new() -> Types {
+    pub fn new() -> Types
+        ensures { (result.entries ≡ []) × (result.fields ≡ []) }
+    {
         Types { entries: Vec::new(), fields: Vec::new() }
     }
 
-    fn add(&mut self, entry: Entry) -> Type {
+    fn add(&mut self, entry: Entry) -> Type
+        ensures {
+            (result ≡ specs.at_type (length self.old.entries)) × (self.new.entries ≡ self.old.entries ++ [ entry ])
+              × (self.new.fields ≡ self.old.fields)
+        }
+    {
         let index = self.entries.len();
         self.entries.push(entry);
         Type::At(index)
     }
 
-    pub fn opt(&mut self, inner: Type) -> Type {
+    pub fn opt(&mut self, inner: Type) -> Type
+        ensures {
+            (result ≡ specs.at_type (length self.old.entries))
+              × (self.new.entries ≡ self.old.entries ++ [ specs.opt_entry inner ]) × (self.new.fields ≡ self.old.fields)
+              × (specs.Readable self.old → specs.Readable self.new)
+        }
+    {
         self.add(Entry::Opt(inner))
     }
 
-    pub fn vec(&mut self, inner: Type) -> Type {
+    pub fn vec(&mut self, inner: Type) -> Type
+        ensures {
+            (result ≡ specs.at_type (length self.old.entries))
+              × (self.new.entries ≡ self.old.entries ++ [ specs.vec_entry inner ]) × (self.new.fields ≡ self.old.fields)
+              × (specs.Readable self.old → specs.Readable self.new)
+        }
+    {
         self.add(Entry::Vec(inner))
     }
 
     /// `vec nat8`.
-    pub fn blob(&mut self) -> Type {
+    pub fn blob(&mut self) -> Type
+        ensures {
+            (result ≡ specs.at_type (length self.old.entries))
+              × (self.new.entries ≡ self.old.entries ++ [ specs.blob_entry ]) × (self.new.fields ≡ self.old.fields)
+              × (specs.Readable self.old → specs.Readable self.new)
+        }
+    {
         self.add(Entry::Vec(Type::Nat8))
     }
 
     /// Copies the fields, in the order of their ids.
-    fn add_fields(&mut self, fields: &[Field]) -> usize {
+    fn add_fields(&mut self, fields: &[Field]) -> usize
+        ensures {
+            (result ≡ length self.old.fields) × (self.new.entries ≡ self.old.entries)
+              × (length self.new.fields ≡ length self.old.fields + length fields.now)
+              × (take result self.new.fields ≡ self.old.fields)
+              × (specs.Distinct fields.now 0 → specs.Rises self.new.fields result (length self.new.fields))
+              × specs.Narrow self.new.fields result
+        }
+    {
         let first = self.fields.len();
         let mut i = 0;
         while i < fields.len() {
@@ -198,8 +237,8 @@ impl Types {
             }
             i += 1;
         }
-        // An insertion sort of the new fields by id.
-        let mut k = first + 1;
+        // An insertion sort of the new fields by id. The first pass, at `first`, moves nothing.
+        let mut k = first;
         while k < self.fields.len() {
             let mut j = k;
             while j > first && self.id_at(j - 1) > self.id_at(j) {
@@ -211,7 +250,9 @@ impl Types {
         first
     }
 
-    fn id_at(&self, index: usize) -> u32 {
+    fn id_at(&self, index: usize) -> u32
+        ensures { result ≡ specs.id_of self.now.fields index }
+    {
         match self.fields.get(index) {
             Some(field) => field.id,
             None => 0,
@@ -219,22 +260,47 @@ impl Types {
     }
 
     /// A record of these fields, in any order.
-    pub fn record(&mut self, fields: &[Field]) -> Type {
+    pub fn record(&mut self, fields: &[Field]) -> Type
+        ensures {
+            (result ≡ specs.at_type (length self.old.entries))
+              × (self.new.entries ≡ self.old.entries ++ [ specs.record_entry (length self.old.fields) (length fields.now) ])
+              × (take (length self.old.fields) self.new.fields ≡ self.old.fields)
+              × (length self.new.fields ≡ length self.old.fields + length fields.now)
+              × (specs.Distinct fields.now 0 → specs.Readable self.old → specs.Readable self.new)
+        }
+    {
         let first = self.add_fields(fields);
         self.add(Entry::Record(first, fields.len()))
     }
 
     /// A variant of these cases, in any order. A value's case is its position among them in the order of their ids.
-    pub fn variant(&mut self, fields: &[Field]) -> Type {
+    pub fn variant(&mut self, fields: &[Field]) -> Type
+        ensures {
+            (result ≡ specs.at_type (length self.old.entries))
+              × (self.new.entries ≡ self.old.entries ++ [ specs.variant_entry (length self.old.fields) (length fields.now) ])
+              × (take (length self.old.fields) self.new.fields ≡ self.old.fields)
+              × (length self.new.fields ≡ length self.old.fields + length fields.now)
+              × (specs.Distinct fields.now 0 → specs.Readable self.old → specs.Readable self.new)
+        }
+    {
         let first = self.add_fields(fields);
         self.add(Entry::Variant(first, fields.len()))
     }
 
     /// The position of the field with this id among the `count` fields from `first` on.
-    pub fn find(&self, first: usize, count: usize, id: u32) -> Option<usize> {
+    pub fn find(&self, first: usize, count: usize, id: u32) -> Option<usize>
+        ensures finds {
+            (k : ℕ) (f : _) → k < count → specs.Increasing self.now first count
+              → specs.field_at self.now first k ≡ Ok f → id ≡ f.id → result ≡ Some k
+        }
+    {
         let mut k = 0;
         while k < count {
-            match self.fields.get(first + k) {
+            let index = match first.checked_add(k) {
+                Some(index) => index,
+                None => return None,
+            };
+            match self.fields.get(index) {
                 Some(field) if field.id == id => return Some(k),
                 Some(_) => {}
                 None => return None,
@@ -252,14 +318,23 @@ impl Types {
         }
     }
 
-    fn field_at(&self, index: usize) -> Result<Field, Error> {
+    /// The field `offset` places after `first`.
+    fn field_at(&self, first: usize, offset: usize) -> Result<Field, Error>
+        ensures { result ≡ specs.field_at self.now first offset }
+    {
+        let index = match first.checked_add(offset) {
+            Some(index) => index,
+            None => return Err(Error::NoSuchValue),
+        };
         match self.fields.get(index) {
             Some(field) => Ok(*field),
             None => Err(Error::NoSuchValue),
         }
     }
 
-    fn shape(&self, ty: Type) -> Result<Shape, Error> {
+    fn shape(&self, ty: Type) -> Result<Shape, Error>
+        ensures { result ≡ specs.shape self.now ty }
+    {
         match ty {
             Type::At(index) => match self.entries.get(index) {
                 Some(Entry::Opt(inner)) => Ok(Shape::Opt(*inner)),
@@ -301,7 +376,10 @@ pub struct Values {
 }
 
 /// `count` bytes of `bytes` from `start` on, if there are as many.
-fn part(bytes: &[u8], start: usize, count: usize) -> Option<&[u8]> {
+fn part(bytes: &[u8], start: usize, count: usize) -> Option<&[u8]>
+    ensures parts { (it : _) → result ≡ Some it → it.now ≡ take count (drop start bytes.now) }
+    ensures fits { start + count ≤ length bytes.now → result ≢ None }
+{
     if start > bytes.len() || bytes.len() - start < count {
         return None;
     }
@@ -315,13 +393,23 @@ impl Values {
         Values { nodes: Vec::new(), items: Vec::new(), bytes: Vec::new() }
     }
 
-    fn add(&mut self, value: Value) -> usize {
+    fn add(&mut self, value: Value) -> usize
+        ensures {
+            (result ≡ length self.old.nodes) × (self.new.nodes ≡ self.old.nodes ++ [ value ])
+              × (self.new.items ≡ self.old.items) × (self.new.bytes ≡ self.old.bytes)
+        }
+    {
         let index = self.nodes.len();
         self.nodes.push(value);
         index
     }
 
-    fn add_items(&mut self, items: &[usize]) -> usize {
+    fn add_items(&mut self, items: &[usize]) -> usize
+        ensures {
+            (result ≡ length self.old.items) × (self.new.items ≡ self.old.items ++ items.now)
+              × (self.new.nodes ≡ self.old.nodes) × (self.new.bytes ≡ self.old.bytes)
+        }
+    {
         let first = self.items.len();
         let mut i = 0;
         while i < items.len() {
@@ -333,7 +421,12 @@ impl Values {
         first
     }
 
-    fn add_bytes(&mut self, bytes: &[u8]) -> usize {
+    fn add_bytes(&mut self, bytes: &[u8]) -> usize
+        ensures {
+            (result ≡ length self.old.bytes) × (self.new.bytes ≡ self.old.bytes ++ bytes.now)
+              × (self.new.nodes ≡ self.old.nodes) × (self.new.items ≡ self.old.items)
+        }
+    {
         let first = self.bytes.len();
         let mut i = 0;
         while i < bytes.len() {
@@ -384,7 +477,12 @@ impl Values {
         self.add(Value::Absent)
     }
 
-    pub fn some(&mut self, value: usize) -> usize {
+    pub fn some(&mut self, value: usize) -> usize
+        ensures {
+            (result ≡ length self.old.nodes) × (self.new.nodes ≡ self.old.nodes ++ [ specs.present value ])
+              × (self.new.items ≡ self.old.items) × (self.new.bytes ≡ self.old.bytes)
+        }
+    {
         self.add(Value::Present(value))
     }
 
@@ -394,7 +492,13 @@ impl Values {
     }
 
     /// A record of these values, in the order of the fields' ids. For a tuple that is the order of its positions.
-    pub fn record(&mut self, items: &[usize]) -> usize {
+    pub fn record(&mut self, items: &[usize]) -> usize
+        ensures {
+            (result ≡ length self.old.nodes)
+              × (self.new.nodes ≡ self.old.nodes ++ [ specs.record_of (length self.old.items) (length items.now) ])
+              × (self.new.items ≡ self.old.items ++ items.now) × (self.new.bytes ≡ self.old.bytes)
+        }
+    {
         let first = self.add_items(items);
         self.add(Value::Record(first, items.len()))
     }
@@ -436,7 +540,9 @@ impl Values {
         self.add(Value::Variant(case, value))
     }
 
-    pub fn get(&self, node: usize) -> Option<Value> {
+    pub fn get(&self, node: usize) -> Option<Value>
+        ensures { result ≡ specs.node_at self.now node }
+    {
         match self.nodes.get(node) {
             Some(value) => Some(*value),
             None => None,
@@ -465,7 +571,13 @@ impl Values {
     }
 
     /// The bytes of a text, a blob or a principal.
-    pub fn as_bytes(&self, node: usize) -> Option<&[u8]> {
+    pub fn as_bytes(&self, node: usize) -> Option<&[u8]>
+        ensures gives {
+            (it : _) (bs : List ℕ) → result ≡ Some it → specs.bytes_of self.now (specs.node_at self.now node) ≡ Some bs
+              → it.now ≡ bs
+        }
+        ensures fits { (bs : List ℕ) → specs.bytes_of self.now (specs.node_at self.now node) ≡ Some bs → result ≢ None }
+    {
         match self.get(node) {
             Some(Value::Text(first, count)) | Some(Value::Blob(first, count)) | Some(Value::Principal(first, count)) => {
                 part(self.bytes.as_slice(), first, count)
@@ -492,12 +604,17 @@ impl Values {
     }
 
     /// An item of a vector, or a field of a record by its position in the order of the fields' ids.
-    pub fn item(&self, node: usize, index: usize) -> Option<usize> {
+    pub fn item(&self, node: usize, index: usize) -> Option<usize>
+        ensures { result ≡ specs.item_of self.now (specs.node_at self.now node) index }
+    {
         match self.get(node) {
             Some(Value::List(first, count)) | Some(Value::Record(first, count)) => {
                 if index < count {
-                    match self.items.get(first + index) {
-                        Some(item) => Some(*item),
+                    match first.checked_add(index) {
+                        Some(at) => match self.items.get(at) {
+                            Some(item) => Some(*item),
+                            None => None,
+                        },
                         None => None,
                     }
                 } else {
@@ -570,7 +687,11 @@ pub fn is_utf8(bytes: &[u8]) -> bool {
         };
         let mut k = 1;
         while k <= more {
-            let byte = match bytes.get(i + k) {
+            let at = match i.checked_add(k) {
+                Some(at) => at,
+                None => return false,
+            };
+            let byte = match bytes.get(at) {
                 Some(byte) => *byte,
                 None => return false,
             };
@@ -595,7 +716,9 @@ const FUNC: i64 = -22;
 const SERVICE: i64 = -23;
 
 /// The primitive type of a negative code.
-fn primitive(code: i64) -> Result<Type, Error> {
+fn primitive(code: i64) -> Result<Type, Error>
+    ensures { result ≡ specs.primitive_of code }
+{
     match code {
         -1 => Ok(Type::Null),
         -2 => Ok(Type::Bool),
@@ -619,33 +742,10 @@ fn primitive(code: i64) -> Result<Type, Error> {
     }
 }
 
-/// The code of a primitive type.
-fn code(ty: Type) -> i64 {
-    match ty {
-        Type::Null => -1,
-        Type::Bool => -2,
-        Type::Nat => -3,
-        Type::Int => -4,
-        Type::Nat8 => -5,
-        Type::Nat16 => -6,
-        Type::Nat32 => -7,
-        Type::Nat64 => -8,
-        Type::Int8 => -9,
-        Type::Int16 => -10,
-        Type::Int32 => -11,
-        Type::Int64 => -12,
-        Type::Float32 => -13,
-        Type::Float64 => -14,
-        Type::Text => -15,
-        Type::Reserved => -16,
-        Type::Empty => -17,
-        Type::Principal => -24,
-        Type::At(index) => index as i64,
-    }
-}
-
 /// The size in bytes of a fixed-size number type, or 0.
-fn fixed_size(ty: Type) -> usize {
+fn fixed_size(ty: Type) -> usize
+    ensures { result ≤ 8 }
+{
     match ty {
         Type::Nat8 | Type::Int8 => 1,
         Type::Nat16 | Type::Int16 => 2,
@@ -667,7 +767,15 @@ pub struct Decoder {
 
 impl Decoder {
     /// Reads the header and the type table of a message.
-    pub fn new(input: Vec<u8>) -> Result<Decoder, Error> {
+    pub fn new(input: Vec<u8>) -> Result<Decoder, Error>
+        ensures reads {
+            (types args : _) (hb rest : List ℕ) → specs.Readable types → specs.header_bytes types args ≡ Some hb
+              → input ≡ hb ++ rest
+              → (d : _) × (result ≡ Ok d) × (d.wire ≡ types) × (d.arguments ≡ args) × (d.at ≡ length hb)
+                × (d.input ≡ input)
+                × (length input ≤ 16777216 → d.budget ≡ length input * 4 + 1024)
+        }
+    {
         let budget = if input.len() > (usize::MAX - SPARE_VALUES) / VALUES_PER_BYTE {
             usize::MAX
         } else {
@@ -678,7 +786,17 @@ impl Decoder {
         Ok(decoder)
     }
 
-    fn byte(&mut self) -> Result<u8, Error> {
+    fn byte(&mut self) -> Result<u8, Error>
+        ensures {
+            (b : ℕ) → result ≡ Ok b
+              → (self.new.at ≡ self.old.at + 1) × (self.new.input ≡ self.old.input) × (self.new.at ≤ length self.new.input)
+        }
+        ensures reads { self.old.at < length self.old.input → result ≡ Ok (specs.byte_at self.old.input self.old.at) }
+        ensures keeps {
+            (self.new.input ≡ self.old.input) × (self.new.wire ≡ self.old.wire)
+              × (self.new.arguments ≡ self.old.arguments) × (self.new.budget ≡ self.old.budget)
+        }
+    {
         match self.input.get(self.at) {
             Some(byte) => {
                 let byte = *byte;
@@ -690,7 +808,17 @@ impl Decoder {
     }
 
     /// Skips `count` bytes, and gives where they start.
-    fn take(&mut self, count: usize) -> Result<usize, Error> {
+    fn take(&mut self, count: usize) -> Result<usize, Error>
+        ensures taken {
+            (start : ℕ) → result ≡ Ok start
+              → (start ≡ self.old.at) × (self.new.at ≡ self.old.at + count) × (self.new.input ≡ self.old.input)
+        }
+        ensures room { self.old.at + count ≤ length self.old.input → result ≡ Ok self.old.at }
+        ensures keeps {
+            (self.new.input ≡ self.old.input) × (self.new.wire ≡ self.old.wire)
+              × (self.new.arguments ≡ self.old.arguments) × (self.new.budget ≡ self.old.budget)
+        }
+    {
         let start = self.at;
         if start > self.input.len() || self.input.len() - start < count {
             return Err(Error::Truncated);
@@ -699,12 +827,23 @@ impl Decoder {
         Ok(start)
     }
 
-    fn left(&self) -> usize {
+    fn left(&self) -> usize
+        ensures { result ≡ length self.now.input - self.now.at }
+    {
         if self.at < self.input.len() { self.input.len() - self.at } else { 0 }
     }
 
     /// An unsigned LEB128 number that fits in 64 bits.
-    fn unsigned(&mut self) -> Result<u64, Error> {
+    fn unsigned(&mut self) -> Result<u64, Error>
+        ensures {
+            (v : ℕ) (rest : List ℕ) → v < 2 ^ 64 → drop self.old.at self.old.input ≡ specs.uleb v ++ rest
+              → (result ≡ Ok v) × (self.new.at ≡ self.old.at + length (specs.uleb v)) × (self.new.input ≡ self.old.input)
+        }
+        ensures keeps {
+            (self.new.input ≡ self.old.input) × (self.new.wire ≡ self.old.wire)
+              × (self.new.arguments ≡ self.old.arguments) × (self.new.budget ≡ self.old.budget)
+        }
+    {
         let mut value: u64 = 0;
         let mut shift: u64 = 0;
         loop {
@@ -731,7 +870,16 @@ impl Decoder {
     }
 
     /// A signed LEB128 number that fits in 64 bits.
-    fn signed(&mut self) -> Result<i64, Error> {
+    fn signed(&mut self) -> Result<i64, Error>
+        ensures {
+            (z : ℤ) (rest : List ℕ) → specs.fits64 z → drop self.old.at self.old.input ≡ specs.sleb z ++ rest
+              → (result ≡ Ok z) × (self.new.at ≡ self.old.at + length (specs.sleb z)) × (self.new.input ≡ self.old.input)
+        }
+        ensures keeps {
+            (self.new.input ≡ self.old.input) × (self.new.wire ≡ self.old.wire)
+              × (self.new.arguments ≡ self.old.arguments) × (self.new.budget ≡ self.old.budget)
+        }
+    {
         let mut value: u64 = 0;
         let mut shift: u64 = 0;
         loop {
@@ -744,7 +892,7 @@ impl Decoder {
                     return Err(Error::Range);
                 }
                 value |= low << 63;
-                return Ok(value as i64);
+                return Ok(value.cast_signed());
             }
             value |= low << shift;
             shift += 7;
@@ -752,13 +900,23 @@ impl Decoder {
                 if shift < 64 && byte & 0x40 != 0 {
                     value |= u64::MAX << shift;
                 }
-                return Ok(value as i64);
+                return Ok(value.cast_signed());
             }
         }
     }
 
     /// A size: an unsigned LEB128 number that fits in a `usize`.
-    fn size(&mut self) -> Result<usize, Error> {
+    fn size(&mut self) -> Result<usize, Error>
+        ensures {
+            (n : ℕ) (rest : List ℕ) → n < 2 ^ 64 → n ≤ length self.old.input
+              → drop self.old.at self.old.input ≡ specs.uleb n ++ rest
+              → (result ≡ Ok n) × (self.new.at ≡ self.old.at + length (specs.uleb n)) × (self.new.input ≡ self.old.input)
+        }
+        ensures keeps {
+            (self.new.input ≡ self.old.input) × (self.new.wire ≡ self.old.wire)
+              × (self.new.arguments ≡ self.old.arguments) × (self.new.budget ≡ self.old.budget)
+        }
+    {
         let value = self.unsigned()?;
         if value > usize::MAX as u64 {
             return Err(Error::Range);
@@ -776,7 +934,18 @@ impl Decoder {
     }
 
     /// A type in the table or in the list of arguments: a primitive, or an index into a table of `count` entries.
-    fn type_ref(&mut self, count: usize) -> Result<Type, Error> {
+    fn type_ref(&mut self, count: usize) -> Result<Type, Error>
+        ensures reads {
+            (types : _) (t : _) (z : ℤ) (rest : List ℕ) → specs.type_code types t ≡ Some z
+              → count ≡ length types.entries → count ≤ length self.old.input
+              → drop self.old.at self.old.input ≡ specs.sleb z ++ rest
+              → (result ≡ Ok t) × (self.new.at ≡ self.old.at + length (specs.sleb z)) × (self.new.input ≡ self.old.input)
+        }
+        ensures keeps {
+            (self.new.input ≡ self.old.input) × (self.new.wire ≡ self.old.wire)
+              × (self.new.arguments ≡ self.old.arguments) × (self.new.budget ≡ self.old.budget)
+        }
+    {
         let code = self.signed()?;
         if code >= 0 {
             if code as u64 >= count as u64 {
@@ -788,7 +957,17 @@ impl Decoder {
         }
     }
 
-    fn fields(&mut self, count: usize) -> Result<(usize, usize), Error> {
+    fn fields(&mut self, count: usize) -> Result<(usize, usize), Error>
+        ensures reads {
+            (types : _) (first c : ℕ) (fb rest : List ℕ) → count ≡ length types.entries → count ≤ length self.old.input
+              → specs.Ids types first c → first + c ≤ length types.fields → self.old.wire.fields ≡ take first types.fields
+              → specs.fields_from types first 0 c ≡ Some fb → drop self.old.at self.old.input ≡ (specs.uleb c ++ fb) ++ rest
+              → (result ≡ Ok (first, c)) × (self.new.wire.fields ≡ take (first + c) types.fields)
+                × (self.new.wire.entries ≡ self.old.wire.entries) × (self.new.at ≡ self.old.at + length (specs.uleb c ++ fb))
+                × (self.new.input ≡ self.old.input) × (self.new.arguments ≡ self.old.arguments)
+                × (self.new.budget ≡ self.old.budget)
+        }
+    {
         let fields = self.size()?;
         if fields > self.left() {
             return Err(Error::Truncated);
@@ -809,7 +988,16 @@ impl Decoder {
         Ok((first, fields))
     }
 
-    fn header(&mut self) -> Result<(), Error> {
+    fn header(&mut self) -> Result<(), Error>
+        ensures reads {
+            (types args : _) (hb rest : List ℕ) → specs.Readable types → specs.header_bytes types args ≡ Some hb
+              → drop self.old.at self.old.input ≡ hb ++ rest → self.old.wire.entries ≡ [] → self.old.wire.fields ≡ []
+              → self.old.arguments ≡ []
+              → (result ≡ Ok tt) × (self.new.wire.entries ≡ types.entries) × (self.new.wire.fields ≡ types.fields)
+                × (self.new.arguments ≡ args) × (self.new.at ≡ self.old.at + length hb)
+                × (self.new.input ≡ self.old.input) × (self.new.budget ≡ self.old.budget)
+        }
+    {
         let magic = [b'D', b'I', b'D', b'L'];
         let mut i = 0;
         while i < 4 {
@@ -858,8 +1046,35 @@ impl Decoder {
         Ok(())
     }
 
+    /// The shape of a type of the message's table: a type that isn't in it is malformed.
+    fn wire_shape(&self, ty: Type) -> Result<Shape, Error>
+        ensures { (s : _) → specs.shape self.now.wire ty ≡ Ok s → result ≡ Ok s }
+    {
+        match self.wire.shape(ty) {
+            Ok(shape) => Ok(shape),
+            Err(_) => Err(Error::BadType),
+        }
+    }
+
+    /// A field of the message's table, `offset` places after `first`.
+    fn wire_field(&self, first: usize, offset: usize) -> Result<Field, Error>
+        ensures { (f : _) → specs.field_at self.now.wire first offset ≡ Ok f → result ≡ Ok f }
+    {
+        match self.wire.field_at(first, offset) {
+            Ok(field) => Ok(field),
+            Err(_) => Err(Error::BadType),
+        }
+    }
+
     /// Counts one value against the budget.
-    fn spend(&mut self) -> Result<(), Error> {
+    fn spend(&mut self) -> Result<(), Error>
+        ensures {
+            1 ≤ self.old.budget
+              → (result ≡ Ok tt) × (self.new.budget + 1 ≡ self.old.budget) × (self.new.at ≡ self.old.at)
+                × (self.new.input ≡ self.old.input) × (self.new.wire ≡ self.old.wire)
+                × (self.new.arguments ≡ self.old.arguments)
+        }
+    {
         if self.budget == 0 {
             return Err(Error::TooMany);
         }
@@ -869,7 +1084,17 @@ impl Decoder {
 
     /// Decodes the arguments as values of `expected`, a list of types of `types`, and gives their nodes. Extra
     /// arguments are skipped, and missing ones of `opt`, `null` or `reserved` types filled in. No byte may be left.
-    pub fn arguments(&mut self, types: &Types, expected: &[Type], values: &mut Values) -> Result<Vec<usize>, Error> {
+    pub fn arguments(&mut self, types: &Types, expected: &[Type], values: &mut Values) -> Result<Vec<usize>, Error>
+        ensures reads {
+            (vs : _) (nodes0 bs : List ℕ) (cost : ℕ) → self.old.wire ≡ types.now → self.old.arguments ≡ expected.now
+              → specs.WellFormed types.now
+              → specs.args_from types.now expected.now vs nodes0 0 (length expected.now) ≡ Some (bs, cost)
+              → self.old.at ≤ length self.old.input → drop self.old.at self.old.input ≡ bs → cost ≤ self.old.budget
+              → (ns : List ℕ) × (result ≡ Ok ns) × (length ns ≡ length expected.now)
+                × (specs.args_from types.now expected.now values.new ns 0 (length expected.now) ≡ Some (bs, cost))
+                × specs.Grows values.old values.new
+        }
+    {
         let mut nodes = Vec::new();
         let mut k = 0;
         while k < expected.len() {
@@ -887,7 +1112,8 @@ impl Decoder {
             nodes.push(node);
             k += 1;
         }
-        while k < self.arguments.len() {
+        let total = self.arguments.len();
+        while k < total {
             let wire = match self.arguments.get(k) {
                 Some(wire) => *wire,
                 None => return Err(Error::Missing),
@@ -904,12 +1130,22 @@ impl Decoder {
     /// Reads a value of the message's type `wire` as one of the type `want` of `types`.
     fn decode(&mut self, types: &Types, wire: Type, want: Type, values: &mut Values, depth: usize)
         -> Result<usize, Error>
+        ensures reads {
+            (vs : _) (n : ℕ) (bs rest : List ℕ) (cost : ℕ) → self.old.wire ≡ types.now → wire ≡ want
+              → specs.WellFormed types.now → specs.enc (65 - depth) types.now want vs n ≡ Some (bs, cost)
+              → drop self.old.at self.old.input ≡ bs ++ rest → cost ≤ self.old.budget
+              → (n' : ℕ) × (result ≡ Ok n') × (specs.enc (65 - depth) types.now want values.new n' ≡ Some (bs, cost))
+                × (self.new.at ≡ self.old.at + length bs) × (self.new.input ≡ self.old.input)
+                × (self.new.wire ≡ self.old.wire) × (self.new.arguments ≡ self.old.arguments)
+                × (self.old.budget ≤ self.new.budget + cost) × (self.new.budget ≤ self.old.budget)
+                × specs.Grows values.old values.new
+        }
     {
         if depth > MAX_DEPTH {
             return Err(Error::TooDeep);
         }
         self.spend()?;
-        let wire_shape = self.wire.shape(wire).map_err(|_| Error::BadType)?;
+        let wire_shape = self.wire_shape(wire)?;
         let want_shape = types.shape(want)?;
         match want_shape {
             Shape::Primitive(Type::Reserved) => {
@@ -956,10 +1192,10 @@ impl Decoder {
                     }
                     let mut k = 0;
                     while k < have_count {
-                        let have = self.wire.field_at(have_first + k).map_err(|_| Error::BadType)?;
+                        let have = self.wire_field(have_first, k)?;
                         match types.find(first, count, have.id) {
                             Some(index) => {
-                                let field = types.field_at(first + index)?;
+                                let field = types.field_at(first, index)?;
                                 let node = self.decode(types, have.ty, field.ty, values, depth + 1)?;
                                 if let Some(slot) = slots.get_mut(index) {
                                     *slot = node;
@@ -976,7 +1212,7 @@ impl Decoder {
                             None => false,
                         };
                         if missing {
-                            let field = types.field_at(first + k)?;
+                            let field = types.field_at(first, k)?;
                             let node = default(types, field.ty, values)?;
                             if let Some(slot) = slots.get_mut(k) {
                                 *slot = node;
@@ -994,10 +1230,10 @@ impl Decoder {
                     if index >= have_count {
                         return Err(Error::BadValue);
                     }
-                    let have = self.wire.field_at(have_first + index).map_err(|_| Error::BadType)?;
+                    let have = self.wire_field(have_first, index)?;
                     match types.find(first, count, have.id) {
                         Some(case) => {
-                            let field = types.field_at(first + case)?;
+                            let field = types.field_at(first, case)?;
                             let node = self.decode(types, have.ty, field.ty, values, depth + 1)?;
                             Ok(values.variant(case, node))
                         }
@@ -1012,6 +1248,18 @@ impl Decoder {
     /// Reads a value of the message's type `wire` as an `opt inner`.
     fn decode_opt(&mut self, types: &Types, wire: Type, wire_shape: Shape, inner: Type, values: &mut Values,
         depth: usize) -> Result<usize, Error>
+        requires { depth ≤ 64 }
+        ensures reads {
+            (vs : _) (n : ℕ) (bs rest : List ℕ) (cost : ℕ) → self.old.wire ≡ types.now
+              → wire_shape ≡ specs.opt_shape inner → specs.WellFormed types.now
+              → specs.enc_opt depth types.now inner vs n ≡ Some (bs, cost)
+              → drop self.old.at self.old.input ≡ bs ++ rest → cost ≤ self.old.budget + 1
+              → (n' : ℕ) × (result ≡ Ok n') × (specs.enc_opt depth types.now inner values.new n' ≡ Some (bs, cost))
+                × (self.new.at ≡ self.old.at + length bs) × (self.new.input ≡ self.old.input)
+                × (self.new.wire ≡ self.old.wire) × (self.new.arguments ≡ self.old.arguments)
+                × (self.old.budget + 1 ≤ self.new.budget + cost) × (self.new.budget ≤ self.old.budget)
+                × specs.Grows values.old values.new
+        }
     {
         match wire_shape {
             Shape::Primitive(Type::Null) | Shape::Primitive(Type::Reserved) => Ok(values.add(Value::Absent)),
@@ -1036,6 +1284,18 @@ impl Decoder {
     /// `Absent`.
     fn attempt(&mut self, types: &Types, wire: Type, inner: Type, values: &mut Values, depth: usize)
         -> Result<usize, Error>
+        requires { depth ≤ 64 }
+        ensures reads {
+            (vs : _) (n : ℕ) (bs rest : List ℕ) (cost : ℕ) → self.old.wire ≡ types.now → wire ≡ inner
+              → specs.WellFormed types.now → specs.enc (64 - depth) types.now inner vs n ≡ Some (bs, cost)
+              → drop self.old.at self.old.input ≡ bs ++ rest → cost ≤ self.old.budget
+              → (n' : ℕ) × (m : ℕ) × (result ≡ Ok n') × (specs.node_at values.new n' ≡ Some (specs.present m))
+                × (specs.enc (64 - depth) types.now inner values.new m ≡ Some (bs, cost))
+                × (self.new.at ≡ self.old.at + length bs) × (self.new.input ≡ self.old.input)
+                × (self.new.wire ≡ self.old.wire) × (self.new.arguments ≡ self.old.arguments)
+                × (self.old.budget ≤ self.new.budget + cost) × (self.new.budget ≤ self.old.budget)
+                × specs.Grows values.old values.new
+        }
     {
         let at = self.at;
         let budget = self.budget;
@@ -1054,7 +1314,18 @@ impl Decoder {
     }
 
     /// Reads a primitive value of the type `have` as one of the type `want`.
-    fn primitive_value(&mut self, have: Type, want: Type, values: &mut Values) -> Result<usize, Error> {
+    fn primitive_value(&mut self, have: Type, want: Type, values: &mut Values) -> Result<usize, Error>
+        ensures principal {
+            (p rest : List ℕ) → have ≡ specs.principal_type → want ≡ specs.principal_type → length p ≤ 29
+              → drop self.old.at self.old.input ≡ ((1 ∷ specs.uleb (length p)) ++ p) ++ rest
+              → (n : ℕ) × (result ≡ Ok n)
+                × (specs.node_at values.new n ≡ Some (specs.principal_of (length values.old.bytes) (length p)))
+                × (values.new.bytes ≡ values.old.bytes ++ p) × specs.Grows values.old values.new
+                × (self.new.at ≡ self.old.at + length ((1 ∷ specs.uleb (length p)) ++ p))
+                × (self.new.input ≡ self.old.input) × (self.new.wire ≡ self.old.wire)
+                × (self.new.arguments ≡ self.old.arguments) × (self.new.budget ≡ self.old.budget)
+        }
+    {
         if have == Type::Nat && want == Type::Int {
             let value = self.unsigned()?;
             if value > i64::MAX as u64 {
@@ -1089,8 +1360,12 @@ impl Decoder {
                 let raw = self.little_endian(size)?;
                 // Extends the sign of a number of `size` bytes.
                 let bits = 8 * size as u64;
-                let value = if bits < 64 && (raw >> (bits - 1)) & 1 == 1 { raw | (u64::MAX << bits) } else { raw };
-                Ok(values.int(value as i64))
+                let value = if bits > 0 && bits < 64 && (raw >> (bits - 1)) & 1 == 1 {
+                    raw | (u64::MAX << bits)
+                } else {
+                    raw
+                };
+                Ok(values.int(value.cast_signed()))
             }
             Type::Text => {
                 let count = self.size()?;
@@ -1121,7 +1396,13 @@ impl Decoder {
     }
 
     /// A number of `size` bytes, least significant first.
-    fn little_endian(&mut self, size: usize) -> Result<u64, Error> {
+    fn little_endian(&mut self, size: usize) -> Result<u64, Error>
+        ensures {
+            (v : ℕ) (rest : List ℕ) → 0 < size → size ≤ 8 → v < 2 ^ (8 * size)
+              → drop self.old.at self.old.input ≡ specs.le size v ++ rest
+              → (result ≡ Ok v) × (self.new.at ≡ self.old.at + size) × (self.new.input ≡ self.old.input)
+        }
+    {
         let start = self.take(size)?;
         let bytes = part(self.input.as_slice(), start, size).ok_or(Error::Truncated)?;
         let mut value: u64 = 0;
@@ -1141,7 +1422,7 @@ impl Decoder {
             return Err(Error::TooDeep);
         }
         self.spend()?;
-        match self.wire.shape(wire).map_err(|_| Error::BadType)? {
+        match self.wire_shape(wire)? {
             Shape::Primitive(ty) => match ty {
                 Type::Null | Type::Reserved => Ok(()),
                 Type::Bool => match self.byte()? {
@@ -1193,7 +1474,7 @@ impl Decoder {
             Shape::Record(first, count) => {
                 let mut k = 0;
                 while k < count {
-                    let field = self.wire.field_at(first + k).map_err(|_| Error::BadType)?;
+                    let field = self.wire_field(first, k)?;
                     self.skip(field.ty, depth + 1)?;
                     k += 1;
                 }
@@ -1204,7 +1485,7 @@ impl Decoder {
                 if index >= count {
                     return Err(Error::BadValue);
                 }
-                let field = self.wire.field_at(first + index).map_err(|_| Error::BadType)?;
+                let field = self.wire_field(first, index)?;
                 self.skip(field.ty, depth + 1)
             }
         }
@@ -1223,7 +1504,10 @@ fn default(types: &Types, want: Type, values: &mut Values) -> Result<usize, Erro
 
 // ---- Encoding
 
-fn put_unsigned(out: &mut Vec<u8>, value: u64) {
+/// Appends `value` in unsigned LEB128.
+fn put_unsigned(out: &mut Vec<u8>, value: u64)
+    ensures { out.new ≡ out.old ++ specs.uleb value }
+{
     let mut rest = value;
     loop {
         let low = (rest & 0x7f) as u8;
@@ -1236,10 +1520,13 @@ fn put_unsigned(out: &mut Vec<u8>, value: u64) {
     }
 }
 
-fn put_signed(out: &mut Vec<u8>, value: i64) {
+/// Appends `value` in signed LEB128.
+fn put_signed(out: &mut Vec<u8>, value: i64)
+    ensures { out.new ≡ out.old ++ specs.sleb value }
+{
     let mut rest = value;
     loop {
-        let low = (rest & 0x7f) as u8;
+        let low = (rest.cast_unsigned() & 0x7f) as u8;
         rest >>= 7;
         let done = (rest == 0 && low & 0x40 == 0) || (rest == -1 && low & 0x40 != 0);
         if done {
@@ -1250,15 +1537,22 @@ fn put_signed(out: &mut Vec<u8>, value: i64) {
     }
 }
 
-fn put_little_endian(out: &mut Vec<u8>, value: u64, size: usize) {
+/// Appends the `size` low bytes of `value`, the least significant first.
+fn put_little_endian(out: &mut Vec<u8>, value: u64, size: usize)
+    requires { size ≤ 8 }
+    ensures { out.new ≡ out.old ++ specs.le size value }
+{
     let mut i = 0;
     while i < size {
-        out.push((value >> (8 * i as u64)) as u8);
+        out.push(((value >> (8 * i as u64)) & 0xff) as u8);
         i += 1;
     }
 }
 
-fn put_bytes(out: &mut Vec<u8>, bytes: &[u8]) {
+/// Appends `bytes`, after their count in unsigned LEB128.
+fn put_bytes(out: &mut Vec<u8>, bytes: &[u8])
+    ensures { out.new ≡ out.old ++ specs.uleb (length bytes.now) ++ bytes.now }
+{
     put_unsigned(out, bytes.len() as u64);
     let mut i = 0;
     while i < bytes.len() {
@@ -1269,19 +1563,51 @@ fn put_bytes(out: &mut Vec<u8>, bytes: &[u8]) {
     }
 }
 
-/// Whether a type is a table's entry that exists, or a primitive that the encoder writes.
-fn writable(types: &Types, ty: Type) -> Result<(), Error> {
+/// The code of a type that the encoder writes: a primitive other than a float, or an entry of the table. An index
+/// is written as a signed number, so one above `i64::MAX` can't be: no table is that long.
+fn type_code(types: &Types, ty: Type) -> Result<i64, Error>
+    ensures { (z : _) → specs.type_code types.now ty ≡ Some z → result ≡ Ok z }
+{
     match ty {
         Type::At(index) => {
-            if index < types.entries.len() { Ok(()) } else { Err(Error::NoSuchValue) }
+            if index >= types.entries.len() {
+                return Err(Error::NoSuchValue);
+            }
+            let wide = index as u64;
+            if wide > i64::MAX as u64 {
+                return Err(Error::NoSuchValue);
+            }
+            Ok(wide as i64)
         }
         Type::Float32 | Type::Float64 => Err(Error::Unsupported),
-        _ => Ok(()),
+        Type::Null => Ok(-1),
+        Type::Bool => Ok(-2),
+        Type::Nat => Ok(-3),
+        Type::Int => Ok(-4),
+        Type::Nat8 => Ok(-5),
+        Type::Nat16 => Ok(-6),
+        Type::Nat32 => Ok(-7),
+        Type::Nat64 => Ok(-8),
+        Type::Int8 => Ok(-9),
+        Type::Int16 => Ok(-10),
+        Type::Int32 => Ok(-11),
+        Type::Int64 => Ok(-12),
+        Type::Text => Ok(-15),
+        Type::Reserved => Ok(-16),
+        Type::Empty => Ok(-17),
+        Type::Principal => Ok(-24),
     }
 }
 
 /// A message of the arguments `nodes` of `values`, of the types `arguments` of `types`.
-pub fn encode(types: &Types, arguments: &[Type], values: &Values, nodes: &[usize]) -> Result<Vec<u8>, Error> {
+pub fn encode(types: &Types, arguments: &[Type], values: &Values, nodes: &[usize]) -> Result<Vec<u8>, Error>
+    ensures message {
+        (hb vb : List ℕ) (cost : ℕ) → length nodes.now ≡ length arguments.now
+          → specs.header_bytes types.now arguments.now ≡ Some hb
+          → specs.args_from types.now arguments.now values.now nodes.now 0 (length arguments.now) ≡ Some (vb, cost)
+          → result ≡ Ok (hb ++ vb)
+    }
+{
     if arguments.len() != nodes.len() {
         return Err(Error::Missing);
     }
@@ -1295,14 +1621,14 @@ pub fn encode(types: &Types, arguments: &[Type], values: &Values, nodes: &[usize
     while k < types.entries.len() {
         match types.entries.get(k) {
             Some(Entry::Opt(inner)) => {
-                writable(types, *inner)?;
+                let inner = type_code(types, *inner)?;
                 put_signed(&mut out, OPT);
-                put_signed(&mut out, code(*inner));
+                put_signed(&mut out, inner);
             }
             Some(Entry::Vec(inner)) => {
-                writable(types, *inner)?;
+                let inner = type_code(types, *inner)?;
                 put_signed(&mut out, VEC);
-                put_signed(&mut out, code(*inner));
+                put_signed(&mut out, inner);
             }
             Some(Entry::Record(first, count)) | Some(Entry::Variant(first, count)) => {
                 let opcode = match types.entries.get(k) {
@@ -1313,10 +1639,10 @@ pub fn encode(types: &Types, arguments: &[Type], values: &Values, nodes: &[usize
                 put_unsigned(&mut out, *count as u64);
                 let mut f = 0;
                 while f < *count {
-                    let field = types.field_at(*first + f)?;
-                    writable(types, field.ty)?;
+                    let field = types.field_at(*first, f)?;
+                    let ty = type_code(types, field.ty)?;
                     put_unsigned(&mut out, field.id as u64);
-                    put_signed(&mut out, code(field.ty));
+                    put_signed(&mut out, ty);
                     f += 1;
                 }
             }
@@ -1328,8 +1654,8 @@ pub fn encode(types: &Types, arguments: &[Type], values: &Values, nodes: &[usize
     let mut k = 0;
     while k < arguments.len() {
         if let Some(ty) = arguments.get(k) {
-            writable(types, *ty)?;
-            put_signed(&mut out, code(*ty));
+            let ty = type_code(types, *ty)?;
+            put_signed(&mut out, ty);
         }
         k += 1;
     }
@@ -1351,6 +1677,10 @@ fn largest(size: usize) -> u64 {
 
 fn put_value(types: &Types, ty: Type, values: &Values, node: usize, out: &mut Vec<u8>, depth: usize)
     -> Result<(), Error>
+    ensures writes {
+        (bs : List ℕ) (cost : ℕ) → specs.enc (65 - depth) types.now ty values.now node ≡ Some (bs, cost)
+          → (result ≡ Ok tt) × (out.new ≡ out.old ++ bs)
+    }
 {
     if depth > MAX_DEPTH {
         return Err(Error::TooDeep);
@@ -1389,11 +1719,11 @@ fn put_value(types: &Types, ty: Type, values: &Values, node: usize, out: &mut Ve
             let size = fixed_size(ty);
             // In range when the bits above the size are copies of the sign.
             let high = largest(size) >> 1;
-            let fits = if n >= 0 { n as u64 <= high } else { (!(n as u64)) <= high };
+            let fits = if n >= 0 { n as u64 <= high } else { (!n) as u64 <= high };
             if !fits {
                 return Err(Error::Range);
             }
-            put_little_endian(out, n as u64, size);
+            put_little_endian(out, n.cast_unsigned(), size);
             Ok(())
         }
         (Shape::Primitive(Type::Text), Value::Text(_, _)) => {
@@ -1442,7 +1772,7 @@ fn put_value(types: &Types, ty: Type, values: &Values, node: usize, out: &mut Ve
             }
             let mut k = 0;
             while k < count {
-                let field = types.field_at(first + k)?;
+                let field = types.field_at(first, k)?;
                 let item = values.item(node, k).ok_or(Error::NoSuchValue)?;
                 put_value(types, field.ty, values, item, out, depth + 1)?;
                 k += 1;
@@ -1453,7 +1783,7 @@ fn put_value(types: &Types, ty: Type, values: &Values, node: usize, out: &mut Ve
             if case >= count {
                 return Err(Error::Mismatch);
             }
-            let field = types.field_at(first + case)?;
+            let field = types.field_at(first, case)?;
             put_unsigned(out, case as u64);
             put_value(types, field.ty, values, item, out, depth + 1)
         }

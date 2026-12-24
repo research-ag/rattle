@@ -8,7 +8,7 @@ load("//bazel:rules.bzl", "rattle_library")
 rattle_library(
     name = "ledger_core",
     const_eval = True,
-    visibility = ["//tools/wasm/canisters:__pkg__"],
+    visibility = ["//tools/wasm/canisters:__subpackages__"],
     deps = ["//library/std"],
 )
 
@@ -18,6 +18,6 @@ rattle_library(
     const_eval = True,
     proofs = [],
     proved = False,
-    visibility = ["//tools/wasm/canisters:__pkg__"],
+    visibility = ["//tools/wasm/canisters:__subpackages__"],
     deps = ["//library/std"],
 )

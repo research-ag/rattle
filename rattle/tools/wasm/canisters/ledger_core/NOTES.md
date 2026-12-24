@@ -1,19 +1,33 @@
 # The ICRC-1 ledger's core
 
 `ledger_core` is the part of the ICRC-1 ledger (`../icrc1_ledger.rt`) that keeps the balances and decides
-requests. It is proved to keep the ledger's rules: the supply is the sum of the balances, a request moves exactly
-the amount and the fee, every other balance stays as it was, and a refused request changes nothing. A request is
-judged under the rules that the book was opened with, and the kind that it is carried out as is the one that this
-judgement gave. The canister
-around it reads Candid, keeps the state in a static, looks for duplicates and answers, and isn't proved.
+transfers. It is proved to keep the ledger's rules: the supply is the sum of the balances, a transfer moves exactly
+the amount and the fee, every other balance stays as it was, and a refused transfer changes nothing. Since S1 (see
+"A whole transfer") one function, `transfer`, decides a transfer whole, in the order of the shell before it: the
+memo, the time, the rules, a duplicate, then the balances; and it gives the index and records the transfer. The
+canister around it reads Candid, keeps the state in a static, gives the core the caller and the time, and answers,
+and isn't proved.
 
 The crate is proved (the default), `#![total]`, with `//library/std` as its only dep. It has no `unsafe`, no axiom
 and no unproved module. It keeps the balances in `std::collections::BTreeMap<[u8; 62], u64>`, as the probe of
-`../NOTES-maps.md` chose.
+`../NOTES-maps.md` chose, and the recent transfers in a `BTreeMap<BoxSlice<u8>, (u64, u64)>`.
 
 ## What it offers
 
-| Item | What |
+Since S1 the public surface is this; the rest of the table below is private, and `Order`, `Kind`, `classify` and
+`carry_out` are what `transfer` is built of.
+
+| Public item | What |
+|---|---|
+| `Ledger` | The book, the number of transactions so far, and the recorded transfers. `Ledger::empty()` is `const`, for the shell's static; `Ledger::open(rules)` has no balances and no transactions. |
+| `Request` | A transfer as it was asked for: the caller, `from_subaccount`, `to`'s owner and subaccount, the amount, the fee, the memo and `created_at_time` as they came, and the keys of the two accounts (`from`, `to`). Its fields are private (S2): only `Request::new` makes one, and it makes the two keys from the fields with `key_of`. |
+| `Request::new(caller, from_subaccount, to_owner, to_subaccount, amount, fee, memo, created_at_time)` | The request, or `None` if an account has no key (`specs.request_of`). |
+| `key_of(owner, subaccount)`, `account_of(key)` | An account's key, or `None`; and the owner and subaccount (32 zeros if there was none) that a key holds (S2). |
+| `transfer(ledger, request, now)` | The index of the transfer, or why it is refused (`Refused`). The only function that changes a `Ledger`. |
+| `balance_in`, `supply_in`, `fee_in`, `minter_in` | A key's balance, the supply, the fee and the minting account's key. |
+| `Rules`, `Refused`, `KEY`, `MAX_OWNER`, `SUBACCOUNT`, `WINDOW`, `DRIFT`, `MAX_MEMO` | The argument of `open`; the refusals; the size of a key, of an owner at most and of a subaccount; the window and the drift in nanoseconds; the longest memo. |
+
+| Item (private since S1) | What |
 |---|---|
 | `Book` | The balances, the supply and the rules, under the invariant `specs.total balances ≡ supply`. `Book::open(rules)` gives an empty book under these rules; `Book::empty()` is `const`, for the shell's static, with a fee of 0 and an all-zero minting account. No function changes a book's rules. |
 | `Rules` | The fee and the minting account's key, the argument of `Book::open`. |
@@ -190,6 +204,9 @@ Each of these wrong bodies is refused by the build:
 
 ## The shell
 
+This section is the shell as it was before S1. Since S1 it calls only `Ledger::empty`, `Ledger::open`, `transfer`
+and the four reads, and `init` mints through `transfer`.
+
 `../icrc1_ledger.rt` holds a `Book` in place of its accounts table, supply, fee and minting account. `init` opens
 it with the install argument's rules, `Book::open(Rules { fee, minter })`, then mints each initial balance as a
 request from the minting account: `classify(book, minter, key, amount, None)`, then `carry_out`. A transfer keeps its
@@ -278,6 +295,267 @@ It was dropped because the shell is unproved, so the thread local buys nothing t
 becomes relevant again when the shell is to be proved: `State` holds a `RefCell` in an `unsafe impl Sync`, which a
 proved crate can't use.
 
+S3 brings it back, in a box, for about 3,000 instructions instead of 14,000 (below).
+
+## A whole transfer (S1)
+
+`transfer(ledger: &mut Ledger, request: &Request, now: u64) -> Result<u64, Refused>` decides a transfer and carries
+it out. Its contract is `specs.Transferred ledger.old ledger.new request now result`, which says, in this order:
+
+1. `screen`: a memo longer than 32 bytes is `MemoTooLong`; then, with a `created_at_time`, `TooOld` if it is
+   before `now` by more than `WINDOW + DRIFT`, `CreatedInFuture(now)` if it is after `now` by more than `DRIFT`;
+   then the refusals of `classify`, under the book's rules. Any of these leaves the ledger as it was (`new ≡ old`).
+2. With a `created_at_time`, a transfer whose identity (below) is recorded with a time still in the window is
+   `Duplicate(index)`, with the recorded index, and the ledger is as it was.
+3. `NoIndexLeft` if the count is already `2^64 - 1`, and the ledger is as it was. This is new: the count's `+ 1`
+   needs the bound, and the shell before it would have trapped there. It can't happen in practice. The shell answers
+   it as `GenericError` 4.
+4. The book carries the order out (`specs.Carried`, as before), with the rules unchanged. If it refuses
+   (`InsufficientFunds`, `SupplyOverflow`), the count and the records are as they were; the book is as `Carried`
+   says, which for a refusal is unchanged.
+5. Otherwise the result is `Ok(count)`, the count is one higher, and, with a `created_at_time`, the record of the
+   identity is `(time, index)`, and every other record that was in the window at `now` is still there.
+
+Pruning: only a transfer that is carried out with a `created_at_time` prunes, and it drops records from the front,
+the oldest first, while they are out of the window. The contract promises that every record in the window stays
+with its time and index (`specs.Kept`); it says nothing of records out of the window, which may or may not be
+dropped. A refused transfer changes nothing at all, so the contract is stronger here than "except pruning".
+
+The identity of a transfer (`specs.identity`) is the bytes of: `created_at_time`, 8 bytes big-endian; the caller;
+`from_subaccount`; `to.owner`; `to.subaccount`; the amount; the fee; the memo, each as it came. A field of bytes is
+its length in 8 bytes then the bytes, an optional one 0 or 1 and the field, an optional number 0 or 1 and 8 bytes.
+The time comes first so that the map's order is the order of the times, and pruning from the front drops the
+oldest. A missing subaccount and one of 32 zeros differ here, though the accounts' keys are the same: this is the
+fix of D1 (`../NOTES-deploy.md`), where the shell compared the normalized keys and DFINITY's suite failed
+`icrc1:tx_deduplication`. Balances keep the normalized keys. That the identity is injective is S2's (`proofs/Identity.antt`).
+
+A duplicate's record has the same identity, so the same time, which passed `TooOld`: it is always in the window,
+and pruning never hides one.
+
+The initial balances are mints through `transfer`, without a time, from the minting account's owner and subaccount
+as the caller, at `now = 0`, so they take indices 0 to n-1 as before.
+
+Proofs: the tactic proves `screen`, the identity, the lookup and the loop of `prune` (invariant: `Kept` from entry
+to now; measure: the number of records) with `append-nil` and `append_assoc` added to the rule set. Two pieces are
+by hand: `proofs/Record.antt` (after pruning and an insert, the identity has the new record and every other record
+in the window is kept; from `lookup-inserted`, `text_total`, `key-same`) and `transfer-returns` in
+`proofs/Lib.antt` (a split on whether there is a record). No axiom, no unproved module.
+
+### The proofs bite (S1)
+
+Each of these, built as the only change, is refused:
+
+| Change | Refused at |
+|---|---|
+| The duplicate check after the balances changed | `transfer`'s `returns` (and its proof) |
+| The count not raised | the hand proof of `transfer-returns` |
+| Pruning before the transfer is decided | `transfer`'s `returns`: a refused transfer would change the records |
+| The memo checked after the time | `screen`'s `returns`, in the two time branches |
+
+The two time checks swapped is not a bite: one needs `time < now`, the other `time > now`, so at most one holds and
+the order can't be seen. The build accepts it, as it should.
+
+### Numbers (S1)
+
+Release, PocketIC 15.0.0, instructions per transfer, the same five transfers as before:
+
+| | 5 accounts | 10,000 accounts |
+|---|---|---|
+| Before (G2) | 256,944 / 258,514 / 261,475 / 261,475 / 258,514 | 260,594 / 263,233 / 267,172 / 267,172 / 263,233 |
+| S1 | 251,105 / 252,675 / 256,422 / 256,422 / 252,675 | 254,755 / 257,394 / 262,119 / 262,119 / 257,394 |
+
+A transfer without a time no longer builds the fields' bytes nor prunes: 5,000 to 5,800 fewer.
+
+A transfer with a `created_at_time`, after few and after 10,000 others with one in the window (each with its own
+memo), then the same transfer again, a duplicate:
+
+| | 3 recorded: new / duplicate | 10,000 recorded: new / duplicate |
+|---|---|---|
+| Before (hash table) | 303,177 / 289,808 | 306,553 / 295,302 |
+| S1 (map) | 296,777 / 285,023 | 317,563 / 304,592 |
+
+The map costs about 11,000 more at 10,000 records, where the table stayed flat; it is cheaper with few.
+
+Release module: 157,840 bytes (137,084 before). All of the growth is code: the code section goes from 134,323 to
+155,000 bytes and 111 to 124 functions, while the data section stays at about 2 KB. By attribution, not measured
+function by function: a second instance of std's `BTreeMap` (boxed-slice keys, `(u64, u64)` values: `get`,
+`insert`, `pop_first`, `first_key_value`, its drop) and the identity's `Vec` code, less the hash table it replaced.
+
+On the tip of S1: `bazel test //tools/wasm/...` 302 pass, `tests/check.sh` 388 ok, `canisters/check.sh` 1567 ok
+(1547 and the 5 new lines in four builds), DFINITY's suite 8/8 on the release module. The 143 ledger lines that
+were there pass unchanged in all four builds. Of the 5 new ones, 4 fail on the module before S1, as D1 did; the
+first, a plain transfer with a time, passes on both.
+
+## Keys, requests and records (S2)
+
+The keys move into the core, and a `Request` can only be made with keys that belong to its fields.
+
+- `key_of(owner: &[u8], subaccount: &Option<Vec<u8>>) -> Option<[u8; 62]>` ensures
+  `result ≡ specs.key_of owner subaccount`: the owner's size, its bytes, zeros up to 29 bytes, then the subaccount
+  or 32 zeros (`specs.packed`); none if the owner is longer than 29 bytes or the subaccount isn't 32.
+- `account_of(key) -> (Vec<u8>, Vec<u8>)` ensures it is `specs.account_of key`: the owner's bytes, as many as the
+  first byte says (at most 29), and the last 32 bytes.
+- `Request::new(..) -> Option<Request>` ensures `result ≡ specs.request_of ..`: none if either account has no key,
+  else the request with exactly these fields and `from ≡ key_of caller from_subaccount`,
+  `to ≡ key_of to_owner to_subaccount`. The fields are private, so `transfer` sees only such requests. The shell
+  rejects a `None` with its old text, "icrc1_transfer: a subaccount has to be 32 bytes".
+
+What the keys are, proved in `proofs/Keys.antt` (no contract was weakened; these are about the specs that the
+contracts give):
+
+| Lemma | Says |
+|---|---|
+| `key-none` | `key_of o s ≡ None` → the owner is longer than 29 bytes, or the subaccount (32 zeros if missing) isn't 32 |
+| `key-made` | the owner at most 29 and the subaccount 32 → `key_of o s ≡ Some (packed o (or_zeros s))` |
+| `key-injective` | `key_of o1 s1 ≡ Some k` and `key_of o2 s2 ≡ Some k` → `o1 ≡ o2` and `or_zeros s1 ≡ or_zeros s2` |
+| `key-same-account` | the converse: the same owner and `or_zeros` give the same key |
+| `account-of-key` | `key_of o s ≡ Some k` → `account_of k ≡ (o, or_zeros s)` |
+
+`proofs/Identity.antt` proves `identity-injective`: two requests whose numbers and lengths are below 2^64
+(`specs.Fits`, which every `Request` meets) with the same identity at the same or another time have the same
+time, caller, `from_subaccount`, `to_owner`, `to_subaccount`, amount, fee and memo. It peels the encoding from the
+left: a number by `of_big_endian (big_endian 8 n) ≡ n` (by `omega`), a field by its length, an option by its tag.
+The spec of the identity is now written nested from the right, which is the same list.
+
+The records gain the other direction (asked for by review): `specs.Recorded` says that for every key other than
+the new identity, a record found after the transfer was there before with the same time and index (`CameAt`), as
+well as that records in the window stay. `prune` ensures `specs.Pruned` (both directions), and its loop keeps it
+as its invariant. That a popped record can't hide another needs the keys to ascend, which `BTreeMap` states only in
+what some methods ensure, so the loop calls `len()` before each `pop_first` (one load). `Ledger::empty` now also
+ensures that every balance is 0.
+
+Lemma lines: `Keys.antt` 114, `Identity.antt` 73, and `Record.antt` from 33 to 86 for the other direction
+(`none-below`, `came-pop`, `pruned-step`, and `recorded`'s second half); `prune-loop-recent-preserved` in `Lib.antt`,
+5.
+
+The shell now makes every key through the core: `account_key` reads the owner and the subaccount and calls
+`ledger_core::key_of`; `account_value` (the minting account's reply) takes them back with `account_of`; its own
+`key_of` and `key_with` are gone, and `KEY` is the core's.
+
+### The proofs bite (S2)
+
+| Change | Refused at |
+|---|---|
+| `key_of` refuses an owner of exactly 29 bytes (`>=` for `>`) | `key_of`'s `returns` |
+| `account_of` takes the subaccount from byte 29 | `account_of`'s `returns` |
+| `Request::new` makes `to`'s key from the caller | `Request::new`'s `returns` |
+| The identity's fields without their length | `identity-injective` (and `field`) |
+| `prune` without the `len()` | the loop's proof: it has no `len` fact |
+
+### Numbers (S2)
+
+| | 5 accounts | 10,000 accounts |
+|---|---|---|
+| S1 | 251,105 / 252,675 / 256,422 / 256,422 / 252,675 | 254,755 / 257,394 / 262,119 / 262,119 / 257,394 |
+| S2 | 253,874 / 255,444 / 258,499 / 258,499 / 255,444 | 257,524 / 260,163 / 264,196 / 264,196 / 260,163 |
+
+| created_at_time | 3 recorded: new / duplicate | 10,000 recorded: new / duplicate |
+|---|---|---|
+| S1 | 296,777 / 285,023 | 317,563 / 304,592 |
+| S2 | 299,546 / 287,794 | 320,332 / 307,363 |
+
+About 2,000 to 2,800 more per transfer: the two keys are built in a `Vec` and copied into the array, where the
+shell wrote the array in place. Release module: 158,303 bytes (157,840 at S1).
+
+On the tip of S2: `bazel test //tools/wasm/...` 302 pass, `tests/check.sh` 388 ok, `canisters/check.sh` 1567 ok,
+DFINITY's suite 8/8. The 148 ledger lines pass unchanged in all four builds.
+
+## The state and the host, proved (S3)
+
+The canister's state and the host's two answers move into proved crates. What stays unproved is the Candid:
+`../icrc1_ledger.rt` reads a call's argument, calls one function of `ledger_canister`, and writes the reply.
+
+**`../host`** declares the three imports that the proved part calls, privately, each `safe` and `#[total]`, in a
+crate marked `#![total]` with no raw pointer. Their declarations are their contracts, and these are the only axioms:
+
+| Import | Declared as | Contract (an axiom) |
+|---|---|---|
+| `ic0.msg_caller_size` | `safe fn caller_size() -> usize` | total; any size |
+| `ic0.msg_caller_copy` | `safe fn caller_copy(target: &mut [u8; 29], offset: usize, size: usize)` | total at any arguments; writes some 29 bytes to `target`, nothing else |
+| `ic0.time` | `safe fn time_now() -> u64` | total; any time |
+
+The host traps when `size` passes the caller's end or the target's, so "total at any arguments" says more than it
+does; `host` calls `caller_copy` only with `size` at most 29 and at most the caller's size. The crate offers one
+thing, a `Message`: the caller's bytes and the time, in private fields, made only by `message()` from the imports'
+answers, and taken apart only by `parts`, which ensures it gives the two fields. `message()` is `None` if the
+caller is longer than 29 bytes, and ensures that a caller it gives is at most 29.
+
+**`../ledger_canister`** is marked `#![total]` and depends on `access`, `os`, `std`, `host` and the core. Its state,
+`Token` (name, symbol, decimals, the minting account as it came, and the core's `Ledger`), is in an
+`access::thread_local!` as `Option<Box<Token>>`, declared `#[uses(std::alloc::Global)]` because dropping it frees
+memory. Each function takes the box out with `replace(None)`, works on it, and puts it back; before `init` it takes a
+blank token (no name, fee 0, `Ledger::empty`). Its functions, one per method: `open` and `mint_initial` (install),
+`name`, `symbol`, `decimals`, `fee`, `supply`, `minter`, `balance`, and `transfer`. Every one is proved total, with
+the core's and `host`'s, by the default tactic.
+
+`transfer` takes the transfer's fields as they came and gets a `Message` from `host`; it hands both to
+`transfer_at`, whose contract is the stage's claim:
+
+```text
+transfer_at(ledger, message, from_subaccount, to_owner, to_subaccount, amount, fee, memo, created_at_time)
+  ensures specs.Handled ledger.old ledger.new
+            (request_of message.caller from_subaccount to_owner to_subaccount amount fee memo created_at_time)
+            message.time result
+```
+
+`Handled` is none with the ledger unchanged if `request_of` is none (an account without a key), and otherwise the
+core's `Transferred` for that request at `message.time`. So the request reaching the core has `from` the key of the
+message's caller and `from_subaccount`, every other field as handed in, and `now` the message's time. That the
+message's caller and time are the host's answers rests on the body of `message()`, nine lines, which is the only code that makes
+a `Message`, and on the imports' contracts; nothing models the host further (what the probe's notes call "a model of
+the message" would put the answers in ghost state, and add axioms).
+
+That is one of two places where the claim rests on reading short bodies rather than on a contract. The other is
+the thread local: what is proved of `transfer` and of the queries, which take the state out and put it back, is that
+they are total, nothing more. No contract says that `balance` gives the core's balance of the key, that `supply`
+gives the core's supply, or that `transfer` runs `transfer_at` on the state it took and puts that state back. A
+`transfer` that ran on a fresh ledger and put the old one back, or a `balance` that answered 0, would be accepted.
+A contract can't name the thread local's value today: `access`'s `replace` ensures nothing about the value it gives
+(the macro can't write a contract for the crate that uses it), so a proof sees any `Option<Box<Token>>` come out,
+and a function's contract has no way to speak of what is stored between calls. Closing this needs a thread local
+whose value has a ghost model that contracts can name, before and after a call, and `replace` ensuring that it
+swaps it; that is a change to `library/access` (or a proved cell of the canister's own over it), outside this
+work. Each of the ten bodies is three to six lines: take, one call to the core, put.
+
+The shell's `init`, queries and `icrc1_transfer` call these functions; it no longer has `ic0::State`, reads no caller
+or time, and builds no `Request`. It still uses `ic0` for the argument, the reply, rejects and traps. A caller longer
+than 29 bytes traps with "caller too long", as before.
+
+### The proofs bite (S3)
+
+| Change | Refused at |
+|---|---|
+| `transfer_at` hands the core the time 0 | `transfer_at`'s `returns` |
+| `transfer_at` swaps `from_subaccount` and `to_subaccount` | `transfer_at`'s `returns` |
+| `transfer` unwraps the caller instead of answering `NoCaller` | `unwrap-caller-allowed`, from `#![total]` |
+
+The first version took the caller and the time as two arguments of `transfer_at`, read from `host` by `transfer`,
+which has no contract: a `transfer` that passed 0 for the time would have been accepted (not built; `transfer` says
+nothing a proof could hold it to). That is why the two travel in a `Message` that only `host` makes.
+
+### Numbers (S3)
+
+| | 5 accounts | 10,000 accounts |
+|---|---|---|
+| S2 | 253,874 / 255,444 / 258,499 / 258,499 / 255,444 | 257,524 / 260,163 / 264,196 / 264,196 / 260,163 |
+| S3 | 256,830 / 258,393 / 260,671 / 260,671 / 258,393 | 260,476 / 263,108 / 266,364 / 266,364 / 263,108 |
+
+| created_at_time | 3 recorded: new / duplicate | 10,000 recorded: new / duplicate |
+|---|---|---|
+| S2 | 299,546 / 287,794 | 320,332 / 307,363 |
+| S3 | 302,144 / 290,341 | 322,938 / 309,918 |
+
+About 2,200 to 3,000 more per transfer. A `Token` held in the thread local by value cost about 14,600 more (268,503
+at 5 accounts): moving it in and out copies the whole state, and one extra take and put measured 12,704. In a box,
+the two moves are of a pointer. The release module is 163,482 bytes (157,424 at S2 with the CodeRabbit fixes; 159,374
+with the state unboxed). The modules over the crates built without proofs (`icrc1_ledger.unproved_core`, now over
+`ledger_canister.unproved` and `host.unproved` too) are the same bytes on both paths.
+
+
+On the tip of S3: `bazel test //tools/wasm/...` 302 pass (it builds, and so proves, `host` and `ledger_canister`),
+`tests/check.sh` 388 ok, `canisters/check.sh` 1591 ok, DFINITY's suite 8/8. The 148 ledger lines pass unchanged in
+all four builds.
+
 ## No balance of 0 is stored
 
 `carry_out` stored every balance it computed, so an emptied account kept an entry, and with a fee of 0 a caller
@@ -303,3 +581,232 @@ burn arm, the build refuses `invariant_of-book` for `carry_out`.
 
 16 more per transfer: the test of the value against 0. None of these transfers empties an account, so no `remove` is
 timed. The release module is 141,533 bytes (137,161 before): `BTreeMap::remove`'s code.
+
+## The three fixes on this branch
+
+The three CodeRabbit fixes of pull request 13 (an empty `vec empty` is a blob; refuse every method after an
+upgrade; no balance of 0 is stored) are carried over from `wasm-backend-icrc1-proved`. The second takes another
+shape here, since the state is `ledger_canister`'s thread local.
+
+**Before the fix, with the thread local empty** (after an upgrade, which replaces the memory and doesn't run
+`canister_init`): `take()` gave a blank token, and `put` stored it, so the first call installed it for good. Every
+query then answered from it: name and symbol empty, decimals 0, fee 0, supply 0, the minting account all zeros, every
+balance 0, the metadata from those. A transfer was judged under a fee of 0 and an all-zero minting account: of an
+amount of 0, it succeeded and took a fresh index; of more, it failed as `InsufficientFunds` with balance 0.
+
+**Now:** `take()` gives `NotReady` for an empty thread local, and stores nothing. Every function of `ledger_canister`
+but `open` answers `NotReady` then and changes nothing: the queries give `Result<_, NotReady>`, `balance` gives
+`Result<Option<u64>, NotReady>`, `mint_initial` gives `InitError::NotReady` and `transfer` gives
+`Transfer::NotReady`. `ready()` says whether the state is there. The shell rejects with "the ledger is not
+initialized: an upgrade clears its state, reinstall it" for each, after decoding the argument for `icrc1_balance_of`
+and `icrc1_transfer`, and before for the queries without arguments, which ask `ready()` first, so that
+`icrc1_supported_standards`, which reads no state, refuses too. The cases upgrade `L2` with its own module and see a
+query, a balance and a transfer refused.
+
+A first version also asked `ready()` before decoding a transfer: that is a second take and put of the state, and it
+cost 2,460 more per transfer, for nothing that the answer of `transfer` doesn't already say. It is gone.
+
+| | 5 accounts | 10,000 accounts |
+|---|---|---|
+| S3 | 256,830 / 258,393 / 260,671 / 260,671 / 258,393 | 260,476 / 263,108 / 266,364 / 266,364 / 263,108 |
+| with the fixes | 257,419 / 258,982 / 261,260 / 261,260 / 258,982 | 261,065 / 263,697 / 266,953 / 266,953 / 263,697 |
+
+| created_at_time | 3 recorded: new / duplicate | 10,000 recorded: new / duplicate |
+|---|---|---|
+| S3 | 302,144 / 290,341 | 322,938 / 309,918 |
+| with the fixes | 302,733 / 290,914 | 323,527 / 310,491 |
+
+589 more per transfer: the test against 0 in `set` and the `Result` that each answer now carries. The release
+module is 166,865 bytes (163,482 at S3), most of it `BTreeMap::remove`. The modules over the crates built without
+proofs are the same bytes on both paths; DFINITY's suite passes 8/8; the 156 ledger lines pass in all four builds.
+
+
+On this tip: `bazel test //tools/wasm/...` 302 pass, `tests/check.sh` 388 ok, `canisters/check.sh` 1631 ok.
+
+## Candid, proved total (S4a)
+
+The Candid crate moves from `../candid.rt` to `../candid/`, a proved crate marked `#![total]`, with `//library/alloc`
+as its only dep and a twin `candid.unproved` without proofs; `:candid` in `../BUILD.bazel` is an alias of it, and
+`icrc1_ledger.unproved_core` now takes `candid.unproved`. Total means that no input, of any length or content, makes
+a function trap, panic, overflow, index out of bounds or loop for ever: each loop has a measure, each recursive
+function a size, and every `+`, `-`, `<<`, `as` and index is a goal that is proved. The claim is only that; what the
+decoder gives and what the encoder writes is S4b. The crate has no axiom, no `unsafe` and no unproved part.
+
+**What it took.** 38 loops, in 80 functions, each with an invariant (most say that the counter stays at most its bound) and a
+measure; sizes for the five recursive functions, which all count the depth down from `MAX_DEPTH`: `skip` and
+`put_value` 65 − depth, and `decode`, `decode_opt` and `attempt`, which call one another in that order at one depth
+and `attempt` calls `decode` one level deeper, 3 × (65 − depth) + 2, + 1 and + 0. Four contracts on private
+functions: `byte` ensures that a byte it gives moved `at` by one within the input, and kept the input
+(`skip_number`'s measure is the bytes left); `fixed_size` ensures at most 8; `put_little_endian` requires a size of
+at most 8; `decode_opt` and `attempt` require a depth of at most 64, which `decode` has checked before it calls
+them. The default tactic proves every goal: there is no proof by hand.
+
+**What changed in the code**, each giving the same answer for every input:
+
+- Sums of an index and an offset that nothing bounds (`first + k` of a record's or variant's fields in `find`,
+  `item` and seven callers of `field_at`, which now takes the two apart; `i + k` in `is_utf8`) use `checked_add`. A
+  sum past `usize::MAX` gave an index out of every vector, so `None` or `NoSuchValue` as before.
+- Bit casts between `u64` and `i64` use `cast_signed` and `cast_unsigned`, which `as` stood for; an `as` is a goal
+  that the value fits. `!(n as u64)` of a negative `n` is `(!n) as u64`, the same number. `as u8` of a wider value
+  takes `& 0xff` first.
+- `writable` and `code` are one function, `type_code`: `code` cast a table's index to `i64`, which needn't fit, and
+  every caller ran `writable` just before it. An index above `i64::MAX` is refused with `NoSuchValue`; no table has
+  that many entries.
+- The two closures of `map_err(|_| Error::BadType)` are two methods, `wire_shape` and `wire_field`.
+- `add_fields`' insertion sort starts at `first`, not `first + 1`: the first pass moves nothing, and `len + 1`
+  can't be shown to fit. `arguments` reads `self.arguments.len()` once before its second loop. The sign extension
+  of `int8` to `int32` tests `bits > 0` before `bits - 1`; `fixed_size` gives at least 1 there, which its contract
+  doesn't say.
+
+### The proofs bite (S4a)
+
+| Change | Refused at |
+|---|---|
+| `find` indexes `first + k` again | `impl-Types-find`: `first + k` may overflow |
+| `skip` without its depth check | `impl-Decoder-skip`: its size doesn't go down |
+| `put_unsigned` shifts by 0 instead of 7 | `put_unsigned`: the measure doesn't go down |
+| `signed` gives `value as i64` | `impl-Decoder-signed`: the cast needn't fit |
+| `wire_shape` unwraps instead of answering `BadType` | `impl-Decoder-wire_shape`: `#![total]` |
+
+### Numbers (S4a)
+
+| | 5 accounts | 10,000 accounts |
+|---|---|---|
+| with the fixes | 257,419 / 258,982 / 261,260 / 261,260 / 258,982 | 261,065 / 263,697 / 266,953 / 266,953 / 263,697 |
+| S4a | 252,750 / 254,313 / 256,591 / 256,591 / 254,313 | 256,396 / 259,028 / 262,284 / 262,284 / 259,028 |
+
+| created_at_time | 3 recorded: new / duplicate | 10,000 recorded: new / duplicate |
+|---|---|---|
+| with the fixes | 302,733 / 290,914 | 323,527 / 310,491 |
+| S4a | 297,698 / 285,946 | 318,492 / 305,523 |
+
+4,669 fewer per transfer, and 4,968 to 5,035 fewer with `created_at_time`, which decodes one more field. Not taken
+apart; the code that changed in the path of a transfer is the two closures, now methods, and `field_at`, called for
+each of the argument's fields. The release module is 167,065 bytes (166,865 before).
+The modules over the crates built without proofs (`icrc1_ledger.unproved_core`, now over `candid.unproved` too) are
+the same bytes on both paths.
+
+On the tip of S4a: `bazel test //tools/wasm/...` 302 pass (it builds, and so proves, `candid`), `tests/check.sh` 388
+ok, `canisters/check.sh` 1631 ok, DFINITY's suite 8/8. The 156 ledger lines pass unchanged in all four builds.
+
+## Candid: the numbers read back (S4b1)
+
+The first step of S4b, decode(encode(v)) = v: every reader of a number inverts its writer. `specs/Lib.antt` says what
+the bytes are, and the contracts say that the writers append exactly them and that the readers, at a position where
+they are, give the number back and move past them:
+
+| Bytes (`specs/Lib.antt`) | Writer ensures | Reader ensures, if `drop at input` starts with them |
+|---|---|---|
+| `uleb n`: unsigned LEB128 | `put_unsigned`: `out.new ≡ out.old ++ uleb value` | `unsigned`: `Ok v` for every `v < 2 ^ 64`; `size`: `Ok n` for a count `n ≤ length input` |
+| `sleb z`: signed LEB128, by the sign | `put_signed`: `out.new ≡ out.old ++ sleb value` | `signed`: `Ok z` for every `z` in `i64` (`fits64`) |
+| `le size n`: `size` bytes, least significant first | `put_little_endian`: `out.new ≡ out.old ++ le size value` | `little_endian`: `Ok v` for every `v < 2 ^ (8 size)`, `0 < size ≤ 8` |
+| `uleb (length bs) ++ bs` | `put_bytes` | `size`, then `take` and `part`; `counted-bytes` joins them |
+
+Each reader also ensures `at` moves on by the length of the bytes, and the input stays. `byte()` now says which byte it
+gives (`ensures reads`), `take()` and `part()` what they give.
+
+What it took: 924 lines of AnTT, 59 lemmas in `proofs/Leb.antt` and `proofs/Sleb.antt` and 18 answers to goals in
+`proofs/Lib.antt`, and new invariants for the loops of `put_unsigned`, `put_signed`, `put_little_endian`,
+`put_bytes`, `unsigned`, `signed` and `little_endian`. The readers' invariants hold the number still to read
+(`v / 2 ^ shift`, `floor_div z (2 ^ shift)`) and what the bits read so far come to (`value + v / 2 ^ shift * 2 ^ shift ≡
+v`, `value ≡ modulo z (2 ^ shift)`, `value ≡ v / 2 ^ (8 i)`). Signed LEB128 is the long one: the first byte of `sleb z` is
+`modulo z 128` for both signs, one byte takes `modulo` and `floor_div` from `s` bits to `s + 7`
+(`mod-split`: `m % 2 ^ (s + 7) ≡ m % 2 ^ s + m / 2 ^ s % 128 * 2 ^ s`), the last byte sets the bits above it to ones
+when the number is negative, and at shift 63 only the sign is left.
+
+No code changed: only contracts, a `0 < size` hypothesis in `little_endian`'s (`take(0)` past the end refuses, and every
+fixed size is 1 to 8 bytes), and a count's bound `n ≤ length input` in `size`'s. No axiom.
+
+The proofs bite. Each of these is refused:
+
+| Change | Refused in |
+|---|---|
+| `uleb` stops below 127, not 128 | `put_unsigned` |
+| `sleb_pos` stops below 65, not 64 | `put_signed` |
+| `le` takes the second byte first | `put_little_endian` |
+| `unsigned` refuses a top bit of 1 at shift 63 (`low > 0`) | `unsigned`, on the bit |
+| `signed` extends the sign only below shift 63, not 64 | `signed`, at shift 56 to 63 |
+| `signed` puts the sign at bit 62 | `signed` |
+| `little_endian` shifts by 7 | `little_endian` |
+| `put_bytes` skips the first byte | `put_bytes` |
+
+(the two code bites on `unsigned` and `signed` with their goals' names carried over, so that the proof, not a name,
+refuses them)
+
+The ledger's modules over the crates built without proofs are the same bytes on both paths, as before.
+
+On the tip of S4b1: `bazel test //tools/wasm/...` 302 pass, `tests/check.sh` 388 ok, `canisters/check.sh` 1631 ok,
+DFINITY's suite 8/8.
+
+## Candid: tables, values and the Account read back (S4b2)
+
+The second step of S4b: a whole message is read back. `specs/Lib.antt` says what a message's bytes are, from the
+table of types and the values as trees over node indices:
+
+- `enc fuel types ty values node`: the bytes of the value at `node`, and its cost (the values the decoder makes for
+  it), by the shape of `ty`, for four kinds so far: a principal, a blob (`vec nat8`), an option and a record. For
+  every other kind `enc` is `None`, and every contract below, which holds under `enc … ≡ Some` or `args_from … ≡ Some`,
+  says nothing of it: null, bool, nat, int, the fixed-width numbers, text, a vector other than a blob, a variant,
+  reserved and empty;
+- `header_bytes types args`: `DIDL`, the table's entries (`entries_from`, with each record's or variant's fields by
+  `fields_from`) and the arguments' codes (`codes_from`);
+- `args_from types args values nodes`: the arguments' bytes, each by `enc 65`.
+
+The writers ensure they write exactly these: `put_value` writes `enc`'s bytes, and `encode` gives
+`Ok (header_bytes ++ args_from)`. The readers ensure, at a position where these bytes are, that they read them back:
+
+| Reader | Ensures, if the bytes are there |
+|---|---|
+| `decode` | on a wire type equal to the wanted one, a node whose value `enc` writes as the same bytes, at the same cost, within the budget; the values only grow |
+| `type_ref`, `fields`, `header` | on a `Readable` table: the table and the argument types as they were written |
+| `Decoder::new` | a decoder past the header, holding them; a budget of 4 values a byte plus 1024, for inputs up to 16 MiB |
+| `arguments` | when the wire's types are the expected ones: nodes written as the same argument bytes, and no byte left |
+
+`Readable` says what the decoder's checks need of a table: each record's and variant's fields follow those of the
+entries before it, and their ids rise and have 32 bits. The builders keep a table `Readable`: `opt`, `vec` and `blob`
+always, `record` and `variant` when the ids they are given are distinct, since `add_fields` now ensures that it
+appends the fields sorted (the insertion sort is proved: every field up to `k` but the moving one rises, and the
+moving one is below those after it; `proofs/Sort.antt` has what a swap does). `hash` ensures it computes `hash_of`,
+and `field` that it makes the field so named; `proofs/Ledger.antt` computes the hashes of the names of each of the
+ledger's records and variants (Account, TransferArg, TransferError and its GenericError, the result, InitArgs, the
+metadata value, the standard) and shows them distinct, whatever the fields' types. The ledger's table is made only by
+these builders, from those fields and from positions 0 and 1.
+
+`round_trip` in `candid/round_trip/` joins the contracts: on a `Readable` table, values written by `encode` and read
+back by `Decoder::new` and `arguments` are written as the same bytes, at the same cost (for messages up to 16 MiB within
+the budget). For an Account, the values read back are written as the same owner's principal and the same subaccount,
+if any; that the getters the shell reads them with (`Values::field`, `principal`, `blob`, the option) give them back
+is left for S4b3. It is a crate of
+its own: in `candid` it gave `encode`, `Decoder::new` and `arguments` a second caller, and the ledger's module, which
+calls them once, came out 194 bytes smaller from other inlining. No canister depends on it.
+
+**What is not covered.** The kinds that `enc` leaves out, above: of the ledger's types only Account is covered, not
+TransferArg (its `nat` amount, `opt nat` fee and `opt nat64` time), the result and TransferError, InitArgs, the metadata
+value or the standards. The budget, `cost ≤ length * 4 + 1024`, is a hypothesis of `round_trip`, not shown from the
+message. And `round_trip` gives values written as the same bytes; that they are the same values needs the getters.
+
+**What it took.** 4,909 lines of AnTT and contracts: 66 lemmas in `proofs/Header.antt`, `Sort.antt`, `Build.antt`
+and `Ledger.antt`, more in `Tables.antt`, 93 answers to goals in `proofs/Lib.antt`, and 46 new contracts. No axiom. The
+shell is not proved, so that it builds its table from these calls is read from `interface`, not checked.
+
+**What changed in the code:** nothing in `candid` but contracts; `round_trip` is new code in its own crate. Hypotheses
+in the contracts, each a fact of every use: the table is `Readable`, the ids a record is given are distinct, the
+message is at most 16 MiB and its cost within the budget, and `decode` is called on equal wire and wanted types.
+
+The proofs bite. Each of these is refused:
+
+| Change | Refused in |
+|---|---|
+| `add_fields` sorts down (`<` for `>`) | `add_fields` |
+| `add_fields` never moves a field to `first` | `add_fields` |
+| `hash` multiplies by 224 | `hash` |
+| `id_at` gives 1 past the end | `id_at` |
+| `Decoder::new` leaves out the 1024 spare values | `Decoder::new` |
+| `header` checks for `DIDM` | `header` |
+| `arguments` decodes at depth 1 | `arguments` |
+
+The ledger's modules over the crates built without proofs are the same bytes on both paths; the module is 425,882
+bytes, as at S4b1.
+
+On the tip of S4b2: `bazel test //tools/wasm/...` 302 pass, `tests/check.sh` 388 ok, `canisters/check.sh` 1631 ok,
+DFINITY's suite 8/8.

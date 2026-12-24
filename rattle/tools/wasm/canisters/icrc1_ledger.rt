@@ -45,266 +45,29 @@
 //! subaccount exactly 32. Amounts, balances and the supply are `u64`s: a `nat` that doesn't fit is rejected, and a
 //! mint that would make the supply overflow is a `GenericError`.
 //!
-//! The balances, the supply and the rules of a transfer are the proved crate `ledger_core`'s: it says what a request
-//! is or why it is refused, under the rules that the book was opened with, and it is the only code that changes a
-//! balance, by carrying out an order that only it can make. The initial balances are mints that it judges like any
-//! other, so the minting account can't have one. This file reads requests, keeps the state, looks for duplicates and
-//! answers.
+//! A transfer is decided and carried out whole by the proved crate `ledger_core`, in one call: the memo, the time,
+//! the rules, a duplicate, then the balances, in that order. It holds the balances, the supply, the number of
+//! transactions and the recent transfers with a `created_at_time`, and it is the only code that changes them. Two
+//! transfers are the same when the caller and every field of the argument are equal as they came: a subaccount left
+//! out and one of 32 zeros are the same account but not the same transfer. The initial balances are mints that it
+//! judges like any other, so the minting account can't have one.
 //!
-//! The ledger keeps its balances and the transfers that a duplicate is looked for among in its heap, so an upgrade
-//! loses them: this backend has no stable memory yet. The transfers with a `created_at_time` are found through a
-//! hash table; they are kept in the order they were made and dropped from the front once out of the window, so that
-//! a lookup takes about the same time however many there are.
+//! The state, the caller and the time are in the proved crate `ledger_canister`, which keeps the state in a thread
+//! local and has one total function for each method; it reads the caller and the time from the host itself, through
+//! the proved imports of `host`. This file only reads a call's Candid, calls that one function, and writes the
+//! answer.
+//!
+//! The ledger keeps all of it in its heap, so an upgrade loses it: this backend has no stable memory yet. The
+//! recent transfers are in a map in the order of their times, and dropped from the front once out of the window.
 
-use alloc::vec::Vec;
+use std::vec::Vec;
 use candid::{Decoder, Type, Types, Values, field, position};
 use heap::Heap;
-use ic0::State;
-use ledger_core::{Book, Refused, Rules};
+use ledger_canister::{InitError, NotReady, Transfer};
+use ledger_core::Refused;
 
 #[global_allocator]
 static HEAP: Heap = Heap;
-
-const SUBACCOUNT: usize = 32;
-/// An account as a key: the owner's size, its bytes padded to 29, and the subaccount, zeros if there is none.
-const KEY: usize = 1 + ic0::MAX_PRINCIPAL + SUBACCOUNT;
-const NANOS_PER_SECOND: u64 = 1_000_000_000;
-/// How long a transfer with `created_at_time` is looked for among others, and how far clocks may differ.
-const WINDOW: u64 = 24 * 60 * 60 * NANOS_PER_SECOND;
-const DRIFT: u64 = 60 * NANOS_PER_SECOND;
-const MAX_MEMO: usize = 32;
-
-#[derive(Drop)]
-struct Ledger {
-    name: Vec<u8>,
-    symbol: Vec<u8>,
-    decimals: u64,
-    book: Book,
-    /// The number of transactions so far, the initial mints included: the next one's index.
-    count: u64,
-    recent: Recent,
-    /// Whether `canister_init` has set the ledger up. An upgrade replaces the memory and doesn't run it, so the
-    /// ledger is then back at `empty` with this false, and refuses every method.
-    ready: bool,
-}
-
-impl Ledger {
-    const fn empty() -> Ledger {
-        Ledger {
-            name: Vec::new(),
-            symbol: Vec::new(),
-            decimals: 0,
-            book: Book::empty(),
-            count: 0,
-            recent: Recent::empty(),
-            ready: false,
-        }
-    }
-}
-
-/// FNV-1a, 64 bits.
-fn hash(bytes: &[u8]) -> u64 {
-    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    let mut i = 0;
-    while i < bytes.len() {
-        if let Some(byte) = bytes.get(i) {
-            h ^= *byte as u64;
-            h = h.wrapping_mul(0x0000_0100_0000_01b3);
-        }
-        i += 1;
-    }
-    h
-}
-
-/// The fewest slots of a table.
-const LEAST_SLOTS: usize = 16;
-
-/// Whether a table of `slots` slots is too full for one more of `used`: more than three quarters.
-fn too_full(used: usize, slots: usize) -> bool {
-    used >= slots / 4 * 3
-}
-
-/// The slots of a table for `count` entries: a power of two at least twice `count`, all empty.
-fn empty_slots(count: usize) -> Vec<usize> {
-    let mut size = LEAST_SLOTS;
-    while size / 2 < count {
-        size *= 2;
-    }
-    let mut slots = Vec::new();
-    let mut k = 0;
-    while k < size {
-        slots.push(0);
-        k += 1;
-    }
-    slots
-}
-
-/// Puts `entry` in the first empty slot from the one its hash names. The table has an empty slot.
-fn place(slots: &mut Vec<usize>, h: u64, entry: usize) {
-    let mask = slots.len() - 1;
-    let mut i = (h as usize) & mask;
-    loop {
-        match slots.get_mut(i) {
-            Some(slot) if *slot == 0 => {
-                *slot = entry + 1;
-                return;
-            }
-            Some(_) => i = (i + 1) & mask,
-            None => return,
-        }
-    }
-}
-
-/// Whether a transfer with this `created_at_time` is out of the window at `now`, so that none can be its duplicate.
-fn expired(time: u64, now: u64) -> bool {
-    time < now && now - time > WINDOW + DRIFT
-}
-
-/// The transfers with `created_at_time` that a new one may duplicate, in the order they were made: their fields as
-/// bytes, their times and indices. Those before `head` are out of the window. A hash table of the fields finds them:
-/// its slots hold an entry's position plus one, or 0 when empty, and `used` is the number of full slots.
-#[derive(Drop)]
-struct Recent {
-    bytes: Vec<u8>,
-    starts: Vec<usize>,
-    lengths: Vec<usize>,
-    times: Vec<u64>,
-    indices: Vec<u64>,
-    head: usize,
-    slots: Vec<usize>,
-    used: usize,
-}
-
-impl Recent {
-    const fn empty() -> Recent {
-        Recent {
-            bytes: Vec::new(),
-            starts: Vec::new(),
-            lengths: Vec::new(),
-            times: Vec::new(),
-            indices: Vec::new(),
-            head: 0,
-            slots: Vec::new(),
-            used: 0,
-        }
-    }
-
-    fn fields(&self, entry: usize) -> Option<&[u8]> {
-        let start = *self.starts.get(entry)?;
-        let length = *self.lengths.get(entry)?;
-        self.bytes.get(start..start + length)
-    }
-
-    /// The index of an earlier transfer with these fields within the window, if there is one.
-    fn duplicate(&self, fields: &[u8], now: u64) -> Option<u64> {
-        if self.slots.is_empty() {
-            return None;
-        }
-        let mask = self.slots.len() - 1;
-        let mut i = (hash(fields) as usize) & mask;
-        loop {
-            match self.slots.get(i) {
-                Some(slot) if *slot != 0 => {
-                    let entry = *slot - 1;
-                    if entry >= self.head && !expired(*self.times.get(entry)?, now) && self.fields(entry) == Some(fields)
-                    {
-                        return self.indices.get(entry).copied();
-                    }
-                    i = (i + 1) & mask;
-                }
-                _ => return None,
-            }
-        }
-    }
-
-    /// Drops the transfers at the front that are out of the window, and once they are half of all, keeps only the
-    /// others.
-    fn prune(&mut self, now: u64) {
-        while self.head < self.times.len() {
-            match self.times.get(self.head) {
-                Some(time) if expired(*time, now) => self.head += 1,
-                _ => break,
-            }
-        }
-        if self.head > 0 && self.head * 2 >= self.times.len() {
-            self.compact();
-        }
-    }
-
-    /// Keeps only the transfers from `head` on, and makes the table again for them.
-    fn compact(&mut self) {
-        let mut bytes = Vec::new();
-        let mut starts = Vec::new();
-        let mut lengths = Vec::new();
-        let mut times = Vec::new();
-        let mut indices = Vec::new();
-        let mut entry = self.head;
-        while entry < self.times.len() {
-            if let (Some(fields), Some(time), Some(index)) =
-                (self.fields(entry), self.times.get(entry), self.indices.get(entry))
-            {
-                starts.push(bytes.len());
-                lengths.push(fields.len());
-                copy_append(&mut bytes, fields);
-                times.push(*time);
-                indices.push(*index);
-            }
-            entry += 1;
-        }
-        self.bytes = bytes;
-        self.starts = starts;
-        self.lengths = lengths;
-        self.times = times;
-        self.indices = indices;
-        self.head = 0;
-        self.rebuild(self.times.len());
-    }
-
-    /// Makes the table again, for the transfers from `head` on and room for `count`.
-    fn rebuild(&mut self, count: usize) {
-        self.slots = empty_slots(count);
-        self.used = 0;
-        let mut entry = self.head;
-        while entry < self.times.len() {
-            let h = match self.fields(entry) {
-                Some(fields) => hash(fields),
-                None => 0,
-            };
-            place(&mut self.slots, h, entry);
-            self.used += 1;
-            entry += 1;
-        }
-    }
-
-    fn add(&mut self, fields: &[u8], time: u64, index: u64) {
-        let entry = self.times.len();
-        self.starts.push(self.bytes.len());
-        self.lengths.push(fields.len());
-        copy_append(&mut self.bytes, fields);
-        self.times.push(time);
-        self.indices.push(index);
-        if too_full(self.used, self.slots.len()) {
-            self.rebuild(entry - self.head + 1);
-        } else {
-            place(&mut self.slots, hash(fields), entry);
-            self.used += 1;
-        }
-    }
-}
-
-static LEDGER: State<Ledger> = State::new(Ledger::empty());
-
-/// What every method answers before `canister_init` has set the ledger up, which after an upgrade it hasn't.
-const NOT_READY: &[u8] = b"the ledger is not initialized: an upgrade clears its state, reinstall it";
-
-/// Whether the ledger is set up; if not, rejects the call with `NOT_READY`.
-fn ready_or_reject() -> bool {
-    let ready = LEDGER.with(|ledger| ledger.ready);
-    if !ready {
-        ic0::reject(NOT_READY);
-    }
-    ready
-}
 
 // ---- Candid
 
@@ -460,64 +223,35 @@ fn first(nodes: &[usize]) -> usize {
     }
 }
 
-/// The key of an account, from its owner and its subaccount, or `None` if the owner is too long or the
-/// subaccount isn't 32 bytes.
-fn key_of(owner: &[u8], subaccount: Option<&[u8]>) -> Option<[u8; KEY]> {
-    if owner.len() > ic0::MAX_PRINCIPAL {
-        return None;
-    }
-    let mut key = [0u8; KEY];
-    if let Some(size) = key.get_mut(0) {
-        *size = owner.len() as u8;
-    }
-    let mut i = 0;
-    while i < owner.len() {
-        if let (Some(slot), Some(byte)) = (key.get_mut(1 + i), owner.get(i)) {
-            *slot = *byte;
-        }
-        i += 1;
-    }
-    if let Some(bytes) = subaccount {
-        if bytes.len() != SUBACCOUNT {
-            return None;
-        }
-        let mut i = 0;
-        while i < SUBACCOUNT {
-            if let (Some(slot), Some(byte)) = (key.get_mut(1 + ic0::MAX_PRINCIPAL + i), bytes.get(i)) {
-                *slot = *byte;
-            }
-            i += 1;
-        }
-    }
-    Some(key)
+/// The owner and the subaccount of an `Account` value, as they came.
+fn account_parts<'v>(types: &Types, account_type: Type, values: &'v Values, node: usize) -> Option<(&'v [u8], Option<&'v [u8]>)> {
+    let owner = values.field(types, account_type, node, b"owner")?;
+    let subaccount = values.field(types, account_type, node, b"subaccount")?;
+    let subaccount = match values.as_opt(subaccount)? {
+        Some(blob) => Some(values.as_bytes(blob)?),
+        None => None,
+    };
+    Some((values.as_bytes(owner)?, subaccount))
 }
 
-/// The key of an `opt blob` subaccount of this owner.
-fn key_with(values: &Values, owner: &[u8], subaccount: usize) -> Option<[u8; KEY]> {
-    match values.as_opt(subaccount) {
-        Some(None) => key_of(owner, None),
-        Some(Some(blob)) => key_of(owner, Some(values.as_bytes(blob)?)),
+/// A copy of some bytes.
+fn owned(bytes: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    out.extend_from_bytes(bytes);
+    out
+}
+
+/// A copy of bytes that may be missing.
+fn owned_opt(bytes: Option<&[u8]>) -> Option<Vec<u8>> {
+    match bytes {
+        Some(bytes) => Some(owned(bytes)),
         None => None,
     }
 }
 
-/// The key of an `Account` value.
-fn account_key(types: &Types, account_type: Type, values: &Values, node: usize) -> Option<[u8; KEY]> {
-    let owner = values.field(types, account_type, node, b"owner")?;
-    let subaccount = values.field(types, account_type, node, b"subaccount")?;
-    key_with(values, values.as_bytes(owner)?, subaccount)
-}
-
-/// An `Account` value of a key.
-fn account_value(built: &Built, values: &mut Values, key: &[u8; KEY]) -> usize {
-    let size = match key.first() {
-        Some(size) => *size as usize,
-        None => 0,
-    };
-    let (_, rest) = key.split_at(1);
-    let (owner_and_padding, sub) = rest.split_at(ic0::MAX_PRINCIPAL);
-    let (owner, _) = owner_and_padding.split_at(if size <= ic0::MAX_PRINCIPAL { size } else { 0 });
-    let owner = values.principal(owner);
+/// An `Account` value of an owner and a subaccount, as the core gives them back, without a subaccount of zeros.
+fn account_value(built: &Built, values: &mut Values, owner: Vec<u8>, sub: Vec<u8>) -> usize {
+    let owner = values.principal(owner.as_slice());
     let mut zero = true;
     let mut i = 0;
     while i < sub.len() {
@@ -529,7 +263,7 @@ fn account_value(built: &Built, values: &mut Values, key: &[u8; KEY]) -> usize {
     let subaccount = if zero {
         values.none()
     } else {
-        let blob = values.blob(sub);
+        let blob = values.blob(sub.as_slice());
         values.some(blob)
     };
     let named: [(&[u8], usize); 2] = [(b"owner", owner), (b"subaccount", subaccount)];
@@ -546,12 +280,12 @@ pub extern "C" fn init() {
         Ok(nodes) => nodes,
         Err(error) => ic0::trap(error.text()),
     };
-    if let Err(text) = LEDGER.with(|ledger| set_up(ledger, &built, &values, first(nodes.as_slice()))) {
+    if let Err(text) = set_up(&built, &values, first(nodes.as_slice())) {
         ic0::trap(text);
     }
 }
 
-fn set_up(ledger: &mut Ledger, built: &Built, values: &Values, init: usize) -> Result<(), &'static [u8]> {
+fn set_up(built: &Built, values: &Values, init: usize) -> Result<(), &'static [u8]> {
     let types = &built.types;
     let text = |name: &[u8]| -> Option<&[u8]> {
         values.field(types, built.init, init, name).and_then(|node| values.as_bytes(node))
@@ -560,46 +294,63 @@ fn set_up(ledger: &mut Ledger, built: &Built, values: &Values, init: usize) -> R
     let symbol = text(b"token_symbol").ok_or(b"init: no token_symbol".as_slice())?;
     let decimals = values.field(types, built.init, init, b"decimals").and_then(|node| values.as_nat(node));
     let fee = values.field(types, built.init, init, b"transfer_fee").and_then(|node| values.as_nat(node));
-    let minter = values
-        .field(types, built.init, init, b"minting_account")
-        .and_then(|node| account_key(types, built.account, values, node))
-        .ok_or(b"init: a malformed minting_account".as_slice())?;
+    let minting = values.field(types, built.init, init, b"minting_account").ok_or(b"init: a malformed minting_account".as_slice())?;
+    let (minter_owner, minter_subaccount) =
+        account_parts(types, built.account, values, minting).ok_or(b"init: a malformed minting_account".as_slice())?;
     let holdings = values.field(types, built.init, init, b"initial_balances").ok_or(b"init: no initial_balances".as_slice())?;
-    copy_into(&mut ledger.name, name);
-    copy_into(&mut ledger.symbol, symbol);
-    ledger.decimals = decimals.unwrap_or(0);
-    ledger.book = Book::open(Rules { fee: fee.unwrap_or(0), minter });
+    if ledger_canister::open(
+        owned(name),
+        owned(symbol),
+        decimals.unwrap_or(0),
+        fee.unwrap_or(0),
+        owned(minter_owner),
+        owned_opt(minter_subaccount),
+    )
+    .is_err()
+    {
+        return Err(b"init: a malformed minting_account");
+    }
     let count = values.count(holdings).unwrap_or(0);
     let mut k = 0;
     while k < count {
         let holding = values.item(holdings, k).ok_or(b"init: a malformed balance".as_slice())?;
         let account = values.item(holding, 0).ok_or(b"init: a malformed balance".as_slice())?;
         let amount = values.item(holding, 1).and_then(|node| values.as_nat(node)).ok_or(b"init: a malformed balance".as_slice())?;
-        let key = account_key(types, built.account, values, account).ok_or(b"init: a malformed account".as_slice())?;
-        // A mint from the minting account, which the core judges like any other request.
-        let order = match ledger_core::classify(&ledger.book, &minter, &key, amount, None) {
-            Ok(order) => order,
-            Err(Refused::MinterToItself) => return Err(b"init: the minting account can't have an initial balance"),
-            Err(_) => return Err(b"init: an initial balance that the ledger refuses"),
-        };
-        if ledger_core::carry_out(&mut ledger.book, order).is_err() {
-            return Err(b"init: the supply doesn't fit in 64 bits");
+        let (owner, subaccount) = account_parts(types, built.account, values, account).ok_or(b"init: a malformed account".as_slice())?;
+        match ledger_canister::mint_initial(owned(owner), owned_opt(subaccount), amount) {
+            Ok(()) => {}
+            Err(InitError::NoKey) => return Err(b"init: a malformed account"),
+            Err(InitError::MinterToItself) => return Err(b"init: the minting account can't have an initial balance"),
+            Err(InitError::SupplyOverflow) => return Err(b"init: the supply doesn't fit in 64 bits"),
+            Err(InitError::Refused) => return Err(b"init: an initial balance that the ledger refuses"),
+            Err(InitError::NotReady) => return Err(NOT_READY),
         }
-        ledger.count += 1;
         k += 1;
     }
-    ledger.ready = true;
     Ok(())
 }
 
-fn copy_into(out: &mut Vec<u8>, bytes: &[u8]) {
-    out.clear();
-    let mut i = 0;
-    while i < bytes.len() {
-        if let Some(byte) = bytes.get(i) {
-            out.push(*byte);
+/// What every method answers before `canister_init` has set the ledger up, which after an upgrade it hasn't: an upgrade
+/// replaces the memory and doesn't run it, so the proved part has no state and answers `NotReady`.
+const NOT_READY: &[u8] = b"the ledger is not initialized: an upgrade clears its state, reinstall it";
+
+/// Whether the ledger is set up; if not, rejects the call with `NOT_READY`.
+fn ready_or_reject() -> bool {
+    let ready = ledger_canister::ready();
+    if !ready {
+        ic0::reject(NOT_READY);
+    }
+    ready
+}
+
+/// The value of a query of the proved part, or `None` after rejecting the call with `NOT_READY`.
+fn or_reject<T>(answer: Result<T, NotReady>) -> Option<T> {
+    match answer {
+        Ok(value) => Some(value),
+        Err(NotReady) => {
+            ic0::reject(NOT_READY);
+            None
         }
-        i += 1;
     }
 }
 
@@ -621,7 +372,10 @@ pub extern "C" fn name() {
     let Some((built, mut values)) = no_arguments() else {
         return;
     };
-    let node = LEDGER.with(|ledger| values.text(ledger.name.as_slice()));
+    let Some(name) = or_reject(ledger_canister::name()) else {
+        return;
+    };
+    let node = values.text(name.as_slice());
     send(&built.types, Type::Text, &values, node);
 }
 
@@ -630,7 +384,10 @@ pub extern "C" fn symbol() {
     let Some((built, mut values)) = no_arguments() else {
         return;
     };
-    let node = LEDGER.with(|ledger| values.text(ledger.symbol.as_slice()));
+    let Some(symbol) = or_reject(ledger_canister::symbol()) else {
+        return;
+    };
+    let node = values.text(symbol.as_slice());
     send(&built.types, Type::Text, &values, node);
 }
 
@@ -639,7 +396,10 @@ pub extern "C" fn decimals() {
     let Some((built, mut values)) = no_arguments() else {
         return;
     };
-    let node = LEDGER.with(|ledger| values.nat(ledger.decimals));
+    let Some(decimals) = or_reject(ledger_canister::decimals()) else {
+        return;
+    };
+    let node = values.nat(decimals);
     send(&built.types, Type::Nat8, &values, node);
 }
 
@@ -648,7 +408,10 @@ pub extern "C" fn fee() {
     let Some((built, mut values)) = no_arguments() else {
         return;
     };
-    let node = LEDGER.with(|ledger| values.nat(ledger_core::fee(&ledger.book)));
+    let Some(fee) = or_reject(ledger_canister::fee()) else {
+        return;
+    };
+    let node = values.nat(fee);
     send(&built.types, Type::Nat, &values, node);
 }
 
@@ -657,7 +420,10 @@ pub extern "C" fn total_supply() {
     let Some((built, mut values)) = no_arguments() else {
         return;
     };
-    let node = LEDGER.with(|ledger| values.nat(ledger_core::supply(&ledger.book)));
+    let Some(supply) = or_reject(ledger_canister::supply()) else {
+        return;
+    };
+    let node = values.nat(supply);
     send(&built.types, Type::Nat, &values, node);
 }
 
@@ -666,8 +432,10 @@ pub extern "C" fn minting_account() {
     let Some((built, mut values)) = no_arguments() else {
         return;
     };
-    let minter = LEDGER.with(|ledger| ledger_core::minter(&ledger.book));
-    let account = account_value(&built, &mut values, &minter);
+    let Some((owner, subaccount)) = or_reject(ledger_canister::minter()) else {
+        return;
+    };
+    let account = account_value(&built, &mut values, owner, subaccount);
     let node = values.some(account);
     send(&built.types, built.maybe_account, &values, node);
 }
@@ -685,13 +453,18 @@ pub extern "C" fn metadata() {
     let Some((built, mut values)) = no_arguments() else {
         return;
     };
-    let (name, symbol, decimals, fee) = LEDGER.with(|ledger| {
-        let name = values.text(ledger.name.as_slice());
-        let symbol = values.text(ledger.symbol.as_slice());
-        let decimals = values.nat(ledger.decimals);
-        let fee = values.nat(ledger_core::fee(&ledger.book));
-        (name, symbol, decimals, fee)
-    });
+    let (Some(name), Some(symbol), Some(decimals), Some(fee)) = (
+        or_reject(ledger_canister::name()),
+        or_reject(ledger_canister::symbol()),
+        or_reject(ledger_canister::decimals()),
+        or_reject(ledger_canister::fee()),
+    ) else {
+        return;
+    };
+    let name = values.text(name.as_slice());
+    let symbol = values.text(symbol.as_slice());
+    let decimals = values.nat(decimals);
+    let fee = values.nat(fee);
     let entries = [
         entry(&built, &mut values, b"icrc1:name", b"Text", name),
         entry(&built, &mut values, b"icrc1:symbol", b"Text", symbol),
@@ -720,18 +493,20 @@ pub extern "C" fn supported_standards() {
 
 #[unsafe(export_name = "canister_query_icrc1_balance_of")]
 pub extern "C" fn balance_of() {
-    if !ready_or_reject() {
-        return;
-    }
     let built = interface();
     let mut values = Values::new();
     let Some(nodes) = read_or_reject(&built.types, &[built.account], &mut values) else {
         return;
     };
-    let Some(key) = account_key(&built.types, built.account, &values, first(nodes.as_slice())) else {
+    let Some((owner, subaccount)) = account_parts(&built.types, built.account, &values, first(nodes.as_slice())) else {
         return ic0::reject(b"icrc1_balance_of: a subaccount has to be 32 bytes");
     };
-    let balance = LEDGER.with(|ledger| ledger_core::balance(&ledger.book, &key));
+    let Some(balance) = or_reject(ledger_canister::balance(owner, &owned_opt(subaccount))) else {
+        return;
+    };
+    let Some(balance) = balance else {
+        return ic0::reject(b"icrc1_balance_of: a subaccount has to be 32 bytes");
+    };
     let node = values.nat(balance);
     send(&built.types, Type::Nat, &values, node);
 }
@@ -750,97 +525,20 @@ enum Refusal {
     Generic(u64, &'static [u8]),
 }
 
-/// What a transfer asks for.
-#[derive(Drop)]
-struct Request {
-    from: [u8; KEY],
-    to: [u8; KEY],
-    amount: u64,
-    fee: Option<u64>,
-    created_at_time: Option<u64>,
-    /// The fields that two duplicates share, as bytes.
-    fields: Vec<u8>,
-    memo_too_long: bool,
-}
-
-/// Puts the key, the numbers and the memo of a transfer into bytes, to compare it with others.
-fn fields_of(from: &[u8; KEY], to: &[u8; KEY], amount: u64, fee: Option<u64>, memo: Option<&[u8]>, time: u64) -> Vec<u8> {
-    let mut out = Vec::new();
-    copy_append(&mut out, from);
-    copy_append(&mut out, to);
-    copy_append(&mut out, &ic0::le_bytes(amount));
-    match fee {
-        Some(fee) => {
-            out.push(1);
-            copy_append(&mut out, &ic0::le_bytes(fee));
-        }
-        None => out.push(0),
-    }
-    match memo {
-        Some(memo) => {
-            out.push(1);
-            copy_append(&mut out, &ic0::le_bytes(memo.len() as u64));
-            copy_append(&mut out, memo);
-        }
-        None => out.push(0),
-    }
-    copy_append(&mut out, &ic0::le_bytes(time));
-    out
-}
-
-fn copy_append(out: &mut Vec<u8>, bytes: &[u8]) {
-    let mut i = 0;
-    while i < bytes.len() {
-        if let Some(byte) = bytes.get(i) {
-            out.push(*byte);
-        }
-        i += 1;
-    }
-}
-
 /// The refusal that the core's answer is in the interface.
 fn refusal(refused: Refused) -> Refusal {
     match refused {
+        Refused::MemoTooLong => Refusal::Generic(1, b"a memo has at most 32 bytes"),
         Refused::MinterToItself => Refusal::Generic(2, b"the minting account can't send to itself"),
+        Refused::SupplyOverflow => Refusal::Generic(3, b"the supply would not fit in 64 bits"),
+        Refused::NoIndexLeft => Refusal::Generic(4, b"the ledger has no index left for a transaction"),
         Refused::BadFee(expected) => Refusal::BadFee(expected),
         Refused::BadBurn(least) => Refusal::BadBurn(least),
         Refused::InsufficientFunds(balance) => Refusal::InsufficientFunds(balance),
-        Refused::SupplyOverflow => Refusal::Generic(3, b"the supply would not fit in 64 bits"),
+        Refused::TooOld => Refusal::TooOld,
+        Refused::CreatedInFuture(now) => Refusal::CreatedInFuture(now),
+        Refused::Duplicate(index) => Refusal::Duplicate(index),
     }
-}
-
-/// Carries out a transfer, and gives its index.
-fn transfer(ledger: &mut Ledger, request: &Request, now: u64) -> Result<u64, Refusal> {
-    if request.memo_too_long {
-        return Err(Refusal::Generic(1, b"a memo has at most 32 bytes"));
-    }
-    if let Some(time) = request.created_at_time {
-        if time < now && now - time > WINDOW + DRIFT {
-            return Err(Refusal::TooOld);
-        }
-        if time > now && time - now > DRIFT {
-            return Err(Refusal::CreatedInFuture(now));
-        }
-    }
-    let order = match ledger_core::classify(&ledger.book, &request.from, &request.to, request.amount, request.fee) {
-        Ok(order) => order,
-        Err(refused) => return Err(refusal(refused)),
-    };
-    ledger.recent.prune(now);
-    if request.created_at_time.is_some() {
-        if let Some(index) = ledger.recent.duplicate(request.fields.as_slice(), now) {
-            return Err(Refusal::Duplicate(index));
-        }
-    }
-    if let Err(refused) = ledger_core::carry_out(&mut ledger.book, order) {
-        return Err(refusal(refused));
-    }
-    let index = ledger.count;
-    ledger.count += 1;
-    if let Some(time) = request.created_at_time {
-        ledger.recent.add(request.fields.as_slice(), time, index);
-    }
-    Ok(index)
 }
 
 /// A record of one `nat` field, of the type `ty`.
@@ -890,9 +588,6 @@ fn error_value(built: &Built, values: &mut Values, refusal: &Refusal) -> usize {
 
 #[unsafe(export_name = "canister_update_icrc1_transfer")]
 pub extern "C" fn icrc1_transfer() {
-    if !ready_or_reject() {
-        return;
-    }
     let built = interface();
     let mut values = Values::new();
     let Some(nodes) = read_or_reject(&built.types, &[built.transfer_arg], &mut values) else {
@@ -901,12 +596,17 @@ pub extern "C" fn icrc1_transfer() {
     let arg = first(nodes.as_slice());
     let types = &built.types;
     let ty = built.transfer_arg;
-    let mut owner = [0u8; ic0::MAX_PRINCIPAL];
-    let size = ic0::caller(&mut owner);
-    let (caller, _) = owner.split_at(size);
-    let from = values.field(types, ty, arg, b"from_subaccount").and_then(|node| key_with(&values, caller, node));
-    let to = values.field(types, ty, arg, b"to").and_then(|node| account_key(types, built.account, &values, node));
-    let (Some(from), Some(to)) = (from, to) else {
+    let from_node = values.field(types, ty, arg, b"from_subaccount");
+    let to_node = values.field(types, ty, arg, b"to");
+    let from_subaccount = match from_node.and_then(|node| values.as_opt(node)) {
+        Some(Some(blob)) => match values.as_bytes(blob) {
+            Some(bytes) => Some(bytes),
+            None => return ic0::reject(b"icrc1_transfer: a subaccount has to be 32 bytes"),
+        },
+        Some(None) => None,
+        None => return ic0::reject(b"icrc1_transfer: a subaccount has to be 32 bytes"),
+    };
+    let Some((to_owner, to_subaccount)) = to_node.and_then(|node| account_parts(types, built.account, &values, node)) else {
         return ic0::reject(b"icrc1_transfer: a subaccount has to be 32 bytes");
     };
     let amount = values.field(types, ty, arg, b"amount").and_then(|node| values.as_nat(node)).unwrap_or(0);
@@ -915,29 +615,36 @@ pub extern "C" fn icrc1_transfer() {
         _ => None,
     };
     let memo = match values.field(types, ty, arg, b"memo").and_then(|node| values.as_opt(node)) {
-        Some(Some(memo)) => values.as_bytes(memo),
+        Some(Some(memo)) => owned_opt(values.as_bytes(memo)),
         _ => None,
     };
     let created_at_time = match values.field(types, ty, arg, b"created_at_time").and_then(|node| values.as_opt(node)) {
         Some(Some(time)) => values.as_nat(time),
         _ => None,
     };
-    let memo_too_long = match memo {
-        Some(memo) => memo.len() > MAX_MEMO,
-        None => false,
+    // The proved part takes the caller and the time from the host, and the core makes both keys from the fields.
+    let outcome = match ledger_canister::transfer(
+        owned_opt(from_subaccount),
+        owned(to_owner),
+        owned_opt(to_subaccount),
+        amount,
+        fee,
+        memo,
+        created_at_time,
+    ) {
+        Transfer::Done(outcome) => outcome,
+        Transfer::NoKey => return ic0::reject(b"icrc1_transfer: a subaccount has to be 32 bytes"),
+        Transfer::NoCaller => ic0::trap(b"caller too long"),
+        Transfer::NotReady => return ic0::reject(NOT_READY),
     };
-    let fields = fields_of(&from, &to, amount, fee, memo, created_at_time.unwrap_or(0));
-    let request = Request { from, to, amount, fee, created_at_time, fields, memo_too_long };
-    let now = ic0::time();
-    let outcome = LEDGER.with(|ledger| transfer(ledger, &request, now));
     let reply = match outcome {
         Ok(index) => {
             let index = values.nat(index);
             let case = types.case(built.result, b"Ok").unwrap_or(0);
             values.variant(case, index)
         }
-        Err(refusal) => {
-            let error = error_value(&built, &mut values, &refusal);
+        Err(refused) => {
+            let error = error_value(&built, &mut values, &refusal(refused));
             let case = types.case(built.result, b"Err").unwrap_or(0);
             values.variant(case, error)
         }
