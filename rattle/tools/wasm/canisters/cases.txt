@@ -256,6 +256,21 @@ update cd bump (5 : nat64) reply (5 : nat64)
 update cd bump (7 : nat64) reply (12 : nat64)
 query cd count () reply (12 : nat64)
 query cd count (1 : nat) reply (12 : nat64)
+# The encoder's refusals, which no proof holds: a text that isn't UTF-8, a principal of more than 29 bytes, and
+# numbers out of their type's range. Each is refused; the values at the edge are not.
+query cd encode (0 : nat8) reject 4 candid: a text that isn't UTF-8
+query cd encode (1 : nat8) reject 4 candid: a text that isn't UTF-8
+query cd encode (2 : nat8) reject 4 candid: a text that isn't UTF-8
+query cd encode (3 : nat8) reply ("✓")
+query cd encode (4 : nat8) reject 4 candid: a number out of range
+query cd encode (5 : nat8) reply (principal "ssdjl-wqha4-dqoby-ha4dq-obyha-4dqob-yha4d-qobyh-a4dqo-byha4-dqo")
+query cd encode (6 : nat8) reject 4 candid: a number out of range
+query cd encode (7 : nat8) reply (255 : nat8)
+query cd encode (8 : nat8) reject 4 candid: a number out of range
+query cd encode (9 : nat8) reject 4 candid: a number out of range
+query cd encode (10 : nat8) reject 4 candid: a number out of range
+query cd encode (11 : nat8) reply (-128 : int8)
+query cd encode (12 : nat8) reject 4 candid: a number out of range
 
 # icrc1_ledger: an ICRC-1 ledger. alice is uuc56-gyb, bob hqgi5-iic, carol jmf34-nyd, and the minting account
 # z6277-2iq. The initial balance is transaction 0.

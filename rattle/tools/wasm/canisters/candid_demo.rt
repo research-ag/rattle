@@ -306,3 +306,37 @@ pub extern "C" fn count() {
     let reply = values.nat(COUNT.load(Ordering::SeqCst));
     send(&types, &[Type::Nat64], &values, &[reply]);
 }
+
+/// The encoder's refusals, which no proof holds (the encoder's contract is about values that have an encoding): the
+/// argument, a `nat8`, picks a value and a type, and the reply is that value encoded, or the encoder's error. Some
+/// are refused and some, at the edge, are not.
+#[unsafe(export_name = "canister_query_encode")]
+pub extern "C" fn encode_case() {
+    let types = Types::new();
+    let mut values = Values::new();
+    let Some(nodes) = read(&types, &[Type::Nat8], &mut values) else {
+        return;
+    };
+    let pick = values.as_nat(node(nodes.as_slice(), 0)).unwrap_or(u64::MAX);
+    let principal = [7u8; 30];
+    let (ty, value) = match pick {
+        // Texts: a lone 0xff, a surrogate (0xed 0xa0 0x80), an overlong slash (0xc0 0xaf), and a valid one.
+        0 => (Type::Text, values.text(&[0xff])),
+        1 => (Type::Text, values.text(&[0xed, 0xa0, 0x80])),
+        2 => (Type::Text, values.text(&[0xc0, 0xaf])),
+        3 => (Type::Text, values.text(&[0xe2, 0x9c, 0x93])),
+        // Principals of 30 bytes and of 29.
+        4 => (Type::Principal, values.principal(&principal)),
+        5 => (Type::Principal, values.principal(principal.split_at(29).0)),
+        // Numbers just past their range, and at its edge.
+        6 => (Type::Nat8, values.nat(256)),
+        7 => (Type::Nat8, values.nat(255)),
+        8 => (Type::Nat32, values.nat(1 << 32)),
+        9 => (Type::Int8, values.int(128)),
+        10 => (Type::Int8, values.int(-129)),
+        11 => (Type::Int8, values.int(-128)),
+        12 => (Type::Int32, values.int(1 << 31)),
+        _ => return ic0::reject(b"encode: no such case"),
+    };
+    send(&types, &[ty], &values, &[value]);
+}

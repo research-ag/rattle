@@ -844,3 +844,20 @@ it is by decision; this is what holds.
 - The usual remedy, as in DFINITY's ledger, is a cap on the number of records, past which a transfer with a
   `created_at_time` gets `TemporarilyUnavailable` until some fall out of the window. It isn't built: the ledger
   never answers `TemporarilyUnavailable`.
+
+## The encoder's refusals, held by tests
+
+`put_value`'s contract says that it writes a value's bytes where `enc` gives them; it says nothing where `enc` gives
+none, so the checks that refuse such a value aren't proved to be there. Each of the three below was removed in turn:
+the proofs passed, and so did every case. The demo's `encode` method now hands the encoder such values, and its 13
+cases fail when any of the checks is removed (3, 1, 2 and 3 cases on each of the four builds).
+
+| Check removed | Cases that then fail |
+|---|---|
+| a text that isn't UTF-8 (a lone `0xFF`, a surrogate, an overlong `0xC0 0xAF`) | 3 |
+| a principal of more than 29 bytes | 1 |
+| a `nat8` to `nat64` out of range (256 at `nat8`, 2^32 at `nat32`) | 2 |
+| an `int8` to `int64` out of range (128 and -129 at `int8`, 2^31 at `int32`) | 3 |
+
+The values at the edge (a valid text, a principal of 29 bytes, 255 at `nat8`, -128 at `int8`) are encoded. No code
+of the Candid crate changed.
