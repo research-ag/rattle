@@ -683,7 +683,9 @@ impl Values {
 }
 
 /// Whether these bytes are UTF-8.
-pub fn is_utf8(bytes: &[u8]) -> bool {
+pub fn is_utf8(bytes: &[u8]) -> bool
+    ensures { result ≡ specs.utf8 bytes.now }
+{
     let mut i = 0;
     while i < bytes.len() {
         let first = match bytes.get(i) {
@@ -1353,6 +1355,16 @@ impl Decoder {
                 × (specs.node_at values.new n ≡ Some (specs.principal_of (length values.old.bytes) (length p)))
                 × (values.new.bytes ≡ values.old.bytes ++ p) × specs.Grows values.old values.new
                 × (self.new.at ≡ self.old.at + length ((1 ∷ specs.uleb (length p)) ++ p))
+                × (self.new.input ≡ self.old.input) × (self.new.wire ≡ self.old.wire)
+                × (self.new.arguments ≡ self.old.arguments) × (self.new.budget ≡ self.old.budget)
+        }
+        ensures text {
+            (p rest : List ℕ) → have ≡ specs.text_type → want ≡ specs.text_type → length p < 2 ^ 64 → specs.utf8 p ≡ true
+              → drop self.old.at self.old.input ≡ (specs.uleb (length p) ++ p) ++ rest
+              → (n : ℕ) × (result ≡ Ok n)
+                × (specs.node_at values.new n ≡ Some (specs.text_of (length values.old.bytes) (length p)))
+                × (values.new.bytes ≡ values.old.bytes ++ p) × specs.Grows values.old values.new
+                × (self.new.at ≡ self.old.at + length (specs.uleb (length p) ++ p))
                 × (self.new.input ≡ self.old.input) × (self.new.wire ≡ self.old.wire)
                 × (self.new.arguments ≡ self.old.arguments) × (self.new.budget ≡ self.old.budget)
         }

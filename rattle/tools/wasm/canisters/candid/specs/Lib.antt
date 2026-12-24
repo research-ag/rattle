@@ -153,6 +153,45 @@ prim_bytes «Type».Int32 (Value.Int z) = fixed_int 4 z
 prim_bytes «Type».Int64 (Value.Int z) = fixed_int 8 z
 prim_bytes _ _ = None
 
+-- ---- UTF-8, as Unicode's table of well-formed byte sequences gives it
+
+-- After a first byte: how many bytes follow it, and the bounds of the second; none if it can't start a character.
+abbrev pub lead : ℕ → Option (ℕ × ℕ × ℕ)
+lead b =
+    cond (ltb b 128) (Some (0, 128, 191))
+      (cond (leb 194 b && leb b 223) (Some (1, 128, 191))
+        (cond (eqb b 224) (Some (2, 160, 191))
+          (cond (eqb b 237) (Some (2, 128, 159))
+            (cond (leb 225 b && leb b 239) (Some (2, 128, 191))
+              (cond (eqb b 240) (Some (3, 144, 191))
+                (cond (leb 241 b && leb b 243) (Some (3, 128, 191))
+                  (cond (eqb b 244) (Some (3, 128, 143)) None)))))))
+
+-- Whether the bytes `at + k`, `at + k + 1` and on, `left` of them, are there and continue a character: the second
+-- byte (`k` = 1) between `low` and `high`, the others between 128 and 191.
+abbrev pub follows : List ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → Bool
+follows bytes at k zero low high = true
+follows bytes at k (suc left) low high =
+    ltb (at + k) (length bytes)
+      && leb (cond (eqb k 1) low 128) (get_or bytes (at + k) 0)
+      && leb (get_or bytes (at + k) 0) (cond (eqb k 1) high 191)
+      && follows bytes at (suc k) left low high
+
+-- Whether the bytes from `at` on are characters, with `fuel` steps for them.
+abbrev pub utf8_from : ℕ → List ℕ → ℕ → Bool
+utf8_from zero bytes at = true
+utf8_from (suc fuel) bytes at =
+    cond (ltb at (length bytes))
+      (elim (lead (get_or bytes at 0)) [
+          None ↦ false
+        | Some m ↦ follows bytes at 1 m.0 m.1 m.2 && utf8_from fuel bytes (at + 1 + m.0)
+        ])
+      true
+
+-- Whether bytes are UTF-8.
+abbrev pub utf8 : List ℕ → Bool
+utf8 bytes = utf8_from (length bytes) bytes 0
+
 -- One level of `enc`, with `e` for the levels below.
 abbrev pub enc_value : («Type» → ℕ → Option (List ℕ × ℕ)) → Types → Values → ℕ → Result Shape Error → Option Value
     → Option (List ℕ × ℕ)
@@ -165,6 +204,11 @@ enc_value e types values node (Ok (Shape.Variant first count)) (Some (Value.Vari
     cond (ltb case count)
       (elim (field_at types first case) [ Err z ↦ None | Ok f ↦ join (Some (uleb case, 1)) (e f.ty item) ])
       None
+enc_value e types values node (Ok (Shape.Primitive «Type».Text)) (Some (Value.Text first count)) =
+    elim (piece values.bytes first count) [
+        None ↦ None
+      | Some bs ↦ cond (utf8 bs) (Some (uleb count ++ bs, 1)) None
+      ]
 enc_value e types values node (Ok (Shape.Primitive t)) (Some v) =
     elim (prim_bytes t v) [ None ↦ None | Some bs ↦ Some (bs, 1) ]
 enc_value e types values node (Ok (Shape.Vec «Type».Nat8)) (Some (Value.Blob first count)) =
@@ -181,7 +225,7 @@ enc_value e types values node _ _ = None
 -- The bytes that `put_value` writes for the value `node` of `values` as the type `ty` of `types`, with `fuel`
 -- levels of nesting left, and how much of its budget the decoder spends to read them back: one for each value, and
 -- a blob's length too, which it checks against the budget. `None` where `put_value` refuses, and, until each kind
--- of value is proved, for the kinds not yet covered: text, a vector other than a blob, reserved.
+-- of value is proved, for the kinds not yet covered: a vector other than a blob, reserved.
 abbrev pub enc : ℕ → Types → «Type» → Values → ℕ → Option (List ℕ × ℕ)
 enc zero types ty values node = None
 enc (suc fuel) types ty values node =
@@ -205,6 +249,12 @@ abbrev pub Increasing : Types → ℕ → ℕ → Type 0
 Increasing types first count =
     (i j : ℕ) (a b : Field) → i < j → j < count → field_at types first i ≡ Ok a → field_at types first j ≡ Ok b
       → a.id < b.id
+
+abbrev pub text_type : «Type»
+text_type = «Type».Text
+
+abbrev pub text_of : ℕ → ℕ → Value
+text_of first count = Value.Text first count
 
 abbrev pub principal_type : «Type»
 principal_type = «Type».Principal

@@ -11,7 +11,7 @@ from native.List use get_elem?, get_or, drop-drop, drop_left, set, take-length, 
 from std.List use append-nil, append_assoc
 from native.Decide use dec_lt
 from Rattle.candid.crate.proofs.Leb use drop-cons, length-uleb-large, length-uleb-small, room-at
-from Rattle.candid.specs use fits64, Grows, enc, enc_rest, enc_value, fits, fixed_int, fixed_nat, le, piece, prim_bytes, sleb, uleb, field_at, item_of, join, node_at, shape
+from Rattle.candid.specs use fits64, Grows, enc, enc_rest, enc_value, fits, fixed_int, fixed_nat, le, piece, prim_bytes, sleb, uleb, field_at, item_of, join, node_at, shape, utf8
 from RattleIntegers.Integer use modulo, negsuc, pos, ℤ
 from Rattle.candid.types use Entry, Error, Field, Shape, Types, Value, Values, «Type»
 
@@ -98,6 +98,7 @@ Matches s v =
     ⊎ ((f : ℕ) × (c : ℕ) × (i : ℕ) × (h : ℕ) × (s ≡ Ok (Shape.Record f c)) × (v ≡ Value.Record i h))
     ⊎ ((t : «Type») × (bs : List ℕ) × (s ≡ Ok (Shape.Primitive t)) × (prim_bytes t v ≡ Some bs))
     ⊎ ((f : ℕ) × (c : ℕ) × (k : ℕ) × (i : ℕ) × (s ≡ Ok (Shape.Variant f c)) × (v ≡ Value.Variant k i))
+    ⊎ ((f : ℕ) × (c : ℕ) × (s ≡ Ok (Shape.Primitive «Type».Text)) × (v ≡ Value.Text f c))
 
 -- A value that fits a variant's shape is a case.
 pub matches-variant : (s : Result Shape Error) (v : Value) (f c : ℕ) → s ≡ Ok (Shape.Variant f c) → Matches s v
@@ -109,7 +110,8 @@ matches-variant s v f c e m = elim m [
   | inr (inr (inr (inl p))) ↦ absurd (cc (sym e ∙ p.2))
   | inr (inr (inr (inr (inl p)))) ↦ absurd (cc (sym e ∙ p.4))
   | inr (inr (inr (inr (inr (inl p))))) ↦ absurd (cc (sym e ∙ p.2))
-  | inr (inr (inr (inr (inr (inr p))))) ↦ (p.2, p.3, p.5)
+  | inr (inr (inr (inr (inr (inr (inl p)))))) ↦ (p.2, p.3, p.5)
+  | inr (inr (inr (inr (inr (inr (inr p)))))) ↦ absurd (cc (sym e ∙ p.2))
   ]
 
 pub matches : (e : «Type» → ℕ → Option (List ℕ × ℕ)) (types : Types) (values : Values) (node : ℕ)
@@ -120,7 +122,8 @@ matches e types values node (Ok (Shape.Vec «Type».Nat8)) (Value.Blob f c) x h 
 matches e types values node (Ok (Shape.Opt i)) Value.Absent x h = inr (inr (inl (i, refl, refl)))
 matches e types values node (Ok (Shape.Opt i)) (Value.Present n) x h = inr (inr (inr (inl (i, n, refl, refl))))
 matches e types values node (Ok (Shape.Record f c)) (Value.Record i k) x h = inr (inr (inr (inr (inl (f, c, i, k, refl, refl)))))
-matches e types values node (Ok (Shape.Variant f c)) (Value.Variant k i) x h = inr (inr (inr (inr (inr (inr (f, c, k, i, refl, refl))))))
+matches e types values node (Ok (Shape.Variant f c)) (Value.Variant k i) x h = inr (inr (inr (inr (inr (inr (inl (f, c, k, i, refl, refl)))))))
+matches e types values node (Ok (Shape.Primitive «Type».Text)) (Value.Text f c) x h = inr (inr (inr (inr (inr (inr (inr (f, c, refl, refl)))))))
 matches e types values node (Ok (Shape.Primitive t)) v x h = go (prim_bytes t v) refl
   where
     h' : ◌≡◌ {A = Option (List ℕ × ℕ)} (elim (prim_bytes t v) [ None ↦ None | Some bs ↦ Some (bs, 1) ]) (Some x)
@@ -135,6 +138,7 @@ pub prim-enc : (e : «Type» → ℕ → Option (List ℕ × ℕ)) (types : Type
     (bs : List ℕ)
   → prim_bytes t v ≡ Some bs → enc_value e types values node (Ok (Shape.Primitive t)) (Some v) ≡ Some (bs, 1)
 prim-enc e types values node «Type».Principal (Value.Principal f c) bs q = absurd (cc q)
+prim-enc e types values node «Type».Text (Value.Text f c) bs q = absurd (cc q)
 prim-enc e types values node t v bs q = go
   where
     go : ◌≡◌ {A = Option (List ℕ × ℕ)} (elim (prim_bytes t v) [ None ↦ None | Some z ↦ Some (z, 1) ]) (Some (bs, 1))
@@ -152,10 +156,12 @@ prim-bs e types values node t v p bs cost q h =
 -- What `enc_value` writes for a primitive other than a principal is what `prim_bytes` gives, at a cost of one.
 pub prim-back : (e : «Type» → ℕ → Option (List ℕ × ℕ)) (types : Types) (values : Values) (node : ℕ) (t : «Type») (v : Value)
     (bs : List ℕ) (cost : ℕ)
-  → (t ≡ «Type».Principal → ⊥) → enc_value e types values node (Ok (Shape.Primitive t)) (Some v) ≡ Some (bs, cost)
+  → (t ≡ «Type».Principal → ⊥) → (t ≡ «Type».Text → ⊥)
+  → enc_value e types values node (Ok (Shape.Primitive t)) (Some v) ≡ Some (bs, cost)
   → (prim_bytes t v ≡ Some bs) × (cost ≡ 1)
-prim-back e types values node «Type».Principal v bs cost np h = absurd (np refl)
-prim-back e types values node t v bs cost np h = go (prim_bytes t v) refl
+prim-back e types values node «Type».Principal v bs cost np nt h = absurd (np refl)
+prim-back e types values node «Type».Text v bs cost np nt h = absurd (nt refl)
+prim-back e types values node t v bs cost np nt h = go (prim_bytes t v) refl
   where
     h' : ◌≡◌ {A = Option (List ℕ × ℕ)} (elim (prim_bytes t v) [ None ↦ None | Some z ↦ Some (z, 1) ]) (Some (bs, cost))
     h' = h
@@ -362,6 +368,37 @@ enc-blob e types values node first count x y h = go (piece values.bytes first co
     go (Some p) q =
         (p, q, sym (ap (λ o. elim o [ None ↦ [] | Some z ↦ z.0 ]) (rw q at h)), piece-length _ _ _ p q)
 
+text-parts : (e : «Type» → ℕ → Option (List ℕ × ℕ)) (types : Types) (values : Values) (node first count : ℕ)
+    (x : List ℕ) (y : ℕ) (p : List ℕ) → piece values.bytes first count ≡ Some p
+  → enc_value e types values node (Ok (Shape.Primitive «Type».Text)) (Some (Value.Text first count)) ≡ Some (x, y)
+  → (u : Bool) → utf8 p ≡ u
+  → (p : List ℕ) × (piece values.bytes first count ≡ Some p) × (x ≡ uleb count ++ p) × (length p ≡ count)
+    × (utf8 p ≡ true) × (y ≡ 1)
+text-parts e types values node first count x y p q h false u = absurd (cc (rw (q, u) at h))
+text-parts e types values node first count x y p q h true u =
+    let h2 : Some (uleb count ++ p, 1) ≡ Some (x, y) = rw (q, u) at h in
+    (p, q, sym (ap (λ o. elim o [ None ↦ [] | Some z ↦ z.0 ]) h2), piece-length _ _ _ p q, u,
+     sym (ap (λ o. elim o [ None ↦ 0 | Some z ↦ z.1 ]) h2))
+
+-- A text: its length, then its bytes, which are UTF-8.
+pub enc-text : (e : «Type» → ℕ → Option (List ℕ × ℕ)) (types : Types) (values : Values) (node first count : ℕ)
+    (x : List ℕ) (y : ℕ)
+  → enc_value e types values node (Ok (Shape.Primitive «Type».Text)) (Some (Value.Text first count)) ≡ Some (x, y)
+  → (p : List ℕ) × (piece values.bytes first count ≡ Some p) × (x ≡ uleb count ++ p) × (length p ≡ count)
+    × (utf8 p ≡ true) × (y ≡ 1)
+enc-text e types values node first count x y h = go (piece values.bytes first count) refl
+  where
+    go : (o : Option (List ℕ)) → piece values.bytes first count ≡ o
+      → (p : List ℕ) × (piece values.bytes first count ≡ Some p) × (x ≡ uleb count ++ p) × (length p ≡ count)
+        × (utf8 p ≡ true) × (y ≡ 1)
+    go None q = absurd (cc (rw q at h))
+    go (Some p) q = text-parts e types values node first count x y p q h (utf8 p) refl
+
+pub text-enc : (e : «Type» → ℕ → Option (List ℕ × ℕ)) (types : Types) (values : Values) (node first count : ℕ)
+    (p : List ℕ) → piece values.bytes first count ≡ Some p → utf8 p ≡ true
+  → enc_value e types values node (Ok (Shape.Primitive «Type».Text)) (Some (Value.Text first count)) ≡ Some (uleb count ++ p, 1)
+text-enc e types values node first count p q u = rw (q, u) refl
+
 -- An absent option is the byte 0.
 pub enc-absent : (e : «Type» → ℕ → Option (List ℕ × ℕ)) (types : Types) (values : Values) (node : ℕ) (inner : «Type»)
     (x : List ℕ) (y : ℕ)
@@ -490,11 +527,16 @@ value-grows ea eb ih types a b node s r c g h =
         let pa = prim-enc ea types a node p.0 v p.1 p.3 in
         let pb = prim-enc eb types b node p.0 v p.1 p.3 in
         rw p.2 (pb ∙ sym pa ∙ rw p.2 at h1)
-    | inr (inr (inr (inr (inr (inr p))))) ↦
+    | inr (inr (inr (inr (inr (inr (inl p)))))) ↦
         let h2 = rw (p.4, p.5) at h1 in
         let ev = enc-variant ea types a node p.0 p.1 p.2 p.3 r c h2 in
         let one = ih ev.1.ty p.3 ev.3 ev.4 ev.5 in
         rw (p.4, p.5, ev.6, ev.7) (variant-enc eb types b node p.0 p.1 p.2 p.3 ev.1 ev.3 ev.4 ev.0 ev.2 one)
+    | inr (inr (inr (inr (inr (inr (inr p)))))) ↦
+        let h2 = rw (p.2, p.3) at h1 in
+        let q = enc-text ea types a node p.0 p.1 r c h2 in
+        let pb : piece b.bytes p.0 p.1 ≡ Some q.0 = rw g.2.1 (piece-append a.bytes g.2.0 p.0 p.1 q.0 q.1) in
+        rw (p.2, p.3, q.2, q.5) (text-enc eb types b node p.0 p.1 q.0 pb q.4)
     | inr (inr (inr (inr (inl p)))) ↦
         let h2 = rw (p.4, p.5) at h1 in
         let go : (t : Bool) → eqb p.3 p.1 ≡ t → enc_value eb types b node s (Some v) ≡ Some (r, c) =
@@ -611,6 +653,8 @@ enc_value-cost e types values node (Ok (Shape.Record f c)) (Value.Record i k) x 
     go false q = absurd (cc (rw q at h))
 enc_value-cost e types values node (Ok (Shape.Variant f c)) (Value.Variant k i) x y h =
     omega ((enc-variant e types values node f c k i x y h).7)
+enc_value-cost e types values node (Ok (Shape.Primitive «Type».Text)) (Value.Text f c) x y h =
+    omega ((enc-text e types values node f c x y h).5)
 enc_value-cost e types values node (Ok (Shape.Primitive t)) v x y h = go (prim_bytes t v) refl
   where
     h' : ◌≡◌ {A = Option (List ℕ × ℕ)} (elim (prim_bytes t v) [ None ↦ None | Some bs ↦ Some (bs, 1) ]) (Some (x, y))
@@ -810,7 +854,8 @@ enc-record-cases d types ty vs n bs cost first count he sh =
     | inr (inr (inl p)) ↦ absurd (cc (sym p.1 ∙ sh))
     | inr (inr (inr (inl p))) ↦ absurd (cc (sym p.2 ∙ sh))
     | inr (inr (inr (inr (inr (inl p))))) ↦ absurd (cc (sym p.2 ∙ sh))
-    | inr (inr (inr (inr (inr (inr p))))) ↦ absurd (cc (sym p.4 ∙ sh))
+    | inr (inr (inr (inr (inr (inr (inl p)))))) ↦ absurd (cc (sym p.4 ∙ sh))
+    | inr (inr (inr (inr (inr (inr (inr p)))))) ↦ absurd (cc (sym p.2 ∙ sh))
     | inr (inr (inr (inr (inl p)))) ↦
         let h3 = rw p.5 at h2 in
         let er = enc-record (λ t m. enc (64 - d) types t vs m) types vs n first count p.2 p.3 bs cost h3 in

@@ -13,6 +13,8 @@ from Rattle.candid.crate.given use
     impl-Decoder-attempt-size-type, impl-Decoder-decode-size-type, impl-Decoder-decode_opt-size-type,
     impl-Decoder-skip-size-type, put_value-size-type
 from RattleIntegers.Integer use floor_div, modulo, negsuc, pos, ℤ
+from Rattle.candid.specs use follows, lead, utf8, utf8_from
+from native.List use get_or
 from Rattle.candid.specs use Increasing, enc, enc_rest, field_at, fits64, le, sleb, uleb
 from Rattle.candid.specs use Grows, SlotsEmpty, SlotsRead, WellFormed, Distinct, Narrow, Rises, hash_from, hash_of
 from Rattle.candid.specs use args_from, codes_from, counts, entries_from, fields_from, header_bytes, header_tail, Ids, magic,
@@ -90,9 +92,13 @@ impl-Types-add_fields = record {
 
 abbrev pub is_utf8 {𝓁} : is_utf8-given {𝓁, _}
 is_utf8 = record {
-  loop-i = λ now. now.i ≤ length now.bytes.now;
+  loop-i = λ now. (now.i ≤ length now.bytes.now) × (utf8 now.bytes.now ≡ utf8_from (length now.bytes.now - now.i) now.bytes.now now.i);
   loop-i-measure = λ now. length now.bytes - now.i;
-  loop-k = λ now. (1 ≤ now.k) × (now.k ≤ now.more + 1) × (now.i + now.k ≤ length now.bytes.now) × (now.more ≤ 3);
+  loop-k = λ now. (1 ≤ now.k) × (now.k ≤ now.more + 1) × (now.i + now.k ≤ length now.bytes.now) × (now.more ≤ 3)
+    × (now.i < length now.bytes.now)
+    × (lead (get_or now.bytes.now now.i 0) ≡ Some (now.more, now.low, now.high))
+    × (follows now.bytes.now now.i 1 now.more now.low now.high
+       ≡ follows now.bytes.now now.i now.k (now.more + 1 - now.k) now.low now.high);
   loop-k-measure = λ now. now.more + 1 - now.k;
 }
 

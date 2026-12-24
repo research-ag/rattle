@@ -873,3 +873,31 @@ The proofs bite. Each of these is refused:
 | `decode` looks for the case among all but the last field | `decode` |
 
 The ledger's module is 425,882 bytes, the same bytes as at S4b3a, and the same over the unproved crates on both paths. On the tip: `bazel test //tools/wasm/...` 305 pass, `tests/check.sh` 392 ok, `canisters/check.sh` 1772 ok, DFINITY's suite 8/8.
+
+## Candid: text and UTF-8 (S4b3, third part)
+
+`enc` now gives a text's bytes: its length (`uleb`), then the bytes, at a cost of one, where the bytes are UTF-8. A text whose bytes aren't UTF-8 has none.
+
+- **UTF-8.** `specs.utf8` follows Unicode's table of well-formed byte sequences (Table 3-7): `lead` gives, for a first byte, how many bytes follow and the bounds of the second, and `follows` checks those. `is_utf8` is proved to answer exactly `utf8` (`proofs/Utf8.antt`, and its loops' invariants in `proofs/Invariants.antt`).
+- `put_value` is proved to write a text's bytes.
+- `primitive_value` has a third contract, `text`: where the length and UTF-8 bytes are, it reads them back as a text node whose bytes are those. `decode` uses it, so `round_trip` covers values with texts in them.
+- New contract on unchanged code: `is_utf8`.
+
+**Not covered yet:** a vector other than a blob, reserved, empty and the floats; the getters. Of the ledger's types that leaves the vectors of metadata and of standards; every TransferError, `GenericError` included, is now covered, as are the name and the symbol.
+
+Bites: each of these is refused, but one:
+
+| Change | Refused in |
+|---|---|
+| `is_utf8` lets `0xED` be followed by `0xA0`–`0xBF` (surrogates) | `is_utf8` |
+| `is_utf8` lets `0xC0` and `0xC1` start a character (overlong) | `is_utf8` |
+| `is_utf8` lets `0xF4` be followed by `0x90`–`0xBF` (past U+10FFFF) | `is_utf8` |
+| `is_utf8` checks one continuation byte too few | `is_utf8` |
+| `is_utf8` steps one byte at a time | `is_utf8` |
+| `is_utf8` applies the second byte's bounds to the third | `is_utf8` |
+| `primitive_value` makes a text a blob | `primitive_value` |
+| `put_value` doesn't check that a text is UTF-8 | **accepted** |
+
+The last is a limit of `put_value`'s contract, which is about values that `enc` writes: for a text that isn't UTF-8, `enc` has no bytes and the contract says nothing, so the check that refuses it isn't proved to be there. The same holds for the encoder's other refusals (a principal longer than 29 bytes, a number out of range).
+
+The ledger's module is 425,882 bytes, the same bytes as before, and the same over the unproved crates on both paths. On the tip: `bazel test //tools/wasm/...` 305 pass, `tests/check.sh` 392 ok, `canisters/check.sh` 1772 ok, DFINITY's suite 8/8.
