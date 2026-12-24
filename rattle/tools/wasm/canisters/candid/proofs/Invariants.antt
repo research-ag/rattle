@@ -16,11 +16,11 @@ from RattleIntegers.Integer use floor_div, modulo, negsuc, pos, ℤ
 from Rattle.candid.specs use follows, lead, utf8, utf8_from
 from native.List use get_or
 from Rattle.candid.specs use Increasing, enc, enc_rest, field_at, fits64, le, sleb, uleb
-from Rattle.candid.specs use enc_items, ItemsRead, node_at, Fills, Filled
+from Rattle.candid.specs use enc_items, ItemsRead, node_at, Fills, Filled, Written
 from Rattle.candid.types use Value
 from Rattle.candid.specs use Grows, SlotsEmpty, SlotsRead, WellFormed, Distinct, Narrow, Rises, hash_from, hash_of
-from Rattle.candid.specs use args_from, codes_from, counts, entries_from, fields_from, header_bytes, header_tail, Ids, magic,
-    Readable
+from Rattle.candid.specs use args_from, codes_from, counts, entries_from, fields_from, header_parts, header_tail, Ids, magic,
+    Readable, laid, rising
 from Prim.Native.Nat use suc
 from Rattle.candid.types use Field, Types, Values, «Type»
 from native.List use get_elem?
@@ -174,7 +174,7 @@ impl-Decoder-header = record {
   loop-i-measure = λ now. 4 - now.i;
   -- Under `header`'s hypotheses the entries from `k` on are still to read, and the table holds those before.
   loop-k = λ now. (now.k ≤ now.count)
-    × ((types : Types) (args : List «Type») (hb rest : List ℕ) → Readable types → header_bytes types args ≡ Some hb
+    × ((types : Types) (args : List «Type») (hb rest : List ℕ) → Readable types → header_parts types args ≡ Some hb
       → drop now.args.self.old.at now.args.self.old.input ≡ hb ++ rest → now.args.self.old.wire.entries ≡ []
       → now.args.self.old.wire.fields ≡ [] → now.args.self.old.arguments ≡ []
       → (q : List ℕ) × (t : List ℕ) × (now.count ≡ length types.entries)
@@ -188,7 +188,7 @@ impl-Decoder-header = record {
   loop-k-measure = λ now. now.count - now.k;
   -- The table is read; the arguments' types from `k` on are still to read.
   loop-k-2 = λ now. (now.k ≤ now.arguments)
-    × ((types : Types) (args : List «Type») (hb rest : List ℕ) → Readable types → header_bytes types args ≡ Some hb
+    × ((types : Types) (args : List «Type») (hb rest : List ℕ) → Readable types → header_parts types args ≡ Some hb
       → drop now.args.self.old.at now.args.self.old.input ≡ hb ++ rest → now.args.self.old.wire.entries ≡ []
       → now.args.self.old.wire.fields ≡ [] → now.args.self.old.arguments ≡ []
       → (q : List ℕ) × (now.arguments ≡ length args) × (now.count ≡ length types.entries)
@@ -329,30 +329,43 @@ encode = record {
   loop-k = λ now. (now.k ≤ length now.types.now.entries)
     × ((eb : List ℕ) → entries_from now.types.now 0 (length now.types.now.entries) ≡ Some eb
       → (q : List ℕ) × (entries_from now.types.now now.k (length now.types.now.entries - now.k) ≡ Some q)
-        × (now.out ++ q ≡ magic ++ uleb (length now.types.now.entries) ++ eb));
+        × (now.out ++ q ≡ magic ++ uleb (length now.types.now.entries) ++ eb))
+    × (Written (entries_from now.types.now now.k (length now.types.now.entries - now.k))
+      → Written (entries_from now.types.now 0 (length now.types.now.entries)))
+    × (now.next ≤ length now.types.now.fields)
+    × (laid now.types.now (drop now.k now.types.now.entries) now.next ≡ laid now.types.now now.types.now.entries 0);
   loop-k-measure = λ now. length now.types.entries - now.k;
   -- The fields from `f` on are still to write, then the entries after `k`.
   loop-f = λ now. (now.f ≤ now.count.now)
     × ((eb : List ℕ) → entries_from now.types.now 0 (length now.types.now.entries) ≡ Some eb
       → (q r : List ℕ) × (fields_from now.types.now now.first.now now.f (now.count.now - now.f) ≡ Some q)
         × (entries_from now.types.now (suc now.k) (length now.types.now.entries - suc now.k) ≡ Some r)
-        × (now.out ++ q ++ r ≡ magic ++ uleb (length now.types.now.entries) ++ eb));
+        × (now.out ++ q ++ r ≡ magic ++ uleb (length now.types.now.entries) ++ eb))
+    × (Written (fields_from now.types.now now.first.now now.f (now.count.now - now.f))
+      → Written (fields_from now.types.now now.first.now 0 now.count.now))
+    × (now.first.now + now.f ≤ length now.types.now.fields)
+    × (rising now.types.now now.first.now now.least now.f (now.count.now - now.f)
+        ≡ rising now.types.now now.first.now 0 0 now.count.now);
   loop-f-measure = λ now. now.count - now.f;
   -- The codes of the arguments from `k` on are still to write, and finish the header.
   loop-k-2 = λ now. (now.k ≤ length now.arguments.now)
-    × ((hb : List ℕ) → header_bytes now.types.now now.arguments.now ≡ Some hb
+    × ((hb : List ℕ) → header_parts now.types.now now.arguments.now ≡ Some hb
       → (q : List ℕ) × (codes_from now.types.now now.arguments.now now.k (length now.arguments.now - now.k) ≡ Some q)
-        × (now.out ++ q ≡ hb));
+        × (now.out ++ q ≡ hb))
+    × (Written (codes_from now.types.now now.arguments.now now.k (length now.arguments.now - now.k))
+      → Written (codes_from now.types.now now.arguments.now 0 (length now.arguments.now)));
   loop-k-2-measure = λ now. length now.arguments - now.k;
   -- The arguments from `k` on are still to write, and finish the message.
   loop-k-3 = λ now. (now.k ≤ length now.arguments.now)
     × ((hb vb : List ℕ) (cost : ℕ) → length now.nodes.now ≡ length now.arguments.now
-      → header_bytes now.types.now now.arguments.now ≡ Some hb
+      → header_parts now.types.now now.arguments.now ≡ Some hb
       → args_from now.types.now now.arguments.now now.values.now now.nodes.now 0 (length now.arguments.now) ≡ Some (vb, cost)
       → (q : List ℕ) × (c : ℕ)
         × (args_from now.types.now now.arguments.now now.values.now now.nodes.now now.k (length now.arguments.now - now.k)
             ≡ Some (q, c))
-        × (now.out ++ q ≡ hb ++ vb));
+        × (now.out ++ q ≡ hb ++ vb))
+    × (Written (args_from now.types.now now.arguments.now now.values.now now.nodes.now now.k (length now.arguments.now - now.k))
+      → Written (args_from now.types.now now.arguments.now now.values.now now.nodes.now 0 (length now.arguments.now)));
   loop-k-3-measure = λ now. length now.arguments - now.k;
 }
 
@@ -365,7 +378,11 @@ put_value = record {
         × (enc_items (λ t n. enc (64 - now.depth) now.types.now t now.values.now n) now.values.now now.inner now.node
             now.k (now.count - now.k) ≡ Some (rest, c))
         × (now.out.old ++ rest ≡ now.args.out.old ++ bs)
-        × (now.k ≡ now.count → now.out.old ≡ now.args.out.old ++ bs));
+        × (now.k ≡ now.count → now.out.old ≡ now.args.out.old ++ bs))
+    × (Written (enc_items (λ t n. enc (64 - now.depth) now.types.now t now.values.now n) now.values.now now.inner now.node
+          now.k (now.count - now.k))
+      → Written (enc_items (λ t n. enc (64 - now.depth) now.types.now t now.values.now n) now.values.now now.inner now.node
+          0 now.count));
   loop-k-measure = λ now. now.count - now.k;
   -- What is left to write, after what has been written, makes the whole value.
   loop-k-in-Record = λ now. (now.k ≤ now.count) × (now.depth ≤ 64)
@@ -374,7 +391,11 @@ put_value = record {
         × (enc_rest (λ t n. enc (64 - now.depth) now.types.now t now.values.now n) now.types.now now.values.now now.node
             now.first now.k (now.count - now.k) ≡ Some (rest, c))
         × (now.out.old ++ rest ≡ now.args.out.old ++ bs)
-        × (now.k ≡ now.count → now.out.old ≡ now.args.out.old ++ bs));
+        × (now.k ≡ now.count → now.out.old ≡ now.args.out.old ++ bs))
+    × (Written (enc_rest (λ t n. enc (64 - now.depth) now.types.now t now.values.now n) now.types.now now.values.now now.node
+          now.first now.k (now.count - now.k))
+      → Written (enc_rest (λ t n. enc (64 - now.depth) now.types.now t now.values.now n) now.types.now now.values.now now.node
+          now.first 0 now.count));
   loop-k-in-Record-measure = λ now. now.count - now.k;
 }
 

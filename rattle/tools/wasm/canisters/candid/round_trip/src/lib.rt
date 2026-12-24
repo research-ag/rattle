@@ -11,12 +11,12 @@ use candid::{encode, Decoder, Error, Type, Types, Values};
 
 /// Writes the values at `nodes` as a message with arguments of the types `arguments`, and reads the message back into
 /// `back`: the round trip that the contracts of `encode`, `Decoder::new` and `Decoder::arguments` give together. Its
-/// contract is what they prove together: on a table the builders make, the values read back are written as the same
-/// bytes, and are the same through every getter: `same`.
+/// contract is what they prove together: where the values have a Candid form, and the message is within 16 MiB and the
+/// decoder's budget, the values read back are written as the same bytes, and are the same through every getter: `same`.
 pub fn round_trip(types: &Types, arguments: &[Type], values: &Values, nodes: &[usize], back: &mut Values)
     -> Result<Vec<usize>, Error>
     ensures back {
-        (hb vb : List ℕ) (cost : ℕ) → specs.Readable types.now → length nodes.now ≡ length arguments.now
+        (hb vb : List ℕ) (cost : ℕ) → length nodes.now ≡ length arguments.now
           → specs.header_bytes types.now arguments.now ≡ Some hb
           → specs.args_from types.now arguments.now values.now nodes.now 0 (length arguments.now) ≡ Some (vb, cost)
           → length (hb ++ vb) ≤ 16777216 → cost ≤ length (hb ++ vb) * 4 + 1024
@@ -24,7 +24,7 @@ pub fn round_trip(types: &Types, arguments: &[Type], values: &Values, nodes: &[u
             × (specs.args_from types.now arguments.now back.new read 0 (length arguments.now) ≡ Some (vb, cost))
     }
     ensures same {
-        (hb vb : List ℕ) (cost : ℕ) → specs.Readable types.now → length nodes.now ≡ length arguments.now
+        (hb vb : List ℕ) (cost : ℕ) → length nodes.now ≡ length arguments.now
           → specs.header_bytes types.now arguments.now ≡ Some hb
           → specs.args_from types.now arguments.now values.now nodes.now 0 (length arguments.now) ≡ Some (vb, cost)
           → length (hb ++ vb) ≤ 16777216 → cost ≤ length (hb ++ vb) * 4 + 1024

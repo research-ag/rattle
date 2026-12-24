@@ -72,6 +72,10 @@ field_at types first offset = elim (get_elem? types.fields (first + offset)) [
 abbrev pub piece : List ℕ → ℕ → ℕ → Option (List ℕ)
 piece bytes first count = cond (leb (first + count) (length bytes)) (Some (take count (drop first bytes))) None
 
+-- There are bytes: `o` isn't `None`.
+abbrev pub Written : {A : Type 0} → Option A → Type 0
+Written o = (z : _) × (o ≡ Some z)
+
 -- One encoding after another: the bytes of both, and the sum of their costs.
 abbrev pub join : Option (List ℕ × ℕ) → Option (List ℕ × ℕ) → Option (List ℕ × ℕ)
 join (Some a) (Some b) = Some (a.0 ++ b.0, a.1 + b.1)
@@ -268,9 +272,9 @@ enc_value e types values node _ _ = None
 
 -- The bytes that `put_value` writes for the value `node` of `values` as the type `ty` of `types`, with `fuel`
 -- levels of nesting left, and how much of its budget the decoder spends to read them back: one for each value, and
--- a blob's length too, which it checks against the budget. `None` where `put_value` refuses, and, until each kind
--- of value is proved, for a list of `nat8`, which the decoder reads back as a blob rather than a list. `empty` has no
--- values, so `None` is exact for it: `decode` refuses it. The floats are none of this library's: `decode` and
+-- a blob's length too, which it checks against the budget. `None` exactly where `put_value` refuses, among them a
+-- list of `nat8`, which the decoder would read back as a blob rather than a list. `empty` has no values, so `None` is
+-- exact for it: `decode` refuses it. The floats are none of this library's: `decode` and
 -- `put_value` refuse them. A `reserved` has no bytes, whatever its value, and costs two: `decode`
 -- spends one, and `skip` one more.
 abbrev pub enc : ℕ → Types → «Type» → Values → ℕ → Option (List ℕ × ℕ)
@@ -522,12 +526,40 @@ codes_from types args k (suc left) = elim (get_elem? args k) [
 abbrev pub magic : List ℕ
 magic = 68 ∷ 73 ∷ 68 ∷ 76 ∷ []
 
--- The header of a message of arguments of the types `args`.
-abbrev pub header_bytes : Types → List «Type» → Option (List ℕ)
-header_bytes types args =
+-- Whether the ids of the `left` fields from `first + k` on rise from `low`, each in 32 bits.
+abbrev pub rising : Types → (first low k left : ℕ) → Bool
+rising types first low k zero = true
+rising types first low k (suc left) = elim (field_at types first k) [
+    Err z ↦ false
+  | Ok f ↦ leb low f.id && (ltb f.id 4294967296 && rising types first (suc f.id) (suc k) left)
+  ]
+
+-- Whether the entries' fields are laid out as `Types`' builders lay them, from the field `next` on: each record's or
+-- variant's follow those of the entries before it, their ids rise, and no field is left over.
+abbrev pub laid : Types → List Entry → ℕ → Bool
+laid types [] next = eqb next (length types.fields)
+laid types (Entry.Opt inner ∷ entries) next = laid types entries next
+laid types (Entry.Vec inner ∷ entries) next = laid types entries next
+laid types (Entry.Record first count ∷ entries) next =
+    eqb first next && (rising types first 0 0 count && laid types entries (next + count))
+laid types (Entry.Variant first count ∷ entries) next =
+    eqb first next && (rising types first 0 0 count && laid types entries (next + count))
+
+-- A table that a message can carry: the decoder reads it back. The builders make no other, but for a record or a
+-- variant with one id twice.
+abbrev pub Tabled : Types → Type 0
+Tabled types = laid types types.entries 0 ≡ true
+
+-- The bytes of the header, whatever the table.
+abbrev pub header_parts : Types → List «Type» → Option (List ℕ)
+header_parts types args =
     cat (Some (magic ++ uleb (length types.entries)))
       (cat (entries_from types 0 (length types.entries))
         (cat (Some (uleb (length args))) (codes_from types args 0 (length args))))
+
+-- The header of a message of arguments of the types `args`, where the table is one that a message can carry.
+abbrev pub header_bytes : Types → List «Type» → Option (List ℕ)
+header_bytes types args = cond (laid types types.entries 0) (header_parts types args) None
 
 -- The `left` arguments from `k` on: the bytes of `nodes` of `values` as `args`, and their cost.
 abbrev pub args_from : Types → List «Type» → Values → List ℕ → ℕ → ℕ → Option (List ℕ × ℕ)

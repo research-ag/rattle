@@ -192,7 +192,7 @@ impl Types {
         ensures {
             (result ≡ specs.at_type (length self.old.entries))
               × (self.new.entries ≡ self.old.entries ++ [ specs.opt_entry inner ]) × (self.new.fields ≡ self.old.fields)
-              × (specs.Readable self.old → specs.Readable self.new)
+              × (specs.Tabled self.old → specs.Tabled self.new)
         }
     {
         self.add(Entry::Opt(inner))
@@ -202,7 +202,7 @@ impl Types {
         ensures {
             (result ≡ specs.at_type (length self.old.entries))
               × (self.new.entries ≡ self.old.entries ++ [ specs.vec_entry inner ]) × (self.new.fields ≡ self.old.fields)
-              × (specs.Readable self.old → specs.Readable self.new)
+              × (specs.Tabled self.old → specs.Tabled self.new)
         }
     {
         self.add(Entry::Vec(inner))
@@ -213,7 +213,7 @@ impl Types {
         ensures {
             (result ≡ specs.at_type (length self.old.entries))
               × (self.new.entries ≡ self.old.entries ++ [ specs.blob_entry ]) × (self.new.fields ≡ self.old.fields)
-              × (specs.Readable self.old → specs.Readable self.new)
+              × (specs.Tabled self.old → specs.Tabled self.new)
         }
     {
         self.add(Entry::Vec(Type::Nat8))
@@ -266,7 +266,7 @@ impl Types {
               × (self.new.entries ≡ self.old.entries ++ [ specs.record_entry (length self.old.fields) (length fields.now) ])
               × (take (length self.old.fields) self.new.fields ≡ self.old.fields)
               × (length self.new.fields ≡ length self.old.fields + length fields.now)
-              × (specs.Distinct fields.now 0 → specs.Readable self.old → specs.Readable self.new)
+              × (specs.Distinct fields.now 0 → specs.Tabled self.old → specs.Tabled self.new)
         }
     {
         let first = self.add_fields(fields);
@@ -280,7 +280,7 @@ impl Types {
               × (self.new.entries ≡ self.old.entries ++ [ specs.variant_entry (length self.old.fields) (length fields.now) ])
               × (take (length self.old.fields) self.new.fields ≡ self.old.fields)
               × (length self.new.fields ≡ length self.old.fields + length fields.now)
-              × (specs.Distinct fields.now 0 → specs.Readable self.old → specs.Readable self.new)
+              × (specs.Distinct fields.now 0 → specs.Tabled self.old → specs.Tabled self.new)
         }
     {
         let first = self.add_fields(fields);
@@ -385,6 +385,7 @@ pub struct Values {
 fn part(bytes: &[u8], start: usize, count: usize) -> Option<&[u8]>
     ensures parts { (it : _) → result ≡ Some it → it.now ≡ take count (drop start bytes.now) }
     ensures fits { start + count ≤ length bytes.now → result ≢ None }
+    ensures inside { (it : _) → result ≡ Some it → start + count ≤ length bytes.now }
 {
     if start > bytes.len() || bytes.len() - start < count {
         return None;
@@ -654,6 +655,7 @@ impl Values {
               → it.now ≡ bs
         }
         ensures fits { (bs : List ℕ) → specs.bytes_of self.now (specs.node_at self.now node) ≡ Some bs → result ≢ None }
+        ensures only { (it : _) → result ≡ Some it → specs.bytes_of self.now (specs.node_at self.now node) ≡ Some it.now }
     {
         match self.get(node) {
             Some(Value::Text(first, count)) | Some(Value::Blob(first, count)) | Some(Value::Principal(first, count)) => {
@@ -861,11 +863,11 @@ impl Decoder {
     /// Reads the header and the type table of a message.
     pub fn new(input: Vec<u8>) -> Result<Decoder, Error>
         ensures reads {
-            (types args : _) (hb rest : List ℕ) → specs.Readable types → specs.header_bytes types args ≡ Some hb
+            (types args : _) (hb rest : List ℕ) → specs.header_bytes types args ≡ Some hb
               → input ≡ hb ++ rest
               → (d : _) × (result ≡ Ok d) × (d.wire ≡ types) × (d.arguments ≡ args) × (d.at ≡ length hb)
                 × (d.input ≡ input)
-                × (length input ≤ 16777216 → d.budget ≡ length input * 4 + 1024)
+                × (length input ≤ 16777216 → d.budget ≡ length input * 4 + 1024) × specs.WellFormed types
         }
     {
         let budget = if input.len() > (usize::MAX - SPARE_VALUES) / VALUES_PER_BYTE {
@@ -1087,7 +1089,7 @@ impl Decoder {
 
     fn header(&mut self) -> Result<(), Error>
         ensures reads {
-            (types args : _) (hb rest : List ℕ) → specs.Readable types → specs.header_bytes types args ≡ Some hb
+            (types args : _) (hb rest : List ℕ) → specs.Readable types → specs.header_parts types args ≡ Some hb
               → drop self.old.at self.old.input ≡ hb ++ rest → self.old.wire.entries ≡ [] → self.old.wire.fields ≡ []
               → self.old.arguments ≡ []
               → (result ≡ Ok tt) × (self.new.wire.entries ≡ types.entries) × (self.new.wire.fields ≡ types.fields)
@@ -1708,6 +1710,7 @@ fn put_bytes(out: &mut Vec<u8>, bytes: &[u8])
 /// is written as a signed number, so one above `i64::MAX` can't be: no table is that long.
 fn type_code(types: &Types, ty: Type) -> Result<i64, Error>
     ensures { (z : _) → specs.type_code types.now ty ≡ Some z → result ≡ Ok z }
+    ensures only { (z : _) → result ≡ Ok z → specs.type_code types.now ty ≡ Some z }
 {
     match ty {
         Type::At(index) => {
@@ -1740,13 +1743,21 @@ fn type_code(types: &Types, ty: Type) -> Result<i64, Error>
     }
 }
 
-/// A message of the arguments `nodes` of `values`, of the types `arguments` of `types`.
+/// A message of the arguments `nodes` of `values`, of the types `arguments` of `types`. A table with a record or a
+/// variant that has one id twice, two names of one hash among them, gives `BadType`: no message can carry it.
 pub fn encode(types: &Types, arguments: &[Type], values: &Values, nodes: &[usize]) -> Result<Vec<u8>, Error>
     ensures message {
         (hb vb : List ℕ) (cost : ℕ) → length nodes.now ≡ length arguments.now
           → specs.header_bytes types.now arguments.now ≡ Some hb
           → specs.args_from types.now arguments.now values.now nodes.now 0 (length arguments.now) ≡ Some (vb, cost)
           → result ≡ Ok (hb ++ vb)
+    }
+    ensures only {
+        (message : _) → result ≡ Ok message
+          → (hb vb : List ℕ) × (cost : ℕ) × (length nodes.now ≡ length arguments.now)
+            × (specs.header_bytes types.now arguments.now ≡ Some hb)
+            × (specs.args_from types.now arguments.now values.now nodes.now 0 (length arguments.now) ≡ Some (vb, cost))
+            × (message ≡ hb ++ vb)
     }
 {
     if arguments.len() != nodes.len() {
@@ -1758,6 +1769,8 @@ pub fn encode(types: &Types, arguments: &[Type], values: &Values, nodes: &[usize
     out.push(b'D');
     out.push(b'L');
     put_unsigned(&mut out, types.entries.len() as u64);
+    // The decoder takes a table only if each entry's fields follow those of the entries before it, with rising ids.
+    let mut next = 0;
     let mut k = 0;
     while k < types.entries.len() {
         match types.entries.get(k) {
@@ -1772,24 +1785,36 @@ pub fn encode(types: &Types, arguments: &[Type], values: &Values, nodes: &[usize
                 put_signed(&mut out, inner);
             }
             Some(Entry::Record(first, count)) | Some(Entry::Variant(first, count)) => {
+                if *first != next {
+                    return Err(Error::BadType);
+                }
                 let opcode = match types.entries.get(k) {
                     Some(Entry::Record(_, _)) => RECORD,
                     _ => VARIANT,
                 };
                 put_signed(&mut out, opcode);
                 put_unsigned(&mut out, *count as u64);
+                let mut least: u64 = 0;
                 let mut f = 0;
                 while f < *count {
                     let field = types.field_at(*first, f)?;
+                    if (field.id as u64) < least {
+                        return Err(Error::BadType);
+                    }
+                    least = field.id as u64 + 1;
                     let ty = type_code(types, field.ty)?;
                     put_unsigned(&mut out, field.id as u64);
                     put_signed(&mut out, ty);
                     f += 1;
                 }
+                next += *count;
             }
             None => return Err(Error::NoSuchValue),
         }
         k += 1;
+    }
+    if next != types.fields.len() {
+        return Err(Error::BadType);
     }
     put_unsigned(&mut out, arguments.len() as u64);
     let mut k = 0;
@@ -1824,6 +1849,7 @@ fn put_value(types: &Types, ty: Type, values: &Values, node: usize, out: &mut Ve
         (bs : List ℕ) (cost : ℕ) → specs.enc (65 - depth) types.now ty values.now node ≡ Some (bs, cost)
           → (result ≡ Ok tt) × (out.new ≡ out.old ++ bs)
     }
+    ensures only { result ≡ Ok tt → specs.Written (specs.enc (65 - depth) types.now ty values.now node) }
     ensures float {
         (t : _) → specs.shape types.now ty ≡ specs.primitive_shape t → specs.is_float t ≡ true → specs.Refused result
     }
@@ -1895,6 +1921,10 @@ fn put_value(types: &Types, ty: Type, values: &Values, node: usize, out: &mut Ve
             Ok(())
         }
         (Shape::Vec(inner), Value::List(_, count)) => {
+            // It would be read back as a blob: a `vec nat8` is built with `blob`.
+            if inner == Type::Nat8 {
+                return Err(Error::Mismatch);
+            }
             put_unsigned(out, count as u64);
             let mut k = 0;
             while k < count {
