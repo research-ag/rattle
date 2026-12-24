@@ -32,7 +32,8 @@
 //! that is encoded. In an expected reply, `$ANY` stands for any one value, of any type, such as the time in
 //! `(variant { Err = variant { CreatedInFuture = record { ledger_time = $ANY } } })`: the reply then passes if it has
 //! the same values everywhere else, compared value by value. Only a `$ANY` that stands alone outside quotes is that:
-//! in a text, as in `"costs $ANY"`, it is those characters.
+//! in a text, as in `"costs $ANY"`, it is those characters. An untyped number there, such as `5`, takes the type of
+//! the reply's value, as it would if it were encoded: it fits `5 : nat` and `5 : nat8`.
 //! `TEXT` is the rest of the line, which the reject message has to contain; `*` alone is any message. A `memory`
 //! case passes when the memory size that PocketIC reports for the canister is at most `BYTES`, a decimal number, and
 //! prints the size it read (section 8.9 of `SPEC-step-6.md`).
@@ -320,6 +321,13 @@ fn fits(pattern: &candid::IDLValue, value: &candid::IDLValue) -> bool {
         (Variant(VariantValue(pattern, _)), Variant(VariantValue(value, _))) => {
             pattern.id == value.id && fits(&pattern.val, &value.val)
         }
+        // An untyped number, such as `5`, takes the type of the value it is compared with, as it would take the type
+        // of the reply if it were encoded: `5` fits `5 : nat` and `5 : nat8`. One that doesn't fit that type, such as
+        // `-1` for a `nat`, fits nothing.
+        (Number(_), value) => {
+            let typed = pattern.annotate_type(true, &candid::TypeEnv::new(), &value.value_ty());
+            typed.is_ok_and(|typed| typed.to_string() == value.to_string())
+        }
         (pattern, value) => pattern.to_string() == value.to_string(),
     }
 }
@@ -501,6 +509,19 @@ mod tests {
         let pattern = r#"("a \" $ANY", $ANY)"#;
         assert!(matches_pattern(pattern, &bytes(r#"("a \" $ANY", 1 : nat)"#).unwrap()).unwrap());
         assert!(!matches_pattern(pattern, &bytes(r#"("a \" b", 1 : nat)"#).unwrap()).unwrap());
+    }
+
+    #[test]
+    fn untyped_number_takes_the_type_of_the_reply() {
+        let pattern = "(record { a = 5; b = $ANY })";
+        for typed in ["5 : nat", "5 : int", "5 : nat8", "5 : int64"] {
+            let reply = bytes(&format!("(record {{ a = {typed}; b = 1 : nat }})")).unwrap();
+            assert!(matches_pattern(pattern, &reply).unwrap(), "{typed}");
+        }
+        assert!(!matches_pattern(pattern, &bytes("(record { a = 6 : nat; b = 1 : nat })").unwrap()).unwrap());
+        assert!(!matches_pattern(pattern, &bytes(r#"(record { a = "5"; b = 1 : nat })"#).unwrap()).unwrap());
+        assert!(!matches_pattern("(-1, $ANY)", &bytes("(1 : nat, 1 : nat)").unwrap()).unwrap());
+        assert!(!matches_pattern("(300, $ANY)", &bytes("(44 : nat8, 1 : nat)").unwrap()).unwrap());
     }
 
     #[test]
