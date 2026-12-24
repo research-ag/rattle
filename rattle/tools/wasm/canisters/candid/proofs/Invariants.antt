@@ -7,6 +7,7 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 from Rattle.candid.crate.given use
     encode-given, hash-given, impl-Decoder-arguments-given, impl-Decoder-decode-given, impl-Decoder-fields-given,
     impl-Decoder-header-given, impl-Decoder-little_endian-given, impl-Decoder-signed-given, impl-Decoder-skip-given,
+    comes_before-given, impl-Decoder-foreign-given, impl-Decoder-functions-given, impl-Decoder-type_refs-given,
     impl-Decoder-skip_number-given, impl-Decoder-unsigned-given, impl-Types-add_fields-given, impl-Types-find-given,
     impl-Values-add_bytes-given, impl-Values-add_items-given, impl-Values-record_named-given, is_utf8-given,
     put_bytes-given, put_little_endian-given, put_signed-given, put_unsigned-given, put_value-given,
@@ -147,6 +148,30 @@ impl-Decoder-skip_number = record {
   loop-self-measure = λ now. length now.self.input - now.self.at;
 }
 
+abbrev pub impl-Decoder-type_refs {𝓁} : impl-Decoder-type_refs-given {𝓁, _}
+impl-Decoder-type_refs = record {
+  loop-k = λ now. ⊤;
+  loop-k-measure = λ now. now.types - now.k;
+}
+
+abbrev pub impl-Decoder-foreign {𝓁} : impl-Decoder-foreign-given {𝓁, _}
+impl-Decoder-foreign = record {
+  loop-k = λ now. ⊤;
+  loop-k-measure = λ now. now.size - now.k;
+}
+
+abbrev pub impl-Decoder-functions {𝓁} : impl-Decoder-functions-given {𝓁, _}
+impl-Decoder-functions = record {
+  loop-k = λ now. ⊤;
+  loop-k-measure = λ now. length now.args.methods - now.k;
+}
+
+abbrev pub comes_before {𝓁} : comes_before-given {𝓁, _}
+comes_before = record {
+  loop-i = λ now. ⊤;
+  loop-i-measure = λ now. length now.args.right - now.i;
+}
+
 abbrev pub impl-Decoder-fields {𝓁} : impl-Decoder-fields-given {𝓁, _}
 impl-Decoder-fields = record {
   -- Under `fields`' hypotheses the fields from `k` on are still to read, and the table holds those before.
@@ -184,7 +209,8 @@ impl-Decoder-header = record {
         × (now.self.old.wire.entries ≡ take now.k types.entries)
         × (now.self.old.wire.fields ≡ take (counts (take now.k types.entries)) types.fields)
         × (now.self.old.arguments ≡ []) × (now.self.old.input ≡ now.args.self.old.input)
-        × (now.self.old.budget ≡ now.args.self.old.budget) × (now.count ≤ length now.self.old.input));
+        × (now.self.old.budget ≡ now.args.self.old.budget) × (now.count ≤ length now.self.old.input)
+        × (now.methods ≡ []));
   loop-k-measure = λ now. now.count - now.k;
   -- The table is read; the arguments' types from `k` on are still to read.
   loop-k-2 = λ now. (now.k ≤ now.arguments)

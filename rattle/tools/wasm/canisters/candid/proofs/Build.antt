@@ -49,6 +49,7 @@ start (Entry.Opt _) = 0
 start (Entry.Vec _) = 0
 start (Entry.Record first _) = first
 start (Entry.Variant first _) = first
+start (Entry.Foreign _) = 0
 
 -- Its fields, or none.
 abbrev pub HasFields : Entry → ℕ → ℕ → Type 0

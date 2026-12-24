@@ -57,7 +57,8 @@ shape types («Type».At index) = elim (get_elem? types.entries index) [
         Entry.Opt inner ↦ Shape.Opt inner
       | Entry.Vec inner ↦ Shape.Vec inner
       | Entry.Record first count ↦ Shape.Record first count
-      | Entry.Variant first count ↦ Shape.Variant first count ])
+      | Entry.Variant first count ↦ Shape.Variant first count
+      | Entry.Foreign kind ↦ Shape.Foreign kind ])
   ]
 shape types ty = Ok (Shape.Primitive ty)
 
@@ -305,6 +306,7 @@ SameParts rel types a v b w (Ok (Shape.Record first count)) =
 SameParts rel types a v b w (Ok (Shape.Variant first count)) =
     (case : ℕ) × (f : Field) × (i : ℕ) × (j : ℕ) × (field_at types first case ≡ Ok f)
     × (case_of v ≡ Some (case, i)) × (case_of w ≡ Some (case, j)) × rel f.ty i j
+SameParts rel types a v b w (Ok (Shape.Foreign kind)) = ⊥
 SameParts rel types a v b w (Err e) = ⊥
 
 -- The value `n` of `a` and the value `m` of `b`, both of the type `ty`, are the same through the getters, down to
@@ -504,6 +506,7 @@ abbrev pub entry_bytes : Types → Entry → Option (List ℕ)
 entry_bytes types (Entry.Opt inner) = cat (Some (sleb (negsuc 17))) (code_bytes types inner)
 entry_bytes types (Entry.Vec inner) = cat (Some (sleb (negsuc 18))) (code_bytes types inner)
 entry_bytes types (Entry.Record first count) = cat (Some (sleb (negsuc 19) ++ uleb count)) (fields_from types first 0 count)
+entry_bytes types (Entry.Foreign kind) = None
 entry_bytes types (Entry.Variant first count) = cat (Some (sleb (negsuc 20) ++ uleb count)) (fields_from types first 0 count)
 
 -- The `left` entries from `k` on.
@@ -542,6 +545,7 @@ laid types (Entry.Opt inner ∷ entries) next = laid types entries next
 laid types (Entry.Vec inner ∷ entries) next = laid types entries next
 laid types (Entry.Record first count ∷ entries) next =
     eqb first next && (rising types first 0 0 count && laid types entries (next + count))
+laid types (Entry.Foreign kind ∷ entries) next = laid types entries next
 laid types (Entry.Variant first count ∷ entries) next =
     eqb first next && (rising types first 0 0 count && laid types entries (next + count))
 
@@ -608,6 +612,7 @@ width (Entry.Opt _) = 0
 width (Entry.Vec _) = 0
 width (Entry.Record _ count) = count
 width (Entry.Variant _ count) = count
+width (Entry.Foreign _) = 0
 
 abbrev pub counts : List Entry → ℕ
 counts [] = 0

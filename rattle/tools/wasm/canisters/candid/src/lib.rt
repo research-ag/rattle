@@ -5,8 +5,10 @@
 //!
 //! It knows the types `null`, `bool`, `nat`, `int`, `nat8` to `nat64`, `int8` to `int64`, `text`, `principal`,
 //! `reserved`, `empty`, `opt`, `vec` (and so `blob`), `record` and `variant`. A `nat` or an `int` has to fit in 64
-//! bits. A message may also hold `float32` and `float64` values where the method expects none, as a record's extra
-//! field or an extra argument: those are checked and skipped. `func` and `service` aren't supported.
+//! bits. A message may also hold values of `float32`, `float64`, `func`, `service` and of types of later versions of
+//! Candid where the method expects none, as a record's extra field, an extra argument or in an `opt` that becomes
+//! `null`: those are checked and skipped. A method can't expect them, but a service is read as its principal where a
+//! `principal` is expected.
 //!
 //! Types and values are tables, not trees, so that no type is recursive. A `Type` is a primitive or the index of an
 //! entry of a `Types`, whose records and variants keep their fields in `fields`. A value is the index of a node of a
@@ -59,7 +61,7 @@ pub enum Error {
     TooMany,
     /// Bytes are left after the last argument.
     Trailing,
-    /// A `func` or `service` type, or a `float` where one is expected.
+    /// A `float` where one is expected.
     Unsupported,
     /// A value or type given to the encoder that isn't in its tables.
     NoSuchValue,
@@ -117,6 +119,16 @@ pub enum Entry {
     Vec(Type),
     Record(usize, usize),
     Variant(usize, usize),
+    Foreign(Foreign),
+}
+
+/// The types that only a message's table can have: the decoder reads past their values, and has none of its own for
+/// them. `Future` is a type of a later version of Candid.
+#[derive(Clone, Copy)]
+pub enum Foreign {
+    Func,
+    Service,
+    Future,
 }
 
 /// A field of a record or a case of a variant.
@@ -168,6 +180,7 @@ enum Shape {
     Vec(Type),
     Record(usize, usize),
     Variant(usize, usize),
+    Foreign(Foreign),
 }
 
 impl Types {
@@ -347,6 +360,7 @@ impl Types {
                 Some(Entry::Vec(inner)) => Ok(Shape::Vec(*inner)),
                 Some(Entry::Record(first, count)) => Ok(Shape::Record(*first, *count)),
                 Some(Entry::Variant(first, count)) => Ok(Shape::Variant(*first, *count)),
+                Some(Entry::Foreign(kind)) => Ok(Shape::Foreign(*kind)),
                 None => Err(Error::NoSuchValue),
             },
             primitive => Ok(Shape::Primitive(primitive)),
@@ -801,12 +815,31 @@ pub fn is_utf8(bytes: &[u8]) -> bool
 
 // ---- Decoding
 
+/// Whether `left` comes before `right`, byte by byte: the order of a service's methods.
+fn comes_before(left: &[u8], right: &[u8]) -> bool {
+    let mut i = 0;
+    while i < right.len() {
+        match (left.get(i), right.get(i)) {
+            (Some(a), Some(b)) => {
+                if *a != *b {
+                    return *a < *b;
+                }
+            }
+            _ => return true,
+        }
+        i += 1;
+    }
+    false
+}
+
 const OPT: i64 = -18;
 const VEC: i64 = -19;
 const RECORD: i64 = -20;
 const VARIANT: i64 = -21;
 const FUNC: i64 = -22;
 const SERVICE: i64 = -23;
+/// The least code of a type in this version of Candid: those below are of later ones.
+const PRINCIPAL: i64 = -24;
 
 /// The primitive type of a negative code.
 fn primitive(code: i64) -> Result<Type, Error>
@@ -1087,6 +1120,89 @@ impl Decoder {
         Ok((first, fields))
     }
 
+    /// Reads a list of types, and gives how many.
+    fn type_refs(&mut self, count: usize) -> Result<usize, Error> {
+        let types = self.size()?;
+        let mut k = 0;
+        while k < types {
+            self.type_ref(count)?;
+            k += 1;
+        }
+        Ok(types)
+    }
+
+    /// Reads the rest of an entry of the table that is a function, a service or a type of a later version. Each
+    /// method of a service must be a function: its index goes to `methods`, as its entry may come later.
+    fn foreign(&mut self, opcode: i64, count: usize, methods: &mut Vec<usize>) -> Result<Foreign, Error> {
+        if opcode == FUNC {
+            self.type_refs(count)?;
+            let results = self.type_refs(count)?;
+            // At most one annotation: `query`, `oneway`, which has no results, or `composite_query`.
+            match self.size()? {
+                0 => Ok(Foreign::Func),
+                1 => match self.byte()? {
+                    1 | 3 => Ok(Foreign::Func),
+                    2 if results == 0 => Ok(Foreign::Func),
+                    _ => Err(Error::BadType),
+                },
+                _ => Err(Error::BadType),
+            }
+        } else if opcode == SERVICE {
+            let size = self.size()?;
+            // Where the name before is, and its length.
+            let mut last = 0;
+            let mut last_length = 0;
+            let mut k = 0;
+            while k < size {
+                let length = self.size()?;
+                let start = self.take(length)?;
+                let name = part(self.input.as_slice(), start, length).ok_or(Error::Truncated)?;
+                if !is_utf8(name) {
+                    return Err(Error::Utf8);
+                }
+                if k > 0 {
+                    let before = part(self.input.as_slice(), last, last_length).ok_or(Error::Truncated)?;
+                    if !comes_before(before, name) {
+                        return Err(Error::BadType);
+                    }
+                }
+                last = start;
+                last_length = length;
+                match self.type_ref(count)? {
+                    Type::At(index) => methods.push(index),
+                    _ => return Err(Error::BadType),
+                }
+                k += 1;
+            }
+            Ok(Foreign::Service)
+        } else if opcode < PRINCIPAL {
+            let length = self.size()?;
+            self.take(length)?;
+            Ok(Foreign::Future)
+        } else {
+            Err(Error::BadType)
+        }
+    }
+
+    /// Checks that these entries of the table are functions.
+    fn functions(&self, methods: &[usize]) -> Result<(), Error>
+        ensures { methods.now ≡ [] → result ≡ Ok tt }
+    {
+        let mut k = 0;
+        while k < methods.len() {
+            let entry = match methods.get(k) {
+                Some(index) => self.wire.entries.get(*index),
+                None => None,
+            };
+            match entry {
+                Some(Entry::Foreign(Foreign::Func)) => {}
+                _ => return Err(Error::BadType),
+            }
+            k += 1;
+        }
+        Ok(())
+    }
+
     fn header(&mut self) -> Result<(), Error>
         ensures reads {
             (types args : _) (hb rest : List ℕ) → specs.Readable types → specs.header_parts types args ≡ Some hb
@@ -1111,6 +1227,7 @@ impl Decoder {
         if count > self.left() {
             return Err(Error::Truncated);
         }
+        let mut methods = Vec::new();
         let mut k = 0;
         while k < count {
             let opcode = self.signed()?;
@@ -1124,14 +1241,13 @@ impl Decoder {
             } else if opcode == VARIANT {
                 let (first, fields) = self.fields(count)?;
                 Entry::Variant(first, fields)
-            } else if opcode == FUNC || opcode == SERVICE {
-                return Err(Error::Unsupported);
             } else {
-                return Err(Error::BadType);
+                Entry::Foreign(self.foreign(opcode, count, &mut methods)?)
             };
             self.wire.entries.push(entry);
             k += 1;
         }
+        self.functions(methods.as_slice())?;
         let arguments = self.size()?;
         if arguments > self.left() {
             return Err(Error::Truncated);
@@ -1265,6 +1381,8 @@ impl Decoder {
             Shape::Opt(inner) => self.decode_opt(types, wire, wire_shape, inner, values, depth),
             Shape::Primitive(want) => match wire_shape {
                 Shape::Primitive(have) => self.primitive_value(have, want, values),
+                // A service is written as its principal, and is one where a principal is expected.
+                Shape::Foreign(Foreign::Service) => self.primitive_value(Type::Principal, want, values),
                 _ => Err(Error::Mismatch),
             },
             Shape::Vec(inner) => match wire_shape {
@@ -1352,6 +1470,8 @@ impl Decoder {
                 }
                 _ => Err(Error::Mismatch),
             },
+            // No table that `Types` builds has one.
+            Shape::Foreign(_) => Err(Error::Unsupported),
         }
     }
 
@@ -1551,6 +1671,27 @@ impl Decoder {
         Ok(value)
     }
 
+    /// Checks and skips a text.
+    fn skip_text(&mut self) -> Result<(), Error> {
+        let count = self.size()?;
+        let start = self.take(count)?;
+        let bytes = part(self.input.as_slice(), start, count).ok_or(Error::Truncated)?;
+        if is_utf8(bytes) { Ok(()) } else { Err(Error::Utf8) }
+    }
+
+    /// Checks and skips a principal.
+    fn skip_principal(&mut self) -> Result<(), Error> {
+        if self.byte()? != 1 {
+            return Err(Error::BadValue);
+        }
+        let count = self.size()?;
+        if count > MAX_PRINCIPAL {
+            return Err(Error::BadValue);
+        }
+        self.take(count)?;
+        Ok(())
+    }
+
     /// Checks and skips a value of the message's type `wire`.
     fn skip(&mut self, wire: Type, depth: usize) -> Result<(), Error>
         ensures reserved {
@@ -1573,23 +1714,8 @@ impl Decoder {
                     _ => Err(Error::BadValue),
                 },
                 Type::Nat | Type::Int => self.skip_number(),
-                Type::Text => {
-                    let count = self.size()?;
-                    let start = self.take(count)?;
-                    let bytes = part(self.input.as_slice(), start, count).ok_or(Error::Truncated)?;
-                    if is_utf8(bytes) { Ok(()) } else { Err(Error::Utf8) }
-                }
-                Type::Principal => {
-                    if self.byte()? != 1 {
-                        return Err(Error::BadValue);
-                    }
-                    let count = self.size()?;
-                    if count > MAX_PRINCIPAL {
-                        return Err(Error::BadValue);
-                    }
-                    self.take(count)?;
-                    Ok(())
-                }
+                Type::Text => self.skip_text(),
+                Type::Principal => self.skip_principal(),
                 Type::Empty => Err(Error::Mismatch),
                 Type::At(_) => Err(Error::BadType),
                 fixed => {
@@ -1630,6 +1756,22 @@ impl Decoder {
                 }
                 let field = self.wire_field(first, index)?;
                 self.skip(field.ty, depth + 1)
+            }
+            Shape::Foreign(Foreign::Service) => self.skip_principal(),
+            Shape::Foreign(Foreign::Func) => {
+                // Its service, as a principal, and its method's name.
+                if self.byte()? != 1 {
+                    return Err(Error::BadValue);
+                }
+                self.skip_principal()?;
+                self.skip_text()
+            }
+            Shape::Foreign(Foreign::Future) => {
+                // The number of its bytes, the number of its references, of which a message holds none, and the bytes.
+                let count = self.size()?;
+                self.skip_number()?;
+                self.take(count)?;
+                Ok(())
             }
         }
     }
@@ -1784,6 +1926,7 @@ pub fn encode(types: &Types, arguments: &[Type], values: &Values, nodes: &[usize
                 put_signed(&mut out, VEC);
                 put_signed(&mut out, inner);
             }
+            Some(Entry::Foreign(_)) => return Err(Error::Unsupported),
             Some(Entry::Record(first, count)) | Some(Entry::Variant(first, count)) => {
                 if *first != next {
                     return Err(Error::BadType);
