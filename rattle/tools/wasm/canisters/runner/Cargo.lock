@@ -1770,6 +1770,7 @@ dependencies = [
  "candid",
  "candid_parser",
  "pocket-ic",
+ "sha2",
 ]
 
 [[package]]

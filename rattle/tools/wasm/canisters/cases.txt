@@ -382,6 +382,85 @@ update um set 0700000000000000 reply 0700000000000000
 upgrade um upgrade_mark -
 query um get - reply 2a00000000000000
 
+# kept and kept_b: two modules written by hand that have the section that the system asks of a module that keeps
+# its memory across an upgrade (step 0 of the upgrades); kept_b also has a start function. `get` replies the counter,
+# `version` the module's letter, a or b, and `hooks` three counts of one byte each: the runs of canister_pre_upgrade,
+# of canister_post_upgrade and of the start function. `status` tells which module the canister runs.
+install k kept -
+status k module kept
+update k inc - reply 0b00000000000000
+query k version - reply 61
+query k hooks - reply 000000
+# The installed module has the section, so the system refuses an upgrade that doesn't say what becomes of the memory.
+upgrade k kept_b - refused Missing upgrade option
+upgrade k kept_b - refused *
+upgrade k kept_b - skip_pre_upgrade refused Missing upgrade option
+status k module kept
+query k hooks - reply 000000
+# keep: the new module finds the counter, and the count that the old module's pre_upgrade made; its start function
+# and its post_upgrade run.
+upgrade k kept_b - keep
+status k module kept_b
+query k version - reply 62
+query k get - reply 0b00000000000000
+query k hooks - reply 010101
+# Back to the module without a start function: the counts stay, and two of them go on.
+upgrade k kept - keep
+status k module kept
+query k version - reply 61
+query k get - reply 0b00000000000000
+query k hooks - reply 020201
+# keep with skip_pre_upgrade: pre_upgrade's count stays at 2.
+upgrade k kept_b - keep skip_pre_upgrade
+query k hooks - reply 020302
+# With an argument post_upgrade traps, after it has counted its run and after pre_upgrade and the start function have
+# counted theirs: the upgrade is refused, and the canister keeps its module and its memory, without those counts.
+upgrade k kept 00 keep refused post_upgrade: asked to trap
+status k module kept_b
+query k hooks - reply 020302
+# kept_b's start function traps when the counter that it finds is 13: it sees the kept memory, and can refuse it.
+update k inc - reply 0c00000000000000
+update k inc - reply 0d00000000000000
+upgrade k kept_b - keep refused start: the counter is 13
+upgrade k kept_b - keep refused *
+status k module kept_b
+query k get - reply 0d00000000000000
+query k hooks - reply 020302
+update k inc - reply 0e00000000000000
+upgrade k kept_b - keep
+query k hooks - reply 030403
+# replace: the memory is new. canister_init doesn't run, so the counter is 0; pre_upgrade's count went with the
+# old memory, and the start function and post_upgrade each counted one run in the new one.
+upgrade k kept_b - replace
+status k module kept_b
+query k get - reply 0000000000000000
+query k hooks - reply 000101
+# keep is refused when the new module doesn't have the section; replace installs it.
+upgrade k handmade - keep refused Invalid upgrade option
+upgrade k handmade - keep refused *
+status k module kept_b
+upgrade k handmade - replace
+status k module handmade
+query k greet - reply 68656c6c6f
+update k inc - reply 0100000000000000
+# The system asks the section of the new module only: with keep it hands handmade's memory to kept, which finds
+# handmade's counter where its own is. handmade has no pre_upgrade, and kept no start function.
+upgrade k kept - keep
+status k module kept
+query k get - reply 0100000000000000
+query k hooks - reply 000100
+# A canister whose module doesn't have the section: without a word, an upgrade to kept gives it a new memory; keep
+# for a module without the section is refused here too.
+install kh handmade -
+update kh inc - reply 0b00000000000000
+upgrade kh handmade - keep refused Invalid upgrade option
+status kh module handmade
+query kh get - reply 0b00000000000000
+upgrade kh kept -
+status kh module kept
+query kh get - reply 0000000000000000
+query kh hooks - reply 000100
+
 # context stays the last section: all cases share one PocketIC, and this section moves its clock on by more than a
 # day, so a section after it that writes times relative to the runner's start would find them out of date. A new
 # section goes before it.
