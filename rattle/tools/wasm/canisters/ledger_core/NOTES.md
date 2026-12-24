@@ -8,7 +8,8 @@ memo, the time, the rules, a duplicate, then the balances; and it gives the inde
 it, since H1 (see "The shell's shape"), `../ledger_shell` decodes the argument, hands the fields to the core and
 encodes the answer, and `../ledger_canister` keeps the state and reads the caller and the time from the host. Both
 are proved total. Since H2 (see "The state and the actions") the shell's contracts say what an install makes, what
-a transfer does to the state, and which text or number a query's reply carries. The entry file isn't proved.
+a transfer does to the state, and which text or number a query's reply carries. Since H3 ("The interface's
+table") the table of types that the methods use is written out in the specs. The entry file isn't proved.
 
 The crate is proved (the default), `#![total]`, with `//library/std` as its only dep. It has no `unsafe`, no axiom
 and no unproved module. It keeps the balances in `std::collections::BTreeMap<[u8; 62], u64>`, as the probe of
@@ -1086,3 +1087,80 @@ apart.
 On this tip: `bazel build //tools/wasm/canisters/...` passes, `bazel test //tools/wasm/...` 305 pass,
 `tests/check.sh` 397 ok, `canisters/check.sh` 2340 ok, DFINITY's suite 8/8 on the release module. The five more
 lines of `tests/check.sh` and the 357 more of `canisters/check.sh` are the backend's, the upgrades' and Candid's.
+
+## The interface's table (H3)
+
+`interface` builds the table of types that every method decodes and encodes with: 23 entries and 41 fields, by 23
+calls of Candid's builders. Since H3 the specs write that table out, and `interface` is proved to give it:
+
+```rattle
+fn interface() -> Built
+    ensures { result ≡ specs.built }
+```
+
+`specs.built` is the table, `specs.interface`, and the type of each entry that a method names, such as
+`account_type`, which is the entry 2. The table is a closed term. Its entries are a list of 23, each with its number
+beside it. Its fields are those of each record and the cases of each variant as `../icrc1_ledger.did` writes them
+(`account_fields`, `transfer_arg_fields`, `error_cases` and twelve more), each list in the order of its ids by
+Candid's `sorted`, one list after the other. A name is its bytes (`name_owner`), and a field's id is Candid's
+`hash_of` of them; the two records without names have their fields `placed` at 0 and 1.
+
+Nothing in the table is a variable, so what a proof needs of it, it computes. `interface-tabled` in
+`../ledger_shell/proofs/Interface.antt` is `refl`: the table is one that a message can carry (`Tabled`: each record's
+and variant's fields follow those before, their ids rise and fit 32 bits, and no field is left over). The ten lemmas
+of `../candid/proofs/Ledger.antt`, that each record's names hash to different ids, aren't needed for it.
+
+That the specs' table is the one of `../icrc1_ledger.did` is read, not proved: the file is text. The lists stand
+in the file's order, with its lines as their comments.
+
+The six replies of H2 now name their table. `text_reply` and `number_reply` say that the message is under the table
+of the `Built` they were given, and each query says it of `specs.interface`:
+
+```rattle
+pub fn icrc1_name(token: &Token, argument: Vec<u8>) -> Answer
+    ensures replied {
+        (bytes : _) → result ≡ types.Reply bytes → specs.TextReply specs.interface token.now.name bytes
+    }
+```
+
+So of "a message of this text, under some table" (H2) the table is settled, and the value's bytes are left (H5).
+The rest of "What the contracts don't say (H2)" stands as it is.
+
+### What it needed from Candid (H3)
+
+Since Candid's merge `Types::record` and `variant` say which fields they add, `sorted` of those given, after
+the fields there were (C3 in "What the scoping found"), and `position` has a contract (C4). `types-ext`, that two
+tables with the same entries and fields are the same, is from Candid's `lemmas/`. Nothing new is asked of Candid.
+
+### The proofs bite (H3)
+
+The tactic doesn't take `interface`'s goal. `interface-returns` in `../ledger_shell/proofs/Lib.antt` answers it in
+96 lines, a step for each builder's call. Two lemmas of `proofs/Interface.antt` carry a step: `plain` for `blob`,
+`opt` and `vec`, and `fielded` for `record` and `variant`. Between the steps stands that the table so far is the
+interface's first `k` entries and first `n` fields (`Upto`); each step's side conditions are closed, so they are
+`refl`. With the table named, the tactic takes the six queries' goals itself. `specs/` is 405 lines (137 at H2) and
+`proofs/` 292 (123).
+
+Each of these, planted in `interface`, is refused by the prover (`bazel run …:ledger_shell.dev` exits with 1):
+
+| Planted | Refused at |
+|---|---|
+| `fee : opt nat64`: `field(b"fee", maybe_nat64)` | the fields of `TransferArg` |
+| Two names swapped: `to` on the subaccount and `from_subaccount` on the account | the fields of `TransferArg` |
+| `position(1, account)` in an initial balance | that record's first field |
+| `Blob : text` in `Value` | the cases of `Value` |
+| `bad_fee` and `bad_burn` swapped in `Built` | the last step, `result ≡ specs.built` |
+
+The first three are the plan's. A sixth isn't a mistake: `Account`'s two fields given in the other order make the
+same table. The answer as written refuses that too, since it names the fields in the code's order; the contract
+still holds there, and the answer would have to be written again.
+
+### Same bytes (H3)
+
+H3 is contracts, specs and proofs, and no code. The ledger's modules are the files of "After Candid's merge":
+439,713 bytes on the default path and 447,278 on the plain path, the same as `icrc1_ledger.unproved_core`'s, and
+the release module is the same 176,664 bytes, all compared with `cmp`.
+
+On the tip of H3: `bazel build //tools/wasm/canisters/...` passes, `bazel test //tools/wasm/...` 305 pass,
+`tests/check.sh` 397 ok, `canisters/check.sh` 2340 ok, DFINITY's suite 8/8 on the release module. No
+line of `../cases.txt` changed.

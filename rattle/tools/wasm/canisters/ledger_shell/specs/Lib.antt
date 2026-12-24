@@ -2,14 +2,17 @@
 -- SPDX-License-Identifier: Apache-2.0
 
 -- What the shell promises. Of a transfer: the request that it hands the core, if the two accounts have keys, and the
--- core's answer to it. Of an install: the token that it makes, as initial balances minted one after the other. Of a
--- query's reply: the value that the message carries.
+-- core's answer to it. Of an install: the token that it makes, as initial balances minted one after the other. Of the
+-- table of types: each entry and each field of the interface. Of a query's reply: the value that the message carries,
+-- under that table.
 from RattleGenerated.Prelude use Err, List, None, Ok, Option, Result, Some, [], length, ℕ, ◌++◌, ◌∷◌, ◌≡◌, ◌⊎◌
-from Rattle.candid.specs use args_from, header_bytes, nat_value, node_at, piece, text_of
-from Rattle.candid.types use Types, Values, «Type»
+from Rattle.candid.specs use
+    args_from, at_type, blob_entry, header_bytes, named, nat_value, node_at, opt_entry, piece, record_entry, sorted,
+    text_of, variant_entry, vec_entry
+from Rattle.candid.types use Entry, Field, Types, Values, «Type»
 from Rattle.ledger_core.specs use Ledger, Request, Transferred, balance_of, key_of, request_of
 from Rattle.ledger_core.types use Refused
-from Rattle.ledger_shell.types use Holding, InitArg, Token, TransferArg
+from Rattle.ledger_shell.types use Built, Holding, InitArg, Token, TransferArg
 
 -- A transfer's outcome: none and the ledger as it was if the request has no keys, and otherwise the core's answer to
 -- the request at `now`.
@@ -104,6 +107,271 @@ Unmade arg =
     ⊎ ((done : List Holding) × (next : Holding) × (rest : List Holding) × (token : Token)
        × (arg.holdings ≡ done ++ (next ∷ rest)) × Installed arg done token × Unminted token next)
 
+-- ---- The interface's table
+
+-- The names of the interface's fields and cases, as their bytes.
+abbrev pub name_owner : List ℕ
+name_owner = 111 ∷ 119 ∷ 110 ∷ 101 ∷ 114 ∷ []
+abbrev pub name_subaccount : List ℕ
+name_subaccount = 115 ∷ 117 ∷ 98 ∷ 97 ∷ 99 ∷ 99 ∷ 111 ∷ 117 ∷ 110 ∷ 116 ∷ []
+abbrev pub name_from_subaccount : List ℕ
+name_from_subaccount = 102 ∷ 114 ∷ 111 ∷ 109 ∷ 95 ∷ 115 ∷ 117 ∷ 98 ∷ 97 ∷ 99 ∷ 99 ∷ 111 ∷ 117 ∷ 110 ∷ 116 ∷ []
+abbrev pub name_to : List ℕ
+name_to = 116 ∷ 111 ∷ []
+abbrev pub name_amount : List ℕ
+name_amount = 97 ∷ 109 ∷ 111 ∷ 117 ∷ 110 ∷ 116 ∷ []
+abbrev pub name_fee : List ℕ
+name_fee = 102 ∷ 101 ∷ 101 ∷ []
+abbrev pub name_memo : List ℕ
+name_memo = 109 ∷ 101 ∷ 109 ∷ 111 ∷ []
+abbrev pub name_created_at_time : List ℕ
+name_created_at_time = 99 ∷ 114 ∷ 101 ∷ 97 ∷ 116 ∷ 101 ∷ 100 ∷ 95 ∷ 97 ∷ 116 ∷ 95 ∷ 116 ∷ 105 ∷ 109 ∷ 101 ∷ []
+abbrev pub name_expected_fee : List ℕ
+name_expected_fee = 101 ∷ 120 ∷ 112 ∷ 101 ∷ 99 ∷ 116 ∷ 101 ∷ 100 ∷ 95 ∷ 102 ∷ 101 ∷ 101 ∷ []
+abbrev pub name_min_burn_amount : List ℕ
+name_min_burn_amount = 109 ∷ 105 ∷ 110 ∷ 95 ∷ 98 ∷ 117 ∷ 114 ∷ 110 ∷ 95 ∷ 97 ∷ 109 ∷ 111 ∷ 117 ∷ 110 ∷ 116 ∷ []
+abbrev pub name_balance : List ℕ
+name_balance = 98 ∷ 97 ∷ 108 ∷ 97 ∷ 110 ∷ 99 ∷ 101 ∷ []
+abbrev pub name_ledger_time : List ℕ
+name_ledger_time = 108 ∷ 101 ∷ 100 ∷ 103 ∷ 101 ∷ 114 ∷ 95 ∷ 116 ∷ 105 ∷ 109 ∷ 101 ∷ []
+abbrev pub name_duplicate_of : List ℕ
+name_duplicate_of = 100 ∷ 117 ∷ 112 ∷ 108 ∷ 105 ∷ 99 ∷ 97 ∷ 116 ∷ 101 ∷ 95 ∷ 111 ∷ 102 ∷ []
+abbrev pub name_error_code : List ℕ
+name_error_code = 101 ∷ 114 ∷ 114 ∷ 111 ∷ 114 ∷ 95 ∷ 99 ∷ 111 ∷ 100 ∷ 101 ∷ []
+abbrev pub name_message : List ℕ
+name_message = 109 ∷ 101 ∷ 115 ∷ 115 ∷ 97 ∷ 103 ∷ 101 ∷ []
+abbrev pub name_BadFee : List ℕ
+name_BadFee = 66 ∷ 97 ∷ 100 ∷ 70 ∷ 101 ∷ 101 ∷ []
+abbrev pub name_BadBurn : List ℕ
+name_BadBurn = 66 ∷ 97 ∷ 100 ∷ 66 ∷ 117 ∷ 114 ∷ 110 ∷ []
+abbrev pub name_InsufficientFunds : List ℕ
+name_InsufficientFunds =
+    73 ∷ 110 ∷ 115 ∷ 117 ∷ 102 ∷ 102 ∷ 105 ∷ 99 ∷ 105
+  ∷ 101 ∷ 110 ∷ 116 ∷ 70 ∷ 117 ∷ 110 ∷ 100 ∷ 115 ∷ []
+abbrev pub name_TooOld : List ℕ
+name_TooOld = 84 ∷ 111 ∷ 111 ∷ 79 ∷ 108 ∷ 100 ∷ []
+abbrev pub name_CreatedInFuture : List ℕ
+name_CreatedInFuture = 67 ∷ 114 ∷ 101 ∷ 97 ∷ 116 ∷ 101 ∷ 100 ∷ 73 ∷ 110 ∷ 70 ∷ 117 ∷ 116 ∷ 117 ∷ 114 ∷ 101 ∷ []
+abbrev pub name_TemporarilyUnavailable : List ℕ
+name_TemporarilyUnavailable =
+    84 ∷ 101 ∷ 109 ∷ 112 ∷ 111 ∷ 114 ∷ 97 ∷ 114 ∷ 105 ∷ 108 ∷ 121
+  ∷ 85 ∷ 110 ∷ 97 ∷ 118 ∷ 97 ∷ 105 ∷ 108 ∷ 97 ∷ 98 ∷ 108 ∷ 101 ∷ []
+abbrev pub name_Duplicate : List ℕ
+name_Duplicate = 68 ∷ 117 ∷ 112 ∷ 108 ∷ 105 ∷ 99 ∷ 97 ∷ 116 ∷ 101 ∷ []
+abbrev pub name_GenericError : List ℕ
+name_GenericError = 71 ∷ 101 ∷ 110 ∷ 101 ∷ 114 ∷ 105 ∷ 99 ∷ 69 ∷ 114 ∷ 114 ∷ 111 ∷ 114 ∷ []
+abbrev pub name_Ok : List ℕ
+name_Ok = 79 ∷ 107 ∷ []
+abbrev pub name_Err : List ℕ
+name_Err = 69 ∷ 114 ∷ 114 ∷ []
+abbrev pub name_token_name : List ℕ
+name_token_name = 116 ∷ 111 ∷ 107 ∷ 101 ∷ 110 ∷ 95 ∷ 110 ∷ 97 ∷ 109 ∷ 101 ∷ []
+abbrev pub name_token_symbol : List ℕ
+name_token_symbol = 116 ∷ 111 ∷ 107 ∷ 101 ∷ 110 ∷ 95 ∷ 115 ∷ 121 ∷ 109 ∷ 98 ∷ 111 ∷ 108 ∷ []
+abbrev pub name_decimals : List ℕ
+name_decimals = 100 ∷ 101 ∷ 99 ∷ 105 ∷ 109 ∷ 97 ∷ 108 ∷ 115 ∷ []
+abbrev pub name_transfer_fee : List ℕ
+name_transfer_fee = 116 ∷ 114 ∷ 97 ∷ 110 ∷ 115 ∷ 102 ∷ 101 ∷ 114 ∷ 95 ∷ 102 ∷ 101 ∷ 101 ∷ []
+abbrev pub name_minting_account : List ℕ
+name_minting_account = 109 ∷ 105 ∷ 110 ∷ 116 ∷ 105 ∷ 110 ∷ 103 ∷ 95 ∷ 97 ∷ 99 ∷ 99 ∷ 111 ∷ 117 ∷ 110 ∷ 116 ∷ []
+abbrev pub name_initial_balances : List ℕ
+name_initial_balances = 105 ∷ 110 ∷ 105 ∷ 116 ∷ 105 ∷ 97 ∷ 108 ∷ 95 ∷ 98 ∷ 97 ∷ 108 ∷ 97 ∷ 110 ∷ 99 ∷ 101 ∷ 115 ∷ []
+abbrev pub name_Nat : List ℕ
+name_Nat = 78 ∷ 97 ∷ 116 ∷ []
+abbrev pub name_Int : List ℕ
+name_Int = 73 ∷ 110 ∷ 116 ∷ []
+abbrev pub name_Text : List ℕ
+name_Text = 84 ∷ 101 ∷ 120 ∷ 116 ∷ []
+abbrev pub name_Blob : List ℕ
+name_Blob = 66 ∷ 108 ∷ 111 ∷ 98 ∷ []
+abbrev pub name_name : List ℕ
+name_name = 110 ∷ 97 ∷ 109 ∷ 101 ∷ []
+abbrev pub name_url : List ℕ
+name_url = 117 ∷ 114 ∷ 108 ∷ []
+
+-- The types that the interface names, each the entry of `interface_entries` at its number.
+abbrev pub blob_type : «Type»
+blob_type = at_type 0
+abbrev pub subaccount_type : «Type»
+subaccount_type = at_type 1
+abbrev pub account_type : «Type»
+account_type = at_type 2
+abbrev pub maybe_nat_type : «Type»
+maybe_nat_type = at_type 3
+abbrev pub maybe_nat64_type : «Type»
+maybe_nat64_type = at_type 4
+abbrev pub transfer_arg_type : «Type»
+transfer_arg_type = at_type 5
+abbrev pub bad_fee_type : «Type»
+bad_fee_type = at_type 6
+abbrev pub bad_burn_type : «Type»
+bad_burn_type = at_type 7
+abbrev pub insufficient_type : «Type»
+insufficient_type = at_type 8
+abbrev pub in_future_type : «Type»
+in_future_type = at_type 9
+abbrev pub duplicate_type : «Type»
+duplicate_type = at_type 10
+abbrev pub generic_type : «Type»
+generic_type = at_type 11
+abbrev pub error_type : «Type»
+error_type = at_type 12
+abbrev pub result_type : «Type»
+result_type = at_type 13
+abbrev pub holding_type : «Type»
+holding_type = at_type 14
+abbrev pub holdings_type : «Type»
+holdings_type = at_type 15
+abbrev pub init_type : «Type»
+init_type = at_type 16
+abbrev pub value_type : «Type»
+value_type = at_type 17
+abbrev pub entry_type : «Type»
+entry_type = at_type 18
+abbrev pub metadata_type : «Type»
+metadata_type = at_type 19
+abbrev pub standard_type : «Type»
+standard_type = at_type 20
+abbrev pub standards_type : «Type»
+standards_type = at_type 21
+abbrev pub maybe_account_type : «Type»
+maybe_account_type = at_type 22
+
+-- The field of a tuple at this position, as `position` makes it.
+abbrev pub placed : ℕ → «Type» → Field
+placed index ty = record { id = index; ty = ty }
+
+-- The fields of each record and the cases of each variant, as `../../icrc1_ledger.did` writes them.
+
+-- Account = record { owner : principal; subaccount : opt blob }
+abbrev pub account_fields : List Field
+account_fields = named name_owner «Type».Principal ∷ named name_subaccount subaccount_type ∷ []
+
+-- TransferArg = record { from_subaccount : opt blob; to : Account; amount : nat; fee : opt nat; memo : opt blob;
+-- created_at_time : opt nat64 }
+abbrev pub transfer_arg_fields : List Field
+transfer_arg_fields =
+    named name_from_subaccount subaccount_type ∷ named name_to account_type ∷ named name_amount «Type».Nat
+  ∷ named name_fee maybe_nat_type ∷ named name_memo subaccount_type
+  ∷ named name_created_at_time maybe_nat64_type ∷ []
+
+-- The records of TransferError's cases.
+abbrev pub bad_fee_fields : List Field
+bad_fee_fields = named name_expected_fee «Type».Nat ∷ []
+abbrev pub bad_burn_fields : List Field
+bad_burn_fields = named name_min_burn_amount «Type».Nat ∷ []
+abbrev pub insufficient_fields : List Field
+insufficient_fields = named name_balance «Type».Nat ∷ []
+abbrev pub in_future_fields : List Field
+in_future_fields = named name_ledger_time «Type».Nat64 ∷ []
+abbrev pub duplicate_fields : List Field
+duplicate_fields = named name_duplicate_of «Type».Nat ∷ []
+abbrev pub generic_fields : List Field
+generic_fields = named name_error_code «Type».Nat ∷ named name_message «Type».Text ∷ []
+
+-- TransferError = variant { BadFee : record { .. }; BadBurn : record { .. }; InsufficientFunds : record { .. }; TooOld;
+-- CreatedInFuture : record { .. }; TemporarilyUnavailable; Duplicate : record { .. }; GenericError : record { .. } }
+abbrev pub error_cases : List Field
+error_cases =
+    named name_BadFee bad_fee_type ∷ named name_BadBurn bad_burn_type
+  ∷ named name_InsufficientFunds insufficient_type ∷ named name_TooOld «Type».Null
+  ∷ named name_CreatedInFuture in_future_type ∷ named name_TemporarilyUnavailable «Type».Null
+  ∷ named name_Duplicate duplicate_type ∷ named name_GenericError generic_type ∷ []
+
+-- variant { Ok : nat; Err : TransferError }
+abbrev pub result_cases : List Field
+result_cases = named name_Ok «Type».Nat ∷ named name_Err error_type ∷ []
+
+-- record { Account; nat }
+abbrev pub holding_fields : List Field
+holding_fields = placed 0 account_type ∷ placed 1 «Type».Nat ∷ []
+
+-- InitArgs = record { token_name : text; token_symbol : text; decimals : nat8; transfer_fee : nat;
+-- minting_account : Account; initial_balances : vec record { Account; nat } }
+abbrev pub init_fields : List Field
+init_fields =
+    named name_token_name «Type».Text ∷ named name_token_symbol «Type».Text ∷ named name_decimals «Type».Nat8
+  ∷ named name_transfer_fee «Type».Nat ∷ named name_minting_account account_type
+  ∷ named name_initial_balances holdings_type ∷ []
+
+-- Value = variant { Nat : nat; Int : int; Text : text; Blob : blob }
+abbrev pub value_cases : List Field
+value_cases =
+    named name_Nat «Type».Nat ∷ named name_Int «Type».Int ∷ named name_Text «Type».Text
+  ∷ named name_Blob blob_type ∷ []
+
+-- record { text; Value }
+abbrev pub entry_fields : List Field
+entry_fields = placed 0 «Type».Text ∷ placed 1 value_type ∷ []
+
+-- record { name : text; url : text }
+abbrev pub standard_fields : List Field
+standard_fields = named name_name «Type».Text ∷ named name_url «Type».Text ∷ []
+
+-- The table's entries. A record or a variant has its fields in `interface_fields`, from the first number on.
+abbrev pub interface_entries : List Entry
+interface_entries =
+    blob_entry                        -- 0, blob
+  ∷ opt_entry blob_type               -- 1, opt blob
+  ∷ record_entry 0 2                  -- 2, Account
+  ∷ opt_entry «Type».Nat              -- 3, opt nat
+  ∷ opt_entry «Type».Nat64            -- 4, opt nat64
+  ∷ record_entry 2 6                  -- 5, TransferArg
+  ∷ record_entry 8 1                  -- 6, BadFee's record
+  ∷ record_entry 9 1                  -- 7, BadBurn's
+  ∷ record_entry 10 1                 -- 8, InsufficientFunds'
+  ∷ record_entry 11 1                 -- 9, CreatedInFuture's
+  ∷ record_entry 12 1                 -- 10, Duplicate's
+  ∷ record_entry 13 2                 -- 11, GenericError's
+  ∷ variant_entry 15 8                -- 12, TransferError
+  ∷ variant_entry 23 2                -- 13, a transfer's result
+  ∷ record_entry 25 2                 -- 14, an initial balance
+  ∷ vec_entry holding_type            -- 15, the initial balances
+  ∷ record_entry 27 6                 -- 16, InitArgs
+  ∷ variant_entry 33 4                -- 17, Value
+  ∷ record_entry 37 2                 -- 18, an entry of the metadata
+  ∷ vec_entry entry_type              -- 19, the metadata
+  ∷ record_entry 39 2                 -- 20, a standard
+  ∷ vec_entry standard_type           -- 21, the standards
+  ∷ opt_entry account_type            -- 22, opt Account
+  ∷ []
+
+-- The table's fields: each record's and each variant's in the order of their ids, one after the other.
+abbrev pub interface_fields : List Field
+interface_fields =
+    sorted account_fields ++ sorted transfer_arg_fields ++ sorted bad_fee_fields ++ sorted bad_burn_fields
+    ++ sorted insufficient_fields ++ sorted in_future_fields ++ sorted duplicate_fields ++ sorted generic_fields
+    ++ sorted error_cases ++ sorted result_cases ++ sorted holding_fields ++ sorted init_fields
+    ++ sorted value_cases ++ sorted entry_fields ++ sorted standard_fields
+
+-- The interface's table: every type of `../../icrc1_ledger.did`.
+abbrev pub interface : Types
+interface = record { entries = interface_entries; fields = interface_fields }
+
+-- What `interface` gives: the table, and the type of each that a method names.
+abbrev pub built : Built
+built = record {
+  types = interface;
+  blob = blob_type;
+  subaccount = subaccount_type;
+  account = account_type;
+  transfer_arg = transfer_arg_type;
+  error = error_type;
+  result = result_type;
+  init = init_type;
+  metadata = metadata_type;
+  value = value_type;
+  standard = standard_type;
+  standards = standards_type;
+  maybe_account = maybe_account_type;
+  bad_fee = bad_fee_type;
+  bad_burn = bad_burn_type;
+  insufficient = insufficient_type;
+  in_future = in_future_type;
+  duplicate = duplicate_type;
+  generic = generic_type;
+}
+
 -- ---- A query's reply
 
 -- A Candid message of one argument of the type `ty`: the header under the table `types`, then the value at `node`.
@@ -112,16 +380,16 @@ Message types ty values node bytes =
     (header value : List ℕ) × (cost : ℕ) × (header_bytes types [ ty ] ≡ Some header)
     × (args_from types [ ty ] values [ node ] 0 1 ≡ Some (value, cost)) × (bytes ≡ header ++ value)
 
--- A message of this number, as the type `ty`, under some table.
-abbrev pub NumberReply : «Type» → ℕ → List ℕ → Type 0
-NumberReply ty number bytes =
-    (types : Types) × (values : Values) × (node : ℕ) × (node_at values node ≡ Some (nat_value number))
+-- A message of this number, as the type `ty`, under the table `types`.
+abbrev pub NumberReply : Types → «Type» → ℕ → List ℕ → Type 0
+NumberReply types ty number bytes =
+    (values : Values) × (node : ℕ) × (node_at values node ≡ Some (nat_value number))
     × Message types ty values node bytes
 
--- A message of this text, under some table.
-abbrev pub TextReply : List ℕ → List ℕ → Type 0
-TextReply text bytes =
-    (types : Types) × (values : Values) × (node first : ℕ) × (node_at values node ≡ Some (text_of first (length text)))
+-- A message of this text, under the table `types`.
+abbrev pub TextReply : Types → List ℕ → List ℕ → Type 0
+TextReply types text bytes =
+    (values : Values) × (node first : ℕ) × (node_at values node ≡ Some (text_of first (length text)))
     × (piece values.bytes first (length text) ≡ Some text) × Message types «Type».Text values node bytes
 
 abbrev pub nat_type : «Type»
@@ -130,8 +398,8 @@ nat_type = «Type».Nat
 abbrev pub nat8_type : «Type»
 nat8_type = «Type».Nat8
 
--- The balance that `icrc1_balance_of` replies with: that of the key of some account.
+-- The balance that `icrc1_balance_of` replies with: that of the key of some account, under the interface's table.
 abbrev pub BalanceReply : Token → List ℕ → Type 0
 BalanceReply token bytes =
     (owner : List ℕ) × (subaccount : Option (List ℕ)) × (key : List ℕ) × (key_of owner subaccount ≡ Some key)
-    × NumberReply nat_type (balance_of key token.core.book.balances) bytes
+    × NumberReply interface nat_type (balance_of key token.core.book.balances) bytes

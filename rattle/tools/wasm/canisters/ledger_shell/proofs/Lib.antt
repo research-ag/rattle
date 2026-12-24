@@ -6,16 +6,25 @@ mod proofs ⦃this_target : ThisTarget⦄ where
 
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_end
-from Rattle.candid.specs use nat_value, node_at, piece, text_of
+from Rattle.candid.specs use
+    blob_entry, named, nat_value, node_at, opt_entry, piece, record_entry, text_of, variant_entry, vec_entry
+from Rattle.candid.specs.Lemmas.Header use types-ext
 from Rattle.candid.specs.Lemmas.Tables use piece-end
+from Rattle.candid.types use Field, «Type»
 from Rattle.ledger_shell.crate.needs use
-    number_reply-returns-goal, text_reply-returns-goal, token_of-loop-holding-preserved-goal,
-    token_of-returns-clause-made-goal
-from Rattle.ledger_shell.specs use Minted, MintedAll
+    interface-returns-goal, number_reply-returns-goal, text_reply-returns-goal,
+    token_of-loop-holding-preserved-goal, token_of-returns-clause-made-goal
+from Rattle.ledger_shell.crate.proofs.Interface use Upto, fielded, placed-is, plain
+from Rattle.ledger_shell.specs use
+    Minted, MintedAll, account_fields, bad_burn_fields, bad_fee_fields, duplicate_fields, entry_fields, error_cases,
+    generic_fields, holding_fields, in_future_fields, init_fields, insufficient_fields, interface, result_cases,
+    standard_fields, transfer_arg_fields, value_cases
 from Rattle.ledger_shell.types use Holding, Token
 from RattleGenerated.Prelude use List, Some, [], length, refl, ◌++◌, ◌∷◌, ◌≡◌
 from std.List use append-nil, append_assoc
 from std.Path use subst
+
+pub mod Interface
 
 pub ruleset default_tactic = (auto)
 
@@ -65,8 +74,7 @@ number_reply-returns known bytes same =
   let grown = known.nat-node.ensures.value in
   let node : node_at known.borrow-nat.new known.nat-node.result ≡ Some (nat_value known.args.number) =
     rw (grown.0, grown.1) (at_end known.new-values.result.nodes (nat_value known.args.number)) in
-  ( known.args.built.now.types
-  , known.borrow-nat.new
+  ( known.borrow-nat.new
   , known.nat-node.result
   , node
   , (made.0, made.1, made.2, made.4, made.5, made.6) )
@@ -82,10 +90,108 @@ text_reply-returns known bytes same =
     rw (grown.0, grown.1) (at_end known.new-values.result.nodes (text_of first (length known.args.text.now))) in
   let held : piece known.borrow-text.new.bytes first (length known.args.text.now) ≡ Some known.args.text.now =
     rw grown.3 (piece-end known.new-values.result.bytes known.args.text.now) in
-  ( known.args.built.now.types
-  , known.borrow-text.new
+  ( known.borrow-text.new
   , known.text-node.result
   , first
   , node
   , held
   , (made.0, made.1, made.2, made.4, made.5, made.6) )
+
+-- ---- The interface's table
+
+pub interface-returns {𝓁} : interface-returns-goal {𝓁}
+interface-returns known =
+  let s0 : Upto known.new-types.result 0 0 =
+    (known.new-types.ensures.value.0, known.new-types.ensures.value.1) in
+  let c1 = known.blob-blob.ensures.value in
+  let s1 = plain _ _ 0 0 _ (λ t. blob_entry) «Type».Null «Type».Null s0 c1.0 c1.1 c1.2 refl refl refl in
+  let c2 = known.opt-subaccount.ensures.value in
+  let s2 = plain _ _ 1 0 _ opt_entry _ _ s1.1 c2.0 c2.1 c2.2 s1.0 refl refl in
+  let c3 = known.record-account.ensures.value in
+  let f3 : known.field.result ∷ known.field-2.result ∷ [] ≡ account_fields =
+    rw (known.field.ensures.value, known.field-2.ensures.value, s2.0) refl in
+  let s3 = fielded _ _ 2 0 2 _ record_entry _ _ s2.1 c3.0 c3.1 c3.2 c3.5 f3 refl refl refl in
+  let c4 = known.opt-maybe_nat.ensures.value in
+  let s4 = plain _ _ 3 2 _ opt_entry _ _ s3.1 c4.0 c4.1 c4.2 refl refl refl in
+  let c5 = known.opt-maybe_nat64.ensures.value in
+  let s5 = plain _ _ 4 2 _ opt_entry _ _ s4.1 c5.0 c5.1 c5.2 refl refl refl in
+  let c6 = known.record-transfer_arg.ensures.value in
+  let f6 : known.field-3.result ∷ known.field-4.result ∷ known.field-5.result ∷ known.field-6.result ∷
+      known.field-7.result ∷ known.field-8.result ∷ [] ≡ transfer_arg_fields =
+    rw (known.field-3.ensures.value, known.field-4.ensures.value, known.field-5.ensures.value,
+        known.field-6.ensures.value, known.field-7.ensures.value, known.field-8.ensures.value, s2.0, s3.0, s4.0, s5.0)
+        refl in
+  let s6 = fielded _ _ 5 2 8 _ record_entry _ _ s5.1 c6.0 c6.1 c6.2 c6.5 f6 refl refl refl in
+  let c7 = known.record-bad_fee.ensures.value in
+  let f7 : known.field-9.result ∷ [] ≡ bad_fee_fields =
+    rw (known.field-9.ensures.value) refl in
+  let s7 = fielded _ _ 6 8 9 _ record_entry _ _ s6.1 c7.0 c7.1 c7.2 c7.5 f7 refl refl refl in
+  let c8 = known.record-bad_burn.ensures.value in
+  let f8 : known.field-10.result ∷ [] ≡ bad_burn_fields =
+    rw (known.field-10.ensures.value) refl in
+  let s8 = fielded _ _ 7 9 10 _ record_entry _ _ s7.1 c8.0 c8.1 c8.2 c8.5 f8 refl refl refl in
+  let c9 = known.record-insufficient.ensures.value in
+  let f9 : known.field-11.result ∷ [] ≡ insufficient_fields =
+    rw (known.field-11.ensures.value) refl in
+  let s9 = fielded _ _ 8 10 11 _ record_entry _ _ s8.1 c9.0 c9.1 c9.2 c9.5 f9 refl refl refl in
+  let c10 = known.record-in_future.ensures.value in
+  let f10 : known.field-12.result ∷ [] ≡ in_future_fields =
+    rw (known.field-12.ensures.value) refl in
+  let s10 = fielded _ _ 9 11 12 _ record_entry _ _ s9.1 c10.0 c10.1 c10.2 c10.5 f10 refl refl refl in
+  let c11 = known.record-duplicate.ensures.value in
+  let f11 : known.field-13.result ∷ [] ≡ duplicate_fields =
+    rw (known.field-13.ensures.value) refl in
+  let s11 = fielded _ _ 10 12 13 _ record_entry _ _ s10.1 c11.0 c11.1 c11.2 c11.5 f11 refl refl refl in
+  let c12 = known.record-generic.ensures.value in
+  let f12 : known.field-14.result ∷ known.field-15.result ∷ [] ≡ generic_fields =
+    rw (known.field-14.ensures.value, known.field-15.ensures.value) refl in
+  let s12 = fielded _ _ 11 13 15 _ record_entry _ _ s11.1 c12.0 c12.1 c12.2 c12.5 f12 refl refl refl in
+  let c13 = known.variant-error.ensures.value in
+  let f13 : known.field-16.result ∷ known.field-17.result ∷ known.field-18.result ∷ known.field-19.result ∷
+      known.field-20.result ∷ known.field-21.result ∷ known.field-22.result ∷ known.field-23.result ∷ [] ≡ error_cases
+      =
+    rw (known.field-16.ensures.value, known.field-17.ensures.value, known.field-18.ensures.value,
+        known.field-19.ensures.value, known.field-20.ensures.value, known.field-21.ensures.value,
+        known.field-22.ensures.value, known.field-23.ensures.value, s7.0, s8.0, s9.0, s10.0, s11.0, s12.0) refl in
+  let s13 = fielded _ _ 12 15 23 _ variant_entry _ _ s12.1 c13.0 c13.1 c13.2 c13.5 f13 refl refl refl in
+  let c14 = known.variant-result.ensures.value in
+  let f14 : known.field-24.result ∷ known.field-25.result ∷ [] ≡ result_cases =
+    rw (known.field-24.ensures.value, known.field-25.ensures.value, s13.0) refl in
+  let s14 = fielded _ _ 13 23 25 _ variant_entry _ _ s13.1 c14.0 c14.1 c14.2 c14.5 f14 refl refl refl in
+  let c15 = known.record-holding.ensures.value in
+  let f15 : known.position.result ∷ known.position-2.result ∷ [] ≡ holding_fields =
+    rw (placed-is _ 0 _ _ known.position.ensures.value.0 known.position.ensures.value.1 s3.0, placed-is _ 1 _ _
+        known.position-2.ensures.value.0 known.position-2.ensures.value.1 refl) refl in
+  let s15 = fielded _ _ 14 25 27 _ record_entry _ _ s14.1 c15.0 c15.1 c15.2 c15.5 f15 refl refl refl in
+  let c16 = known.vec-holdings.ensures.value in
+  let s16 = plain _ _ 15 27 _ vec_entry _ _ s15.1 c16.0 c16.1 c16.2 s15.0 refl refl in
+  let c17 = known.record-init-1.ensures.value in
+  let f17 : known.field-26.result ∷ known.field-27.result ∷ known.field-28.result ∷ known.field-29.result ∷
+      known.field-30.result ∷ known.field-31.result ∷ [] ≡ init_fields =
+    rw (known.field-26.ensures.value, known.field-27.ensures.value, known.field-28.ensures.value,
+        known.field-29.ensures.value, known.field-30.ensures.value, known.field-31.ensures.value, s3.0, s16.0) refl in
+  let s17 = fielded _ _ 16 27 33 _ record_entry _ _ s16.1 c17.0 c17.1 c17.2 c17.5 f17 refl refl refl in
+  let c18 = known.variant-value.ensures.value in
+  let f18 : known.field-32.result ∷ known.field-33.result ∷ known.field-34.result ∷ known.field-35.result ∷ [] ≡
+      value_cases =
+    rw (known.field-32.ensures.value, known.field-33.ensures.value, known.field-34.ensures.value,
+        known.field-35.ensures.value, s1.0) refl in
+  let s18 = fielded _ _ 17 33 37 _ variant_entry _ _ s17.1 c18.0 c18.1 c18.2 c18.5 f18 refl refl refl in
+  let c19 = known.record-entry.ensures.value in
+  let f19 : known.position-3.result ∷ known.position-4.result ∷ [] ≡ entry_fields =
+    rw (placed-is _ 0 _ _ known.position-3.ensures.value.0 known.position-3.ensures.value.1 refl, placed-is _ 1 _ _
+        known.position-4.ensures.value.0 known.position-4.ensures.value.1 s18.0) refl in
+  let s19 = fielded _ _ 18 37 39 _ record_entry _ _ s18.1 c19.0 c19.1 c19.2 c19.5 f19 refl refl refl in
+  let c20 = known.vec-metadata.ensures.value in
+  let s20 = plain _ _ 19 39 _ vec_entry _ _ s19.1 c20.0 c20.1 c20.2 s19.0 refl refl in
+  let c21 = known.record-standard.ensures.value in
+  let f21 : known.field-36.result ∷ known.field-37.result ∷ [] ≡ standard_fields =
+    rw (known.field-36.ensures.value, known.field-37.ensures.value) refl in
+  let s21 = fielded _ _ 20 39 41 _ record_entry _ _ s20.1 c21.0 c21.1 c21.2 c21.5 f21 refl refl refl in
+  let c22 = known.vec-standards.ensures.value in
+  let s22 = plain _ _ 21 41 _ vec_entry _ _ s21.1 c22.0 c22.1 c22.2 s21.0 refl refl in
+  let c23 = known.opt-maybe_account.ensures.value in
+  let s23 = plain _ _ 22 41 _ opt_entry _ _ s22.1 c23.0 c23.1 c23.2 s3.0 refl refl in
+  let all : known.borrow-opt-4.new ≡ interface = types-ext _ _ s23.1.0 s23.1.1 in
+  rw (all, s1.0, s2.0, s3.0, s6.0, s13.0, s14.0, s17.0, s20.0, s18.0, s21.0, s22.0, s23.0, s7.0, s8.0, s9.0, s10.0,
+      s11.0, s12.0) refl

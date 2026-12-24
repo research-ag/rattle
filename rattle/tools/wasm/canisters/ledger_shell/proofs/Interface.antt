@@ -1,0 +1,63 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The interface's table, one builder's step at a time: after `k` steps the table has the first `k` entries of
+-- `interface_entries` and the first fields of `interface_fields`. Each step's side conditions are closed, so they hold
+-- by computing.
+
+from Prim.Native.Nat use suc
+from RattleGenerated.Prelude use List, [], length, refl, ℕ, ◌++◌, ◌∷◌, ◌≡◌
+from Rattle.candid.specs use Tabled, at_type, sorted
+from Rattle.candid.types use Entry, Field, Types, «Type»
+from Rattle.ledger_shell.specs use interface, interface_entries, interface_fields, placed
+from native.List use drop, take, take-append-drop
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- The table so far: the interface's first `k` entries and first `n` fields.
+abbrev pub Upto : Types → ℕ → ℕ → Type 0
+Upto T k n = (T.entries ≡ take k interface_entries) × (T.fields ≡ take n interface_fields)
+
+-- A step of `blob`, `opt` or `vec`: one more entry, `mk inner`, and the same fields.
+pub plain : (T U : Types) (k n : ℕ) (r : «Type») (mk : «Type» → Entry) (inner inner' : «Type») → Upto T k n
+    → r ≡ at_type (length T.entries) → U.entries ≡ T.entries ++ [ mk inner ] → U.fields ≡ T.fields
+    → inner ≡ inner'
+    → length (take k interface_entries) ≡ k
+    → take k interface_entries ++ [ mk inner' ] ≡ take (suc k) interface_entries
+    → (r ≡ at_type k) × Upto U (suc k) n
+plain T U k n r mk inner inner' was is grown same typed counted next =
+    ( is ∙ ap (λ es. at_type (length es)) was.0 ∙ ap at_type counted,
+      ( grown ∙ ap (λ es. es ++ [ mk inner ]) was.0 ∙ ap (λ t. take k interface_entries ++ [ mk t ]) typed ∙ next,
+        same ∙ was.1 ) )
+
+-- A step of `record` or `variant`: one more entry, `mk` of where its fields start and how many they are, and its
+-- fields `fs`, sorted, after those there were.
+pub fielded : (T U : Types) (k n m : ℕ) (r : «Type») (mk : ℕ → ℕ → Entry) (fs fs' : List Field) → Upto T k n
+    → r ≡ at_type (length T.entries) → U.entries ≡ T.entries ++ [ mk (length T.fields) (length fs) ]
+    → take (length T.fields) U.fields ≡ T.fields → drop (length T.fields) U.fields ≡ sorted fs
+    → fs ≡ fs'
+    → length (take k interface_entries) ≡ k
+    → take k interface_entries ++ [ mk (length (take n interface_fields)) (length fs') ]
+      ≡ take (suc k) interface_entries
+    → take n interface_fields ++ sorted fs' ≡ take m interface_fields
+    → (r ≡ at_type k) × Upto U (suc k) m
+fielded T U k n m r mk fs fs' was is grown kept added named counted next more =
+    let split : U.fields ≡ T.fields ++ sorted fs =
+        sym (take-append-drop (length T.fields) U.fields)
+        ∙ ap (λ l. l ++ drop (length T.fields) U.fields) kept ∙ ap (λ l. T.fields ++ l) added in
+    ( is ∙ ap (λ es. at_type (length es)) was.0 ∙ ap at_type counted,
+      ( grown ∙ ap (λ es. es ++ [ mk (length T.fields) (length fs) ]) was.0
+          ∙ ap (λ l. take k interface_entries ++ [ mk (length l) (length fs) ]) was.1
+          ∙ ap (λ l. take k interface_entries ++ [ mk (length (take n interface_fields)) (length l) ]) named
+          ∙ next,
+        split ∙ ap (λ l. l ++ sorted fs) was.1 ∙ ap (λ l. take n interface_fields ++ sorted l) named ∙ more ) )
+
+-- A field with this id and this type is the one `placed` there.
+pub placed-is : (f : Field) (index : ℕ) (ty ty' : «Type») → f.id ≡ index → f.ty ≡ ty → ty ≡ ty' → f ≡ placed index ty'
+placed-is f index ty ty' at of typed =
+    subst (λ i. f ≡ record { id = i; ty = ty' }) at
+      (subst (λ t. f ≡ record { id = f.id; ty = t }) (of ∙ typed) refl)
+
+-- The interface's table is one that a message can carry: each record's and variant's fields follow those before,
+-- with rising ids of 32 bits, and no field is left over.
+pub interface-tabled : Tabled interface
+interface-tabled = refl
