@@ -1267,6 +1267,17 @@ Against what the readers need:
    `Shape.Vec «Type».Nat8`, as `Types::blob` makes it, `Ok` gives the first of the two. The decoder's code does
    that (`inner == Type::Nat8 && (have == Type::Nat8 || count == 0)`), and I believe that with a count above 0
    nothing else fits a `nat8`; that is Candid's to state.
+
+
+   The Candid session's answer suits. A `Tree.Vec` doesn't say which type was expected, so `Holds` of it can't
+   say this. Instead `fit` gives a tree of its own, `Tree.Blob p`, where a `vec nat8` is expected; `Holds` of it
+   is a `Value.Blob` node with the bytes `p`, and `Holds` of a `Tree.Vec` is a `Value.List` node only. H4's specs
+   don't change by that: they name no tree, only `Values` and the getters' specs, and take a blob's bytes by
+   `bytes_of`. What it changes is H6's lemma from `Holds` to what the spec reads, which isn't written yet and gets
+   shorter. Two things for it to keep. "Expected" goes by the type's shape: the ledger's blob is the table's
+   entry 0 and its `opt blob` the entry 1, not primitives. And `Holds` of `Tree.Blob p` has
+   `bytes_of values (node_at values node) ≡ Some p` among its parts, as that of `Tree.Text` has. A second
+   predicate beside `HoldsAll`, over the expected type, isn't needed.
 3. **The hypotheses have to compute for the ledger's table.** `Sound specs.interface` by `tabled-sound T refl
    (closes-closed T refl)`, as reported, is the right form: H3's `interface-tabled` is `refl` already. Not tried:
    `closes` isn't on GitHub. For it to work from another crate, `closes`, `Closed`, `Sound` and `KnownTypes` have
@@ -1307,6 +1318,10 @@ a crate that uses `candid` can import `candid/lemmas/` and not `candid/proofs/` 
 `Rattle.candid.crate`: not found"). `proofs/Readers.antt` has the part that the readers need, 61 lines, as
 `rising-increasing`. Asked of Candid: `rising-sound` and `laid-readable` in `lemmas/`, or a lemma from `Sound T`
 to `WellFormed T` there; then those 61 lines go.
+
+The Candid session reports that F7 moves both to `lemmas/Table.antt`. `rising-increasing` is the second part of
+`rising-sound`, with the same hypothesis, so it becomes one line when F7 is in the ledger branch. No other lemma
+was copied.
 
 ### The proofs bite (H4)
 
