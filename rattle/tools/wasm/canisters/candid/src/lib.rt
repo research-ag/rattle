@@ -127,7 +127,9 @@ pub struct Field {
 }
 
 /// The id of a field's name.
-pub fn hash(name: &[u8]) -> u32 {
+pub fn hash(name: &[u8]) -> u32
+    ensures { result ≡ specs.hash_of name.now }
+{
     let mut h: u32 = 0;
     let mut i = 0;
     while i < name.len() {
@@ -140,7 +142,9 @@ pub fn hash(name: &[u8]) -> u32 {
 }
 
 /// A field with this name.
-pub fn field(name: &[u8], ty: Type) -> Field {
+pub fn field(name: &[u8], ty: Type) -> Field
+    ensures { result ≡ specs.named name.now ty }
+{
     Field { id: hash(name), ty }
 }
 
@@ -1596,6 +1600,25 @@ fn type_code(types: &Types, ty: Type) -> Result<i64, Error>
 }
 
 /// A message of the arguments `nodes` of `values`, of the types `arguments` of `types`.
+/// Writes the values at `nodes` as a message with arguments of the types `arguments`, and reads the message back into
+/// `back`: the round trip that the contracts of `encode`, `Decoder::new` and `Decoder::arguments` give together. Its
+/// contract is what they prove of every table the builders make: the values read back are written as the same bytes.
+pub fn round_trip(types: &Types, arguments: &[Type], values: &Values, nodes: &[usize], back: &mut Values)
+    -> Result<Vec<usize>, Error>
+    ensures back {
+        (hb vb : List ℕ) (cost : ℕ) → specs.Readable types.now → length nodes.now ≡ length arguments.now
+          → specs.header_bytes types.now arguments.now ≡ Some hb
+          → specs.args_from types.now arguments.now values.now nodes.now 0 (length arguments.now) ≡ Some (vb, cost)
+          → length (hb ++ vb) ≤ 16777216 → cost ≤ length (hb ++ vb) * 4 + 1024
+          → (read : List ℕ) × (result ≡ Ok read) × (length read ≡ length arguments.now)
+            × (specs.args_from types.now arguments.now back.new read 0 (length arguments.now) ≡ Some (vb, cost))
+    }
+{
+    let bytes = encode(types, arguments, values, nodes)?;
+    let mut decoder = Decoder::new(bytes)?;
+    decoder.arguments(types, arguments, back)
+}
+
 pub fn encode(types: &Types, arguments: &[Type], values: &Values, nodes: &[usize]) -> Result<Vec<u8>, Error>
     ensures message {
         (hb vb : List ℕ) (cost : ℕ) → length nodes.now ≡ length arguments.now

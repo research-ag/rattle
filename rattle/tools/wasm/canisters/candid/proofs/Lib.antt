@@ -67,6 +67,11 @@ from RattleIntegers.Integer use negsuc
 from Rattle.candid.types use Entry
 from RattleStatements.ThisTarget use usize_bits_cases
 from RattleGenerated.Prelude use Err
+from Rattle.candid.crate.needs use round_trip-returns-clause-back-goal
+from Rattle.candid.crate.proofs.Build use readable-wf
+from Rattle.candid.crate.needs use hash-loop-i-preserved-goal, hash-returns-goal
+from native.List use drop-eq-get_or-cons, drop_of_length-le, get_elem?-eq-get_or
+from Rattle.candid.specs use hash_from
 from Rattle.candid.crate.needs use impl-Types-opt-returns-goal, impl-Types-vec-returns-goal, impl-Types-blob-returns-goal, impl-Types-record-returns-goal, impl-Types-variant-returns-goal
 from Rattle.candid.crate.proofs.Build use readable-fields, readable-plain
 from Rattle.candid.specs use Narrow, Rises
@@ -128,6 +133,7 @@ pub mod Tables
 pub mod Header
 pub mod Sort
 pub mod Build
+pub mod Ledger
 
 pub ruleset default_tactic = (auto, append-nil, append_assoc)
 
@@ -3097,3 +3103,51 @@ impl-Types-variant-returns known =
      λ D R. readable-fields O N (Entry.Variant (length O.fields) n) n he (inr refl) hl ht
        (subst (λ l. Rises l (length O.fields) (length l)) (sym a.2) (subst (λ r. Rises B.fields r (length B.fields)) af.0 (af.4 D)))
        (subst (λ l. Narrow l (length O.fields)) (sym a.2) (subst (λ r. Narrow B.fields r) af.0 af.5)) R)
+
+-- ---- `hash`: a field's id from its name.
+
+pub hash-loop-i-preserved {𝓁} : hash-loop-i-preserved-goal {𝓁}
+hash-loop-i-preserved known =
+    let L = known.loop-i in
+    let N = known.args.name.now in
+    let lt : L.i < length N = omega (known.loop-i-test.is, known.len.ensures.value) in
+    let ir : known.i.result ≡ suc L.i = omega (known.i.is) in
+    elim known.after-match-get.branch [
+      inl way ↦
+        let g = get_or N L.i 0 in
+        let gb : way.in-Some.field-0.now ≡ g =
+          grind (known.get.ensures.value, way.in-Some.is, get_elem?-eq-get_or N 0 lt) in
+        let hn : known.after-match-get.h ≡ (L.h * 223 + g) % 4294967296 =
+          omega (way.h-is, gb, way.wrapping_mul.ensures.low_bits, way.wrapping_mul.range,
+            way.wrapping_add-h.ensures.low_bits, way.wrapping_add-h.range) in
+        let dc = drop-eq-get_or-cons N L.i 0 lt in
+        rw (ir, hn) (omega (lt), sym (ap (λ l. hash_from L.h l) dc) ∙ L.invariant.1)
+    | inr way ↦ absurd (grind (known.get.ensures.value, way.in-None.is, lt))
+    ]
+
+pub hash-returns {𝓁} : hash-returns-goal {𝓁}
+hash-returns known =
+    let L = known.loop-i in
+    let d0 = drop_of_length-le known.args.name.now {i = L.i} (omega (known.loop-i-test.is, known.len.ensures.value)) in
+    let inv = L.invariant.1 in
+    rw d0 at inv
+
+-- ---- `round_trip`: a message written and read back gives values written as the same bytes.
+
+pub round_trip-returns-clause-back {𝓁} : round_trip-returns-clause-back-goal {𝓁}
+round_trip-returns-clause-back known hb vb cost R hn hh ha hlen hcost =
+    let T = known.args.types.now in
+    let e = known.encode-bytes.ensures.message hb vb cost hn hh ha in
+    let bq : known.in_ok-bytes.field-0 ≡ hb ++ vb = grind (e, known.in_ok-bytes.is) in
+    let d = known.new-decoder.ensures.reads T known.args.arguments.now hb vb R hh bq in
+    let dq : known.in_ok-decoder.field-0 ≡ d.0 = grind (d.1, known.in_ok-decoder.is) in
+    let D = known.in_ok-decoder.field-0 in
+    let at : D.at ≡ length hb = ap (λ x. x.at) dq ∙ d.4 in
+    let input : D.input ≡ hb ++ vb = ap (λ x. x.input) dq ∙ d.5 ∙ bq in
+    let small : length known.in_ok-bytes.field-0 ≤ 16777216 = rw bq hlen in
+    let budget : D.budget ≡ length known.in_ok-bytes.field-0 * 4 + 1024 = ap (λ x. x.budget) dq ∙ d.6 small in
+    let ar = known.arguments.ensures.reads known.args.values.now known.args.nodes.now vb cost
+      (ap (λ x. x.wire) dq ∙ d.2) (ap (λ x. x.arguments) dq ∙ d.3) (readable-wf T R) ha
+      (omega (at, ap length input, length-append hb vb)) (rw (at, input) (drop_left hb vb))
+      (omega (budget, ap length bq, hcost)) in
+    (ar.0, ar.1, ar.2, ar.3)

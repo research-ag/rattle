@@ -1,0 +1,76 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The ICRC-1 ledger's records and variants (`../icrc1_ledger.rt`, `interface`) have fields whose names hash to distinct
+-- ids, whatever their types: what `Types::record` and `Types::variant` need to keep the table `Readable`. The ones of
+-- one field, and those named by their positions 0 and 1, need nothing.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, eqb, false, refl, true, ℕ, ◌≡◌, ◌∷◌, ◌≤◌, ◌<◌, ◌⊎◌, inl, inr
+from std.Path use ap, sym, ◌∙◌
+from native.List use get_elem?
+from Rattle.candid.specs use Distinct, fresh, named, nodup
+from Rattle.candid.types use Field, «Type»
+from Rattle.candid.crate.proofs.Header use some-inj
+from Rattle.candid.crate.proofs.Sleb use bool-cases
+
+-- A field after one that is fresh has another id.
+pub fresh-out : (x : ℕ) (l : List Field) (b : ℕ) (y : Field) → fresh x l ≡ true → get_elem? l b ≡ Some y → y.id ≡ x → ⊥
+fresh-out x [] b y h g e = cc g
+fresh-out x (z ∷ zs) zero y h g e =
+    let zy : z ≡ y = some-inj z y g in
+    let t : eqb x z.id ≡ true = grind (e, zy) in
+    cc (sym (rw t at h))
+fresh-out x (z ∷ zs) (suc b) y h g e = elim (bool-cases (eqb x z.id)) [
+    inl t ↦ cc (sym (rw t at h))
+  | inr f ↦ fresh-out x zs b y (rw f at h) g e
+  ]
+
+-- Fields with no id twice are `Distinct`.
+pub distinct-of-nodup : (fs : List Field) → nodup fs ≡ true → Distinct fs 0
+distinct-of-nodup [] h = λ a b x y fa fb ne ga gb eq. cc ga
+distinct-of-nodup (f ∷ fs) h = elim (bool-cases (fresh f.id fs)) [
+    inl t ↦ go (distinct-of-nodup fs (rw t at h)) t
+  | inr n ↦ absurd (cc (sym (rw n at h)))
+  ]
+  where
+    go : Distinct fs 0 → fresh f.id fs ≡ true → Distinct (f ∷ fs) 0
+    go rest fr zero zero x y fa fb ne ga gb eq = ne refl
+    go rest fr zero (suc b) x y fa fb ne ga gb eq =
+        fresh-out f.id fs b y fr gb (sym eq ∙ ap (λ z. z.id) (sym (some-inj f x ga)))
+    go rest fr (suc a) zero x y fa fb ne ga gb eq =
+        fresh-out f.id fs a x fr ga (eq ∙ ap (λ z. z.id) (sym (some-inj f y gb)))
+    go rest fr (suc a) (suc b) x y fa fb ne ga gb eq =
+        rest a b x y (omega) (omega) (λ e. ne (ap suc e)) ga gb eq
+
+-- owner, subaccount
+pub account-distinct : (t0 t1 : «Type») → Distinct (named (111 ∷ 119 ∷ 110 ∷ 101 ∷ 114 ∷ []) t0 ∷ named (115 ∷ 117 ∷ 98 ∷ 97 ∷ 99 ∷ 99 ∷ 111 ∷ 117 ∷ 110 ∷ 116 ∷ []) t1 ∷ []) 0
+account-distinct t0 t1 = distinct-of-nodup (named (111 ∷ 119 ∷ 110 ∷ 101 ∷ 114 ∷ []) t0 ∷ named (115 ∷ 117 ∷ 98 ∷ 97 ∷ 99 ∷ 99 ∷ 111 ∷ 117 ∷ 110 ∷ 116 ∷ []) t1 ∷ []) refl
+
+-- from_subaccount, to, amount, fee, memo, created_at_time
+pub transfer-arg-distinct : (t0 t1 t2 t3 t4 t5 : «Type») → Distinct (named (102 ∷ 114 ∷ 111 ∷ 109 ∷ 95 ∷ 115 ∷ 117 ∷ 98 ∷ 97 ∷ 99 ∷ 99 ∷ 111 ∷ 117 ∷ 110 ∷ 116 ∷ []) t0 ∷ named (116 ∷ 111 ∷ []) t1 ∷ named (97 ∷ 109 ∷ 111 ∷ 117 ∷ 110 ∷ 116 ∷ []) t2 ∷ named (102 ∷ 101 ∷ 101 ∷ []) t3 ∷ named (109 ∷ 101 ∷ 109 ∷ 111 ∷ []) t4 ∷ named (99 ∷ 114 ∷ 101 ∷ 97 ∷ 116 ∷ 101 ∷ 100 ∷ 95 ∷ 97 ∷ 116 ∷ 95 ∷ 116 ∷ 105 ∷ 109 ∷ 101 ∷ []) t5 ∷ []) 0
+transfer-arg-distinct t0 t1 t2 t3 t4 t5 = distinct-of-nodup (named (102 ∷ 114 ∷ 111 ∷ 109 ∷ 95 ∷ 115 ∷ 117 ∷ 98 ∷ 97 ∷ 99 ∷ 99 ∷ 111 ∷ 117 ∷ 110 ∷ 116 ∷ []) t0 ∷ named (116 ∷ 111 ∷ []) t1 ∷ named (97 ∷ 109 ∷ 111 ∷ 117 ∷ 110 ∷ 116 ∷ []) t2 ∷ named (102 ∷ 101 ∷ 101 ∷ []) t3 ∷ named (109 ∷ 101 ∷ 109 ∷ 111 ∷ []) t4 ∷ named (99 ∷ 114 ∷ 101 ∷ 97 ∷ 116 ∷ 101 ∷ 100 ∷ 95 ∷ 97 ∷ 116 ∷ 95 ∷ 116 ∷ 105 ∷ 109 ∷ 101 ∷ []) t5 ∷ []) refl
+
+-- error_code, message
+pub generic-error-distinct : (t0 t1 : «Type») → Distinct (named (101 ∷ 114 ∷ 114 ∷ 111 ∷ 114 ∷ 95 ∷ 99 ∷ 111 ∷ 100 ∷ 101 ∷ []) t0 ∷ named (109 ∷ 101 ∷ 115 ∷ 115 ∷ 97 ∷ 103 ∷ 101 ∷ []) t1 ∷ []) 0
+generic-error-distinct t0 t1 = distinct-of-nodup (named (101 ∷ 114 ∷ 114 ∷ 111 ∷ 114 ∷ 95 ∷ 99 ∷ 111 ∷ 100 ∷ 101 ∷ []) t0 ∷ named (109 ∷ 101 ∷ 115 ∷ 115 ∷ 97 ∷ 103 ∷ 101 ∷ []) t1 ∷ []) refl
+
+-- BadFee, BadBurn, InsufficientFunds, TooOld, CreatedInFuture, TemporarilyUnavailable, Duplicate, GenericError
+pub transfer-error-distinct : (t0 t1 t2 t3 t4 t5 t6 t7 : «Type») → Distinct (named (66 ∷ 97 ∷ 100 ∷ 70 ∷ 101 ∷ 101 ∷ []) t0 ∷ named (66 ∷ 97 ∷ 100 ∷ 66 ∷ 117 ∷ 114 ∷ 110 ∷ []) t1 ∷ named (73 ∷ 110 ∷ 115 ∷ 117 ∷ 102 ∷ 102 ∷ 105 ∷ 99 ∷ 105 ∷ 101 ∷ 110 ∷ 116 ∷ 70 ∷ 117 ∷ 110 ∷ 100 ∷ 115 ∷ []) t2 ∷ named (84 ∷ 111 ∷ 111 ∷ 79 ∷ 108 ∷ 100 ∷ []) t3 ∷ named (67 ∷ 114 ∷ 101 ∷ 97 ∷ 116 ∷ 101 ∷ 100 ∷ 73 ∷ 110 ∷ 70 ∷ 117 ∷ 116 ∷ 117 ∷ 114 ∷ 101 ∷ []) t4 ∷ named (84 ∷ 101 ∷ 109 ∷ 112 ∷ 111 ∷ 114 ∷ 97 ∷ 114 ∷ 105 ∷ 108 ∷ 121 ∷ 85 ∷ 110 ∷ 97 ∷ 118 ∷ 97 ∷ 105 ∷ 108 ∷ 97 ∷ 98 ∷ 108 ∷ 101 ∷ []) t5 ∷ named (68 ∷ 117 ∷ 112 ∷ 108 ∷ 105 ∷ 99 ∷ 97 ∷ 116 ∷ 101 ∷ []) t6 ∷ named (71 ∷ 101 ∷ 110 ∷ 101 ∷ 114 ∷ 105 ∷ 99 ∷ 69 ∷ 114 ∷ 114 ∷ 111 ∷ 114 ∷ []) t7 ∷ []) 0
+transfer-error-distinct t0 t1 t2 t3 t4 t5 t6 t7 = distinct-of-nodup (named (66 ∷ 97 ∷ 100 ∷ 70 ∷ 101 ∷ 101 ∷ []) t0 ∷ named (66 ∷ 97 ∷ 100 ∷ 66 ∷ 117 ∷ 114 ∷ 110 ∷ []) t1 ∷ named (73 ∷ 110 ∷ 115 ∷ 117 ∷ 102 ∷ 102 ∷ 105 ∷ 99 ∷ 105 ∷ 101 ∷ 110 ∷ 116 ∷ 70 ∷ 117 ∷ 110 ∷ 100 ∷ 115 ∷ []) t2 ∷ named (84 ∷ 111 ∷ 111 ∷ 79 ∷ 108 ∷ 100 ∷ []) t3 ∷ named (67 ∷ 114 ∷ 101 ∷ 97 ∷ 116 ∷ 101 ∷ 100 ∷ 73 ∷ 110 ∷ 70 ∷ 117 ∷ 116 ∷ 117 ∷ 114 ∷ 101 ∷ []) t4 ∷ named (84 ∷ 101 ∷ 109 ∷ 112 ∷ 111 ∷ 114 ∷ 97 ∷ 114 ∷ 105 ∷ 108 ∷ 121 ∷ 85 ∷ 110 ∷ 97 ∷ 118 ∷ 97 ∷ 105 ∷ 108 ∷ 97 ∷ 98 ∷ 108 ∷ 101 ∷ []) t5 ∷ named (68 ∷ 117 ∷ 112 ∷ 108 ∷ 105 ∷ 99 ∷ 97 ∷ 116 ∷ 101 ∷ []) t6 ∷ named (71 ∷ 101 ∷ 110 ∷ 101 ∷ 114 ∷ 105 ∷ 99 ∷ 69 ∷ 114 ∷ 114 ∷ 111 ∷ 114 ∷ []) t7 ∷ []) refl
+
+-- Ok, Err
+pub transfer-result-distinct : (t0 t1 : «Type») → Distinct (named (79 ∷ 107 ∷ []) t0 ∷ named (69 ∷ 114 ∷ 114 ∷ []) t1 ∷ []) 0
+transfer-result-distinct t0 t1 = distinct-of-nodup (named (79 ∷ 107 ∷ []) t0 ∷ named (69 ∷ 114 ∷ 114 ∷ []) t1 ∷ []) refl
+
+-- token_name, token_symbol, decimals, transfer_fee, minting_account, initial_balances
+pub init-distinct : (t0 t1 t2 t3 t4 t5 : «Type») → Distinct (named (116 ∷ 111 ∷ 107 ∷ 101 ∷ 110 ∷ 95 ∷ 110 ∷ 97 ∷ 109 ∷ 101 ∷ []) t0 ∷ named (116 ∷ 111 ∷ 107 ∷ 101 ∷ 110 ∷ 95 ∷ 115 ∷ 121 ∷ 109 ∷ 98 ∷ 111 ∷ 108 ∷ []) t1 ∷ named (100 ∷ 101 ∷ 99 ∷ 105 ∷ 109 ∷ 97 ∷ 108 ∷ 115 ∷ []) t2 ∷ named (116 ∷ 114 ∷ 97 ∷ 110 ∷ 115 ∷ 102 ∷ 101 ∷ 114 ∷ 95 ∷ 102 ∷ 101 ∷ 101 ∷ []) t3 ∷ named (109 ∷ 105 ∷ 110 ∷ 116 ∷ 105 ∷ 110 ∷ 103 ∷ 95 ∷ 97 ∷ 99 ∷ 99 ∷ 111 ∷ 117 ∷ 110 ∷ 116 ∷ []) t4 ∷ named (105 ∷ 110 ∷ 105 ∷ 116 ∷ 105 ∷ 97 ∷ 108 ∷ 95 ∷ 98 ∷ 97 ∷ 108 ∷ 97 ∷ 110 ∷ 99 ∷ 101 ∷ 115 ∷ []) t5 ∷ []) 0
+init-distinct t0 t1 t2 t3 t4 t5 = distinct-of-nodup (named (116 ∷ 111 ∷ 107 ∷ 101 ∷ 110 ∷ 95 ∷ 110 ∷ 97 ∷ 109 ∷ 101 ∷ []) t0 ∷ named (116 ∷ 111 ∷ 107 ∷ 101 ∷ 110 ∷ 95 ∷ 115 ∷ 121 ∷ 109 ∷ 98 ∷ 111 ∷ 108 ∷ []) t1 ∷ named (100 ∷ 101 ∷ 99 ∷ 105 ∷ 109 ∷ 97 ∷ 108 ∷ 115 ∷ []) t2 ∷ named (116 ∷ 114 ∷ 97 ∷ 110 ∷ 115 ∷ 102 ∷ 101 ∷ 114 ∷ 95 ∷ 102 ∷ 101 ∷ 101 ∷ []) t3 ∷ named (109 ∷ 105 ∷ 110 ∷ 116 ∷ 105 ∷ 110 ∷ 103 ∷ 95 ∷ 97 ∷ 99 ∷ 99 ∷ 111 ∷ 117 ∷ 110 ∷ 116 ∷ []) t4 ∷ named (105 ∷ 110 ∷ 105 ∷ 116 ∷ 105 ∷ 97 ∷ 108 ∷ 95 ∷ 98 ∷ 97 ∷ 108 ∷ 97 ∷ 110 ∷ 99 ∷ 101 ∷ 115 ∷ []) t5 ∷ []) refl
+
+-- Nat, Int, Text, Blob
+pub value-distinct : (t0 t1 t2 t3 : «Type») → Distinct (named (78 ∷ 97 ∷ 116 ∷ []) t0 ∷ named (73 ∷ 110 ∷ 116 ∷ []) t1 ∷ named (84 ∷ 101 ∷ 120 ∷ 116 ∷ []) t2 ∷ named (66 ∷ 108 ∷ 111 ∷ 98 ∷ []) t3 ∷ []) 0
+value-distinct t0 t1 t2 t3 = distinct-of-nodup (named (78 ∷ 97 ∷ 116 ∷ []) t0 ∷ named (73 ∷ 110 ∷ 116 ∷ []) t1 ∷ named (84 ∷ 101 ∷ 120 ∷ 116 ∷ []) t2 ∷ named (66 ∷ 108 ∷ 111 ∷ 98 ∷ []) t3 ∷ []) refl
+
+-- name, url
+pub standard-distinct : (t0 t1 : «Type») → Distinct (named (110 ∷ 97 ∷ 109 ∷ 101 ∷ []) t0 ∷ named (117 ∷ 114 ∷ 108 ∷ []) t1 ∷ []) 0
+standard-distinct t0 t1 = distinct-of-nodup (named (110 ∷ 97 ∷ 109 ∷ 101 ∷ []) t0 ∷ named (117 ∷ 114 ∷ 108 ∷ []) t1 ∷ []) refl
