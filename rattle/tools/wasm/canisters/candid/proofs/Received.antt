@@ -7,10 +7,10 @@ from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use [], ◌∷◌, List, Some, ltb, refl, true, ℕ, ◌<◌, ◌^◌, ◌≡◌
 from std.Path use ◌∙◌, ap
 from Rattle.candid.specs use utf8
-from Rattle.candid.specs.Lemmas.Received use TypedArgs, field-tree, fields-end, nat8-tree, record-tree, taken-typed, text-tree
+from Rattle.candid.specs.Lemmas.Received use TypedArgs, field-tree, fields-end, nat8-tree, record-tree, taken-typed, text-tree, tree-typed
 from Rattle.candid.specs.Lemmas.Rest use Bytes
 from Rattle.candid.specs.Lemmas.Typed use Typed
-from Rattle.candid.specs.Message use Tree, Trees, taken
+from Rattle.candid.specs.Message use Tree, Trees, taken, tree_at
 from Rattle.candid.types use Entry, Field, Types, «Type»
 
 -- `record { decimals : nat8; name : text }`.
@@ -44,3 +44,12 @@ example-setup fuel sent ts bs w b h =
         let n = nat8-tree x a in
         let p = text-tree y c in
         (n.0, p.0, e ∙ (rw (n.1, p.1) refl), n.2, p.2)
+
+-- One field alone: the name, without the decimals before it.
+example-name : (fuel : ℕ) (vs : Trees) → Typed (suc (suc fuel)) setup («Type».At 0) (Tree.Record vs)
+  → (name : List ℕ) × (tree_at vs 1 ≡ Some (Tree.Text name)) × (utf8 name ≡ true)
+example-name fuel vs h =
+    let has : «Type» → Tree → Type 0 = λ u x. Typed (suc fuel) setup u x in
+    let one = tree-typed has setup 0 0 2 1 (record { id = 1; ty = «Type».Text }) vs h (omega) refl in
+    let p = text-tree one.0 one.2 in
+    (p.0, one.1 ∙ ap (λ x. Some x) p.1, p.2)

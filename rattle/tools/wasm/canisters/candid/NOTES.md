@@ -802,7 +802,8 @@ number received; one level of depth for a record, which takes two; ids that aren
   the decoder refuses those.
 - **One level deeper**, as a missing field is `null` or absent without a value to read, also where the fuel is at its end.
 - **Taking a tree apart**: `record-tree`, `field-tree`, `fields-end`, `text-tree`, `principal-tree` and `nat8-tree` go from
-  `Typed` at a tree that is a variable to the form that it has.
+  `Typed` at a tree that is a variable to the form that it has. `tree-typed` gives one field's tree and its type, without
+  the fields before it.
 - `lemmas/Rest.antt`: what a reader of the specification leaves unread is still bytes, for each reader.
 
 `proofs/Received.antt` takes a record of a `nat8` and a text apart. The same in a crate of its own, not kept, proved it of a

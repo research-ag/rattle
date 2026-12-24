@@ -501,3 +501,26 @@ field-tree has T first k left f (Trees.More w ws) q h =
 pub fields-end : (has : «Type» → Tree → Type 0) (T : Types) (first k : ℕ) (vs : Trees) → TypedFields has T first k 0 vs → vs ≡ Trees.End
 fields-end has T first k Trees.End h = refl
 fields-end has T first k (Trees.More w ws) h = absurd h
+
+-- The `j`-th tree of a record, without the ones before it.
+pub tree-typed : (has : «Type» → Tree → Type 0) (T : Types) (first k left j : ℕ) (f : Field) (vs : Trees) → TypedFields has T first k left vs
+  → j < left → field_at T first (k + j) ≡ Ok f → (w : Tree) × (tree_at vs j ≡ Some w) × has f.ty w
+tree-typed has T first k zero j f vs h lt q = absurd (omega (lt))
+tree-typed has T first k (suc left) j f Trees.End h lt q = absurd h
+tree-typed has T first k (suc left) j f (Trees.More v vs) h lt q =
+    go (λ i u l a. tree-typed has T first (suc k) left i f vs u l a) (field_at T first k) refl j lt q
+  where
+    go : ((i : ℕ) → TypedFields has T first (suc k) left vs → i < left → field_at T first (suc k + i) ≡ Ok f
+        → (w : Tree) × (tree_at vs i ≡ Some w) × has f.ty w)
+      → (o : Result Field Error) → field_at T first k ≡ o → (j : ℕ) → j < suc left → field_at T first (k + j) ≡ Ok f
+      → (w : Tree) × (tree_at (Trees.More v vs) j ≡ Some w) × has f.ty w
+    go ih (Err x) a j lt q = absurd (rw a at h)
+    go ih (Ok g) a zero lt q =
+        let u : has g.ty v × TypedFields has T first (suc k) left vs = rw a at h in
+        let z : k + 0 ≡ k = omega in
+        let same : g ≡ f = field-inj g f (sym a ∙ (rw z at q)) in
+        (v, refl, rw (← same) u.0)
+    go ih (Ok g) a (suc i) lt q =
+        let u : has g.ty v × TypedFields has T first (suc k) left vs = rw a at h in
+        let m : k + suc i ≡ suc k + i = omega in
+        ih i u.1 (omega (lt)) (rw m at q)
