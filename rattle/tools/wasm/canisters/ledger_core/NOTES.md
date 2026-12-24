@@ -744,7 +744,10 @@ The second step of S4b: a whole message is read back. `specs/Lib.antt` says what
 table of types and the values as trees over node indices:
 
 - `enc fuel types ty values node`: the bytes of the value at `node`, and its cost (the values the decoder makes for
-  it), by the shape of `ty`: primitives, principals, options, vectors and blobs, records and variants;
+  it), by the shape of `ty`, for four kinds so far: a principal, a blob (`vec nat8`), an option and a record. For
+  every other kind `enc` is `None`, and every contract below, which holds under `enc … ≡ Some` or `args_from … ≡ Some`,
+  says nothing of it: null, bool, nat, int, the fixed-width numbers, text, a vector other than a blob, a variant,
+  reserved and empty;
 - `header_bytes types args`: `DIDL`, the table's entries (`entries_from`, with each record's or variant's fields by
   `fields_from`) and the arguments' codes (`codes_from`);
 - `args_from types args values nodes`: the arguments' bytes, each by `enc 65`.
@@ -776,6 +779,11 @@ if any; that the getters the shell reads them with (`Values::field`, `principal`
 is left for S4b3. It is a crate of
 its own: in `candid` it gave `encode`, `Decoder::new` and `arguments` a second caller, and the ledger's module, which
 calls them once, came out 194 bytes smaller from other inlining. No canister depends on it.
+
+**What is not covered.** The kinds that `enc` leaves out, above: of the ledger's types only Account is covered, not
+TransferArg (its `nat` amount, `opt nat` fee and `opt nat64` time), the result and TransferError, InitArgs, the metadata
+value or the standards. The budget, `cost ≤ length * 4 + 1024`, is a hypothesis of `round_trip`, not shown from the
+message. And `round_trip` gives values written as the same bytes; that they are the same values needs the getters.
 
 **What it took.** 4,909 lines of AnTT and contracts: 66 lemmas in `proofs/Header.antt`, `Sort.antt`, `Build.antt`
 and `Ledger.antt`, more in `Tables.antt`, 93 answers to goals in `proofs/Lib.antt`, and 46 new contracts. No axiom. The
