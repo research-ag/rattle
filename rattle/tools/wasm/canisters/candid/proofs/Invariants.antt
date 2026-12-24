@@ -12,8 +12,8 @@ from Rattle.candid.crate.given use
     put_bytes-given, put_little_endian-given, put_signed-given, put_unsigned-given, put_value-given,
     impl-Decoder-attempt-size-type, impl-Decoder-decode-size-type, impl-Decoder-decode_opt-size-type,
     impl-Decoder-skip-size-type, put_value-size-type
-from RattleIntegers.Integer use negsuc, pos, ℤ
-from Rattle.candid.specs use le, sleb, uleb
+from RattleIntegers.Integer use floor_div, modulo, negsuc, pos, ℤ
+from Rattle.candid.specs use fits64, le, sleb, uleb
 from native.List use drop, take
 from RattleGenerated.Prelude use List, length, ◌++◌, ℕ, ⊤, ◌%◌, ◌/◌, ◌^◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≤◌, ◌⊎◌
 
@@ -95,7 +95,11 @@ impl-Decoder-unsigned = record {
 
 abbrev pub impl-Decoder-signed {𝓁} : impl-Decoder-signed-given {𝓁, _}
 impl-Decoder-signed = record {
-  loop-shift = λ now. (now.shift ≤ 63) × (now.shift % 7 ≡ 0);
+  loop-shift = λ now. (now.shift ≤ 63) × (now.shift % 7 ≡ 0)
+    × ((z : ℤ) (rest : List ℕ) → fits64 z → drop now.args.self.old.at now.args.self.old.input ≡ sleb z ++ rest
+      → (now.value ≡ modulo z (2 ^ now.shift)) × (now.self.old.input ≡ now.args.self.old.input)
+        × (drop now.self.old.at now.self.old.input ≡ sleb (floor_div z (2 ^ now.shift)) ++ rest)
+        × (now.self.old.at + length (sleb (floor_div z (2 ^ now.shift))) ≡ now.args.self.old.at + length (sleb z)));
   loop-shift-measure = λ now. 63 - now.shift;
 }
 

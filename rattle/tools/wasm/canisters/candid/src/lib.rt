@@ -746,7 +746,12 @@ impl Decoder {
     }
 
     /// A signed LEB128 number that fits in 64 bits.
-    fn signed(&mut self) -> Result<i64, Error> {
+    fn signed(&mut self) -> Result<i64, Error>
+        ensures {
+            (z : ℤ) (rest : List ℕ) → specs.fits64 z → drop self.old.at self.old.input ≡ specs.sleb z ++ rest
+              → (result ≡ Ok z) × (self.new.at ≡ self.old.at + length (specs.sleb z)) × (self.new.input ≡ self.old.input)
+        }
+    {
         let mut value: u64 = 0;
         let mut shift: u64 = 0;
         loop {

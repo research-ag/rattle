@@ -26,9 +26,16 @@ from Rattle.candid.crate.needs use impl-Decoder-little_endian-loop-i-preserved-g
     put_bytes-returns-goal
 from native.List use take-length, take-suc
 from Rattle.candid.crate.proofs.Leb use byte-below, le-at, length-le, or-byte, shifted-byte-fits
+from Rattle.candid.crate.needs use impl-Decoder-signed-returns-in_err-byte-goal,
+    impl-Decoder-signed-returns-then-low-ne127-goal, impl-Decoder-signed-returns-then-shift-eq63-goal,
+    impl-Decoder-signed-returns-then-last-goal, impl-Decoder-signed-loop-shift-preserved-goal
+from Rattle.candid.crate.proofs.Sleb use at-63, bool-cases, byte-bits, cast-back, floor_div-step, last-neg, last-pos,
+    length-sleb-last, length-sleb-more, modulo-lt, small, sread-last, sread-more, value-or
+from RattleIntegers.Integer use floor_div, modulo
 from RattleGenerated.Prelude use ◌-◌, ◌^◌, ◌/◌, ◌*◌, ◌≡◌
 
 pub mod Leb
+pub mod Sleb
 
 pub ruleset default_tactic = (auto, append-nil, append_assoc)
 
@@ -232,3 +239,121 @@ put_bytes-returns known =
     let all : known.loop-i.i ≡ length known.args.bytes.now =
       omega (known.loop-i-test.is, known.len-2.ensures.value, known.loop-i.invariant.0) in
     grind (known.loop-i.invariant.1, all, take-length known.args.bytes.now)
+
+-- `signed`: the number still to read is `floor_div z (2 ^ shift)`, one byte (`small`) or more.
+pub impl-Decoder-signed-returns-in_err-byte {𝓁} : impl-Decoder-signed-returns-in_err-byte-goal {𝓁}
+impl-Decoder-signed-returns-in_err-byte known z rest p q =
+    let i = known.loop-shift.invariant.2 z rest p q in
+    let z' = floor_div z (2 ^ known.loop-shift.shift) in
+    let l = known.loop-shift.self.input in
+    let at = known.loop-shift.self.at in
+    let there : at < length l = elim (bool-cases (small z')) [
+        inl one ↦ (sread-last l rest at z' one i.2).0
+      | inr more ↦ (sread-more l rest at z' more i.2).0
+      ] in
+    absurd (cc (known.byte-byte.ensures.reads there, known.in_err-byte.is))
+
+pub impl-Decoder-signed-returns-then-low-ne127 {𝓁} : impl-Decoder-signed-returns-then-low-ne127-goal {𝓁}
+impl-Decoder-signed-returns-then-low-ne127 known z rest p q =
+    let i = known.loop-shift.invariant.2 z rest p q in
+    let s = known.loop-shift.shift in
+    let z' = floor_div z (2 ^ s) in
+    let a = at-63 z p in
+    let one : small z' ≡ true = grind (a.0, known.if-shift-eq63.is) in
+    let c = modulo z' 128 in
+    let r = sread-last known.loop-shift.self.input rest known.loop-shift.self.at z' one i.2 in
+    let read : known.in_ok-byte.field-0 ≡ c = cc (known.byte-byte.ensures.reads r.0, known.in_ok-byte.is, r.1) in
+    let bits = byte-bits c (modulo-lt z' 128 (omega)) in
+    elim known.after-if-not-last-then-shift-eq63.branch [
+      inl way ↦ absurd (grind (way.if-not-last.is, known.last.is, read, bits.1))
+    | inr way ↦
+        absurd (elim a.1 [
+          inl zero ↦ way.if-low-ne0.is (grind (known.low.is, read, bits.0, zero, known.if-shift-eq63.is))
+        | inr ones ↦ way.if-low-ne127.is (grind (known.low.is, read, bits.0, ones, known.if-shift-eq63.is))
+        ])
+    ]
+
+pub impl-Decoder-signed-returns-then-shift-eq63 {𝓁} : impl-Decoder-signed-returns-then-shift-eq63-goal {𝓁}
+impl-Decoder-signed-returns-then-shift-eq63 known z rest p q =
+    let i = known.loop-shift.invariant.2 z rest p q in
+    let s = known.loop-shift.shift in
+    let z' = floor_div z (2 ^ s) in
+    let a = at-63 z p in
+    let one : small z' ≡ true = grind (a.0, known.if-shift-eq63.is) in
+    let c = modulo z' 128 in
+    let r = sread-last known.loop-shift.self.input rest known.loop-shift.self.at z' one i.2 in
+    let read : known.in_ok-byte.field-0 ≡ c = cc (known.byte-byte.ensures.reads r.0, known.in_ok-byte.is, r.1) in
+    let bits = byte-bits c (modulo-lt z' 128 (omega)) in
+    let moved = known.byte-byte.ensures.value known.in_ok-byte.field-0 known.in_ok-byte.is in
+    let value : known.value.result ≡ modulo z (2 ^ 64) =
+      grind (known.value.is, known.low.is, read, bits.0, i.0, a.2, known.if-shift-eq63.is) in
+    (grind (known.cast_signed.ensures.value, value, cast-back z p),
+     grind (moved, known.end-self, i.3, length-sleb-last z' one),
+     grind (moved, known.end-self, i.1))
+
+pub impl-Decoder-signed-returns-then-last {𝓁} : impl-Decoder-signed-returns-then-last-goal {𝓁}
+impl-Decoder-signed-returns-then-last known z rest p q =
+    let i = known.loop-shift.invariant.2 z rest p q in
+    let s = known.loop-shift.shift in
+    let z' = floor_div z (2 ^ s) in
+    let l = known.loop-shift.self.input in
+    let at = known.loop-shift.self.at in
+    let low-s : s + 7 ≤ 63 = omega (known.loop-shift.invariant.0, known.loop-shift.invariant.1, known.if-shift-eq63.is) in
+    let c = modulo z' 128 in
+    let bits = byte-bits c (modulo-lt z' 128 (omega)) in
+    elim (bool-cases (small z')) [
+      inl one ↦
+        let r = sread-last l rest at z' one i.2 in
+        let read : known.in_ok-byte.field-0 ≡ c = cc (known.byte-byte.ensures.reads r.0, known.in_ok-byte.is, r.1) in
+        let moved = known.byte-byte.ensures.value known.in_ok-byte.field-0 known.in_ok-byte.is in
+        let seven : known.value.result ≡ modulo z (2 ^ (s + 7)) =
+          value-or z s known.value.result (omega low-s) (grind (known.value.is, known.low.is, read, bits.0, i.0)) in
+        let value : known.after-if-shift-lt64.value ≡ modulo z (2 ^ 64) =
+          elim known.after-if-shift-lt64.branch [
+            inl way ↦
+              let neg = last-neg z s (omega low-s) one (λ zero. way.if-byte-ne0.is (grind (read, zero))) in
+              grind (way.value-is, way.value-2.is, seven, known.shift.is, neg)
+          | inr way ↦ elim way.not-then-shift-lt64.branch [
+              inl w ↦ absurd (omega (w.if-shift-lt64.is, known.shift.is, low-s))
+            | inr w ↦
+                let pos = last-pos z s (omega low-s) one (grind (w.if-byte-ne0.is, read)) in
+                grind (way.value-is, seven, pos)
+            ]
+          ] in
+        (grind (known.cast_signed-then-last.ensures.value, value, cast-back z p),
+         grind (moved, known.end-self, i.3, length-sleb-last z' one),
+         grind (moved, known.end-self, i.1))
+    | inr more ↦
+        let r = sread-more l rest at z' more i.2 in
+        let read : known.in_ok-byte.field-0 ≡ c + 128 = cc (known.byte-byte.ensures.reads r.0, known.in_ok-byte.is, r.1) in
+        absurd (grind (known.if-last.is, known.last.is, read, bits.3))
+    ]
+
+pub impl-Decoder-signed-loop-shift-preserved {𝓁} : impl-Decoder-signed-loop-shift-preserved-goal {𝓁}
+impl-Decoder-signed-loop-shift-preserved known =
+    let s = known.loop-shift.shift in
+    let low-s : s + 7 ≤ 63 = omega (known.loop-shift.invariant.0, known.loop-shift.invariant.1, known.if-shift-eq63.is) in
+    (omega (known.shift.is, low-s), grind (known.shift.is, known.loop-shift.invariant.1),
+     λ z rest p q.
+       let i = known.loop-shift.invariant.2 z rest p q in
+       let z' = floor_div z (2 ^ s) in
+       let l = known.loop-shift.self.input in
+       let at = known.loop-shift.self.at in
+       let c = modulo z' 128 in
+       let bits = byte-bits c (modulo-lt z' 128 (omega)) in
+       elim (bool-cases (small z')) [
+         inl one ↦
+           let r = sread-last l rest at z' one i.2 in
+           let read : known.in_ok-byte.field-0 ≡ c = cc (known.byte-byte.ensures.reads r.0, known.in_ok-byte.is, r.1) in
+           absurd (grind (known.if-last.is, known.last.is, read, bits.1))
+       | inr more ↦
+           let r = sread-more l rest at z' more i.2 in
+           let read : known.in_ok-byte.field-0 ≡ c + 128 = cc (known.byte-byte.ensures.reads r.0, known.in_ok-byte.is, r.1) in
+           let moved = known.byte-byte.ensures.value known.in_ok-byte.field-0 known.in_ok-byte.is in
+           let seven : known.value.result ≡ modulo z (2 ^ (s + 7)) =
+             value-or z s known.value.result (omega low-s) (grind (known.value.is, known.low.is, read, bits.2, i.0)) in
+           (grind (seven, known.shift.is),
+            grind (moved, i.1),
+            grind (moved, r.2, known.shift.is, floor_div-step z s),
+            grind (moved, known.shift.is, floor_div-step z s, i.3, length-sleb-more z' more))
+       ])
