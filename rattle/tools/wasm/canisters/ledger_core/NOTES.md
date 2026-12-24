@@ -1900,7 +1900,8 @@ Three facts, all pure: about `enc`, `read_value`, `fit`, `received` and `Holds` 
 table, none about the code. They would go in `candid/lemmas/`. They are written here as the shell would call
 them; the hypotheses about the table and the fuel are the Candid session's to choose, and the shell can give
 `Sound interface` (H6's `interface-sound`), any fact that the checker computes for a closed table, and `enc 65`
-with a `fuel` above 65.
+with a `fuel` above 65. The section after this one has what the Candid session found in them: T2 and T3 are false
+as they stand here.
 
 **T1. The encoder takes every value of the type.** A typing of a tree at a type, computed by recursion on the
 fuel and on the type's shape, so that for a closed type it unfolds to the facts about the leaves:
@@ -1962,6 +1963,41 @@ The other way is to prove `Back` and "the encoder takes it" in the shell, reply 
 interface's table as was done for a number and a text. It needs nothing from Candid for the four replies, and
 would be some 600 to 900 lines for the four trees (the metadata's has 17 nodes, the transfer's result eleven
 cases). T3 has no such way: it is about every message that a sender may make.
+
+### The Candid session's reading of the three (H7)
+
+The Candid session read T1 to T3 against the specs before starting. Its findings are here as they were relayed,
+checked where a line says so. None of its lemmas exists yet.
+
+- **`Typed` has no bound on a `nat` or an `int`.** The specification reads a `nat` of any size (checked:
+  `read_primitive` at `nat` is `read_uleb` with no test), so T3 can't give `k < 2 ^ 64`. A second predicate,
+  `Small t`, says that every `nat` and `int` of the tree fits 64 bits. T1 needs it and T3 doesn't give it. The
+  shell has it for every reply: each number of a reply's tree is a `u64` of the program, for which Rattle gives
+  the bound, and no reply's tree has an `int`.
+- **T2 needs `WellFormed T`**, the ids of each record and variant rising: where a record has one id twice, its
+  second field is read as its first. For the interface it is the first part of `interface-sound`.
+- **T1 and T2 as one lemma**, by one induction:
+
+  ```
+  enc-sent : (d) (T) (ty) (V) (n) (t) → WellFormed T → Holds V n t → Typed d T ty t → Small t
+    → (bs) × (c) × (enc d T ty V n ≡ Some (bs, c))
+      × ((fuel) (rest) → d ≤ fuel → (s : Tree) × (read_value fuel T ty (bs ++ rest) ≡ Some (s, rest))
+          × (fit fuel T T ty ty s ≡ Fit.Fits t))
+  ```
+
+  Tried here with that result as a hypothesis: at `d = 65` and the interface's table it gives `Back fuel ty t` for
+  every fuel from 65 on, in ten lines, and its first part gives `args_from interface (ty ∷ []) V (n ∷ []) 0 1 ≡
+  Some (bs ++ [], c + 0)`, which is what `encode`'s clause `message` asks. So `reply-received` serves as it is.
+  The trial's two lemmas aren't kept.
+- **T3 needs the bytes' bound**, each below 256, and gives `Typed` without `Small`; the bound of a `nat` that the
+  shell reads is the bound of the `u64` that it reads it into. The shell has the bytes' bound on the whole
+  message: for `install` the default tactic proves `(k b : ℕ) → get_elem? argument k ≡ Some b → b < 256` (tried
+  with a temporary clause; with `b < 255` it is refused). The Candid session would rather state T3 over `taken`,
+  from the arguments on, which is shorter to prove. The shell has the bound there too, in `read`: `Decoder::new`'s
+  clause `means` gives what follows the header as `drop d.at argument`.
+- At T3's use the tree is a variable, the one that `Received` names. If `Typed` goes by the tree's constructors,
+  the shell takes the tree apart by cases to reach the three leaves that it wants (the name, the symbol, the
+  decimals); lemmas that turn `Typed` at a record, a text and a `nat8` into the tree's form would shorten that.
 
 ### The proofs bite (H7)
 
