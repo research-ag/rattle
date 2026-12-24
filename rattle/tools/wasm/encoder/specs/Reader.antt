@@ -1,0 +1,385 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- A module's bytes, read back. The reader goes by the grammar of the binary format (the WebAssembly specification,
+-- its section on modules): the header, then the sections in the format's order, each with its id and the length of
+-- its contents, and the contents by the grammar of that section. It reads the modules that this crate writes, with
+-- function imports, one memory with 64-bit addresses and constant expressions of one instruction, and gives what
+-- it finds in the format's terms: types, indices and segments. `specs/Module.antt` writes; nothing here does.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, cond, eqb, false, length, ltb, ℕ, ℤ, ◌+◌, ◌++◌, ◌^◌, ◌∷◌, ⊤, []
+from RattleIntegers.Integer use pos
+from Rattle.wasm_encoder.specs.Instructions use AllWhole, Instruction, Plain, after_fixed, read_instructions
+from Rattle.wasm_encoder.specs.Module use Function, Module, first_pages, header, memory_name
+from Rattle.wasm_encoder.specs.Numbers use read_sleb, read_uleb
+from Rattle.wasm_encoder.types use Active, Custom, Data, Export, I32, I64, Import, Memory, Passive, ValType
+
+-- ---- Readers
+
+-- A reader takes a value from the front of the bytes and gives it with what follows. None if the bytes start
+-- otherwise.
+abbrev pub Reader : Type 0 → Type 0
+Reader A = List ℕ → Option (A × List ℕ)
+
+-- One after the other.
+abbrev pub pair : {A B : Type 0} → Reader A → Reader B → Reader (A × B)
+pair first second bytes =
+    elim (first bytes) [
+      None ↦ None
+    | Some a ↦ elim (second a.1) [ None ↦ None | Some b ↦ Some ((a.0, b.0), b.1) ]
+    ]
+
+abbrev pub mapped : {A B : Type 0} → (A → B) → Reader A → Reader B
+mapped f reader bytes = elim (reader bytes) [ None ↦ None | Some it ↦ Some (f it.0, it.1) ]
+
+-- The bytes `fixed`, which stand for nothing, and then what `next` reads.
+abbrev pub skip : {A : Type 0} → List ℕ → Reader A → Reader A
+skip fixed next bytes = elim (after_fixed fixed bytes) [ None ↦ None | Some rest ↦ next rest ]
+
+-- What `reader` reads, and then the bytes `fixed`.
+abbrev pub before : {A : Type 0} → Reader A → List ℕ → Reader A
+before reader fixed bytes =
+    elim (reader bytes) [
+      None ↦ None
+    | Some it ↦ elim (after_fixed fixed it.1) [ None ↦ None | Some rest ↦ Some (it.0, rest) ]
+    ]
+
+abbrev pub read_byte : Reader ℕ
+read_byte [] = None
+read_byte (b ∷ rest) = Some (b, rest)
+
+-- `count` items, each read by `item`.
+abbrev pub read_many : {A : Type 0} → Reader A → ℕ → Reader (List A)
+read_many item zero bytes = Some ([], bytes)
+read_many item (suc count) bytes =
+    elim (item bytes) [
+      None ↦ None
+    | Some it ↦ elim (read_many item count it.1) [ None ↦ None | Some more ↦ Some (it.0 ∷ more.0, more.1) ]
+    ]
+
+-- A vector: the number of its items, and then the items. The format bounds the number by 2^32; here a section's
+-- length does.
+abbrev pub read_vector : {A : Type 0} → Reader A → Reader (List A)
+read_vector item bytes = elim (read_uleb bytes) [ None ↦ None | Some it ↦ read_many item it.0 it.1 ]
+
+-- The value, if no byte is left.
+abbrev pub ended : {A : Type 0} → A → List ℕ → Option A
+ended value [] = Some value
+ended value (b ∷ rest) = None
+
+-- What a reader gave, if it took every byte.
+abbrev pub all_of : {A : Type 0} → Option (A × List ℕ) → Option A
+all_of None = None
+all_of (Some it) = ended it.0 it.1
+
+-- ---- Lengths
+
+-- The first `count` bytes. None if there are fewer.
+abbrev pub split : ℕ → Reader (List ℕ)
+split zero bytes = Some ([], bytes)
+split (suc count) [] = None
+split (suc count) (b ∷ rest) = elim (split count rest) [ None ↦ None | Some it ↦ Some (b ∷ it.0, it.1) ]
+
+-- A length: a `u32`.
+abbrev pub read_size : Reader ℕ
+read_size bytes = elim (read_uleb bytes) [ None ↦ None | Some it ↦ cond (ltb it.0 (2 ^ 32)) (Some it) None ]
+
+-- Bytes with their length in front: a name, or the bytes of a data segment.
+abbrev pub read_sized : Reader (List ℕ)
+read_sized bytes = elim (read_size bytes) [ None ↦ None | Some it ↦ split it.0 it.1 ]
+
+-- Bytes with their length in front that `contents` reads, all of them: a function's body, or a section's contents.
+abbrev pub sized_as : {A : Type 0} → (List ℕ → Option A) → Reader A
+sized_as contents bytes =
+    elim (read_sized bytes) [
+      None ↦ None
+    | Some it ↦ elim (contents it.0) [ None ↦ None | Some value ↦ Some (value, it.1) ]
+    ]
+
+-- ---- Sections
+
+-- The section with the id `id`, which has to be next.
+abbrev pub section_as : {A : Type 0} → ℕ → (List ℕ → Option A) → Reader A
+section_as id contents [] = None
+section_as id contents (b ∷ rest) = cond (eqb b id) (sized_as contents rest) None
+
+-- Is the next byte `id`?
+abbrev pub next_is : ℕ → List ℕ → Bool
+next_is id [] = false
+next_is id (b ∷ rest) = eqb b id
+
+-- A module need not have a section: it is there if its id is next.
+abbrev pub optional : {A : Type 0} → ℕ → (List ℕ → Option A) → Reader (Option A)
+optional id contents bytes =
+    cond (next_is id bytes) (mapped (λ value. Some value) (section_as id contents) bytes) (Some (None, bytes))
+
+-- A section that holds a vector. Without the section the vector is empty.
+abbrev pub listed : {A : Type 0} → ℕ → (List ℕ → Option (List A)) → Reader (List A)
+listed id contents bytes = cond (next_is id bytes) (section_as id contents bytes) (Some ([], bytes))
+
+-- ---- The contents of each section
+
+abbrev pub value_type_of : ℕ → Option ValType
+value_type_of b = cond (eqb b 0x7f) (Some I32) (cond (eqb b 0x7e) (Some I64) None)
+
+abbrev pub read_value_type : Reader ValType
+read_value_type [] = None
+read_value_type (b ∷ rest) = elim (value_type_of b) [ None ↦ None | Some ty ↦ Some (ty, rest) ]
+
+-- A function type: 0x60, the parameters and the results.
+abbrev pub read_function_type : Reader (List ValType × List ValType)
+read_function_type = skip [ 0x60 ] (pair (read_vector read_value_type) (read_vector read_value_type))
+
+-- The type section: a vector of function types.
+abbrev pub read_types : List ℕ → Option (List (List ValType × List ValType))
+read_types contents = all_of (read_vector read_function_type contents)
+
+-- An import: the two names, 0x00 for a function, and the index of its type.
+abbrev pub read_import : Reader (List ℕ × (List ℕ × ℕ))
+read_import = pair read_sized (pair read_sized (skip [ 0x00 ] read_uleb))
+
+abbrev pub read_imports : List ℕ → Option (List (List ℕ × (List ℕ × ℕ)))
+read_imports contents = all_of (read_vector read_import contents)
+
+-- The function section: the index of each function's type.
+abbrev pub read_functions : List ℕ → Option (List ℕ)
+read_functions contents = all_of (read_vector read_uleb contents)
+
+-- The table section: tables of function references (0x70) without a maximum (0x00), each with its size.
+abbrev pub read_tables : List ℕ → Option (List ℕ)
+read_tables contents = all_of (read_vector (skip [ 0x70, 0x00 ] read_uleb) contents)
+
+-- The memory section: memories with 64-bit addresses and no maximum (0x04), each with its size in pages.
+abbrev pub read_memories : List ℕ → Option (List ℕ)
+read_memories contents = all_of (read_vector (skip [ 0x04 ] read_uleb) contents)
+
+-- A constant expression: the opcode of a constant, its number, and `end`.
+abbrev pub read_constant : ℕ → Reader ℤ
+read_constant opcode = skip [ opcode ] (before read_sleb [ 0x0b ])
+
+-- The global section: for each global its type, whether it is mutable, and where it starts, an `i64.const`.
+abbrev pub read_globals : List ℕ → Option (List (ValType × (ℕ × ℤ)))
+read_globals contents = all_of (read_vector (pair read_value_type (pair read_byte (read_constant 0x42))) contents)
+
+-- An export: its name, its kind (0x00 for a function, 0x02 for a memory) and the index.
+abbrev pub read_export : Reader (List ℕ × (ℕ × ℕ))
+read_export = pair read_sized (pair read_byte read_uleb)
+
+abbrev pub read_exports : List ℕ → Option (List (List ℕ × (ℕ × ℕ)))
+read_exports contents = all_of (read_vector read_export contents)
+
+-- The start section: the index of a function.
+abbrev pub read_start : List ℕ → Option ℕ
+read_start contents = all_of (read_uleb contents)
+
+-- An active element segment in table 0 (0x00): where it starts, an `i32.const`, and the functions.
+abbrev pub read_element : Reader (ℤ × List ℕ)
+read_element = skip [ 0x00 ] (pair (read_constant 0x41) (read_vector read_uleb))
+
+abbrev pub read_elements : List ℕ → Option (List (ℤ × List ℕ))
+read_elements contents = all_of (read_vector read_element contents)
+
+-- The data count section: the number of data segments.
+abbrev pub read_data_count : List ℕ → Option ℕ
+read_data_count contents = all_of (read_uleb contents)
+
+-- Is it `end`?
+abbrev pub is_end : Instruction → Bool
+is_end (Plain opcode) = eqb opcode 0x0b
+is_end other = false
+
+-- The instructions before the last one, which has to be `end`.
+abbrev pub without_end : List Instruction → Option (List Instruction)
+without_end [] = None
+without_end (it ∷ []) = cond (is_end it) (Some []) None
+without_end (it ∷ (next ∷ rest)) =
+    elim (without_end (next ∷ rest)) [ None ↦ None | Some front ↦ Some (it ∷ front) ]
+
+-- A function's body: the declarations of its locals, each a count and a type, and its instructions up to the
+-- `end` that closes it.
+abbrev pub read_body : List ℕ → Option (List (ℕ × ValType) × List Instruction)
+read_body body =
+    elim (read_vector (pair read_uleb read_value_type) body) [
+      None ↦ None
+    | Some it ↦
+        elim (read_instructions it.1) [
+          None ↦ None
+        | Some list ↦ elim (without_end list) [ None ↦ None | Some code ↦ Some (it.0, code) ]
+        ]
+    ]
+
+-- The code section: a vector of bodies, each with its length.
+abbrev pub read_code : List ℕ → Option (List (List (ℕ × ValType) × List Instruction))
+read_code contents = all_of (read_vector (sized_as read_body) contents)
+
+abbrev pub passive : List ℕ → Option ℤ × List ℕ
+passive bytes = (None, bytes)
+
+abbrev pub active : ℤ × List ℕ → Option ℤ × List ℕ
+active it = (Some it.0, it.1)
+
+-- A data segment: a passive one (0x01) with its bytes, or an active one in memory 0 (0x00) with where it starts,
+-- an `i64.const`, and its bytes.
+abbrev pub read_segment : Reader (Option ℤ × List ℕ)
+read_segment [] = None
+read_segment (flag ∷ rest) =
+    cond (eqb flag 0x01) (mapped passive read_sized rest)
+      (cond (eqb flag 0x00) (mapped active (pair (read_constant 0x42) read_sized) rest) None)
+
+abbrev pub read_data : List ℕ → Option (List (Option ℤ × List ℕ))
+read_data contents = all_of (read_vector read_segment contents)
+
+-- A custom section: its name, and then bytes that mean nothing to WebAssembly.
+abbrev pub read_custom : List ℕ → Option (List ℕ × List ℕ)
+read_custom contents = read_sized contents
+
+-- Custom sections up to the end of the bytes, at most `fuel` of them.
+abbrev pub read_customs : ℕ → List ℕ → Option (List (List ℕ × List ℕ))
+read_customs zero bytes = ended [] bytes
+read_customs (suc fuel) bytes =
+    cond (next_is 0 bytes)
+      (elim (section_as 0 read_custom bytes) [
+        None ↦ None
+      | Some it ↦ elim (read_customs fuel it.1) [ None ↦ None | Some more ↦ Some (it.0 ∷ more) ]
+      ])
+      (ended [] bytes)
+
+-- ---- The module
+
+-- A function type: the parameters and the results.
+abbrev pub FunctionType : Type 0
+FunctionType = List ValType × List ValType
+
+-- What a module holds, in the format's terms. A section that is not there counts as an empty one.
+pub record Sections : Type 0 where
+  -- The function types.
+  pub types : List FunctionType
+  -- For each import: the module's name, the function's name and the index of its type.
+  pub imports : List (List ℕ × (List ℕ × ℕ))
+  -- For each function of the module: the index of its type.
+  pub functions : List ℕ
+  -- The size of each table, in entries.
+  pub tables : List ℕ
+  -- The first size of each memory, in pages.
+  pub memories : List ℕ
+  -- For each global: its type, 1 if it is mutable, and the number that it starts with.
+  pub globals : List (ValType × (ℕ × ℤ))
+  -- For each export: its name, its kind (0 for a function, 2 for a memory) and the index of what it exports.
+  pub exports : List (List ℕ × (ℕ × ℕ))
+  -- The start function.
+  pub start : Option ℕ
+  -- For each element segment: the entry of table 0 where it starts, and its functions.
+  pub elements : List (ℤ × List ℕ)
+  -- The number of data segments, if the module says it.
+  pub data_count : Option ℕ
+  -- For each function: the declarations of its locals, each a count and a type, and its instructions.
+  pub code : List (List (ℕ × ValType) × List Instruction)
+  -- For each data segment: the address of its first byte in memory 0, or None for a passive one, and its bytes.
+  pub segments : List (Option ℤ × List ℕ)
+  -- For each custom section: its name and its contents.
+  pub custom : List (List ℕ × List ℕ)
+
+-- What `first` reads, and then what `next` makes of it and of the bytes that follow.
+abbrev pub then : {A B : Type 0} → Reader A → (A → List ℕ → Option B) → List ℕ → Option B
+then first next bytes = elim (first bytes) [ None ↦ None | Some it ↦ next it.0 it.1 ]
+
+-- A module: the header, and then the sections in the format's order, each at most once. The data count section
+-- (12) comes before the code section. Custom sections are read at the end only, where this crate writes them; the
+-- format has them between any two sections.
+abbrev pub read_module : List ℕ → Option Sections
+read_module =
+    then (skip header (λ rest. Some (tt, rest))) (λ _.
+    then (listed 1 read_types) (λ types.
+    then (listed 2 read_imports) (λ imports.
+    then (listed 3 read_functions) (λ functions.
+    then (listed 4 read_tables) (λ tables.
+    then (listed 5 read_memories) (λ memories.
+    then (listed 6 read_globals) (λ globals.
+    then (listed 7 read_exports) (λ exports.
+    then (optional 8 read_start) (λ start.
+    then (listed 9 read_elements) (λ elements.
+    then (optional 12 read_data_count) (λ data_count.
+    then (listed 10 read_code) (λ code.
+    then (listed 11 read_data) (λ segments rest.
+      elim (read_customs (length rest) rest) [
+        None ↦ None
+      | Some custom ↦
+          Some (record {
+            types = types; imports = imports; functions = functions; tables = tables; memories = memories;
+            globals = globals; exports = exports; start = start; elements = elements; data_count = data_count;
+            code = code; segments = segments; custom = custom
+          })
+      ])))))))))))))
+
+-- ---- What the sections of this crate's modules hold
+
+abbrev pub each : {A B : Type 0} → (A → B) → List A → List B
+each f [] = []
+each f (a ∷ rest) = f a ∷ each f rest
+
+abbrev pub import_type : Import → FunctionType
+import_type it = (it.parameters, it.results)
+
+abbrev pub type_of : Function → FunctionType
+type_of it = (it.parameters, it.results)
+
+-- Import `i` has the type `i`.
+abbrev pub imports_of : ℕ → List Import → List (List ℕ × (List ℕ × ℕ))
+imports_of _ [] = []
+imports_of index (it ∷ rest) = (it.module, (it.name, index)) ∷ imports_of (index + 1) rest
+
+-- `count` numbers, from `first` on.
+abbrev pub from : ℕ → ℕ → List ℕ
+from _ zero = []
+from first (suc count) = first ∷ from (first + 1) count
+
+abbrev pub export_of_function : Export → List ℕ × (ℕ × ℕ)
+export_of_function it = (it.name, (0, it.function))
+
+-- Each local is declared on its own.
+abbrev pub declared : ValType → ℕ × ValType
+declared ty = (1, ty)
+
+abbrev pub code_of : Function → List (ℕ × ValType) × List Instruction
+code_of it = (each declared it.locals, it.code)
+
+abbrev pub segments_of : Data → ℕ → List ℕ → List (Option ℤ × List ℕ)
+segments_of Passive _ bytes = [ (None, bytes) ]
+segments_of Active data_base bytes = cond (eqb (length bytes) 0) [] [ (Some (pos data_base), bytes) ]
+
+abbrev pub data_count_of : Data → Option ℕ
+data_count_of Active = None
+data_count_of Passive = Some 1
+
+abbrev pub custom_of : Custom → List ℕ × List ℕ
+custom_of it = (it.name, it.contents)
+
+-- The sections of the module that `binary` (`specs/Module.antt`) gives the bytes of, with a memory of `size` pages:
+-- a type for each import and each function, in this order and not merged; one table with an entry more than
+-- `table`, whose entries from 1 on are the functions of `table`, or no table; one memory; one global, the stack
+-- pointer, a mutable `i64`; the exports and then the memory as `memory`; one data segment, or none.
+abbrev pub sections :
+    List Import → List Function → List ℕ → List Export → Memory → Option ℕ → Data → List Custom → ℕ → Sections
+sections imports functions table exports memory start kind custom size =
+    record {
+      types = each import_type imports ++ each type_of functions;
+      imports = imports_of 0 imports;
+      functions = from (length imports) (length functions);
+      tables = cond (eqb (length table) 0) [] [ length table + 1 ];
+      memories = [ size ];
+      globals = [ (I64, (1, memory.stack_top)) ];
+      exports = each export_of_function exports ++ [ (memory_name, (2, 0)) ];
+      start = start;
+      elements = cond (eqb (length table) 0) [] [ (pos 1, table) ];
+      data_count = data_count_of kind;
+      code = each code_of functions;
+      segments = segments_of kind memory.data_base memory.«data»;
+      custom = each custom_of custom
+    }
+
+-- The functions whose instructions are all whole. Those of a `Code` are.
+abbrev pub EachWhole : List Function → Type 0
+EachWhole [] = ⊤
+EachWhole (it ∷ rest) = AllWhole it.code × EachWhole rest
