@@ -207,4 +207,54 @@ done
 run_pass "$scratch/plain" " (plain)"
 run_pass "$scratch/plain-opt" " (plain, wasm-opt)"
 
+# check_parts LABEL MODULE: the module has a start function, `memory.init`, data that is passive and none that is
+# active, and the two custom sections of `encoded.rt` with their bytes.
+check_parts() {
+  local label=$1 module=$2 text part
+  if ! text=$(wasm-tools print "$module" 2> "$scratch/errors"); then
+    echo "FAILED $label: can't print the module: $(head -n 1 "$scratch/errors")"
+    failed=1
+    return
+  fi
+  if grep -q -E '^ *\(data \(;[0-9]+;\) \(' <<< "$text"; then
+    echo "FAILED $label: the module has an active data segment"
+    failed=1
+    return
+  fi
+  for part in '^ *\(start [0-9]+\)$' '^ *memory\.init [0-9]+$' '^ *\(data \(;[0-9]+;\) "' \
+    '^ *\(@custom "icp:private enhanced-orthogonal-persistence" (\([a-z ]+\) )?""\)$' \
+    '^ *\(@custom "note" (\([a-z ]+\) )?"\\01\\02\\03"\)$'; do
+    if ! grep -q -E -- "$part" <<< "$text"; then
+      echo "FAILED $label: nothing in the module matches $part"
+      failed=1
+      return
+    fi
+  done
+  echo "ok $label"
+}
+
+# A module from the encoder alone, which `encoded.rt` writes (step 1 of the upgrades): a start function, a passive data
+# segment, `memory.init` and two custom sections. It gives 47 only if the start function ran and the segment is
+# passive. `wasm-opt` has to keep all of it: a module that keeps its memory across an upgrade needs each part.
+encoded="$out/encoded.wasm"
+if staged encoded encoded "$encoded"; then
+  check_result encoded encoded "$encoded" 47
+  check_parts "encoded parts" "$encoded"
+  # The same module as text, `encoded.wat`: `wasm-tools parse` gives the encoder's bytes.
+  if wasm-tools parse tools/wasm/tests/encoded.wat -o "$scratch/encoded-text.wasm" 2> "$scratch/errors" \
+    && cmp -s "$scratch/encoded-text.wasm" "$encoded"; then
+    echo "ok encoded bytes"
+  else
+    echo "FAILED encoded bytes: wasm-tools parse of encoded.wat doesn't give them: $(head -n 1 "$scratch/errors")"
+    failed=1
+  fi
+  if wasm-opt "${WASM_OPT_FLAGS[@]}" "$encoded" -o "$scratch/encoded-opt.wasm" 2> "$scratch/errors"; then
+    check_result "encoded (wasm-opt)" "encoded (wasm-opt)" "$scratch/encoded-opt.wasm" 47
+    check_parts "encoded parts (wasm-opt)" "$scratch/encoded-opt.wasm"
+  else
+    echo "FAILED encoded (wasm-opt): wasm-opt refused it: $(head -n 1 "$scratch/errors")"
+    failed=1
+  fi
+fi
+
 exit $failed

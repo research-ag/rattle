@@ -2,7 +2,7 @@
 
 The runner plays a file of cases against canisters in PocketIC; the comment at the top of [`src/main.rs`](src/main.rs)
 has the forms of a case, and `../check.sh` and `../measure.sh` run it. These notes are on how it compares a reply with a
-pattern, `$ANY` standing for any value, and on how it splits a line.
+pattern, `$ANY` standing for any value, on how it splits a line, and on the words of an upgrade that keeps the memory.
 
 ## A text never stands for `$ANY`
 
@@ -36,3 +36,33 @@ that need not be a space: `(x)é` panicked, and the `y` of `(x)y` was lost. Now 
 else starts the next word. The line is split there, not refused, because the text of a `reject` may have it:
 `query c f - reject 5 (x)é` expects the text `(x)é`. Elsewhere the extra word usually makes a line that is no case,
 which fails: `query c f (x)y reply (1 : nat)`.
+
+## An upgrade that keeps the memory
+
+Step 0 of the upgrades that keep a canister's state. The Internet Computer hands a canister's Wasm memory to the new
+module only when the upgrade asks for it, with `wasm_memory_persistence = keep` among the flags of `install_code`, and
+only to a module with the custom section `icp:private enhanced-orthogonal-persistence`. The runner could not ask.
+
+**`keep` and `replace`.** An `upgrade` case takes one of the two words after its argument, and sets the flag to it.
+With neither the flag is not set, as before, and the call is the one that the case made before. The words of a case
+come in one order, `[keep | replace] [skip_pre_upgrade] [refused TEXT]`, each at most once: one order is one way to
+write a case, and `refused` stays last because its text is the rest of the line. A word out of its place makes a line
+that is no case, and the runner now says so before it upgrades anything. It used to upgrade first and look at the
+last words after: `upgrade c m - skip_pre_upgrade keep` would then have upgraded without `keep`, another upgrade than
+the author meant, and the cases after it would have met a canister in a state that no line explains.
+
+**`refused *`.** `*` alone is any message, as it is in a `reject` case. `refused` without a text already passed for
+any message, since every message contains the empty text; that is unchanged.
+
+**`status ID module MODULE`.** It passes when the hash of the installed module in the canister's status is the SHA-256
+of `MODULE.wasm` in the directory of modules. An upgrade that is refused leaves the module that was there, and one
+between two modules with the same methods can't be told from its replies alone; this case tells. The hash needs the
+crate `sha2`, which `pocket-ic` already depends on, in the version that `Cargo.lock` already had: the lock file has one
+line more, and nothing new is downloaded.
+
+**What the cases show.** [`../kept.wat`](../kept.wat) and [`../kept_b.wat`](../kept_b.wat) are two modules written by
+hand with that section, and the section `kept` of [`../cases.txt`](../cases.txt) upgrades between them and
+`handmade`. [`../wrong-cases.txt`](../wrong-cases.txt) has cases that are wrong, and `../check.sh` compares what the
+runner prints for them with [`../wrong-expected.txt`](../wrong-expected.txt): a `status` that names another module, an
+upgrade that is refused where the case expects none or another text, one that succeeds where the case expects a
+refusal, and the words in another order. The unit test `upgrade_flags_come_in_one_order` is on the order alone.

@@ -361,3 +361,23 @@ REFUSALS = [
     )
     for name, error in REFUSALS
 ]
+
+# A module from the encoder alone, with the parts that no program's MIR gives yet (step 1 of the upgrades): `encoded`
+# runs natively and writes it. `check.sh` runs the module before and after `wasm-opt`.
+rattle_binary(
+    name = "encoded",
+    srcs = ["encoded.rt"],
+    root = "encoded.rt",
+    proved = False,
+    deps = [
+        "//library/std",
+        "//tools/wasm/encoder:wasm_encoder",
+    ],
+)
+
+genrule(
+    name = "encoded_wasm",
+    outs = ["encoded.wasm"],
+    cmd = "$(execpath :encoded) $@",
+    tools = [":encoded"],
+)

@@ -651,8 +651,8 @@ refuses 136 messages that Candid reads: with a float where one is expected (116)
 bits, or more bytes than those need (19); and one that reaches the depth limit before it fails to fit an `opt`. Before
 the types below were read it refused 188 more.
 
-On this branch, with each stage's wall time: the proofs pass (31 s); `bazel test //tools/wasm/...` 305 pass; then at the
-same time `tests/check.sh` 392 ok (25 s) and `canisters/check.sh` 1422 ok (69 s).
+On this branch, with `wasm-backend` at 7a9bb2524 merged and each stage's wall time: `bazel test //tools/wasm/...` 305 pass
+(8 s, most of them cached); then at the same time `tests/check.sh` 397 ok (26 s) and `canisters/check.sh` 1667 ok (79 s).
 
 The demo's modules before `wasm-opt`, by the changes of the code:
 
@@ -663,3 +663,15 @@ The demo's modules before `wasm-opt`, by the changes of the code:
 | the table checked | 307,226 | 265,584 |
 | three more cases in the demo itself | 308,362 | 266,672 |
 | `func`, `service` and later types skipped, and the demo's `who` | 322,299 | 273,996 |
+
+## For `BACKEND.md`
+
+What it should say about `canisters/vectors-spec.sh`, which is new on this branch:
+
+- It checks the specification of a Candid message (`canisters/candid/specs/Message.antt`), not the decoder, against the
+  conformance vectors in Candid's repository: the proof checker computes an equation for each of 8,433 vectors.
+  `vectors.sh` checks the decoder's module against the same vectors.
+- It needs Python 3 and a clone of that repository in `CANDID_REPOSITORY`, at the commit that `vectors.sh` names, but
+  no PocketIC server. It takes about 6 s once the compiler is built.
+- No other script calls it, and neither `bazel test` nor `check.sh` does, as the vectors aren't in this repository. It is
+  to be run after a change of `specs/Message.antt` or `specs/Basics.antt`.

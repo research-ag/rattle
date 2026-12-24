@@ -7,10 +7,8 @@
 //!
 //! ```text
 //! install ID MODULE ARGUMENT
-//! upgrade ID MODULE ARGUMENT
-//! upgrade ID MODULE ARGUMENT refused TEXT
-//! upgrade ID MODULE ARGUMENT skip_pre_upgrade
-//! upgrade ID MODULE ARGUMENT skip_pre_upgrade refused TEXT
+//! upgrade ID MODULE ARGUMENT [keep | replace] [skip_pre_upgrade] [refused TEXT]
+//! status ID module MODULE
 //! query ID METHOD ARGUMENT reply BYTES
 //! update ID METHOD ARGUMENT reply BYTES
 //! query ID METHOD ARGUMENT reject CODE TEXT
@@ -21,9 +19,20 @@
 //! `upgrade` installs `MODULE` again in the canister `ID` as an upgrade: the canister keeps nothing but what it
 //! keeps across one, which for this backend is nothing, as it has no stable memory, and `canister_init` doesn't run.
 //! It passes when PocketIC accepts the upgrade; with `refused TEXT`, when PocketIC refuses it with a message that
-//! contains `TEXT`, and the canister then keeps the module and the state it had. With `skip_pre_upgrade`, the
-//! upgrade asks the system not to run the installed module's `canister_pre_upgrade` (the `skip_pre_upgrade` flag of
-//! `install_code`).
+//! contains `TEXT`, or with any message if `TEXT` is `*` alone, and the canister then keeps the module and the state
+//! it had. With `skip_pre_upgrade`, the upgrade asks the system not to run the installed module's
+//! `canister_pre_upgrade` (the `skip_pre_upgrade` flag of `install_code`). The words in brackets may be left out;
+//! those that are there come in this order.
+//!
+//! With `keep` or `replace`, the upgrade sets `wasm_memory_persistence`, another flag of `install_code`. `keep` asks
+//! the system to hand the canister's Wasm memory, as it is, to the new module, which the system does only for a
+//! module with the custom section `icp:private enhanced-orthogonal-persistence`. `replace` asks for a fresh memory.
+//! With neither word the flag isn't set: the memory is fresh then too, but the system refuses the upgrade of a
+//! canister whose installed module has that section.
+//!
+//! `status ID module MODULE` passes when the canister runs `MODULE`: the hash of the installed module in the
+//! canister's status is the SHA-256 of `DIRECTORY/MODULE.wasm`. After an upgrade it tells whether the canister has
+//! the new module or, after a refusal, still the one it had.
 //!
 //! `query` or `update` may be followed by `@PRINCIPAL`, the textual principal that sends the call; it is the anonymous
 //! one otherwise. In Candid text, `$START` stands for PocketIC's time when the runner starts, in nanoseconds since
@@ -45,6 +54,7 @@
 
 use candid::Principal;
 use pocket_ic::{PocketIc, RejectResponse};
+use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::panic::{self, AssertUnwindSafe};
 use std::process::ExitCode;
@@ -140,12 +150,14 @@ fn run(
             let argument = bytes(argument)?;
             let path = format!("{directory}/{module}.wasm");
             let wasm = std::fs::read(&path).map_err(|error| format!("can't read {path}: {error}"))?;
-            let (skip, expected) = match expected {
-                ["skip_pre_upgrade", rest @ ..] => (true, rest),
-                rest => (false, rest),
-            };
-            let outcome = if skip {
-                upgrade_skipping_pre_upgrade(pic, canister, wasm, argument)
+            let (persistence, skip, expected) = upgrade_flags(expected);
+            // A word out of its place makes a line that is no case. It is found before the upgrade, not after: the
+            // upgrade that the words before it ask for is another one than the author meant.
+            if !matches!(expected, [] | ["refused", ..]) {
+                return Err(String::from("a line that is no case"));
+            }
+            let outcome = if skip || persistence.is_some() {
+                upgrade_with_flags(pic, canister, wasm, argument, skip, persistence)
             } else {
                 pic.upgrade_canister(canister, wasm, argument, None)
             };
@@ -155,7 +167,7 @@ fn run(
                 (["refused", text @ ..], Ok(())) => Err(format!("upgraded, not refused with {}", text.join(" "))),
                 (["refused", text @ ..], Err(reject)) => {
                     let text = text.join(" ");
-                    if reject.reject_message.contains(&text) {
+                    if text == "*" || reject.reject_message.contains(&text) {
                         Ok(None)
                     } else {
                         Err(format!("refused: {}", reject.reject_message))
@@ -187,6 +199,23 @@ fn run(
                 pic.update_call(canister, sender, method, argument)
             };
             judge(outcome, expected, line)
+        }
+        ["status", id, "module", module] => {
+            let canister = match canisters.get(*id) {
+                Some(Some(canister)) => *canister,
+                Some(None) => return Err(format!("the canister {id} was not installed")),
+                None => return Err(format!("no canister {id}")),
+            };
+            let path = format!("{directory}/{module}.wasm");
+            let wasm = std::fs::read(&path).map_err(|error| format!("can't read {path}: {error}"))?;
+            let wanted = Sha256::digest(&wasm).to_vec();
+            // The anonymous principal created the canister, so it is a controller and may ask.
+            let status = pic.canister_status(canister, None).map_err(|reject| format!("no status: {reject:?}"))?;
+            match status.module_hash {
+                Some(hash) if hash == wanted => Ok(None),
+                Some(hash) => Err(format!("the module {}, and {module} is {}", hex(&hash), hex(&wanted))),
+                None => Err(String::from("no module")),
+            }
         }
         ["advance", seconds] => {
             let seconds: u64 = seconds.parse().map_err(|_| format!("{seconds} is no number of seconds"))?;
@@ -508,8 +537,23 @@ fn named(text: &str) -> Result<String, String> {
     Ok(candid::IDLArgs::new(&args.args.iter().map(plain).collect::<Vec<_>>()).to_string())
 }
 
+/// The flags that follow an `upgrade` case's argument: whether the Wasm memory is kept or replaced, if the case says,
+/// whether `canister_pre_upgrade` is skipped, and the words after them.
+fn upgrade_flags<'a, 'b>(words: &'a [&'b str]) -> (Option<WasmMemoryPersistence>, bool, &'a [&'b str]) {
+    let (persistence, words) = match words {
+        ["keep", rest @ ..] => (Some(WasmMemoryPersistence::keep), rest),
+        ["replace", rest @ ..] => (Some(WasmMemoryPersistence::replace), rest),
+        rest => (None, rest),
+    };
+    match words {
+        ["skip_pre_upgrade", rest @ ..] => (persistence, true, rest),
+        rest => (persistence, false, rest),
+    }
+}
+
 /// The argument of the management canister's `install_code`, for an upgrade: only what `upgrade_canister` doesn't
-/// offer, the flag that skips the installed module's `canister_pre_upgrade`.
+/// offer, the flag that skips the installed module's `canister_pre_upgrade` and the one that says what becomes of the
+/// Wasm memory.
 #[derive(candid::CandidType)]
 struct InstallCode {
     mode: Mode,
@@ -528,18 +572,30 @@ enum Mode {
 #[derive(candid::CandidType)]
 struct UpgradeFlags {
     skip_pre_upgrade: Option<bool>,
+    wasm_memory_persistence: Option<WasmMemoryPersistence>,
 }
 
-/// Upgrades the canister with `skip_pre_upgrade`, as its controller, the anonymous principal, as `upgrade_canister`
-/// does (the modules here are far below the size that it would install in chunks).
-fn upgrade_skipping_pre_upgrade(
+#[allow(non_camel_case_types)]
+#[derive(candid::CandidType, Clone, Copy, Debug, PartialEq)]
+enum WasmMemoryPersistence {
+    keep,
+    replace,
+}
+
+/// Upgrades the canister with these flags, as its controller, the anonymous principal, as `upgrade_canister` does
+/// (the modules here are far below the size that it would install in chunks). A flag that the case didn't name is
+/// not set.
+fn upgrade_with_flags(
     pic: &PocketIc,
     canister: Principal,
     wasm: Vec<u8>,
     argument: Vec<u8>,
+    skip: bool,
+    persistence: Option<WasmMemoryPersistence>,
 ) -> Result<(), RejectResponse> {
+    let flags = UpgradeFlags { skip_pre_upgrade: skip.then_some(true), wasm_memory_persistence: persistence };
     let install = InstallCode {
-        mode: Mode::upgrade(Some(UpgradeFlags { skip_pre_upgrade: Some(true) })),
+        mode: Mode::upgrade(Some(flags)),
         canister_id: canister,
         wasm_module: wasm,
         arg: argument,
@@ -594,7 +650,26 @@ fn message(payload: &Box<dyn std::any::Any + Send>) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{bytes, matches_pattern, named, reject_text, words};
+    use super::{WasmMemoryPersistence, bytes, matches_pattern, named, reject_text, upgrade_flags, words};
+
+    #[test]
+    fn upgrade_flags_come_in_one_order() {
+        use WasmMemoryPersistence::{keep, replace};
+        let none: [&str; 0] = [];
+        assert_eq!(upgrade_flags(&none), (None, false, &none[..]));
+        assert_eq!(upgrade_flags(&["keep"]), (Some(keep), false, &none[..]));
+        assert_eq!(upgrade_flags(&["replace", "refused", "*"]), (Some(replace), false, &["refused", "*"][..]));
+        assert_eq!(upgrade_flags(&["skip_pre_upgrade"]), (None, true, &none[..]));
+        assert_eq!(
+            upgrade_flags(&["keep", "skip_pre_upgrade", "refused", "a", "b"]),
+            (Some(keep), true, &["refused", "a", "b"][..])
+        );
+        // In another order, or twice, a word is left over, and the line is then no case.
+        assert_eq!(upgrade_flags(&["skip_pre_upgrade", "keep"]), (None, true, &["keep"][..]));
+        assert_eq!(upgrade_flags(&["keep", "replace"]), (Some(keep), false, &["replace"][..]));
+        // After `refused`, the words are the text.
+        assert_eq!(upgrade_flags(&["refused", "keep"]), (None, false, &["refused", "keep"][..]));
+    }
 
     #[test]
     fn reject_text_is_taken_by_position() {
