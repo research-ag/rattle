@@ -12,13 +12,14 @@
 //! Every reject comes before the state changes; where the reply to a transfer can't be made, the state has changed,
 //! and the answer is a trap, which makes the Internet Computer undo the change.
 //!
-//! All of it is proved total, and the state and the actions have contracts (`../ledger_core/NOTES.md`, H2). An
-//! install's token is the argument's token opened, then its initial balances minted in their order, each a request
+//! All of it is proved total, and the state and the actions have contracts (`../ledger_core/NOTES.md`, H2 and H3).
+//! An install's token is the argument's token opened, then its initial balances minted in their order, each a request
 //! from the minting account that the core carried out at time 0 (`specs.Made`). A transfer that is rejected leaves
 //! the token as it was; one that gets a reply is the core's answer to a request of the message's caller, at the
-//! message's time (`specs.Answered`). The reply of a query for a text or a number is a Candid message of that text
-//! or number of the token (`specs.TextReply`, `specs.NumberReply`). Which argument's fields the request and the token
-//! have, and the bytes of the other replies, have no contract yet.
+//! message's time (`specs.Answered`). The table of types that every method reads and writes with is the interface's,
+//! written out in the specs (`specs.interface`). The reply of a query for a text or a number is a Candid message of
+//! that text or number of the token under that table (`specs.TextReply`, `specs.NumberReply`). Which argument's
+//! fields the request and the token have, and the bytes of the other replies, have no contract yet.
 
 #![total]
 
@@ -55,8 +56,11 @@ struct Built {
     generic: Type,
 }
 
-/// The interface's table: every type of `../icrc1_ledger.did`, made by the builders of `candid`.
-fn interface() -> Built {
+/// The interface's table: every type of `../icrc1_ledger.did`, made by the builders of `candid`. It is the table that
+/// the specs write out, entry by entry and field by field, and each type that a method names is its entry there.
+fn interface() -> Built
+    ensures { result ≡ specs.built }
+{
     let mut types = Types::new();
     let blob = types.blob();
     let subaccount = types.opt(blob);
@@ -429,18 +433,19 @@ fn answer(reply: Result<Vec<u8>, Error>) -> Answer
     }
 }
 
-/// The reply of a text: a message whose one value is a text of these bytes.
+/// The reply of a text: a message under the table of `built` whose one value is a text of these bytes.
 fn text_reply(built: &Built, text: &[u8]) -> Result<Vec<u8>, Error>
-    ensures { (bytes : _) → result ≡ Ok bytes → specs.TextReply text.now bytes }
+    ensures { (bytes : _) → result ≡ Ok bytes → specs.TextReply built.now.types text.now bytes }
 {
     let mut values = Values::new();
     let node = values.text(text);
     candid::encode(&built.types, &[Type::Text], &values, &[node])
 }
 
-/// The reply of a number of the type `ty`, which is `nat` or `nat8`: a message whose one value is this number.
+/// The reply of a number of the type `ty`, which is `nat` or `nat8`: a message under the table of `built` whose one
+/// value is this number.
 fn number_reply(built: &Built, ty: Type, number: u64) -> Result<Vec<u8>, Error>
-    ensures { (bytes : _) → result ≡ Ok bytes → specs.NumberReply ty number bytes }
+    ensures { (bytes : _) → result ≡ Ok bytes → specs.NumberReply built.now.types ty number bytes }
 {
     let mut values = Values::new();
     let node = values.nat(number);
@@ -611,7 +616,9 @@ fn transfer_reply(built: &Built, outcome: Result<u64, Refused>) -> Result<Vec<u8
 
 /// `icrc1_name`: the token's name.
 pub fn icrc1_name(token: &Token, argument: Vec<u8>) -> Answer
-    ensures replied { (bytes : _) → result ≡ types.Reply bytes → specs.TextReply token.now.name bytes }
+    ensures replied {
+        (bytes : _) → result ≡ types.Reply bytes → specs.TextReply specs.interface token.now.name bytes
+    }
     ensures never_traps { (text : _) → result ≢ types.Trap text }
 {
     let built = interface();
@@ -623,7 +630,9 @@ pub fn icrc1_name(token: &Token, argument: Vec<u8>) -> Answer
 
 /// `icrc1_symbol`: the token's symbol.
 pub fn icrc1_symbol(token: &Token, argument: Vec<u8>) -> Answer
-    ensures replied { (bytes : _) → result ≡ types.Reply bytes → specs.TextReply token.now.symbol bytes }
+    ensures replied {
+        (bytes : _) → result ≡ types.Reply bytes → specs.TextReply specs.interface token.now.symbol bytes
+    }
     ensures never_traps { (text : _) → result ≢ types.Trap text }
 {
     let built = interface();
@@ -636,7 +645,8 @@ pub fn icrc1_symbol(token: &Token, argument: Vec<u8>) -> Answer
 /// `icrc1_decimals`: the token's decimals.
 pub fn icrc1_decimals(token: &Token, argument: Vec<u8>) -> Answer
     ensures replied {
-        (bytes : _) → result ≡ types.Reply bytes → specs.NumberReply specs.nat8_type token.now.decimals bytes
+        (bytes : _) → result ≡ types.Reply bytes
+          → specs.NumberReply specs.interface specs.nat8_type token.now.decimals bytes
     }
     ensures never_traps { (text : _) → result ≢ types.Trap text }
 {
@@ -650,7 +660,8 @@ pub fn icrc1_decimals(token: &Token, argument: Vec<u8>) -> Answer
 /// `icrc1_fee`: the fee of a transfer.
 pub fn icrc1_fee(token: &Token, argument: Vec<u8>) -> Answer
     ensures replied {
-        (bytes : _) → result ≡ types.Reply bytes → specs.NumberReply specs.nat_type token.now.core.book.rules.fee bytes
+        (bytes : _) → result ≡ types.Reply bytes
+          → specs.NumberReply specs.interface specs.nat_type token.now.core.book.rules.fee bytes
     }
     ensures never_traps { (text : _) → result ≢ types.Trap text }
 {
@@ -664,7 +675,8 @@ pub fn icrc1_fee(token: &Token, argument: Vec<u8>) -> Answer
 /// `icrc1_total_supply`: the supply.
 pub fn icrc1_total_supply(token: &Token, argument: Vec<u8>) -> Answer
     ensures replied {
-        (bytes : _) → result ≡ types.Reply bytes → specs.NumberReply specs.nat_type token.now.core.book.supply bytes
+        (bytes : _) → result ≡ types.Reply bytes
+          → specs.NumberReply specs.interface specs.nat_type token.now.core.book.supply bytes
     }
     ensures never_traps { (text : _) → result ≢ types.Trap text }
 {
