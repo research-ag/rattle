@@ -590,7 +590,8 @@ update ke fill 2003000000000000 reply 2003000000000000
 query ke total - reply e673010000000000
 # Version six adds `MARK`, whose type holds a raw pointer and no cell: `mark` replies its number, 7, twice, plus 1 for
 # the null pointer. The tool can't tell whether the program writes such a static, so its bytes are kept, and a
-# module in which it starts with other bytes is refused: version seven, where the number is 8.
+# module in which it starts with other bytes is refused: version seven, where the number is 8. The type has an
+# array of no cells too, which is no cell: if the tool took it for one, version seven would be taken.
 upgrade ke keeper_six - keep
 query ke mark - reply 0f00000000000000
 upgrade ke keeper_seven - keep refused kept: a static of the memory starts with another value in this module: keeper::MARK

@@ -289,8 +289,8 @@ for name in "${kept[@]}"; do
   fi
 done
 # The versions of keeper. One and two keep the same statics at the same slots. Three has `EXTRA` more. Four has the
-# lines of two but for the bytes that `UPGRADES` starts with. Six and seven have `MARK`, which holds no cell and so
-# has the hash of its first bytes in its line, another in each. The idle version has the canister's three statics
+# lines of two but for the bytes that `UPGRADES` starts with. Six and seven have `MARK`, which holds no cell (an
+# array of no cells is none) and so has the hash of its first bytes in its line, another in each. The idle version has the canister's three statics
 # and nothing of the library. keeper_drops has the lines of two, and the name that it drops.
 items_of() {
   cat "$scratch/items-$1"

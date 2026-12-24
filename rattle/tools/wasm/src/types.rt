@@ -242,9 +242,9 @@ pub fn constant(types: &Types<'_>, concrete: Concrete) -> Option<u64> {
     }
 }
 
-/// Whether a value of the type holds a cell: a part, reached through fields, elements and `MaybeUninit` and not
-/// through a pointer, whose type hides its niche. The compiler marks `UnsafeCell` so, and the state of a coroutine.
-/// A static of such a type is one that the program can write (`kept.rt`).
+/// Whether a value of the type holds a cell: a part, reached through fields, the elements of an array that has any
+/// and `MaybeUninit`, and not through a pointer, whose type hides its niche. The compiler marks `UnsafeCell` so,
+/// and the state of a coroutine. A static of such a type is one that the program can write (`kept.rt`).
 pub fn holds_cell(types: &mut Types<'_>, concrete: Concrete) -> Result<bool, String> {
     let mut work = vec![concrete];
     let mut seen: Vec<Concrete> = Vec::new();
@@ -258,6 +258,8 @@ pub fn holds_cell(types: &mut Types<'_>, concrete: Concrete) -> Result<bool, Str
         }
         match types.try_view(it) {
             Some(View::Scalar(_)) | Some(View::Const(_)) | Some(View::Witness(_)) => {}
+            // An array of no elements has no part, so a cell as its element's type is in no value.
+            Some(View::Array(_, 0)) => {}
             Some(View::Array(inner, _)) | Some(View::Simd(inner, _)) | Some(View::MaybeUninit(inner)) => {
                 work.push(inner);
             }

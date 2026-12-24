@@ -93,7 +93,7 @@ fn placed(table: &mut Types<'_>, own: &Static<'_>, end: u64) -> Result<(Environm
 fn beyond_module(base: u64) -> String {
     format!(
         "ends beyond the room that this kept module has for the statics that aren't kept, {} bytes",
-        kept::KEPT_BASE - base
+        kept::KEPT_BASE.saturating_sub(base)
     )
 }
 
@@ -245,7 +245,16 @@ pub fn lay_out(
         for it in writable.iter().chain(named_locals.iter()) {
             names.push(it.0.as_str());
         }
-        statics.base = STATICS_BASE + kept::own_length(&names, drops);
+        // The tool's own data has a name for each kept static and for each static to drop, and a command can give
+        // names of any length and number.
+        let own = kept::own_length(&names, drops);
+        let area = kept::KEPT_BASE - STATICS_BASE;
+        if own > area {
+            return Err(vec![format!(
+                "error: the names of the kept statics and of the statics to drop, with what the tool writes for each, take {own} bytes, beyond the {area} bytes that a kept module has for them"
+            )]);
+        }
+        statics.base = STATICS_BASE + own;
     }
 
     // Addresses, in the order of the first sight.

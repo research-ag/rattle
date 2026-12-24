@@ -33,7 +33,8 @@ author: the types of the kept values, and the pointers in them.
 **What is kept.** The compiler calls a static writable unless its type is plain data (`writable` in the MIR). The
 tool keeps every writable static and every thread local, as in step 2. What is new is that it tells two kinds of
 writable static apart, by the static's type: whether a value of the type holds a cell, a part whose type hides its
-niche, reached through fields, array elements and `MaybeUninit` and not through a pointer. The compiler marks
+niche, reached through fields, the elements of an array that has any and `MaybeUninit`, and not through a
+pointer. The compiler marks
 `UnsafeCell` so (`hides_niche` in the MIR's type definitions), and with it `Cell`, `RefCell` and the atomics.
 
 | A static | Where it is | In an upgrade that keeps the memory |
@@ -485,8 +486,9 @@ And these are limits of this step, which the tool does enforce:
 - **A static of a crate that is neither the canister's nor the library's** is the canister's own for the tool: a
   module that no longer reaches it is refused unless it drops it.
 - **A memory of step 2** has the format's number 1 and is refused. A canister that runs a kept module of step 2
-  comes to a module of this step by a reinstall or with `replace`, without its state. The tool has no way from
-  the one record to the other.
+  comes to a module of this step by a reinstall only, without its state. An upgrade with `replace` gives the new
+  module a new memory, and its guard refuses every upgrade that did not keep a kept module's memory. The tool has
+  no way from the one record to the other.
 - A canister of a module without the section cannot become a kept one by an upgrade, and a kept one becomes one
   without the section only with `replace`, as in step 2.
 
@@ -566,17 +568,72 @@ Not tested: a kept module with a `canister_pre_upgrade` (the tool adds nothing t
 from a module with the section to one without it; a newer system than PocketIC 15.0.0. `canisters/vectors.sh` and
 `canisters/vectors-spec.sh` were not run: nothing that they use changed.
 
+## After the review
+
+The pull request of this step has the step's commits, a merge of `wasm-backend` at bdbfba8a9 and the commit that
+brings `BACKEND.md` up to date. Its review found three things, all three true, and this is what changed for them.
+The numbers of the sections above are those of the step before the review.
+
+**The notes said that `replace` leads from a memory of step 2 to a module of this step.** It does not: the guard
+refuses it, as the table of upgrades says and as the case `upgrade ke keeper_six - replace refused ...` shows. Only
+a reinstall does. The sentence under [What this step does not check](#what-this-step-does-not-check) is corrected.
+
+**The tool aborted on names that take more room than the module area has.** The tool's own data has the name of
+each kept static and of each static to drop, and a command can give names of any length. With eight `--drop`
+names of 125,001 bytes the own data is 1,000,400 bytes and the module area 983,040, and the tool as it was gave no
+`error:` line:
+
+```
+panicked at tools/wasm/src/statics.rt:96:9:
+attempt to subtract with overflow
+```
+
+with status 132, for `counter`, `hello` and `keeper`, version one: each reaches a static that is not kept, and the
+error for that static subtracted the own data's end from the area's. A module that reached none would have come
+to `kept::parts`, which refuses a segment whose first part is longer than the module area, as an internal error;
+I read that in the code and did not reach it. So no module was written with its own data in the kept area. Now
+`lay_out` compares the own data with the area before it places a static, and the subtraction cannot go below
+zero:
+
+```
+error: the names of the kept statics and of the statics to drop, with what the tool writes for each, take 1000400 bytes, beyond the 983040 bytes that a kept module has for them
+```
+
+The test is `refuses_kept_names`, on both paths. Both tests failed with the abort before the change.
+
+**An array of no elements counted as a cell.** `holds_cell` walked into the element's type of every array, so a
+struct with a field `[UnsafeCell<u64>; 0]` was a static with a cell: its first bytes were not compared, and a
+module that started it with other bytes was taken where it had to be refused. Now an array of length 0 has no
+part. The test is `Mark` of `keeper`, versions six and seven, which has such a field now. With the field and the
+tool as it was, the dumps of six and seven had `keeper::MARK` without `has to start as`, the dump check of
+`keeper`'s versions failed, and 6 of the kept section's 298 cases failed: the upgrade from six to seven and the
+one from seven to six were taken. With the change the dumps' lines for `MARK` are what they were, with the same
+hash.
+
+**Checks after the three changes**, on the pull request's tree, which nobody had built before: at its tip
+15c04e31b all of them passed, with the 265 files of the step's own tip byte for byte. With the changes:
+
+| Check | Result |
+|---|---|
+| `bazel build //tools/wasm/...` | passes, with steps A2 and A3 of the encoder's proof under this step's code and no edit for the prover |
+| `bazel test //tools/wasm/...` | 323 pass: the 321 of the step and the two of `refuses_kept_names` |
+| `tests/check.sh` | 397 ok, 0 failed |
+| `canisters/check.sh` | 3040 ok, 0 failed, the same lines as before |
+| `canisters/measure.sh` | `ok measure`, status 0 |
+| Same bytes | all 265 files are what they were at 15c04e31b, and so at the step's own tip. That holds for `keeper` six and seven too: the new field takes no byte |
+| `canisters/vectors.sh`, `canisters/vectors-spec.sh` | not run |
+
 ## For `BACKEND.md`
 
 - **Section 5,** the memory: a kept module's module area starts with the tool's own data, the slots first; the
   statics that are not kept follow it. The kept area holds the record: a head and a block for each kept static.
   The tables are under [The design](#the-design).
 - **Section 9,** statics: three kinds, and how the tool tells them. Not writable: the module area. Writable with
-  a cell in its type, by `hides_niche` of a type definition, reached by value through fields, elements and
-  `MaybeUninit`: kept by name, and its first value counts only where it is new. Writable without a cell: kept by
-  name, and a module that starts it with other bytes is refused. The reason for the third kind is that a type
-  with its own `impl Owns` is writable without a cell, the MIR does not say so, and the heap's own state is of
-  that kind.
+  a cell in its type, by `hides_niche` of a type definition, reached by value through fields, the elements of an
+  array that has any and `MaybeUninit`: kept by name, and its first value counts only where it is new. Writable
+  without a cell: kept by name, and a module that starts it with other bytes is refused. The reason for the third
+  kind is that a type with its own `impl Owns` is writable without a cell, the MIR does not say so, and the
+  heap's own state is of that kind.
 - **Section 11.9,** refusals: the eight errors in the table at the end of [The design](#the-design), and the
   texts of step 2's three refusals of a static beyond its room, which name other rooms now.
 - **Section 11.10,** kept modules. What replaces the stamp: the record's entries by name, and for a static
@@ -608,7 +665,7 @@ from a module with the section to one without it; a newer system than PocketIC 1
   `keeper_drops`; `rooms_one`, `rooms_two`, `rooms_three`, `rooms_half`, `rooms_strict`. `kept_peek` has `peek`
   and `poke`.
 - **Section 16.4,** the lines of `canisters/check.sh` listed under [Tests](#tests).
-- **Section 16.5,** the counts: 321, 397 and 3040.
+- **Section 16.5,** the counts: 321, 397 and 3040. After the review: 323, 397 and 3040.
 - **Section 18.2,** the later steps: what this step leaves to them is under
   [What this step does not check](#what-this-step-does-not-check). New for the list: the offset of a field
   given to the load, for the cost of the slots; and a way to move statics, if the kept area is to be used up.

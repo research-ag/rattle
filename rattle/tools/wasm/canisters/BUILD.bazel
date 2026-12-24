@@ -378,6 +378,14 @@ KEPT_WORDS_REFUSED = [
         False,
         "error: a kept module without the kept runtime among the MIR files",
     ),
+    # Eight names of 125,001 bytes: with the tool's words for each, more than the module area has.
+    (
+        "refuses_kept_names",
+        "counter",
+        ["a::" + 124997 * "x" + str(number) for number in range(8)],
+        True,
+        "error: the names of the kept statics and of the statics to drop, with what the tool writes for each, take 1000400 bytes, beyond the 983040 bytes that a kept module has for them",
+    ),
 ]
 
 [
