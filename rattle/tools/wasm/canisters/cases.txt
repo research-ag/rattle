@@ -502,13 +502,26 @@ query so nth c727a0aeb3fee9232f8af2211f9ee491c5b10becb5563bfc1e6f93427ecbc8fe295
 query so nth 0a07070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707 reply 0701
 query so nth 05403f3e3d3c3b3a393837363534333231302f2e2d2c2b2a292827262524232221201f1e1d1c1b1a191817161514131211100f0e0d0c0b0a090807060504030201 reply 0601
 
-# canister_post_upgrade runs after an upgrade. upgrade_trap's traps, so the upgrade is refused and the canister
-# keeps its module and its value; upgrade_mark's sets the value to 42 in the fresh memory.
+# An upgrade runs the installed module's canister_pre_upgrade, then the incoming module's canister_post_upgrade; a
+# trap in either refuses the upgrade, and the canister keeps its module and its state. upgrade_trap's post_upgrade
+# traps, so no upgrade to that module succeeds; an upgrade from it to upgrade_mark does, and the state is new.
 install ut upgrade_trap -
 update ut set 0700000000000000 reply 0700000000000000
-upgrade ut upgrade_trap - refused post_upgrade: this canister refuses upgrades
+upgrade ut upgrade_trap - refused post_upgrade: no upgrade to this module
 query ut get - reply 0700000000000000
 update ut set 0800000000000000 reply 0800000000000000
+upgrade ut upgrade_mark -
+query ut get - reply 2a00000000000000
+# upgrade_guard's pre_upgrade traps, so the installed canister refuses an upgrade to upgrade_mark, whose own hooks
+# would succeed, unless the upgrade skips pre_upgrade.
+install ug upgrade_guard -
+update ug set 0700000000000000 reply 0700000000000000
+upgrade ug upgrade_mark - refused pre_upgrade: no upgrade from this module
+query ug get - reply 0700000000000000
+update ug set 0900000000000000 reply 0900000000000000
+upgrade ug upgrade_mark - skip_pre_upgrade
+query ug get - reply 2a00000000000000
+# upgrade_mark's pre_upgrade returns and its post_upgrade sets the value to 42: both hooks run.
 install um upgrade_mark -
 update um set 0700000000000000 reply 0700000000000000
 upgrade um upgrade_mark -

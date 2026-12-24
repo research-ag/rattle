@@ -1,7 +1,8 @@
 // Copyright 2026 Anthropic PBC
 // SPDX-License-Identifier: Apache-2.0
 
-//! A canister whose `canister_post_upgrade` traps, so that every upgrade of it is refused and it keeps its state.
+//! A canister whose `canister_post_upgrade` traps, so that every upgrade to this module is refused and the canister
+//! keeps the module and the state it had. An upgrade from this module to another doesn't run the hook.
 
 use core::sync::atomic::{AtomicU64, Ordering};
 
@@ -30,5 +31,5 @@ pub extern "C" fn get() {
 
 #[unsafe(export_name = "canister_post_upgrade")]
 pub extern "C" fn post_upgrade() {
-    ic0::trap(b"post_upgrade: this canister refuses upgrades");
+    ic0::trap(b"post_upgrade: no upgrade to this module");
 }

@@ -55,7 +55,8 @@ fn import_name(symbol: &str) -> &str {
 fn export_name(symbol: &str) -> Option<String> {
     // `canister_post_upgrade` runs first after an upgrade, as `canister_init` does after an install: in a fresh
     // memory, which the module's own data and globals start, so it needs nothing that `canister_init` doesn't.
-    if symbol == "canister_init" || symbol == "canister_post_upgrade" {
+    // `canister_pre_upgrade` runs on the installed instance before an upgrade: one more message to it.
+    if symbol == "canister_init" || symbol == "canister_post_upgrade" || symbol == "canister_pre_upgrade" {
         return Some(String::from(symbol));
     }
     for kind in ["canister_update", "canister_query"] {
