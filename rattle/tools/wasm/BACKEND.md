@@ -4,9 +4,9 @@ Specification of the whole backend, as it stands after step 9, the lowering of `
 
 ## 0. About this document
 
-**What it is.** One document that says what holds now for the whole backend. It describes the tool in `rattle/tools/wasm/` of the fork `research-ag/rattle-wasm` (named `research-ag/rattle` until 2026-12-23) at commit `cd3fe6f14` (branch `wasm-backend-post-upgrade`, which starts at `0a95c5607`, the tip of `wasm-backend` with step 9 and the lowering of `Select` merged). The counts of section 16 were taken there. The numbers of section 17 were taken at `e47b7d39b`, in step 8; step 9, the lowering of `Select` and the upgrade hooks each changed no module that existed, so they hold.
+**What it is.** One document that says what holds now for the whole backend. It describes the tool in `rattle/tools/wasm/` of the fork `research-ag/rattle-wasm` (named `research-ag/rattle` until 2026-12-23) at commit `6c31220c9` (branch `wasm-backend-upgrades`, which holds `wasm-backend` at `9d345ec2e` and the first two steps of the upgrades that keep state). The counts of section 16 were taken there. The numbers of section 17 were taken at `e47b7d39b`, in step 8; step 9, the lowering of `Select`, the upgrade hooks, the Candid crate and those two steps each changed no module that existed, so they hold.
 
-**Status on 2026-12-24.** Steps 1 to 9 and the lowering of the intrinsic `Select`, which the library's sorts need, are merged into the permanent branch `wasm-backend`. The upgrade hooks `canister_pre_upgrade` and `canister_post_upgrade` come with the branch `wasm-backend-post-upgrade`, whose pull request carries this version of the document. What exists only since a step is marked with it, "(step 6)" to "(step 9)"; what the lowering of `Select` added is marked "(Select)", and what that branch added "(post-upgrade)".
+**Status on 2026-12-24.** Steps 1 to 9, the lowering of the intrinsic `Select`, which the library's sorts need, the upgrade hooks `canister_pre_upgrade` and `canister_post_upgrade`, and the Candid crate with its demo canister are merged into the permanent branch `wasm-backend`. The first two steps of the upgrades that keep state come with the branch `wasm-backend-upgrades`, whose pull request carries this version of the document: step 1 on the encoder and step 0 on the runner, built in that order. Neither changes a module that the tool builds. What exists only since a step is marked with it, "(step 6)" to "(step 9)"; what the lowering of `Select` added is marked "(Select)", what the hooks' branch added "(post-upgrade)", what came with the Candid crate "(Candid)", and what those two steps added "(upgrades 1)" and "(upgrades 0)".
 
 **The step documents stay.** `SPEC.md` (step 1), `SPEC-step-2.md` to `SPEC-step-6.md` and the `NOTES` files are history. They say why a thing was decided and in which order, and they hold the task lists, the probes and the real dumps. The code cites them by section number, so they are neither edited nor renumbered. Section 19 maps this document to them.
 
@@ -157,7 +157,7 @@ The release build is what a user gets. Every test, count and benchmark runs on i
 ### 2.5 What is needed to build and test
 
 - An x86-64 Linux machine. The compiler builds and runs nowhere else. A first build of the compiler takes four to six hours; the release `rattle-build-3237c14` of the fork holds a built one.
-- The tools below. No script checks a version; these are the ones the counts were taken with. The one pin is the runner's `pocket-ic = "=15.0.0"`.
+- The tools below. No script checks a version; these are the ones the counts were taken with. The one pin is the runner's `pocket-ic = "=15.0.0"`. The runner also names the Rust crates `candid` 0.10.37 and `candid_parser` 0.4.4, for the Candid text of its cases (Candid), and `sha2` 0.10.9, for the hash of a module; `pocket-ic` depends on `sha2` already, so it is no new package (upgrades 0).
 
 | Tool | Version | Used by |
 |---|---|---|
@@ -186,11 +186,11 @@ All paths are under `rattle/tools/wasm/`.
 | `src/canister.rt` | Entry points, the system API table, imports and exports |
 | `src/optimize.rt` | The one call into the compiler's optimizer |
 | `src/dump.rt` | The text of a dump, and the type names used in errors |
-| `encoder/` | The crate `wasm_encoder`: sections, instructions, LEB128 |
+| `encoder/` | The crate `wasm_encoder`: sections, instructions, LEB128. `encode` takes a `Module` that names every part; `module_with_table`, which the tool calls, is that without a start function, with active data and without custom sections (upgrades 1) |
 | `runtime/pages.rt` | The crate `wasm_runtime`: the page runtime (section 13.2). It is not part of the tool; its MIR is an input of the tool (step 7) |
 | `defs.bzl`, `BUILD.bazel` | The rules of 2.3 and the tool's target |
 | `tests/` | Test programs, their lists and `check.sh` |
-| `canisters/` | Test canisters, `ic0.rt`, `cases.txt`, the runner, `check.sh`, `measure.sh` |
+| `canisters/` | Test canisters, `ic0.rt`, `cases.txt`, the runner, `check.sh`, `measure.sh`; the crate `candid`, with its own `NOTES.md`, and `vectors.sh` (Candid) |
 
 The tool is `rattle_binary(mir_to_wasm, proved = False, const_eval = True, logic = "//compiler:backend_logic")`. It links these crates of the compiler: `foreign`, `layout`, `mir_library`, `backend`, `mir_optimizer`, `apply`, `codegen`, `base`, `file_header`, `encoding`, `goal_lemmas`, `limits`, `mir`, `pool`; and `//library/std` and `wasm_encoder`.
 
@@ -727,7 +727,7 @@ State is held in statics: an atomic for a scalar, an `ic0::State<T>` for a value
 | `le_bytes`, `from_le_bytes` | A `u64` to and from eight little-endian bytes |
 | `State<T>` with `new` (`const`) and `with` | A value kept between messages in a static, behind a `RefCell`. A `with` inside a `with` panics instead of aliasing (step 6) |
 
-Arguments and replies are raw bytes. There is no Candid.
+Arguments and replies are raw bytes. `ic0` has no Candid: the crate `canisters/candid` decodes an argument and encodes a reply, and its own `NOTES.md` describes it. (Candid)
 
 ### 11.9 Refusals
 
@@ -948,12 +948,15 @@ The encoder writes these sections, in this order, and no others:
 | 5 | memory | One 64-bit memory without maximum; minimum as in section 5 |
 | 6 | global | One mutable `i64`, first value 1,114,112 |
 | 7 | export | The exports, then `memory` |
+| 8 | start | Only when the `Module` names a start function: its index, imports included (upgrades 1) |
 | 9 | element | Only with a table. One active segment at index 1 |
+| 12 | data count | Only with passive data: the number 1 (upgrades 1) |
 | 10 | code | Each local is declared on its own |
-| 11 | data | Only with data. One active segment at 1,114,112 |
+| 11 | data | With active data, only with data: one active segment at 1,114,112. With passive data, always: one passive segment, also when the data is empty, so that `memory.init` is valid (upgrades 1) |
+| 0 | custom | One for each that the `Module` lists, after everything else and in the list's order: a name and bytes (upgrades 1) |
 
-- There is no start section, no data-count section and no custom section: no names, no canister metadata.
-- Beyond Wasm 1.0 the modules use memory64, bulk memory (`memory.copy`, `memory.fill`) and sign extension. They use no multi-value, no SIMD, no threads and no `call_indirect`.
+- The tool builds every module through `module_with_table`: without a start function, with active data and without custom sections. So no module of the tool has a start section, a data-count section or a custom section: no names, no canister metadata. The encoder has those three, the passive segment and `memory.init` for the upgrades that keep state. The one module with them is `tests/encoded.wasm`, which a test program writes with the encoder alone (16.4). (upgrades 1)
+- Beyond Wasm 1.0 the modules use memory64, bulk memory (`memory.copy`, `memory.fill`) and sign extension. They use no multi-value, no SIMD, no threads and no `call_indirect`. `memory.init` is bulk memory as well; no module of the tool has it yet. (upgrades 1)
 - The encoder gives up, and the tool reports `the module is too large`, when a section, a body, a name or the data is longer than 4 GiB.
 - The encoder is a crate of its own, `wasm_encoder`, with unit tests that hold golden modules byte for byte.
 
@@ -1055,9 +1058,28 @@ One program came with `Select`. `selects` picks through `core::operations::selec
 | `sorts` | The library's sorts, which reach `Select` (Select). `unstable`, `unstable_by` (the reverse order) and `nth` run `core`'s `sort_unstable`, `sort_unstable_by` and `select_nth_unstable` on the argument's bytes in an array on the stack; `stable` runs `std`'s `sort` on them in a `Vec`. Inputs: empty, one byte, 64 ascending, 64 descending, 64 equal, duplicates, 64 and 200 random; `nth` picks the first, the middle and the last. Both sorts hand 20 items or fewer to insertion sort, and quicksort hands parts of 16 or fewer to a sorting network, so the cases of 64 and 200 items run quicksort, the network and the stable sort's merge, where `Select` picks |
 | `context` | The caller and the time, without an allocator (step 8). `caller` replies with the sender's principal: the anonymous one, the empty one of the management canister, and an ordinary one as a query and as an update. `recent`, `stamp` and `minute` show that the time is a real clock and that it moves by what `advance` says, to the second |
 | `upgrade_trap`, `upgrade_guard`, `upgrade_mark` | The upgrade hooks (post-upgrade). `upgrade_trap`'s `canister_post_upgrade` traps: an upgrade to it is refused with the trap's message, the value set before is still there, and a later update works; an upgrade from it to `upgrade_mark` succeeds, which is the limit of that hook. `upgrade_guard`'s `canister_pre_upgrade` traps: an upgrade to `upgrade_mark`, whose own hooks would succeed, is refused, and the value is kept; the same upgrade with `skip_pre_upgrade` succeeds. `upgrade_mark`'s `canister_pre_upgrade` returns and its `canister_post_upgrade` sets the value to 42: after an upgrade to itself 42 is read and not the value set before, so both hooks ran, the second in a fresh memory |
+| `candid_demo` | The Candid crate in a canister, with `heap` (Candid). Its methods take and give text, numbers, a vector, a blob, a record with an optional field, a variant and an optional principal. `mirror` decodes a record with the other widths of numbers, `null`, a record inside, a variant, an option of an option and `reserved`, and encodes it again; `endless` reads a type that is an option of itself; `bump` and `count` keep a number between messages. A message that is not Candid of a method's types is rejected with the decoder's error. Its cases are written as Candid text (16.3) |
+| `kept`, `kept_b` (`kept.wat`, `kept_b.wat`, not made by the tool) | The runner's words `keep`, `replace` and `status`, and what PocketIC does with an upgrade that keeps the memory (upgrades 0). Both have the custom section `icp:private enhanced-orthogonal-persistence`, a counter of 8 bytes where `handmade` has its own, and one count each of the runs of `canister_pre_upgrade`, of `canister_post_upgrade` and of the start function, which only `kept_b` has. Their texts are one passive segment that `memory.init` copies, so nothing is placed in the memory when a module is instantiated. `kept_b`'s start function traps when the counter that it finds is 13, and either `canister_post_upgrade` traps when the upgrade has an argument |
 | `generic` | Only for `measure.sh` |
 
-`buffer` and `journal` use `bump`; the `_heap` copies and `sorts` use `heap`. The test programs of 16.1 that allocate use `bump`, except `heap_program`. Eight more crates are refused by the tool and test its refusals, among them `refuses_no_allocator`. The two tests `refuses_no_runtime` compile `buffer_heap` without the page runtime's MIR files, one on each path.
+`buffer` and `journal` use `bump`; the `_heap` copies, `sorts` and `candid_demo` use `heap`. The test programs of 16.1 that allocate use `bump`, except `heap_program`. Eight more crates are refused by the tool and test its refusals, among them `refuses_no_allocator`. The two tests `refuses_no_runtime` compile `buffer_heap` without the page runtime's MIR files, one on each path.
+
+One more canister, `candid_vectors`, is built and is in no check script: `canisters/vectors.sh` runs Candid's conformance vectors through it (16.4). (Candid)
+
+**What the cases of `kept` pin about PocketIC 15.0.0** (upgrades 0). "The section" is the custom section above. `NOTES-upgrades-step-0.md` has the same table with PocketIC's messages.
+
+| Installed module | New module | Word | What PocketIC does |
+|---|---|---|---|
+| with the section | with the section | none | Refuses, also with `skip_pre_upgrade`. By its message the refusal comes from the installed module alone; no case has a new module without the section here |
+| with the section | with the section | `keep` | Upgrades. The new module finds the memory as the old one left it |
+| either | without the section | `keep` | Refuses |
+| with the section | either | `replace` | Upgrades, with a new memory. `canister_init` does not run |
+| without the section | with the section | `keep` | Upgrades, and hands on the memory of the module without the section |
+| without the section | with the section | none | Upgrades, with a new memory |
+
+- With `keep`, the old module's `canister_pre_upgrade` runs, then the new module's start function, then its `canister_post_upgrade`. The last two see the kept memory, with what `canister_pre_upgrade` wrote.
+- A trap in the start function or in `canister_post_upgrade` refuses the upgrade. The canister then has the module and the memory that it had.
+- The system asks the section of the new module only, and not where the memory comes from: the fifth row. So a module of the tool that keeps its memory can be handed the memory of any other module. Its start function has to find its own record there, and refuse the upgrade when it does not.
 
 ### 16.3 The case file and the runner
 
@@ -1065,10 +1087,8 @@ One program came with `Select`. `selects` picks through `core::operations::selec
 
 ```
 install ID MODULE ARGUMENT
-upgrade ID MODULE ARGUMENT
-upgrade ID MODULE ARGUMENT refused TEXT
-upgrade ID MODULE ARGUMENT skip_pre_upgrade
-upgrade ID MODULE ARGUMENT skip_pre_upgrade refused TEXT
+upgrade ID MODULE ARGUMENT [keep | replace] [skip_pre_upgrade] [refused TEXT]
+status ID module MODULE
 query|update ID METHOD ARGUMENT reply BYTES
 query|update ID METHOD ARGUMENT reject CODE TEXT
 memory ID max BYTES
@@ -1076,34 +1096,40 @@ advance SECONDS
 ```
 
 - `ARGUMENT` and `BYTES` are lower-case hex, or `-` for none. `reply *` takes any reply and prints it.
+- Either may also be Candid's text for a list of values, such as `("Ada", 36 : nat8)`, which may hold spaces. The runner encodes the argument with the Rust crate `candid`, and a reply passes when it decodes to the same values as the expected text. In such text `$START` is PocketIC's time when the runner started and `$NOW` its time just after the last `advance`, each a `nat64` of nanoseconds since 1970. In an expected reply `$ANY`, alone and outside quotes, stands for any one value of any type. (Candid)
 - `CODE` is the reject code. `TEXT` is the rest of the line; the reject message has to contain it. `*` takes any message.
 - `memory` passes if the canister's memory size is at most the bound, and prints the size. (step 6)
 - `query` or `update` may be followed by `@PRINCIPAL`, as in `update@aaaaa-aa`: the textual principal that sends the call. Without it the sender is the anonymous principal. (step 8)
 - `advance` moves PocketIC's time on by that many seconds and then lets it tick. (step 8)
-- `upgrade` installs `MODULE` in the canister `ID` as an upgrade. It passes when PocketIC accepts the upgrade. With `refused TEXT` it passes when PocketIC refuses the upgrade with a message that contains `TEXT`, the rest of the line. With `skip_pre_upgrade` after the argument, the upgrade sets that flag of `install_code`. The `pocket-ic` crate's `upgrade_canister` does not offer the flag, so the runner then calls the management canister itself. (post-upgrade)
+- `upgrade` installs `MODULE` in the canister `ID` as an upgrade. It passes when PocketIC accepts the upgrade. With `refused TEXT` it passes when PocketIC refuses the upgrade with a message that contains `TEXT`, the rest of the line; `refused *` takes any message (upgrades 0). With `skip_pre_upgrade`, the upgrade sets that flag of `install_code`. (post-upgrade)
+- `keep` and `replace` set `wasm_memory_persistence`, another flag of `install_code`. `keep` asks the system to hand the canister's memory, as it is, to the new module; `replace` asks for a new memory. With neither word the flag is not sent. The `pocket-ic` crate's `upgrade_canister` offers neither flag, so with any of the three words the runner calls the management canister itself. (upgrades 0)
+- The words in brackets may be left out; those that are there come in that order. A line of `upgrade` with a word out of its place is no case: the runner says so and upgrades nothing. (upgrades 0)
+- `status ID module MODULE` passes when the canister runs `MODULE`: the hash of the installed module in the canister's status is the SHA-256 of `MODULE.wasm`. After a refused upgrade it shows that the canister still has the module that it had. (upgrades 0)
 - **All cases of the file share one PocketIC, and so one clock.** A section that advances the clock changes what every later section sees. `context` moves it on by more than a day, so its section is the last one, and a new section goes before it.
 - The runner prints `ok {line number}: {line}` or `FAILED {line number}: {line} got {what came}`. Its status is 0, 1 for a failed case, 2 for bad arguments.
 
 ### 16.4 The scripts
 
-All three run from `rattle/`, outside Bazel's sandbox, and go on after a failure. Each fails when a module that it should test is missing.
+All three run from `rattle/`, outside Bazel's sandbox, and go on after a failure. Each fails when a module that it should test is missing. A script sees only whether the file is there: a module that an earlier build left in `bazel-bin` passes for one of this build.
 
 | Script | What it checks |
 |---|---|
-| `tests/check.sh` | Each program and trap in all four builds: validation, the run in `wasmtime`, the number or the trap. The pinned instance counts. That two runs give the same bytes. That the crate name comes from the target's name |
-| `canisters/check.sh` | Each module valid in all four builds. Every case in all four builds. The same bytes from two runs. Four dumps, one of them `journal_heap`'s with the two `page runtime:` lines. That the release build and the plain build give the same replies; counts of `cost` and memory sizes are left out, because both depend on the code |
+| `tests/check.sh` | Each program and trap in all four builds: validation, the run in `wasmtime`, the number or the trap. The pinned instance counts. That two runs give the same bytes. That the crate name comes from the target's name. `encoded.wasm`, which the program `encoded` writes with the encoder alone: valid, 47 from `main`, and with a start function, `memory.init`, a passive segment and no active one, and its two custom sections, as written and after `wasm-opt`; and the bytes that `wasm-tools parse` gives for `encoded.wat` (upgrades 1) |
+| `canisters/check.sh` | Each module valid in all four builds; the three written by hand are in each, after `wasm-opt` in the two builds that have it (upgrades 0). Every case in all four builds. The same bytes from two runs. Four dumps, one of them `journal_heap`'s with the two `page runtime:` lines. That the release build and the plain build give the same replies; counts of `cost` and memory sizes are left out, because both depend on the code. That the runner fails a case that is wrong: its output for `wrong-cases.txt`, 17 cases that are wrong and 4 that are right, is that of `wrong-expected.txt` (upgrades 0) |
 | `canisters/measure.sh` | Prints the tables of section 17 and `ok measure`. Fails unless the release sort takes at most a fifth of the plain build after `wasm-opt`; unless the memory of `journal_heap` is the same after the third round as after the first, for fill and clear, for `churn` and for `spread`; and unless its memory after the first fill is at most `MEMORY_HEAP_FILLED`, 8,600,932 bytes, in every build |
 
-### 16.5 Counts at `cd3fe6f14`
+`canisters/vectors.sh` stands apart (Candid). It needs a clone of Candid's repository in `CANDID_REPOSITORY` and the server in `POCKET_IC_BIN`. It has the canister `candid_vectors` read each message of that repository's conformance vectors, and fails on a message read as another value, on one read that has to be refused, and on counts other than those of `vectors-expected.txt`. No other script runs it, and no count of 16.5 has it.
+
+### 16.5 Counts at `6c31220c9`
 
 | Check | Count | Made of |
 |---|---|---|
 | `bazel test //tools/wasm/...` | 305 tests | |
-| `tests/check.sh` | 392 `ok` lines | 95 names in 4 builds, 4 instance counts, 6 determinism, 2 crate name |
-| `canisters/check.sh` | 1021 `ok` lines | 16 modules and 234 case lines in 4 builds, 16 determinism, 4 dumps, 1 same replies |
+| `tests/check.sh` | 397 `ok` lines | 95 names in 4 builds, 4 instance counts, 6 determinism, 2 crate name, 5 of `encoded` |
+| `canisters/check.sh` | 1667 `ok` lines | 19 modules and 392 case lines in 4 builds, 17 determinism, 4 dumps, 1 same replies, 1 wrong cases |
 | `canisters/measure.sh` | `ok measure` | |
 
-At `9b6589e33`, the end of step 6, the counts were 267, 344 and 594. At `304655e8a`, the end of step 7, they were 275, 352 and 716. At `e47b7d39b`, the end of step 8, they were 281, 360 and 793. At `3d82f5dc8`, the end of step 9, they were 302, 388 and 793. Each program of step 9, and `selects`, adds three tests to the first count: natively, in the interpreter, and from the compiler's baseline generator. `sorts` adds its module, 34 case lines and one determinism line to the third. At `50f21480c`, with `Select`, the counts were 305, 392 and 934. The upgrade hooks add three modules, 18 case lines and three determinism lines to the third, and nothing to the first two.
+At `9b6589e33`, the end of step 6, the counts were 267, 344 and 594. At `304655e8a`, the end of step 7, they were 275, 352 and 716. At `e47b7d39b`, the end of step 8, they were 281, 360 and 793. At `3d82f5dc8`, the end of step 9, they were 302, 388 and 793. Each program of step 9, and `selects`, adds three tests to the first count: natively, in the interpreter, and from the compiler's baseline generator. `sorts` adds its module, 34 case lines and one determinism line to the third. At `50f21480c`, with `Select`, the counts were 305, 392 and 934. The upgrade hooks add three modules, 18 case lines and three determinism lines to the third, and nothing to the first two. At `cd3fe6f14`, with the hooks, the counts were 305, 392 and 1021. `candid_demo` adds its module, 99 case lines and one determinism line to the third: 1422 at `9d345ec2e`. Step 1 of the upgrades adds the five lines of `encoded` to the second. Step 0 adds two modules written by hand, 59 case lines and the line of the wrong cases to the third.
 
 ## 17. Measuring
 
@@ -1206,11 +1232,11 @@ The upgrade hooks at `cd3fe6f14` changed no module that existed either: every mo
 |---|---|
 | No calls through pointers, no `dyn` | A function pointer can be made but not called; a method call through a table is refused |
 | Memory never shrinks; `RemapPages` gives null | Section 13.4 |
-| Upgrades lose all state | No stable memory, so a canister cannot carry state across an upgrade. It can only refuse upgrades, with hooks that trap (11.7), and a controller can get around those |
+| Upgrades lose all state | No stable memory, so a canister cannot carry state across an upgrade. It can only refuse upgrades, with hooks that trap (11.7), and a controller can get around those. The encoder and the runner are ready for modules that keep their memory (upgrades 1 and 0); the tool builds none yet |
 | No calls to other canisters | No `ic0.call_*` rows; this includes the management canister |
 | System API of eleven rows | No cycles, certified data or stable memory |
 | Entry points | `canister_init`, `canister_pre_upgrade`, `canister_post_upgrade`, updates and queries only |
-| No Candid | Arguments and replies are raw bytes |
+| Candid is a crate beside the tool | The tool and `ic0` pass raw bytes; `canisters/candid` decodes and encodes them (Candid) |
 | No 128-bit integers, no floats, no SIMD | Refused |
 | No wide arithmetic from the host | The Internet Computer switches Wasm's wide-arithmetic proposal off, so the high half of a 64-bit product takes 54 instructions (section 7.8) |
 | Alignment at most 16 | In frames and as parameters |
@@ -1230,7 +1256,7 @@ The order is not decided.
 
 **Calls through pointers, and `dyn`.** `call_indirect` through the table that already exists; `TablePointer`, `Method` through a table, `SizeFrom`, `AlignFrom`, `IsSame`, tables and function pointers in statics. The default path has to keep the copies that a descriptor leads to (12.4). Calls to other canisters need this, because a reply arrives at a function named by its table index.
 
-**The Internet Computer.** Stable memory, and with it upgrades that keep state; calls to other canisters; more rows of the system API; other entry points; Candid; a canister library in `rattle/library` in place of `ic0.rt`.
+**The Internet Computer.** Upgrades that keep state, by a canister that keeps its main memory: `NOTES-upgrades-step-1.md` lists the steps, and the next one brings the first module of the tool that does. Stable memory; calls to other canisters; more rows of the system API; other entry points; a canister library in `rattle/library` in place of `ic0.rt`.
 
 **The language.** 128-bit integers, floats, frames aligned above 16. Of the integer forms up to 64 bits, those that no program has reached: `Div` in `Wrapping` mode on `I32` and `I64`, `Abs` in `Strict` mode, `WideningMul` with two operands, and a `Transmute` from a value to an aggregate, for which `BRIEF-step-9.md` has sequences in its sections 6.11, 6.9, 6.5 and 6.13; and the forms that section 8 names, which have none.
 
@@ -1238,9 +1264,11 @@ The order is not decided.
 
 ### 18.3 Not covered here
 
-Side branches of the fork hold work that is not part of this document: proofs of the test programs, a small canister built with proofs, a Candid decoder and encoder with a demo canister, an ICRC-1 ledger, and the benchmarks against Motoko.
+Side branches of the fork hold work that is not part of this document: proofs of the test programs, a small canister built with proofs, an ICRC-1 ledger, and the benchmarks against Motoko.
 
-The branch `wasm-backend-icrc1` holds the Candid crate and the ledger. It is not merged into the line of steps; it is kept on top of the newest step. Step 8 took from it what is general: the three system API rows, `caller` and `time`, and the runner's sender and `advance`. The runner's Candid text for arguments and replies and its `$START` and `$NOW` stay on that branch. The branch with the rotates and fills is part of step 8. Since step 9 the ledger can use the library's `checked_` methods in place of its comparisons; that is that branch's work.
+The Candid crate is in `canisters/candid` since 2026-12-24 (Candid). This document has its demo canister, its part of the runner and its place in the checks. The crate itself, its contracts and its proofs are in its own `NOTES.md`.
+
+The ledger is on the branch `wasm-backend-icrc1-proved`. That branch is not merged into `wasm-backend`; new work of `wasm-backend` is merged into it. Step 8 took from the ledger's line what is general: the three system API rows, `caller` and `time`, and the runner's sender and `advance`. The Candid crate followed, and with it the runner's Candid text for arguments and replies and its `$START`, `$NOW` and `$ANY` (Candid). The branch with the rotates and fills is part of step 8.
 
 ## 19. The step documents
 
@@ -1257,6 +1285,8 @@ The branch `wasm-backend-icrc1` holds the Candid crate and the ledger. It is not
 | 9 | Arithmetic with two results (`Wide`); saturating arithmetic, bit counts, byte swaps, bit reversal and rotates on every integer type up to 64 bits; `Abs` | `BRIEF-step-9.md`, `NOTES-step-9.md` |
 | Select | The intrinsic `Select` at a type of one Wasm value, so that the library's sorts compile. Not a numbered step: one commit on its own branch | `NOTES-select.md` |
 | post-upgrade | The upgrade hooks `canister_pre_upgrade` and `canister_post_upgrade`, exported as `canister_init` is; the runner's `upgrade` case. Not a numbered step: its own branch | `NOTES-post-upgrade.md` |
+| Candid | The crate `candid`, a proved decoder and encoder; `candid_demo`; Candid text in the runner's cases; `vectors.sh`. Not a numbered step: it came from the ledger's line | `canisters/candid/NOTES.md` |
+| upgrades 1 and 0 | The first two steps of the upgrades that keep state. Step 1: the encoder's start function, passive data with the data count section, `memory.init` and custom sections. Step 0: the runner's `keep`, `replace` and `status`. No module of the tool changes | `NOTES-upgrades-step-1.md`, `NOTES-upgrades-step-0.md` |
 
 Each step's spec holds the reasons, the alternatives that were not taken, the task list and the stop conditions. From step 7 on a step has a short brief in place of a spec, and this document is changed with it. Each step's notes hold what was built differently, the real dumps and every measured number. `SPEC-step-3.md` sections 8.6 to 8.10 hold designs that are not built yet; rule R21 points there. So do sections 6.5, 6.9, 6.11 and 6.13 of `BRIEF-step-9.md`, for the forms that no program reached.
 

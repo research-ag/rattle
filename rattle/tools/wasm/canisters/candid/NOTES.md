@@ -20,6 +20,11 @@ canister that does; its cases are in [`../cases.txt`](../cases.txt).
 error a refusal gives is in the code, not the contracts. The crate reads and writes no floats, and takes a `nat` or an
 `int` only if it fits in 64 bits.
 
+That a message with another table of types than the expected one is read correctly isn't proved either: types in another
+order or unused, extra or missing fields, a `nat` for an `int`, a value that doesn't fit its `opt`. The contracts of
+`Decoder` give the values only for a message written with the expected table, as `encode` writes it. For any other they
+say that it doesn't trap or loop; what it is read as is only tested, against Candid's conformance vectors.
+
 The crate was written with an ICRC-1 ledger, on another branch, and the sections follow its steps there, named S4a to
 S4b3 (S4 of the proof of that ledger). "Bites" are mistakes planted in the code or a proof, one at a time, to see that
 the proofs refuse them.
@@ -84,7 +89,7 @@ they are, give the number back and move past them:
 Each reader also ensures `at` moves on by the length of the bytes, and the input stays. `byte()` now says which byte it
 gives (`ensures reads`), `take()` and `part()` what they give.
 
-What it took: 924 lines of AnTT, 59 lemmas in `proofs/Leb.antt` and `proofs/Sleb.antt` and 18 answers to goals in
+What it took: 924 lines of AnTT, 59 lemmas in `lemmas/Leb.antt` and `lemmas/Sleb.antt` and 18 answers to goals in
 `proofs/Lib.antt`, and new invariants for the loops of `put_unsigned`, `put_signed`, `put_little_endian`,
 `put_bytes`, `unsigned`, `signed` and `little_endian`. The readers' invariants hold the number still to read
 (`v / 2 ^ shift`, `floor_div z (2 ^ shift)`) and what the bits read so far come to (`value + v / 2 ^ shift * 2 ^ shift ≡
@@ -139,7 +144,7 @@ The writers ensure they write exactly these: `put_value` writes `enc`'s bytes, a
 entries before it, and their ids rise and have 32 bits. The builders keep a table `Readable`: `opt`, `vec` and `blob`
 always, `record` and `variant` when the ids they are given are distinct, since `add_fields` now ensures that it
 appends the fields sorted (the insertion sort is proved: every field up to `k` but the moving one rises, and the
-moving one is below those after it; `proofs/Sort.antt` has what a swap does). `hash` ensures it computes `hash_of`,
+moving one is below those after it; `lemmas/Sort.antt` has what a swap does). `hash` ensures it computes `hash_of`,
 and `field` that it makes the field so named. That the names of a canister's own records hash to distinct ids is for that
 canister to show; `specs.nodup` and `Distinct` are there for it.
 
@@ -152,7 +157,7 @@ calls them once. No canister depends on it.
 **What is not covered.** The budget, `cost ≤ length * 4 + 1024`, is a hypothesis of `round_trip`, not shown from the
 message.
 
-**What it took.** 4,909 lines of AnTT and contracts: 66 lemmas, most in `proofs/Header.antt`, `Sort.antt` and
+**What it took.** 4,909 lines of AnTT and contracts: 66 lemmas, most in `lemmas/Header.antt`, `Sort.antt` and
 `Build.antt`, more in `Tables.antt`, 93 answers to goals in `proofs/Lib.antt`, and 46 new contracts. No axiom.
 
 **What changed in the code:** nothing in `candid` but contracts; `round_trip` is new code in its own crate. Hypotheses
@@ -336,7 +341,7 @@ far as the getters can tell.
 - `Same` says that two nodes of a type give the same through the getters, down to their last parts: numbers, truth
   values and bytes are equal; both options are there or neither; lists and records have the same count, and variants
   the same case, with parts that are `Same`. Of a `reserved` it says nothing, as it has no value to tell.
-- `enc-same` (`proofs/Same.antt`): two values of one type written as the same bytes are `Same`. It is proved for bytes
+- `enc-same` (`lemmas/Same.antt`): two values of one type written as the same bytes are `Same`. It is proved for bytes
   with anything after them, as a value's bytes have to end where they end: `uleb`, `sleb` and fixed-size numbers are
   each shown to be read in one way only.
 - `Decoder::arguments` has a new contract `same`: under the hypotheses of `reads`, each argument read back is `Same` as
@@ -450,14 +455,69 @@ of 0 refused, or one next to the last; fields that start late, or early; the run
 the test for left-over fields turned round. The demo's `encode` method has three cases: two fields 0, two names of one
 hash, both refused, and the fields 1 and 0, encoded in their order.
 
+## `func`, `service` and types of later versions, skipped
+
+The decoder refused any message with such a type in its table, even one that nothing used. It now reads the entry and
+skips its values, as Candid asks: `Entry::Foreign` and `Shape::Foreign` stand for the three kinds.
+
+- **In the table.** A function's types must be in the table, it has at most one annotation, `query`, `oneway` or
+  `composite_query`, and a `oneway` function no results. A service's names are UTF-8 and rise, byte by byte, and each
+  method is a function; as its entry may come later, `header` collects the methods' indices and `functions` checks them
+  after the last entry. A type of a later version has a code below -24 and says how long it is. Anything else is
+  `BadType`. No type of a later version has to be refused for its kind: the length is always there. A code of more than
+  64 bits is a number out of range, which is this library's limit.
+- **Values.** A service is a principal, a function a principal and a name, a value of a later type a count of bytes, a
+  count of references and the bytes. An opaque reference, a first byte of 0, is `BadValue`, as for a `principal`.
+- **Where a `principal` is expected**, a service gives its principal: Candid has `service` below `principal`. Without
+  it an `opt principal` would quietly become `null`.
+- **Expected by a method**, these types are still not supported: `Types` can't build one. `encode` answers
+  `Unsupported` for a table with one, and the spec has no bytes for it.
+
+**Proved**: that none of this traps or loops, and that a message written by `encode` is read back as before, which no
+contract had to change for. `functions` has the one new contract, that it accepts when there are no methods. What the
+new code reads isn't proved; the cases of `candid_demo` and the conformance vectors test it.
+
+Eleven faults planted in it, one at a time, are each caught by those cases, and the code with another comment passes: a
+`oneway` function with a result taken; `composite_query` refused; names in any order, or two equal ones, or not UTF-8,
+taken; the methods' types not checked, or a service taken for one; a service not read as a principal; a function
+without its name; a later type's bytes left; and code -24 taken for a later type. The vectors catch seven of them.
+
+## Contracts for the proofs of a canister
+
+What the ledger's proof asks of this crate beside the round trip. Only contracts and proofs: no code changed.
+
+| On | Ensures |
+|---|---|
+| `Types::record`, `Types::variant` | the new fields are `sorted` of the ones given: in the order of their ids, equal ids in the order they came in |
+| every builder of `Values`, and `record_named`'s `Ok` | the node is below 2^64 - 1, which `Fills` asks of a value |
+| `position`, `Values::new`, `Error::text` | what they give: the field, no values, `error_text` |
+
+- `sorted` computes on closed lists, so a caller can look up a field of its own table by `refl`. `proofs/Order.antt`
+  proves that the loops of `add_fields` give it: a field that moves down past larger ids is `insert`.
+- The node's bound needs no check in the code. `Vec`'s length has a bound by its items' size, and the prover knows it
+  after the `push`.
+- Another crate's proofs can't import `proofs/`, so the lemmas about `enc`, `Readable` and `Tabled` are now in
+  `lemmas/`, imported as `Rattle.candid.specs.Lemmas.Tables` and so on. `Distinct.antt` is new there: `nodup` fields are
+  `Distinct`.
+
+Refused, one at a time: a sort that swaps equal ids too; an `insert` that puts a field before those of its id; another
+text for an error; a bound of 1,000 on the nodes.
+
 ## Checks
 
 No contract or proof changes a module: at each step the ledger's module over `candid.unproved` was the same bytes, on
 the default path and the plain one. Proving the crate total (S4a) changed code: a transfer of the ledger then took about
 4,700 instructions fewer, and its module was 200 bytes larger.
 
+`../vectors.sh` reads the messages of the conformance vectors in Candid's repository with this decoder, 8,746 of
+11,388, in 11 s. No message is read as another value than the vector's, and none is read that has to be refused. The
+others ask for a `func`, a `service` or a type of a later version. `../vectors-expected.txt` has the counts. The decoder
+refuses 136 messages that Candid reads: with a float where one is expected (116); with a number that takes more than 64
+bits, or more bytes than those need (19); and one that reaches the depth limit before it fails to fit an `opt`. Before
+the types below were read it refused 188 more.
+
 On this branch, with each stage's wall time: the proofs pass (20 s); `bazel test //tools/wasm/...` 305 pass; then at the
-same time `tests/check.sh` 392 ok (23 s) and `canisters/check.sh` 1310 ok (58 s).
+same time `tests/check.sh` 392 ok (23 s) and `canisters/check.sh` 1422 ok (62 s).
 
 The demo's modules before `wasm-opt`, by the changes of the code:
 
@@ -467,3 +527,4 @@ The demo's modules before `wasm-opt`, by the changes of the code:
 | a list at `vec nat8` refused | 306,446 | 265,203 |
 | the table checked | 307,226 | 265,584 |
 | three more cases in the demo itself | 308,362 | 266,672 |
+| `func`, `service` and later types skipped, and the demo's `who` | 322,299 | 273,996 |

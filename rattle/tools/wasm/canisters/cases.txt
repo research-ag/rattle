@@ -195,7 +195,7 @@ memory pi max 6000000
 
 # candid_demo: Candid calls, given and expected in Candid's text form; malformed messages in hexadecimal.
 # The messages of hexadecimal arguments, from the 13th on: trailing bytes, a text that isn't UTF-8, a text cut short,
-# an index out of the table, a func type, an extra argument of a type opt T = opt T nested 70 deep, and an extra
+# an index out of the table, a func type cut short, an extra argument of a type opt T = opt T nested 70 deep, and an extra
 # argument of vec null that claims 1,000,000 items.
 install cd candid_demo -
 query cd greet ("Ada") reply ("Hello, Ada!")
@@ -211,7 +211,7 @@ query cd greet 4449444c00017103416461ff reject 4 candid: bytes after the last ar
 query cd greet 4449444c0001710341ff61 reject 4 candid: a text that isn't UTF-8
 query cd greet 4449444c000171054164 reject 4 candid: the message ends too early
 query cd greet 4449444c016e050171 reject 4 candid: a malformed type
-query cd greet 4449444c016a reject 4 candid: an unsupported type
+query cd greet 4449444c016a reject 4 candid: the message ends too early
 query cd greet 4449444c016e00027100034164610101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010100 reject 4 candid: types nest too deep
 query cd greet 4449444c016d7f02710003416461c0843d reject 4 candid: too many values
 query cd add (1 : nat, 2 : nat) reply (3 : nat)
@@ -252,6 +252,41 @@ query cd profile (record { name = "Ev"; age = 40 : nat8; tags = vec {} : vec tex
 query cd endless (null) reply (false)
 query cd endless (opt opt null) reply (true)
 query cd endless (true) reject 4 candid: types nest too deep
+query cd who (principal "aaaaa-aa") reply (opt principal "aaaaa-aa")
+query cd who (null) reply (null : opt principal)
+# Types that the library has no values of, `func`, `service` and those of a later version of Candid: the table's are
+# read, the values skipped. In turn: a func, a service (a method's type may come later in the table) and a later type
+# that nothing uses; the other two annotations; a value of a later type. Malformed: two annotations, a oneway function
+# with a result, an annotation 4, a service's names out of order (three), a method that isn't a function (three) or is out
+# of the table, a name that isn't UTF-8, a code of a primitive. Values: a service and a function by an opaque
+# reference, the function's service by one, a principal of 30 bytes, a method's name that isn't UTF-8, a later type's
+# value cut short. Last, at `opt principal`: a service gives its principal, a function or a later type `null`.
+query cd greet ("Ada", service "aaaaa-aa", func "aaaaa-aa".raw_rand) reply ("Hello, Ada!")
+query cd greet 4449444c046a02717d017d010169030161000261620301620067030102036a000000017103416461 reply ("Hello, Ada!")
+query cd greet 4449444c026a000001026a00000103017103416461 reply ("Hello, Ada!")
+query cd greet 4449444c016703010203027100034164610201aabb reply ("Hello, Ada!")
+query cd greet 4449444c016a017100020202017103416461 reject 4 candid: a malformed type
+query cd greet 4449444c016a0171017d0102017103416461 reject 4 candid: a malformed type
+query cd greet 4449444c016a00000104017103416461 reject 4 candid: a malformed type
+query cd greet 4449444c0269020162010161016a000000017103416461 reject 4 candid: a malformed type
+query cd greet 4449444c0269020161010161016a000000017103416461 reject 4 candid: a malformed type
+query cd greet 4449444c026902026162010161016a000000017103416461 reject 4 candid: a malformed type
+query cd greet 4449444c016901016100017103416461 reject 4 candid: a malformed type
+query cd greet 4449444c0269010161016e7d017103416461 reject 4 candid: a malformed type
+query cd greet 4449444c01690101617d017103416461 reject 4 candid: a malformed type
+query cd greet 4449444c016901016107017103416461 reject 4 candid: a malformed type
+query cd greet 4449444c02690101ff016a000000017103416461 reject 4 candid: a text that isn't UTF-8
+query cd greet 4449444c016800017103416461 reject 4 candid: a malformed type
+query cd greet 4449444c0169000271000341646100 reject 4 candid: a malformed value
+query cd greet 4449444c016a0000000271000341646100 reject 4 candid: a malformed value
+query cd greet 4449444c016a000000027100034164610100 reject 4 candid: a malformed value
+query cd greet 4449444c01690002710003416461011e070707070707070707070707070707070707070707070707070707070707 reject 4 candid: a malformed value
+query cd greet 4449444c016a0000000271000341646101010001ff reject 4 candid: a text that isn't UTF-8
+query cd greet 4449444c016700027100034164610500aa reject 4 candid: the message ends too early
+query cd who 4449444c01690001000100 reply (opt principal "aaaaa-aa")
+query cd who 4449444c026e0169000100010100 reply (opt principal "aaaaa-aa")
+query cd who 4449444c026e016a000000010001010100016d reply (null : opt principal)
+query cd who 4449444c026e0162000100010100aa reply (null : opt principal)
 update cd bump (5 : nat64) reply (5 : nat64)
 update cd bump (7 : nat64) reply (12 : nat64)
 query cd count () reply (12 : nat64)
@@ -539,6 +574,85 @@ install um upgrade_mark -
 update um set 0700000000000000 reply 0700000000000000
 upgrade um upgrade_mark -
 query um get - reply 2a00000000000000
+
+# kept and kept_b: two modules written by hand that have the section that the system asks of a module that keeps
+# its memory across an upgrade (step 0 of the upgrades); kept_b also has a start function. `get` replies the counter,
+# `version` the module's letter, a or b, and `hooks` three counts of one byte each: the runs of canister_pre_upgrade,
+# of canister_post_upgrade and of the start function. `status` tells which module the canister runs.
+install k kept -
+status k module kept
+update k inc - reply 0b00000000000000
+query k version - reply 61
+query k hooks - reply 000000
+# The installed module has the section, so the system refuses an upgrade that doesn't say what becomes of the memory.
+upgrade k kept_b - refused Missing upgrade option
+upgrade k kept_b - refused *
+upgrade k kept_b - skip_pre_upgrade refused Missing upgrade option
+status k module kept
+query k hooks - reply 000000
+# keep: the new module finds the counter, and the count that the old module's pre_upgrade made; its start function
+# and its post_upgrade run.
+upgrade k kept_b - keep
+status k module kept_b
+query k version - reply 62
+query k get - reply 0b00000000000000
+query k hooks - reply 010101
+# Back to the module without a start function: the counts stay, and two of them go on.
+upgrade k kept - keep
+status k module kept
+query k version - reply 61
+query k get - reply 0b00000000000000
+query k hooks - reply 020201
+# keep with skip_pre_upgrade: pre_upgrade's count stays at 2.
+upgrade k kept_b - keep skip_pre_upgrade
+query k hooks - reply 020302
+# With an argument post_upgrade traps, after it has counted its run and after pre_upgrade and the start function have
+# counted theirs: the upgrade is refused, and the canister keeps its module and its memory, without those counts.
+upgrade k kept 00 keep refused post_upgrade: asked to trap
+status k module kept_b
+query k hooks - reply 020302
+# kept_b's start function traps when the counter that it finds is 13: it sees the kept memory, and can refuse it.
+update k inc - reply 0c00000000000000
+update k inc - reply 0d00000000000000
+upgrade k kept_b - keep refused start: the counter is 13
+upgrade k kept_b - keep refused *
+status k module kept_b
+query k get - reply 0d00000000000000
+query k hooks - reply 020302
+update k inc - reply 0e00000000000000
+upgrade k kept_b - keep
+query k hooks - reply 030403
+# replace: the memory is new. canister_init doesn't run, so the counter is 0; pre_upgrade's count went with the
+# old memory, and the start function and post_upgrade each counted one run in the new one.
+upgrade k kept_b - replace
+status k module kept_b
+query k get - reply 0000000000000000
+query k hooks - reply 000101
+# keep is refused when the new module doesn't have the section; replace installs it.
+upgrade k handmade - keep refused Invalid upgrade option
+upgrade k handmade - keep refused *
+status k module kept_b
+upgrade k handmade - replace
+status k module handmade
+query k greet - reply 68656c6c6f
+update k inc - reply 0100000000000000
+# The system asks the section of the new module only: with keep it hands handmade's memory to kept, which finds
+# handmade's counter where its own is. handmade has no pre_upgrade, and kept no start function.
+upgrade k kept - keep
+status k module kept
+query k get - reply 0100000000000000
+query k hooks - reply 000100
+# A canister whose module doesn't have the section: without a word, an upgrade to kept gives it a new memory; keep
+# for a module without the section is refused here too.
+install kh handmade -
+update kh inc - reply 0b00000000000000
+upgrade kh handmade - keep refused Invalid upgrade option
+status kh module handmade
+query kh get - reply 0b00000000000000
+upgrade kh kept -
+status kh module kept
+query kh get - reply 0000000000000000
+query kh hooks - reply 000100
 
 # context stays the last section: all cases share one PocketIC, and this section moves its clock on by more than a
 # day, so a section after it that writes times relative to the runner's start would find them out of date. A new

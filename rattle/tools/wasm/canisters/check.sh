@@ -6,11 +6,12 @@
 # `canister`, which runs the compiler's MIR optimizer, after `wasm-opt -O3 --optimize-instructions`. Then the same
 # module without wasm-opt, marked ` (no wasm-opt)`, and the module of `canister-plain`, without the MIR optimizer,
 # before and after wasm-opt, marked ` (plain)` and ` (plain, wasm-opt)`. In each build every module is valid and every
-# case of cases.txt passes in PocketIC; the hand-written module is in each, after wasm-opt in the two builds that have
-# it. Two runs of each command give the built bytes, the dumps start as they should, and the replies of the two paths
-# are the same. Run it from `rattle/`, with `POCKET_IC_BIN` naming the PocketIC server. It runs outside Bazel's sandbox,
-# so that it finds wasm-tools, wasm-opt, Cargo and the server. The runner's build output goes to `CARGO_TARGET_DIR`,
-# which is outside the repository: `~/.cache/rattle-wasm-runner` if it isn't set.
+# case of cases.txt passes in PocketIC; the hand-written modules are in each, after wasm-opt in the two builds that
+# have it. Two runs of each command give the built bytes, the dumps start as they should, and the replies of the two
+# paths are the same. The runner fails each case of wrong-cases.txt that is wrong, with the output of
+# wrong-expected.txt. Run it from `rattle/`, with `POCKET_IC_BIN` naming the PocketIC server. It runs outside Bazel's
+# sandbox, so that it finds wasm-tools, wasm-opt, Cargo and the server. The runner's build output goes to
+# `CARGO_TARGET_DIR`, which is outside the repository: `~/.cache/rattle-wasm-runner` if it isn't set.
 
 set -uo pipefail
 
@@ -31,6 +32,8 @@ here=tools/wasm/canisters
 WASM_OPT_FLAGS=(-O3 --optimize-instructions --enable-memory64 --enable-bulk-memory)
 # The canisters that the tool builds, in the order of cases.txt.
 canisters=(hello echo counter library chain buffer journal buffer_heap journal_heap pool sorts context candid_demo icrc1_ledger upgrade_trap upgrade_mark upgrade_guard)
+# The modules written by hand, as text: `handmade`, and two that keep their memory across an upgrade.
+handwritten=(handmade kept kept_b)
 export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$HOME/.cache/rattle-wasm-runner}
 bazel build //tools/wasm:mir_to_wasm //tools/wasm/canisters:all || exit 1
 cargo build --quiet --release --manifest-path "$here/runner/Cargo.toml" || exit 1
@@ -53,19 +56,21 @@ for name in "${canisters[@]}"; do
     fi
   done
 done
-if wasm-tools parse "$here/handmade.wat" -o "$scratch/handmade.wasm"; then
-  cp "$scratch/handmade.wasm" "$scratch/default/handmade.wasm"
-  cp "$scratch/handmade.wasm" "$scratch/plain/handmade.wasm"
-else
-  echo "FAILED: can't make handmade.wasm"
-  failed=1
-fi
+for name in "${handwritten[@]}"; do
+  if wasm-tools parse "$here/$name.wat" -o "$scratch/$name.wasm"; then
+    cp "$scratch/$name.wasm" "$scratch/default/$name.wasm"
+    cp "$scratch/$name.wasm" "$scratch/plain/$name.wasm"
+  else
+    echo "FAILED: can't make $name.wasm"
+    failed=1
+  fi
+done
 
 # optimise FROM TO MARK: each module of FROM after `wasm-opt`.
 optimise() {
   local from=$1 to=$2 mark=$3
   mkdir "$to"
-  for name in handmade "${canisters[@]}"; do
+  for name in "${handwritten[@]}" "${canisters[@]}"; do
     if ! wasm-opt "${WASM_OPT_FLAGS[@]}" "$from/$name.wasm" -o "$to/$name.wasm" \
       2> "$scratch/errors"; then
       echo "FAILED valid ($name$mark): wasm-opt refused it: $(head -n 1 "$scratch/errors")"
@@ -83,7 +88,7 @@ optimise "$scratch/plain" "$scratch/plain-opt" ", plain, wasm-opt"
 # and are printed with ` (MARK)` at their ends.
 run_build() {
   local dir=$1 mark=$2 cases=$3
-  for name in handmade "${canisters[@]}"; do
+  for name in "${handwritten[@]}" "${canisters[@]}"; do
     if [ ! -f "$dir/$name.wasm" ]; then
       echo "FAILED valid ($name${mark:+, $mark}): the module $name.wasm is not there"
       failed=1
@@ -122,6 +127,18 @@ run_build "$scratch/release" "" "$scratch/cases-release"
 
 # The default path without wasm-opt.
 run_build "$scratch/default" "no wasm-opt" "$scratch/cases-default"
+
+# The runner fails a case that is wrong, and says what came instead: the output for wrong-cases.txt is that of
+# wrong-expected.txt, with HASH for each hash of a module, which changes with the tool that wrote the module.
+"$CARGO_TARGET_DIR/release/runner" "$here/wrong-cases.txt" "$scratch/default" > "$scratch/wrong"
+status=$?
+sed -E -i 's/[0-9a-f]{64}/HASH/g' "$scratch/wrong"
+if [ $status = 1 ] && diff "$here/wrong-expected.txt" "$scratch/wrong" > "$scratch/diff"; then
+  echo "ok wrong cases fail"
+else
+  echo "FAILED wrong cases fail: status $status, $(head -n 4 "$scratch/diff" | tr '\n' '|')"
+  failed=1
+fi
 
 # The same input gives the same bytes: on the default path for each canister, and on the plain path for counter.
 for name in "${canisters[@]}"; do

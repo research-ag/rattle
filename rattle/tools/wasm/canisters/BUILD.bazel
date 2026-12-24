@@ -196,6 +196,26 @@ rattle_library(
     ],
 )
 
+# The canister of `vectors.sh`, which reads Candid's conformance vectors. It isn't in `check.sh`.
+rattle_library(
+    name = "candid_vectors",
+    srcs = ["candid_vectors.rt"],
+    const_eval = True,
+    proved = False,
+    root = "candid_vectors.rt",
+    deps = [
+        ":candid",
+        ":ic0",
+        "//library/alloc",
+        "//library/heap",
+    ],
+)
+
+canister_module(
+    name = "candid_vectors_wasm",
+    canister = ":candid_vectors",
+)
+
 # An ICRC-1 ledger, with Candid.
 rattle_library(
     name = "icrc1_ledger",

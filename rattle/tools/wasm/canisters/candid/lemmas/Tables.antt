@@ -10,7 +10,7 @@ from std.Path use ap, subst, sym, ◌∙◌
 from native.List use get_elem?, get_or, drop-drop, drop_left, set, take-length, take_left
 from std.List use append-nil, append_assoc
 from native.Decide use dec_lt
-from Rattle.candid.crate.proofs.Leb use drop-cons, length-uleb-large, length-uleb-small, room-at
+from Rattle.candid.specs.Lemmas.Leb use drop-cons, length-uleb-large, length-uleb-small, room-at
 from Rattle.candid.specs use fits64, Grows, enc, enc_items, is_byte, enc_rest, enc_value, fits, fixed_int, fixed_nat, le, piece, prim_bytes, sleb, uleb, field_at, item_of, join, node_at, shape, utf8
 from RattleIntegers.Integer use modulo, negsuc, pos, ℤ
 from Rattle.candid.types use Entry, Error, Field, Shape, Types, Value, Values, «Type»
@@ -835,6 +835,7 @@ shape-at-record types i f c h = go (get_elem? types.entries i) refl
     go (Some (Entry.Opt t)) e = absurd (cc (rw e at h))
     go (Some (Entry.Vec t)) e = absurd (cc (rw e at h))
     go (Some (Entry.Variant f2 c2)) e = absurd (cc (rw e at h))
+    go (Some (Entry.Foreign k)) e = absurd (cc (rw e at h))
 
 -- A record's shape comes from an entry of the table.
 pub shape-record : (types : Types) (ty : «Type») (f c : ℕ) → shape types ty ≡ Ok (Shape.Record f c)
@@ -854,6 +855,7 @@ shape-at-variant types i f c h = go (get_elem? types.entries i) refl
     go (Some (Entry.Opt t)) e = absurd (cc (rw e at h))
     go (Some (Entry.Vec t)) e = absurd (cc (rw e at h))
     go (Some (Entry.Record f2 c2)) e = absurd (cc (rw e at h))
+    go (Some (Entry.Foreign k)) e = absurd (cc (rw e at h))
 
 -- A variant's shape comes from an entry of the table.
 pub shape-variant : (types : Types) (ty : «Type») (f c : ℕ) → shape types ty ≡ Ok (Shape.Variant f c)
