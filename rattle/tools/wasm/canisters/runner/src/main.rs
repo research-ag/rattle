@@ -346,7 +346,8 @@ fn texts_like_wildcard(value: &candid::IDLValue) -> usize {
 }
 
 /// Whether a value fits a pattern: `$ANY` fits any value, and otherwise the two have the same shape, labels and
-/// values.
+/// values. A pattern that has parts is compared part by part and never printed: `candid` prints a `vec` that starts
+/// with a `nat8` as a blob, and panics at an element that is something else, such as a `$ANY`.
 fn fits(pattern: &candid::IDLValue, value: &candid::IDLValue) -> bool {
     use candid::IDLValue::*;
     use candid::types::value::VariantValue;
@@ -355,6 +356,10 @@ fn fits(pattern: &candid::IDLValue, value: &candid::IDLValue) -> bool {
         (Opt(pattern), Opt(value)) => fits(pattern, value),
         (Vec(patterns), Vec(values)) => {
             patterns.len() == values.len() && patterns.iter().zip(values.iter()).all(|(p, v)| fits(p, v))
+        }
+        // A reply's `vec nat8` is decoded to a blob.
+        (Vec(patterns), Blob(bytes)) => {
+            patterns.len() == bytes.len() && patterns.iter().zip(bytes.iter()).all(|(p, byte)| fits(p, &Nat8(*byte)))
         }
         (Record(patterns), Record(values)) => {
             patterns.len() == values.len()
@@ -370,21 +375,33 @@ fn fits(pattern: &candid::IDLValue, value: &candid::IDLValue) -> bool {
             let typed = pattern.annotate_type(true, &candid::TypeEnv::new(), &value.value_ty());
             typed.is_ok_and(|typed| typed.to_string() == value.to_string())
         }
+        // A pattern that has parts, against a value of another kind.
+        (Opt(_) | Vec(_) | Record(_) | Variant(_), _) => false,
         (pattern, value) => pattern.to_string() == value.to_string(),
     }
 }
 
 /// The words of a line, split at single spaces, but a word that starts with `(` runs to the `)` that closes it,
-/// outside quotes.
+/// outside quotes. What follows that `)` without a space is the next word.
 fn words(line: &str) -> Vec<&str> {
     let mut words = Vec::new();
-    let mut start = 0;
-    while start <= line.len() {
+    let mut next = Some(0);
+    while let Some(start) = next {
         let end = word_end(line, start);
         words.push(&line[start..end]);
-        start = end + 1;
+        next = next_start(line, end);
     }
     words
+}
+
+/// Where the word after the one that ends at `end` starts: after one space, or at once if no space is there. `None`
+/// at the end of the line.
+fn next_start(line: &str, end: usize) -> Option<usize> {
+    match line[end..].chars().next() {
+        None => None,
+        Some(' ') => Some(end + 1),
+        Some(_) => Some(end),
+    }
 }
 
 /// Where the word that starts at `start` ends.
@@ -425,12 +442,12 @@ fn word_end(line: &str, start: usize) -> usize {
 fn reject_text(line: &str) -> &str {
     let mut start = 0;
     for _ in 0..6 {
-        if start > line.len() {
-            return "";
+        match next_start(line, word_end(line, start)) {
+            Some(next) => start = next,
+            None => return "",
         }
-        start = word_end(line, start) + 1;
     }
-    if start > line.len() { "" } else { &line[start..] }
+    &line[start..]
 }
 
 /// Candid's text form of the values that these bytes encode.
@@ -463,11 +480,31 @@ fn plain(value: &candid::IDLValue) -> candid::IDLValue {
     }
 }
 
+/// Whether a value has a `vec` that starts with a `nat8` and has an element that is none: `candid` panics when it
+/// prints one. No reply has one.
+fn has_broken_blob(value: &candid::IDLValue) -> bool {
+    use candid::IDLValue::*;
+    match value {
+        Opt(inner) => has_broken_blob(inner),
+        Vec(items) => {
+            let starts = matches!(items.first(), Some(Nat8(_)));
+            starts && items.iter().any(|item| !matches!(item, Nat8(_))) || items.iter().any(has_broken_blob)
+        }
+        Record(fields) => fields.iter().any(|field| has_broken_blob(&field.val)),
+        Variant(variant) => has_broken_blob(&variant.0.val),
+        _ => false,
+    }
+}
+
 /// Candid's text form of these values as a decoder prints them, without encoding them: a field's name becomes its
 /// id, and a record's fields are in the order of their ids. Encoding takes each value's type from the value alone, so
-/// that a `vec` of variants of different cases has no type; this form doesn't need one.
+/// that a `vec` of variants of different cases has no type; this form doesn't need one. A `vec` that `candid` can't
+/// print is refused.
 fn named(text: &str) -> Result<String, String> {
     let args = candid_parser::parse_idl_args(text).map_err(|error| format!("{text} is not Candid: {error}"))?;
+    if args.args.iter().any(has_broken_blob) {
+        return Err(format!("{text} has a vec that starts with a nat8 and has an element that is none"));
+    }
     Ok(candid::IDLArgs::new(&args.args.iter().map(plain).collect::<Vec<_>>()).to_string())
 }
 
@@ -627,6 +664,45 @@ mod tests {
     }
 
     #[test]
+    fn a_vec_pattern_fits_a_blob_byte_by_byte() {
+        let ab = bytes(r#"(blob "ab")"#).unwrap();
+        for pattern in ["(vec { $ANY; $ANY })", "(vec { 97 : nat8; $ANY })", "(vec { $ANY; 98 : nat8 })", "(vec { 97; $ANY })"] {
+            assert!(matches_pattern(pattern, &ab).unwrap(), "{pattern}");
+        }
+        for pattern in ["(vec { $ANY })", "(vec { $ANY; $ANY; $ANY })", "(vec { 98 : nat8; $ANY })", "(vec { \"a\"; $ANY })"] {
+            assert!(!matches_pattern(pattern, &ab).unwrap(), "{pattern}");
+        }
+        let reply = bytes(r#"(record { a = blob "ab"; b = 1 : nat })"#).unwrap();
+        assert!(matches_pattern("(record { a = vec { $ANY; 98 : nat8 }; b = 1 : nat })", &reply).unwrap());
+        assert!(!matches_pattern("(record { a = vec { $ANY; 99 : nat8 }; b = 1 : nat })", &reply).unwrap());
+        // A blob in the pattern, and bytes written as a `vec`, fit the blob beside a `$ANY`.
+        let reply = bytes(r#"(blob "ab", 1 : nat)"#).unwrap();
+        assert!(matches_pattern(r#"(blob "ab", $ANY)"#, &reply).unwrap());
+        assert!(matches_pattern("(vec { 97 : nat8; 98 : nat8 }, $ANY)", &reply).unwrap());
+    }
+
+    #[test]
+    fn a_vec_of_a_byte_and_something_else_is_never_printed() {
+        // `candid` panics when it prints such a `vec`. Against a value of any other kind the pattern doesn't fit.
+        let values = [
+            "(\"ab\")", "(1 : nat)", "(97 : nat8)", "(null)", "(opt 1)", "(vec {})", "(vec { 1 : nat; 2 : nat })",
+            "(record { a = 1 })", "(variant { A })", "(principal \"aaaaa-aa\")", "(true)",
+        ];
+        for value in values {
+            let reply = bytes(value).unwrap();
+            assert!(!matches_pattern("(vec { 97 : nat8; $ANY })", &reply).unwrap(), "{value}");
+            assert!(!matches_pattern("(opt vec { 97 : nat8; $ANY })", &reply).unwrap(), "{value}");
+            assert!(!matches_pattern("(record { a = vec { 97 : nat8; $ANY } })", &reply).unwrap(), "{value}");
+            assert!(!matches_pattern("(variant { A = vec { 97 : nat8; $ANY } })", &reply).unwrap(), "{value}");
+        }
+        // Without a `$ANY` the pattern is printed, so it is refused.
+        for text in [r#"(vec { 97 : nat8; "x" })"#, r#"(record { a = opt vec { 97 : nat8; 98 } })"#] {
+            assert!(named(text).unwrap_err().contains("starts with a nat8"), "{text}");
+        }
+        assert_eq!(named("(vec { 97 : nat8; 98 : nat8 })").unwrap(), "(blob \"ab\")");
+    }
+
+    #[test]
     fn untyped_number_takes_the_type_of_the_reply() {
         let pattern = "(record { a = 5; b = $ANY })";
         for typed in ["5 : nat", "5 : int", "5 : nat8", "5 : int64"] {
@@ -645,6 +721,22 @@ mod tests {
             "query", "c", "f", "(record { a = \"x y\" })", "reply", "(1 : nat)"
         ]);
         assert_eq!(words("query c f 00 reply -"), ["query", "c", "f", "00", "reply", "-"]);
+    }
+
+    #[test]
+    fn what_follows_a_closed_word_starts_the_next() {
+        // Only a space is skipped between words: nothing panics and nothing is lost.
+        let line = "query c f - reject 5 (x)é";
+        assert_eq!(words(line), ["query", "c", "f", "-", "reject", "5", "(x)", "é"]);
+        assert_eq!(reject_text(line), "(x)é");
+        let line = "query c f (x)é reject 4 y";
+        assert_eq!(words(line), ["query", "c", "f", "(x)", "é", "reject", "4", "y"]);
+        assert_eq!(reject_text(line), "4 y");
+        let line = "query c f (x)y reply (1 : nat)";
+        assert_eq!(words(line), ["query", "c", "f", "(x)", "y", "reply", "(1 : nat)"]);
+        // Two spaces have an empty word between them, and a space at the end has one after it, as before.
+        assert_eq!(words("a  b "), ["a", "", "b", ""]);
+        assert_eq!(words(""), [""]);
     }
 
     #[test]

@@ -836,9 +836,10 @@ it is by decision; this is what holds.
 
 - Each transfer with a `created_at_time` that succeeds adds one record: its identity, its time and its index. A
   transfer without one adds none.
-- Records out of the window are dropped only by a later transfer with a `created_at_time`, which drops them from the
-  oldest first before it looks for a duplicate. Nothing else drops them, so a ledger that then sees only transfers
-  without one, or none, keeps them, out of the window or not.
+- Records out of the window are dropped only by a later transfer with a `created_at_time` that succeeds. It looks for
+  a duplicate first, and drops them, the oldest first, only once it is carried out, just before it adds its own record.
+  A refused transfer, a duplicate included, drops none, and nothing else does, so a ledger that then sees only refused
+  transfers, transfers without a time, or none, keeps them, out of the window or not.
 - How many are in the window at once is bounded by nothing but the number of transfers made over it: a record's time
   may be from `WINDOW + DRIFT` before the ledger's time to `DRIFT` after it, 24 hours and 2 minutes. What a record
   costs its caller depends on the transfer: one from a plain transfer costs the fee, so with a fee of 0 it is free and
@@ -865,6 +866,21 @@ outside Candid's text form. The text is a NUL character then `$ANY`, which no ca
 and a case that wants it can write it another way. A pattern without `$ANY` is compared as written, so there the text
 is an ordinary one. Tests: CodeRabbit's case, the `\u{0}` spelling, one inside a record, the label and blob corners,
 a `$ANY` in a field name's place alone, and the wildcard tests as before.
+
+## The runner: bytes in a pattern, and what follows a word (pull request 13's review)
+
+**A `vec` pattern and a blob.** A reply's `vec nat8` is decoded to a blob, and `fits` had no rule for a `vec` pattern
+against one: `(vec { $ANY; $ANY })` did not fit `(blob "ab")`. It now fits byte by byte. `(vec { 97 : nat8; $ANY })`
+even stopped the runner: `fits` compared the two as printed, and `candid` prints a `vec` that starts with a `nat8` as a
+blob and panics at an element that is something else. A pattern that has parts (`opt`, `vec`, `record`, `variant`) is
+now never printed; against a value of another kind it doesn't fit. A pattern without `$ANY` is compared as printed, so
+there a `vec` that starts with a `nat8` and has an element that is none is refused with an error. No reply has one.
+
+**What follows a word.** `words` and `reject_text` skipped the byte after a word without looking at it. After a `)`
+that need not be a space: `(x)é` panicked, and the `y` of `(x)y` was lost. Now only a space is skipped, and anything
+else starts the next word. The line is split there, not refused, because the text of a `reject` may have it:
+`query c f - reject 5 (x)é` expects the text `(x)é`. Elsewhere the extra word usually makes a line that is no case,
+which fails: `query c f (x)y reply (1 : nat)`.
 
 ## The encoder's refusals, held by tests
 
