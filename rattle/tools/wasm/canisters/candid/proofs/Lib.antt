@@ -37,18 +37,21 @@ from Rattle.candid.crate.needs use impl-Values-get-returns-goal, impl-Types-shap
     impl-Types-field_at-returns-goal, impl-Types-field_at-returns-in-None-goal, impl-Values-item-returns-goal
 from Rattle.candid.crate.proofs.Tables use enc_rest-step, enc_rest-zero, item_of-cases, item_of-items, shape-cases
 from Rattle.candid.crate.needs use put_value-loop-k-in-Record-preserved-goal, put_value-returns-clause-writes-goal
-from Rattle.candid.crate.proofs.Tables use enc-absent, enc-blob, enc-present, enc-principal, enc-step, matches
+from Rattle.candid.crate.proofs.Tables use enc-absent, enc-blob, enc-present, enc-principal, enc-step, fixed-int-of, fixed-nat-of, matches, prim-back, prim-bs, prim-enc, prim-int, prim-nat
 from Rattle.candid.specs use bytes_of, enc_value, shape
 from Rattle.candid.crate.needs use impl-Types-find-returns-in-None-clause-finds-goal,
     impl-Types-find-returns-then-id-id-clause-finds-goal, impl-Types-find-returns-in-None-2-clause-finds-goal
 from Rattle.candid.crate.proofs.Tables use field_at-in, field_at-of-get
 from native.Decide use dec_lt
 from Rattle.candid.crate.needs use impl-Decoder-primitive_value-returns-then-byte-ne1-clause-principal-goal, impl-Decoder-primitive_value-returns-in_err-count-2-clause-principal-goal, impl-Decoder-primitive_value-returns-then-count-gt29-clause-principal-goal, impl-Decoder-primitive_value-returns-in_err-start-2-clause-principal-goal, impl-Decoder-primitive_value-returns-in_err-bytes-2-clause-principal-goal,
-    impl-Decoder-primitive_value-returns-clause-principal-goal
+    impl-Decoder-primitive_value-returns-clause-principal-goal, impl-Decoder-primitive_value-returns-clause-prim-goal,
+    impl-Decoder-primitive_value-returns-in_err-raw-clause-prim-goal
+from Rattle.candid.crate.proofs.Tables use cond-bit, fits-64, ltb-lt, prim-null-inv, prim-bool-inv, prim-nat-inv, prim-int-inv, prim-Nat8-inv, prim-Nat16-inv,
+    prim-Nat32-inv, prim-Nat64-inv, prim-Int8-inv, prim-Int16-inv, prim-Int32-inv, prim-Int64-inv
 from Rattle.candid.crate.proofs.Tables use get-last, principal-wire
 from Rattle.candid.crate.needs use impl-Decoder-attempt-returns-clause-reads-goal
 from Rattle.candid.crate.proofs.Tables use enc-grows, grows-node, grows-trans, node-last
-from Rattle.candid.specs use present
+from Rattle.candid.specs use le, present
 from Rattle.candid.crate.needs use impl-Decoder-decode_opt-returns-clause-reads-goal
 from Rattle.candid.crate.proofs.Tables use matches-opt
 from Rattle.candid.crate.needs use impl-Decoder-decode-returns-in_err-count-clause-reads-goal, impl-Decoder-decode-returns-then-count-budget-clause-reads-goal, impl-Decoder-decode-returns-in_err-start-clause-reads-goal, impl-Decoder-decode-returns-in_err-bytes-clause-reads-goal, impl-Decoder-decode-returns-then-count-eq0-clause-reads-goal
@@ -128,6 +131,10 @@ from Rattle.candid.specs use item_of
 
 pub mod Leb
 pub mod Sleb
+pub mod Fixed
+from Rattle.core.specs.Numbers.Int use signed
+from RattleGenerated.Prelude use bit_and
+from Rattle.candid.crate.proofs.Fixed use le-low1, le-low2, le-low4, le-low8, sext8, sext16, sext32, sext64
 pub mod Tables
 pub mod Header
 pub mod Sort
@@ -599,21 +606,92 @@ put_value-returns-clause-writes known bs cost h =
     let m = matches _ types values node (Ok sh) v (bs, cost) h1 in
     elim known.after-match.branch [
       inl way ↦ absurd (grind (m, way.in-Primitive.is, way.in-Reserved.is))
-    | inr (inl way) ↦ absurd (grind (m, way.in-Null-2.is))
-    | inr (inr (inl way)) ↦ absurd (grind (m, way.in-Bool-2.is))
-    | inr (inr (inr (inl way))) ↦ absurd (grind (m, way.in-Nat-2.is))
-    | inr (inr (inr (inr (inl way)))) ↦ absurd (grind (m, way.in-Int-2.is))
+    | inr (inl way) ↦
+        let pb = prim-bs (λ t n. enc (64 - depth) types t values n) types values node «Type».Null Value.Null [] bs cost refl
+          (rw (way.in-Primitive.is, way.in-Null.is, way.in-Null-2.is) at h1) in
+        (grind (way.value-is), grind (pb.0, append-nil))
+    | inr (inr (inl way)) ↦
+        let b = way.in-Bool-2.field-0 in
+        let pb = prim-bs (λ t n. enc (64 - depth) types t values n) types values node «Type».Bool (Value.Bool b)
+          [ cond b 1 0 ] bs cost refl (rw (way.in-Primitive.is, way.in-Bool.is, way.in-Bool-2.is) at h1) in
+        (grind (way.value-is), grind (pb.0, way.if-b.value))
+    | inr (inr (inr (inl way))) ↦
+        let n = way.in-Nat-2.field-0 in
+        let pk = prim-back (λ t n. enc (64 - depth) types t values n) types values node «Type».Nat (Value.Nat n) bs cost
+          (λ e. cc e) (rw (way.in-Primitive.is, way.in-Nat.is, way.in-Nat-2.is) at h1) in
+        (grind (way.value-is), grind (prim-nat n bs pk.0))
+    | inr (inr (inr (inr (inl way)))) ↦
+        let z = way.in-Int-2.field-0 in
+        let pk = prim-back (λ t n. enc (64 - depth) types t values n) types values node «Type».Int (Value.Int z) bs cost
+          (λ e. cc e) (rw (way.in-Primitive.is, way.in-Int.is, way.in-Int-2.is) at h1) in
+        (grind (way.value-is), grind (prim-int z bs pk.0))
     | inr (inr (inr (inr (inr (inl way))))) ↦ elim way.after-match-3.branch [
-          inl x ↦ absurd (grind (m, x.in-Nat-3.is))
-        | inr (inl x) ↦ absurd (grind (m, x.in-Nat-4.is))
-        | inr (inr (inl x)) ↦ absurd (grind (m, x.in-Nat-5.is))
-        | inr (inr (inr x)) ↦ absurd (grind (m, x.in-Nat-6.is))
+          inl x ↦
+            let n = x.in-Nat-3.field-0 in
+            let pk = prim-back (λ t n. enc (64 - depth) types t values n) types values node «Type».Nat8 (Value.Nat n) bs cost
+              (λ e. cc e) (rw (way.in-Primitive-2.is, x.in-Nat8.is, x.in-Nat-3.is) at h1) in
+            let fo = fixed-nat-of 1 n bs pk.0 in
+            let ty : known.args.ty ≡ «Type».Nat8 = grind (sh-is, way.in-Primitive-2.is, x.in-Nat8.is) in
+            (grind (way.value-is), grind (fo.0, x.n-is, ty, way.fixed_size-size.ensures.size, way.put_little_endian.ensures.value))
+        | inr (inl x) ↦
+            let n = x.in-Nat-4.field-0 in
+            let pk = prim-back (λ t n. enc (64 - depth) types t values n) types values node «Type».Nat16 (Value.Nat n) bs cost
+              (λ e. cc e) (rw (way.in-Primitive-2.is, x.in-Nat16.is, x.in-Nat-4.is) at h1) in
+            let fo = fixed-nat-of 2 n bs pk.0 in
+            let ty : known.args.ty ≡ «Type».Nat16 = grind (sh-is, way.in-Primitive-2.is, x.in-Nat16.is) in
+            (grind (way.value-is), grind (fo.0, x.n-is, ty, way.fixed_size-size.ensures.size, way.put_little_endian.ensures.value))
+        | inr (inr (inl x)) ↦
+            let n = x.in-Nat-5.field-0 in
+            let pk = prim-back (λ t n. enc (64 - depth) types t values n) types values node «Type».Nat32 (Value.Nat n) bs cost
+              (λ e. cc e) (rw (way.in-Primitive-2.is, x.in-Nat32.is, x.in-Nat-5.is) at h1) in
+            let fo = fixed-nat-of 4 n bs pk.0 in
+            let ty : known.args.ty ≡ «Type».Nat32 = grind (sh-is, way.in-Primitive-2.is, x.in-Nat32.is) in
+            (grind (way.value-is), grind (fo.0, x.n-is, ty, way.fixed_size-size.ensures.size, way.put_little_endian.ensures.value))
+        | inr (inr (inr x)) ↦
+            let n = x.in-Nat-6.field-0 in
+            let pk = prim-back (λ t n. enc (64 - depth) types t values n) types values node «Type».Nat64 (Value.Nat n) bs cost
+              (λ e. cc e) (rw (way.in-Primitive-2.is, x.in-Nat64.is, x.in-Nat-6.is) at h1) in
+            let fo = fixed-nat-of 8 n bs pk.0 in
+            let ty : known.args.ty ≡ «Type».Nat64 = grind (sh-is, way.in-Primitive-2.is, x.in-Nat64.is) in
+            (grind (way.value-is), grind (fo.0, x.n-is, ty, way.fixed_size-size.ensures.size, way.put_little_endian.ensures.value))
         ]
     | inr (inr (inr (inr (inr (inr (inl way)))))) ↦ elim way.after-match-5.branch [
-          inl x ↦ absurd (grind (m, x.in-Int-3.is))
-        | inr (inl x) ↦ absurd (grind (m, x.in-Int-4.is))
-        | inr (inr (inl x)) ↦ absurd (grind (m, x.in-Int-5.is))
-        | inr (inr (inr x)) ↦ absurd (grind (m, x.in-Int-6.is))
+          inl x ↦
+            let z = x.in-Int-3.field-0 in
+            let pk = prim-back (λ t n. enc (64 - depth) types t values n) types values node «Type».Int8 (Value.Int z) bs cost
+              (λ e. cc e) (rw (way.in-Primitive-3.is, x.in-Int8.is, x.in-Int-3.is) at h1) in
+            let fo = fixed-int-of 1 z bs pk.0 in
+            let ty : known.args.ty ≡ «Type».Int8 = grind (sh-is, way.in-Primitive-3.is, x.in-Int8.is) in
+            (grind (way.value-is),
+             grind (fo.0, x.n-is, ty, way.fixed_size-size-2.ensures.size, way.cast_unsigned.ensures.value,
+               way.put_little_endian-2.ensures.value))
+        | inr (inl x) ↦
+            let z = x.in-Int-4.field-0 in
+            let pk = prim-back (λ t n. enc (64 - depth) types t values n) types values node «Type».Int16 (Value.Int z) bs cost
+              (λ e. cc e) (rw (way.in-Primitive-3.is, x.in-Int16.is, x.in-Int-4.is) at h1) in
+            let fo = fixed-int-of 2 z bs pk.0 in
+            let ty : known.args.ty ≡ «Type».Int16 = grind (sh-is, way.in-Primitive-3.is, x.in-Int16.is) in
+            (grind (way.value-is),
+             grind (fo.0, x.n-is, ty, way.fixed_size-size-2.ensures.size, way.cast_unsigned.ensures.value,
+               way.put_little_endian-2.ensures.value))
+        | inr (inr (inl x)) ↦
+            let z = x.in-Int-5.field-0 in
+            let pk = prim-back (λ t n. enc (64 - depth) types t values n) types values node «Type».Int32 (Value.Int z) bs cost
+              (λ e. cc e) (rw (way.in-Primitive-3.is, x.in-Int32.is, x.in-Int-5.is) at h1) in
+            let fo = fixed-int-of 4 z bs pk.0 in
+            let ty : known.args.ty ≡ «Type».Int32 = grind (sh-is, way.in-Primitive-3.is, x.in-Int32.is) in
+            (grind (way.value-is),
+             grind (fo.0, x.n-is, ty, way.fixed_size-size-2.ensures.size, way.cast_unsigned.ensures.value,
+               way.put_little_endian-2.ensures.value))
+        | inr (inr (inr x)) ↦
+            let z = x.in-Int-6.field-0 in
+            let pk = prim-back (λ t n. enc (64 - depth) types t values n) types values node «Type».Int64 (Value.Int z) bs cost
+              (λ e. cc e) (rw (way.in-Primitive-3.is, x.in-Int64.is, x.in-Int-6.is) at h1) in
+            let fo = fixed-int-of 8 z bs pk.0 in
+            let ty : known.args.ty ≡ «Type».Int64 = grind (sh-is, way.in-Primitive-3.is, x.in-Int64.is) in
+            (grind (way.value-is),
+             grind (fo.0, x.n-is, ty, way.fixed_size-size-2.ensures.size, way.cast_unsigned.ensures.value,
+               way.put_little_endian-2.ensures.value))
         ]
     | inr (inr (inr (inr (inr (inr (inr (inl way))))))) ↦ absurd (grind (m, way.in-Text-2.is))
     | inr (inr (inr (inr (inr (inr (inr (inr (inl way)))))))) ↦
@@ -761,6 +839,283 @@ impl-Types-find-returns-then-id-id-clause-finds known k f lt inc fat eq =
       | no not ↦ omega (before, not)
       ] in
     grind (same)
+
+-- ---- `primitive_value` reads null, a bool and the numbers back.
+
+pub impl-Decoder-primitive_value-returns-in_err-raw-clause-prim {𝓁} : impl-Decoder-primitive_value-returns-in_err-raw-clause-prim-goal {𝓁}
+impl-Decoder-primitive_value-returns-in_err-raw-clause-prim known p rest v hh hp hd =
+    let old = known.args.self.old in
+    elim known.in-Int8.is [
+          inl x ↦
+            let iv = prim-Int8-inv v p (rw x.is at hp) in
+            let sz : known.fixed_size-size.result ≡ 1 = grind (known.fixed_size-size.ensures.size, x.is) in
+            let M = modulo iv.0 (2 ^ 64) in
+            let h2 : drop old.at old.input ≡ le known.fixed_size-size.result (M % 256) ++ rest =
+              subst (λ j. drop old.at old.input ≡ le j (M % 256) ++ rest) (sym sz)
+                ((rw iv.2 at hd) ∙ ap (λ l. l ++ rest) (sym (le-low1 (modulo iv.0 (2 ^ 64))))) in
+            let r = known.little_endian-raw.ensures.value (M % 256) rest (omega (sz)) (omega (sz)) (rw sz (omega)) h2 in
+            absurd (grind (r.0, known.in_err-raw.is))
+          | inr (inl x) ↦
+            let iv = prim-Int16-inv v p (rw x.is at hp) in
+            let sz : known.fixed_size-size.result ≡ 2 = grind (known.fixed_size-size.ensures.size, x.is) in
+            let M = modulo iv.0 (2 ^ 64) in
+            let h2 : drop old.at old.input ≡ le known.fixed_size-size.result (M % 65536) ++ rest =
+              subst (λ j. drop old.at old.input ≡ le j (M % 65536) ++ rest) (sym sz)
+                ((rw iv.2 at hd) ∙ ap (λ l. l ++ rest) (sym (le-low2 (modulo iv.0 (2 ^ 64))))) in
+            let r = known.little_endian-raw.ensures.value (M % 65536) rest (omega (sz)) (omega (sz)) (rw sz (omega)) h2 in
+            absurd (grind (r.0, known.in_err-raw.is))
+          | inr (inr (inl x)) ↦
+            let iv = prim-Int32-inv v p (rw x.is at hp) in
+            let sz : known.fixed_size-size.result ≡ 4 = grind (known.fixed_size-size.ensures.size, x.is) in
+            let M = modulo iv.0 (2 ^ 64) in
+            let h2 : drop old.at old.input ≡ le known.fixed_size-size.result (M % 4294967296) ++ rest =
+              subst (λ j. drop old.at old.input ≡ le j (M % 4294967296) ++ rest) (sym sz)
+                ((rw iv.2 at hd) ∙ ap (λ l. l ++ rest) (sym (le-low4 (modulo iv.0 (2 ^ 64))))) in
+            let r = known.little_endian-raw.ensures.value (M % 4294967296) rest (omega (sz)) (omega (sz)) (rw sz (omega)) h2 in
+            absurd (grind (r.0, known.in_err-raw.is))
+          | inr (inr (inr x)) ↦
+            let iv = prim-Int64-inv v p (rw x.is at hp) in
+            let sz : known.fixed_size-size.result ≡ 8 = grind (known.fixed_size-size.ensures.size, x.is) in
+            let M = modulo iv.0 (2 ^ 64) in
+            let h2 : drop old.at old.input ≡ le known.fixed_size-size.result (M % 2 ^ 64) ++ rest =
+              subst (λ j. drop old.at old.input ≡ le j (M % 2 ^ 64) ++ rest) (sym sz)
+                ((rw iv.2 at hd) ∙ ap (λ l. l ++ rest) (sym (le-low8 (modulo iv.0 (2 ^ 64)) (modulo-lt iv.0 (2 ^ 64) (omega))))) in
+            let r = known.little_endian-raw.ensures.value (M % 2 ^ 64) rest (omega (sz)) (omega (sz)) (rw sz (omega)) h2 in
+            absurd (grind (r.0, known.in_err-raw.is))
+        ]
+
+pub impl-Decoder-primitive_value-returns-clause-prim {𝓁} : impl-Decoder-primitive_value-returns-clause-prim-goal {𝓁}
+impl-Decoder-primitive_value-returns-clause-prim known p rest v hh hp hd =
+    let old = known.args.self.old in
+    let vals = known.args.values in
+    elim known.match-want.branch [
+      inl way ↦
+        let iv = prim-null-inv v p (rw way.in-Null.is at hp) in
+        let ad = way.null.ensures.value in
+        (way.null.result, grind (way.value-is), grind (ad.0, node-last vals.old vals.new Value.Null ad.1, iv.0),
+         ad.3, grows-node vals.old vals.new Value.Null ad.1 ad.2 ad.3,
+         grind (way.end-self, iv.1), grind (way.end-self), grind (way.end-self), grind (way.end-self), grind (way.end-self))
+    | inr (inl way) ↦
+        let iv = prim-bool-inv v p (rw way.in-Bool.is at hp) in
+        let c = cond iv.0 1 0 in
+        let dc = drop-cons old.input rest old.at c (rw iv.2 at hd) in
+        let rb : way.in_ok-byte.field-0 ≡ c = grind (way.byte.ensures.reads dc.0, way.in_ok-byte.is, dc.1) in
+        let mv = way.byte.ensures.value way.in_ok-byte.field-0 way.in_ok-byte.is in
+        let kp = way.byte.ensures.keeps in
+        let cb = cond-bit iv.0 in
+        elim way.match-byte.branch [
+          inl w ↦
+            let bf = cb.0 (sym rb ∙ w.in_0.is) in
+            let ad = w.boolean.ensures.value in
+            (w.boolean.result, grind (way.value-is, w.value-is),
+             grind (ad.0, node-last vals.old vals.new (Value.Bool false) ad.1, iv.1, bf), ad.3,
+             grows-node vals.old vals.new (Value.Bool false) ad.1 ad.2 ad.3,
+             grind (mv.0, iv.2), grind (kp, mv.1), grind (kp, mv.1), grind (kp, mv.1), grind (kp, mv.1))
+        | inr (inl w) ↦
+            let bt = cb.1 (sym rb ∙ w.in_1.is) in
+            let ad = w.boolean-in_1.ensures.value in
+            (w.boolean-in_1.result, grind (way.value-is, w.value-is),
+             grind (ad.0, node-last vals.old vals.new (Value.Bool true) ad.1, iv.1, bt), ad.3,
+             grows-node vals.old vals.new (Value.Bool true) ad.1 ad.2 ad.3,
+             grind (mv.0, iv.2), grind (kp, mv.1), grind (kp, mv.1), grind (kp, mv.1), grind (kp, mv.1))
+        | inr (inr w) ↦ absurd (grind (rb, cb.2, w.in_default.is))
+        ]
+    | inr (inr (inl way)) ↦
+        let iv = prim-nat-inv v p (rw way.in-Nat.is at hp) in
+        let r = way.unsigned-value-in-Nat.ensures.value iv.0 rest (ltb-lt iv.0 (2 ^ 64) iv.3) (rw iv.2 at hd) in
+        let kp = way.unsigned-value-in-Nat.ensures.keeps in
+        let got : way.in_ok-value-2.field-0 ≡ iv.0 = grind (r.0, way.in_ok-value-2.is) in
+        let ad = way.nat.ensures.value in
+        (way.nat.result, grind (way.value-is),
+         grind (ad.0, node-last vals.old vals.new (Value.Nat way.in_ok-value-2.field-0) ad.1, iv.1, got), ad.3,
+         grows-node vals.old vals.new (Value.Nat way.in_ok-value-2.field-0) ad.1 ad.2 ad.3,
+         grind (r.1, iv.2), grind (kp, r.2), grind (kp, r.2), grind (kp, r.2), grind (kp, r.2))
+    | inr (inr (inr (inl way))) ↦
+        let iv = prim-int-inv v p (rw way.in-Int.is at hp) in
+        let r = way.signed-value.ensures.value iv.0 rest (fits-64 iv.0 iv.3) (rw iv.2 at hd) in
+        let kp = way.signed-value.ensures.keeps in
+        let got : way.in_ok-value-3.field-0 ≡ iv.0 = grind (r.0, way.in_ok-value-3.is) in
+        let ad = way.int-in-Int.ensures.value in
+        (way.int-in-Int.result, grind (way.value-is),
+         grind (ad.0, node-last vals.old vals.new (Value.Int way.in_ok-value-3.field-0) ad.1, iv.1, got), ad.3,
+         grows-node vals.old vals.new (Value.Int way.in_ok-value-3.field-0) ad.1 ad.2 ad.3,
+         grind (r.1, iv.2), grind (kp, r.2), grind (kp, r.2), grind (kp, r.2), grind (kp, r.2))
+    | inr (inr (inr (inr (inl way)))) ↦ elim way.in-Nat8.is [
+          inl x ↦
+            let iv = prim-Nat8-inv v p (rw x.is at hp) in
+            let sz : way.fixed_size.result ≡ 1 = grind (way.fixed_size.ensures.size, x.is) in
+            let h2 = subst (λ k. drop old.at old.input ≡ le k iv.0 ++ rest) (sym sz) (rw iv.2 at hd) in
+            let r = way.little_endian-value.ensures.value iv.0 rest (omega (sz)) (omega (sz))
+              (rw (sz) (ltb-lt iv.0 (2 ^ (8 * 1)) iv.3)) h2 in
+            let kp = way.little_endian-value.ensures.keeps in
+            let got : way.in_ok-value-4.field-0 ≡ iv.0 = grind (r.0, way.in_ok-value-4.is) in
+            let ad = way.nat-in-Nat8.ensures.value in
+            (way.nat-in-Nat8.result, grind (way.value-is),
+             grind (ad.0, node-last vals.old vals.new (Value.Nat way.in_ok-value-4.field-0) ad.1, iv.1, got), ad.3,
+             grows-node vals.old vals.new (Value.Nat way.in_ok-value-4.field-0) ad.1 ad.2 ad.3,
+             grind (r.1, iv.2, sz, length-le 1 iv.0), grind (kp, r.2), grind (kp, r.2), grind (kp, r.2), grind (kp, r.2))
+          | inr (inl x) ↦
+            let iv = prim-Nat16-inv v p (rw x.is at hp) in
+            let sz : way.fixed_size.result ≡ 2 = grind (way.fixed_size.ensures.size, x.is) in
+            let h2 = subst (λ k. drop old.at old.input ≡ le k iv.0 ++ rest) (sym sz) (rw iv.2 at hd) in
+            let r = way.little_endian-value.ensures.value iv.0 rest (omega (sz)) (omega (sz))
+              (rw (sz) (ltb-lt iv.0 (2 ^ (8 * 2)) iv.3)) h2 in
+            let kp = way.little_endian-value.ensures.keeps in
+            let got : way.in_ok-value-4.field-0 ≡ iv.0 = grind (r.0, way.in_ok-value-4.is) in
+            let ad = way.nat-in-Nat8.ensures.value in
+            (way.nat-in-Nat8.result, grind (way.value-is),
+             grind (ad.0, node-last vals.old vals.new (Value.Nat way.in_ok-value-4.field-0) ad.1, iv.1, got), ad.3,
+             grows-node vals.old vals.new (Value.Nat way.in_ok-value-4.field-0) ad.1 ad.2 ad.3,
+             grind (r.1, iv.2, sz, length-le 2 iv.0), grind (kp, r.2), grind (kp, r.2), grind (kp, r.2), grind (kp, r.2))
+          | inr (inr (inl x)) ↦
+            let iv = prim-Nat32-inv v p (rw x.is at hp) in
+            let sz : way.fixed_size.result ≡ 4 = grind (way.fixed_size.ensures.size, x.is) in
+            let h2 = subst (λ k. drop old.at old.input ≡ le k iv.0 ++ rest) (sym sz) (rw iv.2 at hd) in
+            let r = way.little_endian-value.ensures.value iv.0 rest (omega (sz)) (omega (sz))
+              (rw (sz) (ltb-lt iv.0 (2 ^ (8 * 4)) iv.3)) h2 in
+            let kp = way.little_endian-value.ensures.keeps in
+            let got : way.in_ok-value-4.field-0 ≡ iv.0 = grind (r.0, way.in_ok-value-4.is) in
+            let ad = way.nat-in-Nat8.ensures.value in
+            (way.nat-in-Nat8.result, grind (way.value-is),
+             grind (ad.0, node-last vals.old vals.new (Value.Nat way.in_ok-value-4.field-0) ad.1, iv.1, got), ad.3,
+             grows-node vals.old vals.new (Value.Nat way.in_ok-value-4.field-0) ad.1 ad.2 ad.3,
+             grind (r.1, iv.2, sz, length-le 4 iv.0), grind (kp, r.2), grind (kp, r.2), grind (kp, r.2), grind (kp, r.2))
+          | inr (inr (inr x)) ↦
+            let iv = prim-Nat64-inv v p (rw x.is at hp) in
+            let sz : way.fixed_size.result ≡ 8 = grind (way.fixed_size.ensures.size, x.is) in
+            let h2 = subst (λ k. drop old.at old.input ≡ le k iv.0 ++ rest) (sym sz) (rw iv.2 at hd) in
+            let r = way.little_endian-value.ensures.value iv.0 rest (omega (sz)) (omega (sz))
+              (rw (sz) (ltb-lt iv.0 (2 ^ (8 * 8)) iv.3)) h2 in
+            let kp = way.little_endian-value.ensures.keeps in
+            let got : way.in_ok-value-4.field-0 ≡ iv.0 = grind (r.0, way.in_ok-value-4.is) in
+            let ad = way.nat-in-Nat8.ensures.value in
+            (way.nat-in-Nat8.result, grind (way.value-is),
+             grind (ad.0, node-last vals.old vals.new (Value.Nat way.in_ok-value-4.field-0) ad.1, iv.1, got), ad.3,
+             grows-node vals.old vals.new (Value.Nat way.in_ok-value-4.field-0) ad.1 ad.2 ad.3,
+             grind (r.1, iv.2, sz, length-le 8 iv.0), grind (kp, r.2), grind (kp, r.2), grind (kp, r.2), grind (kp, r.2))
+        ]
+    | inr (inr (inr (inr (inr (inl way))))) ↦ elim way.in-Int8.is [
+          inl x ↦
+            let iv = prim-Int8-inv v p (rw x.is at hp) in
+            let sz : way.fixed_size-size.result ≡ 1 = grind (way.fixed_size-size.ensures.size, x.is) in
+            let M = modulo iv.0 (2 ^ 64) in
+            let h2 : drop old.at old.input ≡ le way.fixed_size-size.result (M % 256) ++ rest =
+              subst (λ j. drop old.at old.input ≡ le j (M % 256) ++ rest) (sym sz)
+                ((rw iv.2 at hd) ∙ ap (λ l. l ++ rest) (sym (le-low1 (modulo iv.0 (2 ^ 64))))) in
+            let r = way.little_endian-raw.ensures.value (M % 256) rest (omega (sz)) (omega (sz)) (rw sz (omega)) h2 in
+            let kp = way.little_endian-raw.ensures.keeps in
+            let got : way.in_ok-raw.field-0 ≡ M % 256 = grind (r.0, way.in_ok-raw.is) in
+            let bits : way.bits.result ≡ 8 = omega (way.bits.is, sz) in
+            let se = sext8 iv.0 iv.3 in
+            let val : signed 64 way.after-if-bits-gt0.value ≡ iv.0 = elim way.after-if-bits-gt0.branch [
+                inl w ↦
+                  let b1 : bit_and (way.in_ok-raw.field-0 / 2 ^ 7) 1 ≡ 1 = rw bits at w.if-raw-eq1.is in
+                  rw (w.value-is, w.value.is, bits) (se.0 way.in_ok-raw.field-0 got b1)
+              | inr w ↦ elim w.not-then-bits-gt0.branch [
+                    inl u ↦ absurd (omega (u.if-bits-gt0.is, bits))
+                  | inr (inl u) ↦ absurd (omega (u.if-bits-lt64.is, bits))
+                  | inr (inr u) ↦
+                      rw (w.value-is) (se.1 way.in_ok-raw.field-0 got (λ b1. u.if-raw-eq1.is (rw bits b1)))
+                  ]
+              ] in
+            let cs : way.cast_signed.result ≡ iv.0 = grind (way.cast_signed.ensures.value, val) in
+            let ad = way.int-in-Int8.ensures.value in
+            (way.int-in-Int8.result, grind (way.value-is),
+             grind (ad.0, node-last vals.old vals.new (Value.Int way.cast_signed.result) ad.1, iv.1, cs), ad.3,
+             grows-node vals.old vals.new (Value.Int way.cast_signed.result) ad.1 ad.2 ad.3,
+             grind (r.1, iv.2, sz, length-le 1 M), grind (kp, r.2), grind (kp, r.2), grind (kp, r.2), grind (kp, r.2))
+          | inr (inl x) ↦
+            let iv = prim-Int16-inv v p (rw x.is at hp) in
+            let sz : way.fixed_size-size.result ≡ 2 = grind (way.fixed_size-size.ensures.size, x.is) in
+            let M = modulo iv.0 (2 ^ 64) in
+            let h2 : drop old.at old.input ≡ le way.fixed_size-size.result (M % 65536) ++ rest =
+              subst (λ j. drop old.at old.input ≡ le j (M % 65536) ++ rest) (sym sz)
+                ((rw iv.2 at hd) ∙ ap (λ l. l ++ rest) (sym (le-low2 (modulo iv.0 (2 ^ 64))))) in
+            let r = way.little_endian-raw.ensures.value (M % 65536) rest (omega (sz)) (omega (sz)) (rw sz (omega)) h2 in
+            let kp = way.little_endian-raw.ensures.keeps in
+            let got : way.in_ok-raw.field-0 ≡ M % 65536 = grind (r.0, way.in_ok-raw.is) in
+            let bits : way.bits.result ≡ 16 = omega (way.bits.is, sz) in
+            let se = sext16 iv.0 iv.3 in
+            let val : signed 64 way.after-if-bits-gt0.value ≡ iv.0 = elim way.after-if-bits-gt0.branch [
+                inl w ↦
+                  let b1 : bit_and (way.in_ok-raw.field-0 / 2 ^ 15) 1 ≡ 1 = rw bits at w.if-raw-eq1.is in
+                  rw (w.value-is, w.value.is, bits) (se.0 way.in_ok-raw.field-0 got b1)
+              | inr w ↦ elim w.not-then-bits-gt0.branch [
+                    inl u ↦ absurd (omega (u.if-bits-gt0.is, bits))
+                  | inr (inl u) ↦ absurd (omega (u.if-bits-lt64.is, bits))
+                  | inr (inr u) ↦
+                      rw (w.value-is) (se.1 way.in_ok-raw.field-0 got (λ b1. u.if-raw-eq1.is (rw bits b1)))
+                  ]
+              ] in
+            let cs : way.cast_signed.result ≡ iv.0 = grind (way.cast_signed.ensures.value, val) in
+            let ad = way.int-in-Int8.ensures.value in
+            (way.int-in-Int8.result, grind (way.value-is),
+             grind (ad.0, node-last vals.old vals.new (Value.Int way.cast_signed.result) ad.1, iv.1, cs), ad.3,
+             grows-node vals.old vals.new (Value.Int way.cast_signed.result) ad.1 ad.2 ad.3,
+             grind (r.1, iv.2, sz, length-le 2 M), grind (kp, r.2), grind (kp, r.2), grind (kp, r.2), grind (kp, r.2))
+          | inr (inr (inl x)) ↦
+            let iv = prim-Int32-inv v p (rw x.is at hp) in
+            let sz : way.fixed_size-size.result ≡ 4 = grind (way.fixed_size-size.ensures.size, x.is) in
+            let M = modulo iv.0 (2 ^ 64) in
+            let h2 : drop old.at old.input ≡ le way.fixed_size-size.result (M % 4294967296) ++ rest =
+              subst (λ j. drop old.at old.input ≡ le j (M % 4294967296) ++ rest) (sym sz)
+                ((rw iv.2 at hd) ∙ ap (λ l. l ++ rest) (sym (le-low4 (modulo iv.0 (2 ^ 64))))) in
+            let r = way.little_endian-raw.ensures.value (M % 4294967296) rest (omega (sz)) (omega (sz)) (rw sz (omega)) h2 in
+            let kp = way.little_endian-raw.ensures.keeps in
+            let got : way.in_ok-raw.field-0 ≡ M % 4294967296 = grind (r.0, way.in_ok-raw.is) in
+            let bits : way.bits.result ≡ 32 = omega (way.bits.is, sz) in
+            let se = sext32 iv.0 iv.3 in
+            let val : signed 64 way.after-if-bits-gt0.value ≡ iv.0 = elim way.after-if-bits-gt0.branch [
+                inl w ↦
+                  let b1 : bit_and (way.in_ok-raw.field-0 / 2 ^ 31) 1 ≡ 1 = rw bits at w.if-raw-eq1.is in
+                  rw (w.value-is, w.value.is, bits) (se.0 way.in_ok-raw.field-0 got b1)
+              | inr w ↦ elim w.not-then-bits-gt0.branch [
+                    inl u ↦ absurd (omega (u.if-bits-gt0.is, bits))
+                  | inr (inl u) ↦ absurd (omega (u.if-bits-lt64.is, bits))
+                  | inr (inr u) ↦
+                      rw (w.value-is) (se.1 way.in_ok-raw.field-0 got (λ b1. u.if-raw-eq1.is (rw bits b1)))
+                  ]
+              ] in
+            let cs : way.cast_signed.result ≡ iv.0 = grind (way.cast_signed.ensures.value, val) in
+            let ad = way.int-in-Int8.ensures.value in
+            (way.int-in-Int8.result, grind (way.value-is),
+             grind (ad.0, node-last vals.old vals.new (Value.Int way.cast_signed.result) ad.1, iv.1, cs), ad.3,
+             grows-node vals.old vals.new (Value.Int way.cast_signed.result) ad.1 ad.2 ad.3,
+             grind (r.1, iv.2, sz, length-le 4 M), grind (kp, r.2), grind (kp, r.2), grind (kp, r.2), grind (kp, r.2))
+          | inr (inr (inr x)) ↦
+            let iv = prim-Int64-inv v p (rw x.is at hp) in
+            let sz : way.fixed_size-size.result ≡ 8 = grind (way.fixed_size-size.ensures.size, x.is) in
+            let M = modulo iv.0 (2 ^ 64) in
+            let h2 : drop old.at old.input ≡ le way.fixed_size-size.result (M % 2 ^ 64) ++ rest =
+              subst (λ j. drop old.at old.input ≡ le j (M % 2 ^ 64) ++ rest) (sym sz)
+                ((rw iv.2 at hd) ∙ ap (λ l. l ++ rest) (sym (le-low8 (modulo iv.0 (2 ^ 64)) (modulo-lt iv.0 (2 ^ 64) (omega))))) in
+            let r = way.little_endian-raw.ensures.value (M % 2 ^ 64) rest (omega (sz)) (omega (sz)) (rw sz (omega)) h2 in
+            let kp = way.little_endian-raw.ensures.keeps in
+            let got : way.in_ok-raw.field-0 ≡ M % 2 ^ 64 = grind (r.0, way.in_ok-raw.is) in
+            let bits : way.bits.result ≡ 64 = omega (way.bits.is, sz) in
+            let val : signed 64 way.after-if-bits-gt0.value ≡ iv.0 = elim way.after-if-bits-gt0.branch [
+                inl w ↦ absurd (omega (w.if-bits-lt64.is, bits))
+              | inr w ↦ rw (w.value-is) (sext64 iv.0 iv.3 way.in_ok-raw.field-0 got)
+              ] in
+            let cs : way.cast_signed.result ≡ iv.0 = grind (way.cast_signed.ensures.value, val) in
+            let ad = way.int-in-Int8.ensures.value in
+            (way.int-in-Int8.result, grind (way.value-is),
+             grind (ad.0, node-last vals.old vals.new (Value.Int way.cast_signed.result) ad.1, iv.1, cs), ad.3,
+             grows-node vals.old vals.new (Value.Int way.cast_signed.result) ad.1 ad.2 ad.3,
+             grind (r.1, iv.2, sz, length-le 8 M), grind (kp, r.2), grind (kp, r.2), grind (kp, r.2), grind (kp, r.2))
+        ]
+    | inr (inr (inr (inr (inr (inr (inl way)))))) ↦ absurd (grind (way.in-Text.is, hp))
+    | inr (inr (inr (inr (inr (inr (inr (inl way))))))) ↦ absurd (grind (way.in-Principal.is, hp))
+    | inr (inr (inr (inr (inr (inr (inr (inr way))))))) ↦ elim way [
+          inl w ↦ absurd (grind (w.in-Empty.is, hp))
+        | inr w ↦ elim w.in_default-want.is [
+              inl a ↦ absurd (grind (a.is, hp))
+            | inr (inl a) ↦ absurd (grind (a.is, hp))
+            | inr (inr (inl a)) ↦ absurd (grind (a.is, hp))
+            | inr (inr (inr a)) ↦ absurd (grind (a.is, hp))
+            ]
+        ]
+    ]
 
 -- ---- `primitive_value` reads a principal back.
 
@@ -940,7 +1295,8 @@ impl-Decoder-decode_opt-returns-clause-reads known vs n bs rest cost hw hs wf he
         elim mo.2 [
           inl p ↦ absurd (cc p.2)
         | inr (inl p) ↦ absurd (cc p.2)
-        | inr (inr (inr (inr p))) ↦ absurd (cc p.4)
+        | inr (inr (inr (inr (inl p)))) ↦ absurd (cc p.4)
+        | inr (inr (inr (inr (inr p)))) ↦ absurd (cc p.2)
         | inr (inr (inl p)) ↦
             let h3 : Some ([ 0 ], 1) ≡ Some (bs, cost) = rw p.2 at he2 in
             let b : bs ≡ [ 0 ] = sym (ap (λ o. elim o [ None ↦ [] | Some z ↦ z.0 ]) h3) in
@@ -1005,7 +1361,8 @@ impl-Decoder-decode-returns-in_err-count-clause-reads known vs n bs rest cost hw
       inl p ↦ absurd (grind (p.2, wsh, ws))
     | inr (inr (inl p)) ↦ absurd (grind (p.1, wsh, ws))
     | inr (inr (inr (inl p))) ↦ absurd (grind (p.2, wsh, ws))
-    | inr (inr (inr (inr p))) ↦ absurd (grind (p.4, wsh, ws))
+    | inr (inr (inr (inr (inl p)))) ↦ absurd (grind (p.4, wsh, ws))
+    | inr (inr (inr (inr (inr p)))) ↦ absurd (grind (p.2, wsh, ws))
     | inr (inl p) ↦
         let h2 : enc_value E T vs n (Ok (Shape.Vec «Type».Nat8)) (Some (Value.Blob p.0 p.1)) ≡ Some (bs, cost) =
           rw (p.2, p.3) at ec.5 in
@@ -1037,7 +1394,8 @@ impl-Decoder-decode-returns-then-count-budget-clause-reads known vs n bs rest co
       inl p ↦ absurd (grind (p.2, wsh, ws))
     | inr (inr (inl p)) ↦ absurd (grind (p.1, wsh, ws))
     | inr (inr (inr (inl p))) ↦ absurd (grind (p.2, wsh, ws))
-    | inr (inr (inr (inr p))) ↦ absurd (grind (p.4, wsh, ws))
+    | inr (inr (inr (inr (inl p)))) ↦ absurd (grind (p.4, wsh, ws))
+    | inr (inr (inr (inr (inr p)))) ↦ absurd (grind (p.2, wsh, ws))
     | inr (inl p) ↦
         let h2 : enc_value E T vs n (Ok (Shape.Vec «Type».Nat8)) (Some (Value.Blob p.0 p.1)) ≡ Some (bs, cost) =
           rw (p.2, p.3) at ec.5 in
@@ -1070,7 +1428,8 @@ impl-Decoder-decode-returns-in_err-start-clause-reads known vs n bs rest cost hw
       inl p ↦ absurd (grind (p.2, wsh, ws))
     | inr (inr (inl p)) ↦ absurd (grind (p.1, wsh, ws))
     | inr (inr (inr (inl p))) ↦ absurd (grind (p.2, wsh, ws))
-    | inr (inr (inr (inr p))) ↦ absurd (grind (p.4, wsh, ws))
+    | inr (inr (inr (inr (inl p)))) ↦ absurd (grind (p.4, wsh, ws))
+    | inr (inr (inr (inr (inr p)))) ↦ absurd (grind (p.2, wsh, ws))
     | inr (inl p) ↦
         let h2 : enc_value E T vs n (Ok (Shape.Vec «Type».Nat8)) (Some (Value.Blob p.0 p.1)) ≡ Some (bs, cost) =
           rw (p.2, p.3) at ec.5 in
@@ -1108,7 +1467,8 @@ impl-Decoder-decode-returns-in_err-bytes-clause-reads known vs n bs rest cost hw
       inl p ↦ absurd (grind (p.2, wsh, ws))
     | inr (inr (inl p)) ↦ absurd (grind (p.1, wsh, ws))
     | inr (inr (inr (inl p))) ↦ absurd (grind (p.2, wsh, ws))
-    | inr (inr (inr (inr p))) ↦ absurd (grind (p.4, wsh, ws))
+    | inr (inr (inr (inr (inl p)))) ↦ absurd (grind (p.4, wsh, ws))
+    | inr (inr (inr (inr (inr p)))) ↦ absurd (grind (p.2, wsh, ws))
     | inr (inl p) ↦
         let h2 : enc_value E T vs n (Ok (Shape.Vec «Type».Nat8)) (Some (Value.Blob p.0 p.1)) ≡ Some (bs, cost) =
           rw (p.2, p.3) at ec.5 in
@@ -1151,7 +1511,8 @@ impl-Decoder-decode-returns-then-count-eq0-clause-reads known vs n bs rest cost 
       inl p ↦ absurd (grind (p.2, wsh, ws))
     | inr (inr (inl p)) ↦ absurd (grind (p.1, wsh, ws))
     | inr (inr (inr (inl p))) ↦ absurd (grind (p.2, wsh, ws))
-    | inr (inr (inr (inr p))) ↦ absurd (grind (p.4, wsh, ws))
+    | inr (inr (inr (inr (inl p)))) ↦ absurd (grind (p.4, wsh, ws))
+    | inr (inr (inr (inr (inr p)))) ↦ absurd (grind (p.2, wsh, ws))
     | inr (inl p) ↦
         let h2 : enc_value E T vs n (Ok (Shape.Vec «Type».Nat8)) (Some (Value.Blob p.0 p.1)) ≡ Some (bs, cost) =
           rw (p.2, p.3) at ec.5 in
@@ -1558,7 +1919,8 @@ impl-Decoder-decode-returns-clause-reads known vs n bs rest cost hw hi wf he hd 
           | inr (inl p) ↦ absurd (grind (p.2, wsh, way.in-Primitive.is, w.in-Reserved.is))
           | inr (inr (inl p)) ↦ absurd (grind (p.1, wsh, way.in-Primitive.is, w.in-Reserved.is))
           | inr (inr (inr (inl p))) ↦ absurd (grind (p.2, wsh, way.in-Primitive.is, w.in-Reserved.is))
-          | inr (inr (inr (inr p))) ↦ absurd (grind (p.4, wsh, way.in-Primitive.is, w.in-Reserved.is))
+          | inr (inr (inr (inr (inl p)))) ↦ absurd (grind (p.4, wsh, way.in-Primitive.is, w.in-Reserved.is))
+          | inr (inr (inr (inr (inr p)))) ↦ absurd (grind (p.2, wsh, way.in-Primitive.is, w.in-Reserved.is))
           ]
         | inr w ↦ elim w.match-wire_shape.branch [
               inr u ↦ absurd (grind (wsw, way.in-Primitive.is, u.in_default-wire_shape.is))
@@ -1566,7 +1928,20 @@ impl-Decoder-decode-returns-clause-reads known vs n bs rest cost hw hi wf he hd 
                   inr (inl p) ↦ absurd (grind (p.2, wsh, way.in-Primitive.is))
                 | inr (inr (inl p)) ↦ absurd (grind (p.1, wsh, way.in-Primitive.is))
                 | inr (inr (inr (inl p))) ↦ absurd (grind (p.2, wsh, way.in-Primitive.is))
-                | inr (inr (inr (inr p))) ↦ absurd (grind (p.4, wsh, way.in-Primitive.is))
+                | inr (inr (inr (inr (inl p)))) ↦ absurd (grind (p.4, wsh, way.in-Primitive.is))
+                | inr (inr (inr (inr (inr p)))) ↦
+                    let pw : way.in-Primitive.field-0 ≡ p.0 = grind (p.2, wsh, way.in-Primitive.is) in
+                    let hv : u.in-Primitive-wire_shape.field-0 ≡ p.0 =
+                      grind (p.2, wsh, way.in-Primitive.is, wsw, u.in-Primitive-wire_shape.is) in
+                    let h2 : enc_value E T vs n (Ok (Shape.Primitive p.0)) (Some ec.2) ≡ Some (bs, cost) = rw p.2 at ec.5 in
+                    let pb = prim-bs E T vs n p.0 ec.2 p.1 bs cost p.3 h2 in
+                    let hd2 : drop s1.at s1.input ≡ p.1 ++ rest = rw (sp.2, sp.3) (hd ∙ ap (λ b. b ++ rest) pb.0) in
+                    let pv = u.primitive_value.ensures.prim p.1 rest ec.2 (hv ∙ sym pw) (rw pw p.3) hd2 in
+                    (pv.0, grind (way.value-is, w.value-is, u.value-is, pv.1),
+                     rw (fuel, p.2, pv.2, pb.0, pb.1) (prim-enc (λ t m. enc (64 - d) T t Vn m) T Vn pv.0 p.0 ec.2 p.1 p.3),
+                     grind (pv.5, sp.2, pb.0), grind (pv.6, sp.3), grind (pv.7, sp.4), grind (pv.8, sp.5),
+                     omega (pv.9, sp.1, pb.1), omega (pv.9, sp.1),
+                     pv.4)
                 | inl p ↦
                     let pw : way.in-Primitive.field-0 ≡ «Type».Principal = grind (p.2, wsh, way.in-Primitive.is) in
                     let hv : u.in-Primitive-wire_shape.field-0 ≡ «Type».Principal =
@@ -1607,7 +1982,8 @@ impl-Decoder-decode-returns-clause-reads known vs n bs rest cost hw hi wf he hd 
               inl p ↦ absurd (grind (p.2, wsh, way.in-Vec.is))
             | inr (inr (inl p)) ↦ absurd (grind (p.1, wsh, way.in-Vec.is))
             | inr (inr (inr (inl p))) ↦ absurd (grind (p.2, wsh, way.in-Vec.is))
-            | inr (inr (inr (inr p))) ↦ absurd (grind (p.4, wsh, way.in-Vec.is))
+            | inr (inr (inr (inr (inl p)))) ↦ absurd (grind (p.4, wsh, way.in-Vec.is))
+            | inr (inr (inr (inr (inr p)))) ↦ absurd (grind (p.2, wsh, way.in-Vec.is))
             | inr (inl p) ↦
                 let inner : way.in-Vec.field-0 ≡ «Type».Nat8 = grind (p.2, wsh, way.in-Vec.is) in
                 let have : w.in-Vec-wire_shape.field-0 ≡ «Type».Nat8 =
@@ -1668,7 +2044,8 @@ impl-Decoder-decode-returns-clause-reads known vs n bs rest cost hw hi wf he hd 
       | inr (inl p) ↦ absurd (grind (p.2, wsh, way.in-Variant.is))
       | inr (inr (inl p)) ↦ absurd (grind (p.1, wsh, way.in-Variant.is))
       | inr (inr (inr (inl p))) ↦ absurd (grind (p.2, wsh, way.in-Variant.is))
-      | inr (inr (inr (inr p))) ↦ absurd (grind (p.4, wsh, way.in-Variant.is))
+      | inr (inr (inr (inr (inl p)))) ↦ absurd (grind (p.4, wsh, way.in-Variant.is))
+      | inr (inr (inr (inr (inr p)))) ↦ absurd (grind (p.2, wsh, way.in-Variant.is))
       ]
     ]
 

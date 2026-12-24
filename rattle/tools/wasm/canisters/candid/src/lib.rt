@@ -438,21 +438,41 @@ impl Values {
         first
     }
 
-    pub fn null(&mut self) -> usize {
+    pub fn null(&mut self) -> usize
+        ensures {
+            (result ≡ length self.old.nodes) × (self.new.nodes ≡ self.old.nodes ++ [ specs.null_value ])
+              × (self.new.items ≡ self.old.items) × (self.new.bytes ≡ self.old.bytes)
+        }
+    {
         self.add(Value::Null)
     }
 
-    pub fn boolean(&mut self, value: bool) -> usize {
+    pub fn boolean(&mut self, value: bool) -> usize
+        ensures {
+            (result ≡ length self.old.nodes) × (self.new.nodes ≡ self.old.nodes ++ [ specs.bool_value value ])
+              × (self.new.items ≡ self.old.items) × (self.new.bytes ≡ self.old.bytes)
+        }
+    {
         self.add(Value::Bool(value))
     }
 
     /// A value of `nat` or of `nat8` to `nat64`.
-    pub fn nat(&mut self, value: u64) -> usize {
+    pub fn nat(&mut self, value: u64) -> usize
+        ensures {
+            (result ≡ length self.old.nodes) × (self.new.nodes ≡ self.old.nodes ++ [ specs.nat_value value ])
+              × (self.new.items ≡ self.old.items) × (self.new.bytes ≡ self.old.bytes)
+        }
+    {
         self.add(Value::Nat(value))
     }
 
     /// A value of `int` or of `int8` to `int64`.
-    pub fn int(&mut self, value: i64) -> usize {
+    pub fn int(&mut self, value: i64) -> usize
+        ensures {
+            (result ≡ length self.old.nodes) × (self.new.nodes ≡ self.old.nodes ++ [ specs.int_value value ])
+              × (self.new.items ≡ self.old.items) × (self.new.bytes ≡ self.old.bytes)
+        }
+    {
         self.add(Value::Int(value))
     }
 
@@ -745,6 +765,7 @@ fn primitive(code: i64) -> Result<Type, Error>
 /// The size in bytes of a fixed-size number type, or 0.
 fn fixed_size(ty: Type) -> usize
     ensures { result ≤ 8 }
+    ensures size { result ≡ specs.size_of ty }
 {
     match ty {
         Type::Nat8 | Type::Int8 => 1,
@@ -1325,6 +1346,15 @@ impl Decoder {
                 × (self.new.input ≡ self.old.input) × (self.new.wire ≡ self.old.wire)
                 × (self.new.arguments ≡ self.old.arguments) × (self.new.budget ≡ self.old.budget)
         }
+        ensures prim {
+            (p rest : List ℕ) (v : _) → have ≡ want → specs.prim_bytes want v ≡ Some p
+              → drop self.old.at self.old.input ≡ p ++ rest
+              → (n : ℕ) × (result ≡ Ok n) × (specs.node_at values.new n ≡ Some v)
+                × (values.new.bytes ≡ values.old.bytes) × specs.Grows values.old values.new
+                × (self.new.at ≡ self.old.at + length p)
+                × (self.new.input ≡ self.old.input) × (self.new.wire ≡ self.old.wire)
+                × (self.new.arguments ≡ self.old.arguments) × (self.new.budget ≡ self.old.budget)
+        }
     {
         if have == Type::Nat && want == Type::Int {
             let value = self.unsigned()?;
@@ -1401,6 +1431,10 @@ impl Decoder {
             (v : ℕ) (rest : List ℕ) → 0 < size → size ≤ 8 → v < 2 ^ (8 * size)
               → drop self.old.at self.old.input ≡ specs.le size v ++ rest
               → (result ≡ Ok v) × (self.new.at ≡ self.old.at + size) × (self.new.input ≡ self.old.input)
+        }
+        ensures keeps {
+            (self.new.input ≡ self.old.input) × (self.new.wire ≡ self.old.wire)
+              × (self.new.arguments ≡ self.old.arguments) × (self.new.budget ≡ self.old.budget)
         }
     {
         let start = self.take(size)?;
@@ -1671,7 +1705,9 @@ pub fn encode(types: &Types, arguments: &[Type], values: &Values, nodes: &[usize
 }
 
 /// The largest value of a fixed-size unsigned type of `size` bytes.
-fn largest(size: usize) -> u64 {
+fn largest(size: usize) -> u64
+    ensures { size ≤ 8 → result + 1 ≡ 2 ^ (8 * size) }
+{
     if size >= 8 { u64::MAX } else { (1u64 << (8 * size as u64)) - 1 }
 }
 

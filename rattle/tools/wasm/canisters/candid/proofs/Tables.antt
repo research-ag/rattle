@@ -5,13 +5,14 @@
 
 from Prim.Native.Nat use suc, zero
 from native.List use get_elem?-eq-none, drop, drop-append_of_le, length, length-append, length-drop, length-take, take, take-append_of_le
-from RattleGenerated.Prelude use Bool, Err, List, None, Ok, Option, Result, Some, [], eqb, false, leb, true, ◌<◌, ◌-◌, ◌≤◌, ◌∷◌, cond, inl, inr, ltb, refl, ℕ, ◌+◌, ◌++◌, ◌≡◌, ◌⊎◌
-from std.Path use ap, sym, ◌∙◌
+from RattleGenerated.Prelude use Bool, Err, List, None, Ok, Option, Result, Some, [], eqb, false, leb, true, ◌<◌, ◌-◌, ◌≤◌, ◌∷◌, cond, inl, inr, ltb, refl, ℕ, ◌+◌, ◌++◌, ◌≡◌, ◌⊎◌, ◌^◌, ◌*◌
+from std.Path use ap, subst, sym, ◌∙◌
 from native.List use get_elem?, get_or, drop-drop, drop_left, set, take-length, take_left
 from std.List use append-nil, append_assoc
 from native.Decide use dec_lt
 from Rattle.candid.crate.proofs.Leb use drop-cons, length-uleb-large, length-uleb-small, room-at
-from Rattle.candid.specs use Grows, enc, enc_rest, enc_value, piece, uleb, field_at, item_of, join, node_at, shape
+from Rattle.candid.specs use fits64, Grows, enc, enc_rest, enc_value, fits, fixed_int, fixed_nat, le, piece, prim_bytes, sleb, uleb, field_at, item_of, join, node_at, shape
+from RattleIntegers.Integer use modulo, negsuc, pos, ℤ
 from Rattle.candid.types use Entry, Error, Field, Shape, Types, Value, Values, «Type»
 
 -- A type is an index into the table, or a primitive, which is its own shape.
@@ -95,6 +96,7 @@ Matches s v =
     ⊎ ((i : «Type») × (s ≡ Ok (Shape.Opt i)) × v ≡ Value.Absent)
     ⊎ ((i : «Type») × (n : ℕ) × (s ≡ Ok (Shape.Opt i)) × (v ≡ Value.Present n))
     ⊎ ((f : ℕ) × (c : ℕ) × (i : ℕ) × (h : ℕ) × (s ≡ Ok (Shape.Record f c)) × (v ≡ Value.Record i h))
+    ⊎ ((t : «Type») × (bs : List ℕ) × (s ≡ Ok (Shape.Primitive t)) × (prim_bytes t v ≡ Some bs))
 
 pub matches : (e : «Type» → ℕ → Option (List ℕ × ℕ)) (types : Types) (values : Values) (node : ℕ)
     (s : Result Shape Error) (v : Value) (x : List ℕ × ℕ)
@@ -103,8 +105,161 @@ matches e types values node (Ok (Shape.Primitive «Type».Principal)) (Value.Pri
 matches e types values node (Ok (Shape.Vec «Type».Nat8)) (Value.Blob f c) x h = inr (inl (f, c, refl, refl))
 matches e types values node (Ok (Shape.Opt i)) Value.Absent x h = inr (inr (inl (i, refl, refl)))
 matches e types values node (Ok (Shape.Opt i)) (Value.Present n) x h = inr (inr (inr (inl (i, n, refl, refl))))
-matches e types values node (Ok (Shape.Record f c)) (Value.Record i k) x h = inr (inr (inr (inr (f, c, i, k, refl, refl))))
+matches e types values node (Ok (Shape.Record f c)) (Value.Record i k) x h = inr (inr (inr (inr (inl (f, c, i, k, refl, refl)))))
+matches e types values node (Ok (Shape.Primitive t)) v x h = go (prim_bytes t v) refl
+  where
+    h' : ◌≡◌ {A = Option (List ℕ × ℕ)} (elim (prim_bytes t v) [ None ↦ None | Some bs ↦ Some (bs, 1) ]) (Some x)
+    h' = h
+    go : (o : Option (List ℕ)) → prim_bytes t v ≡ o → Matches (Ok (Shape.Primitive t)) v
+    go None q = absurd (cc (subst (λ o. ◌≡◌ {A = Option (List ℕ × ℕ)} (elim o [ None ↦ None | Some bs ↦ Some (bs, 1) ]) (Some x)) q h'))
+    go (Some bs) q = inr (inr (inr (inr (inr (t, bs, refl, q)))))
 matches e types values node s v x h = absurd (cc h)
+
+-- A primitive that `prim_bytes` writes, `enc_value` writes the same, at a cost of one.
+pub prim-enc : (e : «Type» → ℕ → Option (List ℕ × ℕ)) (types : Types) (values : Values) (node : ℕ) (t : «Type») (v : Value)
+    (bs : List ℕ)
+  → prim_bytes t v ≡ Some bs → enc_value e types values node (Ok (Shape.Primitive t)) (Some v) ≡ Some (bs, 1)
+prim-enc e types values node «Type».Principal (Value.Principal f c) bs q = absurd (cc q)
+prim-enc e types values node t v bs q = go
+  where
+    go : ◌≡◌ {A = Option (List ℕ × ℕ)} (elim (prim_bytes t v) [ None ↦ None | Some z ↦ Some (z, 1) ]) (Some (bs, 1))
+    go = subst (λ o. ◌≡◌ {A = Option (List ℕ × ℕ)} (elim o [ None ↦ None | Some z ↦ Some (z, 1) ]) (Some (bs, 1))) (sym q) refl
+
+-- And the bytes `enc_value` writes for it are those.
+pub prim-bs : (e : «Type» → ℕ → Option (List ℕ × ℕ)) (types : Types) (values : Values) (node : ℕ) (t : «Type») (v : Value)
+    (p bs : List ℕ) (cost : ℕ)
+  → prim_bytes t v ≡ Some p → enc_value e types values node (Ok (Shape.Primitive t)) (Some v) ≡ Some (bs, cost)
+  → (bs ≡ p) × (cost ≡ 1)
+prim-bs e types values node t v p bs cost q h =
+    let both = sym h ∙ prim-enc e types values node t v p q in
+    (ap (λ o. elim o [ None ↦ [] | Some z ↦ z.0 ]) both, ap (λ o. elim o [ None ↦ 0 | Some z ↦ z.1 ]) both)
+
+-- What `enc_value` writes for a primitive other than a principal is what `prim_bytes` gives, at a cost of one.
+pub prim-back : (e : «Type» → ℕ → Option (List ℕ × ℕ)) (types : Types) (values : Values) (node : ℕ) (t : «Type») (v : Value)
+    (bs : List ℕ) (cost : ℕ)
+  → (t ≡ «Type».Principal → ⊥) → enc_value e types values node (Ok (Shape.Primitive t)) (Some v) ≡ Some (bs, cost)
+  → (prim_bytes t v ≡ Some bs) × (cost ≡ 1)
+prim-back e types values node «Type».Principal v bs cost np h = absurd (np refl)
+prim-back e types values node t v bs cost np h = go (prim_bytes t v) refl
+  where
+    h' : ◌≡◌ {A = Option (List ℕ × ℕ)} (elim (prim_bytes t v) [ None ↦ None | Some z ↦ Some (z, 1) ]) (Some (bs, cost))
+    h' = h
+    go : (o : Option (List ℕ)) → prim_bytes t v ≡ o → (prim_bytes t v ≡ Some bs) × (cost ≡ 1)
+    go None q = absurd (cc (subst (λ o. ◌≡◌ {A = Option (List ℕ × ℕ)} (elim o [ None ↦ None | Some z ↦ Some (z, 1) ])
+      (Some (bs, cost))) q h'))
+    go (Some p) q =
+        let e2 : ◌≡◌ {A = Option (List ℕ × ℕ)} (Some (p, 1)) (Some (bs, cost)) =
+          subst (λ o. ◌≡◌ {A = Option (List ℕ × ℕ)} (elim o [ None ↦ None | Some z ↦ Some (z, 1) ]) (Some (bs, cost))) q h' in
+        (q ∙ ap (λ x. Some x) (ap (λ o. elim o [ None ↦ [] | Some z ↦ z.0 ]) e2),
+         sym (ap (λ o. elim o [ None ↦ 0 | Some z ↦ z.1 ]) e2))
+
+pub prim-nat : (n : ℕ) (p : List ℕ) → prim_bytes «Type».Nat (Value.Nat n) ≡ Some p → p ≡ uleb n
+prim-nat n p q = go (ltb n (2 ^ 64)) refl
+  where
+    go : (b : Bool) → ltb n (2 ^ 64) ≡ b → p ≡ uleb n
+    go true r = sym (ap (λ o. elim o [ None ↦ [] | Some z ↦ z ]) (rw r at q))
+    go false r = absurd (cc (rw r at q))
+
+pub prim-int : (z : ℤ) (p : List ℕ) → prim_bytes «Type».Int (Value.Int z) ≡ Some p → p ≡ sleb z
+prim-int z p q = go (fits 63 z) refl
+  where
+    go : (b : Bool) → fits 63 z ≡ b → p ≡ sleb z
+    go true r = sym (ap (λ o. elim o [ None ↦ [] | Some x ↦ x ]) (rw r at q))
+    go false r = absurd (cc (rw r at q))
+
+pub fixed-nat-of : (size n : ℕ) (p : List ℕ) → fixed_nat size n ≡ Some p → (p ≡ le size n) × (ltb n (2 ^ (8 * size)) ≡ true)
+fixed-nat-of size n p q = go (ltb n (2 ^ (8 * size))) refl
+  where
+    go : (b : Bool) → ltb n (2 ^ (8 * size)) ≡ b → (p ≡ le size n) × (ltb n (2 ^ (8 * size)) ≡ true)
+    go true r = (sym (ap (λ o. elim o [ None ↦ [] | Some z ↦ z ]) (rw r at q)), r)
+    go false r = absurd (cc (rw r at q))
+
+pub fixed-int-of : (size : ℕ) (z : ℤ) (p : List ℕ) → fixed_int size z ≡ Some p
+  → (p ≡ le size (modulo z (2 ^ 64))) × (fits (8 * size - 1) z ≡ true)
+fixed-int-of size z p q = go (fits (8 * size - 1) z) refl
+  where
+    go : (b : Bool) → fits (8 * size - 1) z ≡ b → (p ≡ le size (modulo z (2 ^ 64))) × (fits (8 * size - 1) z ≡ true)
+    go true r = (sym (ap (λ o. elim o [ None ↦ [] | Some x ↦ x ]) (rw r at q)), r)
+    go false r = absurd (cc (rw r at q))
+
+pub cond-bit : (b : Bool) → ((cond {A = ℕ} b 1 0 ≡ 0) → b ≡ false) × ((cond {A = ℕ} b 1 0 ≡ 1) → b ≡ true) × ((cond {A = ℕ} b 1 0 ≡ 0) ⊎ (cond {A = ℕ} b 1 0 ≡ 1))
+cond-bit true = (λ e. absurd (omega (e)), λ e. refl, inr refl)
+cond-bit false = (λ e. refl, λ e. absurd (omega (e)), inl refl)
+
+pub fits-64 : (z : ℤ) → fits 63 z ≡ true → fits64 z
+fits-64 (pos n) h = grind (h)
+fits-64 (negsuc n) h = grind (h)
+
+pub ltb-lt : (a b : ℕ) → ltb a b ≡ true → a < b
+ltb-lt a b h = grind (h)
+
+-- What `prim_bytes` gives for each primitive type, read back: the value and its bytes.
+pub prim-null-inv : (v : Value) (p : List ℕ) → prim_bytes «Type».Null v ≡ Some p → (v ≡ Value.Null) × (p ≡ [])
+prim-null-inv Value.Null p q = (refl, sym (ap (λ o. elim o [ None ↦ [] | Some z ↦ z ]) q))
+prim-null-inv v p q = absurd (cc q)
+
+pub prim-bool-inv : (v : Value) (p : List ℕ) → prim_bytes «Type».Bool v ≡ Some p
+  → (b : Bool) × (v ≡ Value.Bool b) × (p ≡ [ cond b 1 0 ])
+prim-bool-inv (Value.Bool b) p q = (b, refl, sym (ap (λ o. elim o [ None ↦ [] | Some z ↦ z ]) q))
+prim-bool-inv v p q = absurd (cc q)
+
+pub prim-nat-inv : (v : Value) (p : List ℕ) → prim_bytes «Type».Nat v ≡ Some p
+  → (n : ℕ) × (v ≡ Value.Nat n) × (p ≡ uleb n) × (ltb n (2 ^ 64) ≡ true)
+prim-nat-inv (Value.Nat n) p q = go (ltb n (2 ^ 64)) refl
+  where
+    go : (b : Bool) → ltb n (2 ^ 64) ≡ b → (m : ℕ) × (Value.Nat n ≡ Value.Nat m) × (p ≡ uleb m) × (ltb m (2 ^ 64) ≡ true)
+    go true r = (n, refl, sym (ap (λ o. elim o [ None ↦ [] | Some z ↦ z ]) (rw r at q)), r)
+    go false r = absurd (cc (rw r at q))
+prim-nat-inv v p q = absurd (cc q)
+
+pub prim-int-inv : (v : Value) (p : List ℕ) → prim_bytes «Type».Int v ≡ Some p
+  → (z : ℤ) × (v ≡ Value.Int z) × (p ≡ sleb z) × (fits 63 z ≡ true)
+prim-int-inv (Value.Int z) p q = go (fits 63 z) refl
+  where
+    go : (b : Bool) → fits 63 z ≡ b → (y : ℤ) × (Value.Int z ≡ Value.Int y) × (p ≡ sleb y) × (fits 63 y ≡ true)
+    go true r = (z, refl, sym (ap (λ o. elim o [ None ↦ [] | Some x ↦ x ]) (rw r at q)), r)
+    go false r = absurd (cc (rw r at q))
+prim-int-inv v p q = absurd (cc q)
+
+pub prim-Nat8-inv : (v : Value) (p : List ℕ) → prim_bytes «Type».Nat8 v ≡ Some p
+  → (n : ℕ) × (v ≡ Value.Nat n) × (p ≡ le 1 n) × (ltb n (2 ^ (8 * 1)) ≡ true)
+prim-Nat8-inv (Value.Nat n) p q = let f = fixed-nat-of 1 n p q in (n, refl, f.0, f.1)
+prim-Nat8-inv v p q = absurd (cc q)
+
+pub prim-Nat16-inv : (v : Value) (p : List ℕ) → prim_bytes «Type».Nat16 v ≡ Some p
+  → (n : ℕ) × (v ≡ Value.Nat n) × (p ≡ le 2 n) × (ltb n (2 ^ (8 * 2)) ≡ true)
+prim-Nat16-inv (Value.Nat n) p q = let f = fixed-nat-of 2 n p q in (n, refl, f.0, f.1)
+prim-Nat16-inv v p q = absurd (cc q)
+
+pub prim-Nat32-inv : (v : Value) (p : List ℕ) → prim_bytes «Type».Nat32 v ≡ Some p
+  → (n : ℕ) × (v ≡ Value.Nat n) × (p ≡ le 4 n) × (ltb n (2 ^ (8 * 4)) ≡ true)
+prim-Nat32-inv (Value.Nat n) p q = let f = fixed-nat-of 4 n p q in (n, refl, f.0, f.1)
+prim-Nat32-inv v p q = absurd (cc q)
+
+pub prim-Nat64-inv : (v : Value) (p : List ℕ) → prim_bytes «Type».Nat64 v ≡ Some p
+  → (n : ℕ) × (v ≡ Value.Nat n) × (p ≡ le 8 n) × (ltb n (2 ^ (8 * 8)) ≡ true)
+prim-Nat64-inv (Value.Nat n) p q = let f = fixed-nat-of 8 n p q in (n, refl, f.0, f.1)
+prim-Nat64-inv v p q = absurd (cc q)
+
+pub prim-Int8-inv : (v : Value) (p : List ℕ) → prim_bytes «Type».Int8 v ≡ Some p
+  → (z : ℤ) × (v ≡ Value.Int z) × (p ≡ le 1 (modulo z (2 ^ 64))) × (fits (8 * 1 - 1) z ≡ true)
+prim-Int8-inv (Value.Int z) p q = let f = fixed-int-of 1 z p q in (z, refl, f.0, f.1)
+prim-Int8-inv v p q = absurd (cc q)
+
+pub prim-Int16-inv : (v : Value) (p : List ℕ) → prim_bytes «Type».Int16 v ≡ Some p
+  → (z : ℤ) × (v ≡ Value.Int z) × (p ≡ le 2 (modulo z (2 ^ 64))) × (fits (8 * 2 - 1) z ≡ true)
+prim-Int16-inv (Value.Int z) p q = let f = fixed-int-of 2 z p q in (z, refl, f.0, f.1)
+prim-Int16-inv v p q = absurd (cc q)
+
+pub prim-Int32-inv : (v : Value) (p : List ℕ) → prim_bytes «Type».Int32 v ≡ Some p
+  → (z : ℤ) × (v ≡ Value.Int z) × (p ≡ le 4 (modulo z (2 ^ 64))) × (fits (8 * 4 - 1) z ≡ true)
+prim-Int32-inv (Value.Int z) p q = let f = fixed-int-of 4 z p q in (z, refl, f.0, f.1)
+prim-Int32-inv v p q = absurd (cc q)
+
+pub prim-Int64-inv : (v : Value) (p : List ℕ) → prim_bytes «Type».Int64 v ≡ Some p
+  → (z : ℤ) × (v ≡ Value.Int z) × (p ≡ le 8 (modulo z (2 ^ 64))) × (fits (8 * 8 - 1) z ≡ true)
+prim-Int64-inv (Value.Int z) p q = let f = fixed-int-of 8 z p q in (z, refl, f.0, f.1)
+prim-Int64-inv v p q = absurd (cc q)
 
 -- With a level left, `enc` is one step of `enc_value` on the type's shape and the node's value.
 pub enc-step : (depth : ℕ) (types : Types) (ty : «Type») (values : Values) (node : ℕ) (s : Shape) (v : Value)
@@ -282,7 +437,11 @@ value-grows ea eb ih types a b node s r c g h =
         let j = join-some (Some ([ 1 ], 1)) (ea p.0 p.1) r c h2 in
         let one = ih p.0 p.1 j.2 j.3 j.5 in
         rw (p.2, p.3, one) (rw j.5 at h2)
-    | inr (inr (inr (inr p))) ↦
+    | inr (inr (inr (inr (inr p)))) ↦
+        let pa = prim-enc ea types a node p.0 v p.1 p.3 in
+        let pb = prim-enc eb types b node p.0 v p.1 p.3 in
+        rw p.2 (pb ∙ sym pa ∙ rw p.2 at h1)
+    | inr (inr (inr (inr (inl p)))) ↦
         let h2 = rw (p.4, p.5) at h1 in
         let go : (t : Bool) → eqb p.3 p.1 ≡ t → enc_value eb types b node s (Some v) ≡ Some (r, c) =
           elim [
@@ -396,6 +555,14 @@ enc_value-cost e types values node (Ok (Shape.Record f c)) (Value.Record i k) x 
         let one : j.1 ≡ 1 = ap (λ o. elim o [ None ↦ 0 | Some z ↦ z.1 ]) (sym j.4) in
         omega (j.7, one)
     go false q = absurd (cc (rw q at h))
+enc_value-cost e types values node (Ok (Shape.Primitive t)) v x y h = go (prim_bytes t v) refl
+  where
+    h' : ◌≡◌ {A = Option (List ℕ × ℕ)} (elim (prim_bytes t v) [ None ↦ None | Some bs ↦ Some (bs, 1) ]) (Some (x, y))
+    h' = h
+    go : (o : Option (List ℕ)) → prim_bytes t v ≡ o → 1 ≤ y
+    go None q = absurd (cc (subst (λ o. ◌≡◌ {A = Option (List ℕ × ℕ)} (elim o [ None ↦ None | Some bs ↦ Some (bs, 1) ]) (Some (x, y))) q h'))
+    go (Some p) q = omega (sym (ap (λ o. elim o [ None ↦ 0 | Some z ↦ z.1 ])
+      (subst (λ o. ◌≡◌ {A = Option (List ℕ × ℕ)} (elim o [ None ↦ None | Some bs ↦ Some (bs, 1) ]) (Some (x, y))) q h')))
 enc_value-cost e types values node s v x y h = absurd (cc h)
 
 -- A value that `enc` encodes: its node, and the one step of `enc_value` that encodes it.
@@ -567,7 +734,8 @@ enc-record-cases d types ty vs n bs cost first count he sh =
     | inr (inl p) ↦ absurd (cc (sym p.2 ∙ sh))
     | inr (inr (inl p)) ↦ absurd (cc (sym p.1 ∙ sh))
     | inr (inr (inr (inl p))) ↦ absurd (cc (sym p.2 ∙ sh))
-    | inr (inr (inr (inr p))) ↦
+    | inr (inr (inr (inr (inr p)))) ↦ absurd (cc (sym p.2 ∙ sh))
+    | inr (inr (inr (inr (inl p)))) ↦
         let h3 = rw p.5 at h2 in
         let er = enc-record (λ t m. enc (64 - d) types t vs m) types vs n first count p.2 p.3 bs cost h3 in
         (ec.0, p.2, rw (p.5, er.0) at ec.3, er.2, rw er.4 er.3, er.5)

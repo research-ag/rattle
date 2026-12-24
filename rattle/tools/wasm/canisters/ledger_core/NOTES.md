@@ -744,7 +744,8 @@ The second step of S4b: a whole message is read back. `specs/Lib.antt` says what
 table of types and the values as trees over node indices:
 
 - `enc fuel types ty values node`: the bytes of the value at `node`, and its cost (the values the decoder makes for
-  it), by the shape of `ty`, for four kinds so far: a principal, a blob (`vec nat8`), an option and a record. For
+  it), by the shape of `ty`, for four kinds so far (null, bool and the numbers came at S4b3a, below): a principal, a
+  blob (`vec nat8`), an option and a record. For
   every other kind `enc` is `None`, and every contract below, which holds under `enc … ≡ Some` or `args_from … ≡ Some`,
   says nothing of it: null, bool, nat, int, the fixed-width numbers, text, a vector other than a blob, a variant,
   reserved and empty;
@@ -810,3 +811,41 @@ bytes, as at S4b1.
 
 On the tip of S4b2: `bazel test //tools/wasm/...` 302 pass, `tests/check.sh` 388 ok, `canisters/check.sh` 1631 ok,
 DFINITY's suite 8/8.
+
+## Candid: null, bool and the numbers read back (S4b3a)
+
+The first part of S4b3. `enc` now also gives the bytes of null, a bool and every integer type, by `prim_bytes`:
+
+| Type | Bytes | If |
+|---|---|---|
+| `null` | none | |
+| `bool` | 0 or 1 | |
+| `nat` | `uleb n` | `n < 2^64`, as every `Nat` the table holds |
+| `int` | `sleb z` | `z` fits 64 bits |
+| `nat8` to `nat64` | `le size n` | `n` fits `size` bytes |
+| `int8` to `int64` | the low `size` bytes of `z`'s two's complement | `z` fits `size` bytes, signed |
+
+A value out of range has no bytes, as `put_value` refuses it. Each costs the decoder one value.
+
+- `put_value` writes these bytes, in each case of its match.
+- `primitive_value` has a second contract, `prim`: where these bytes are and the wire's type is the wanted one, it reads them back as a node holding the same value, past exactly those bytes. For `int8` to `int32` that proves the sign extension: the bits above the sign are filled when it is set (`proofs/Fixed.antt`, by size, since `omega` takes powers as literals).
+- `decode` gives, for these types as for the others, a node that `enc` writes as the same bytes at the same cost, so `round_trip` covers every value made of them, principals, blobs, options and records.
+
+New contracts on unchanged code: `Values::null`, `boolean`, `nat` and `int` say what node they add; `fixed_size` gives `size_of` the type; `largest` is `2^(8 · size) − 1`; `little_endian` keeps the decoder's other fields.
+
+**Not covered yet:** text, a vector other than a blob, a variant, reserved, empty and the floats. Of the ledger's types that leaves the result and TransferError (variants), the metadata value (a variant, with text) and the standards (a vector of records with text); TransferArg's numbers are now covered, but its memo is a blob and its fields' getters are b3's.
+
+The proofs bite. Each of these is refused:
+
+| Change | Refused in |
+|---|---|
+| `put_value` writes a bool as 1 for false | `put_value` |
+| `put_value` refuses `n = largest(size)` | `put_value` |
+| `put_value` writes an extra byte after an `int` | `put_value` |
+| `primitive_value` reads 0 as true | `primitive_value` |
+| `primitive_value` takes the sign from the wrong bit | `primitive_value` |
+| `primitive_value` fills from one bit too high | `primitive_value` |
+| `largest` is one less | `largest` |
+| `fixed_size` of `nat16` is 4 | `fixed_size` |
+
+The ledger's module is 425,882 bytes, the same bytes as at S4b2, and the same over the unproved crates on both paths. On the tip of S4b3a: `bazel test //tools/wasm/...` 302 pass, `tests/check.sh` 388 ok, `canisters/check.sh` 1631 ok, DFINITY's suite 8/8.
