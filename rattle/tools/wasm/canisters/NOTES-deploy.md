@@ -54,11 +54,7 @@ from a counter, as in the suite's environment.
 To repeat, from `rattle/tools/wasm/canisters`, with `POCKET_IC_BIN` set to the 15.0.0 server:
 
 ```bash
-cargo build --release --manifest-path icrc1_suite/Cargo.toml
-```
-
-```bash
-"$CARGO_TARGET_DIR"/release/icrc1_suite PATH/TO/icrc1_ledger.wasm
+cargo run --release --manifest-path icrc1_suite/Cargo.toml --bin icrc1_suite -- PATH/TO/icrc1_ledger.wasm
 ```
 
 ### Results
@@ -180,5 +176,14 @@ no, naming the method, when the standard's file has an extra method (`icrc2_allo
 `icrc1_decimals` returns `nat16`.
 
 ```bash
-"$CARGO_TARGET_DIR"/release/didcheck icrc1_ledger.did PATH/TO/ICRC-1/standards/ICRC-1/ICRC-1.did
+cargo run --release --manifest-path icrc1_suite/Cargo.toml --bin didcheck -- icrc1_ledger.did PATH/TO/ICRC-1/standards/ICRC-1/ICRC-1.did
 ```
+
+It exits with status 0 when the answer is yes and 1 when it is no.
+
+## Upgrades
+
+The ledger refuses every upgrade: its `canister_post_upgrade` traps with "the ledger has no stable memory, so an
+upgrade would lose its state; reinstall it instead", and the Internet Computer then keeps the old module and its
+state. To deploy a new module, reinstall the canister (`dfx canister install --mode reinstall`), which starts a new
+ledger from the install argument; its balances and transfers are gone.

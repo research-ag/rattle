@@ -227,9 +227,13 @@ query cd sum (vec { 9223372036854775807 : int; 1 : int }) reject 4 sum: the sum 
 query cd sum (vec { 9223372036854775808 : int }) reject 4 candid: a number out of range
 query cd reverse (blob "abc") reply (blob "cba")
 query cd reverse (vec { 1 : nat8; 2 : nat8 }) reply (blob "\02\01")
-# An empty `vec empty` is a blob, an empty one; an empty `vec int` isn't.
+# An empty `vec` of any type is a blob, an empty one: of empty, int, bool, nat and a record. One with items isn't.
 query cd reverse 4449444c016d6f010000 reply (blob "")
-query cd reverse 4449444c016d7c010000 reject 4 reverse: not a blob
+query cd reverse 4449444c016d7c010000 reply (blob "")
+query cd reverse (vec {} : vec bool) reply (blob "")
+query cd reverse (vec {} : vec nat) reply (blob "")
+query cd reverse (vec {} : vec record { a : nat; b : text }) reply (blob "")
+query cd reverse (vec { true }) reject 4 candid: a value of the wrong type
 query cd profile (record { name = "Ada"; age = 36 : nat8; email = opt "ada@example.org"; tags = vec { "math"; "engines" } }) reply (variant { ok = record { greeting = "Welcome, Ada"; tag_count = 2 : nat32; contact = true } })
 query cd profile (record { name = "Bo"; age = 12 : nat8; tags = vec {} : vec text }) reply (variant { err = "too young" })
 query cd profile (record { name = "Cy"; age = 40 : nat8; tags = vec { "x" }; extra = 5 : nat; email = null }) reply (variant { ok = record { greeting = "Welcome, Cy"; tag_count = 1 : nat32; contact = false } })
@@ -252,6 +256,21 @@ update cd bump (5 : nat64) reply (5 : nat64)
 update cd bump (7 : nat64) reply (12 : nat64)
 query cd count () reply (12 : nat64)
 query cd count (1 : nat) reply (12 : nat64)
+# The encoder's refusals, which no proof holds: a text that isn't UTF-8, a principal of more than 29 bytes, and
+# numbers out of their type's range. Each is refused; the values at the edge are not.
+query cd encode (0 : nat8) reject 4 candid: a text that isn't UTF-8
+query cd encode (1 : nat8) reject 4 candid: a text that isn't UTF-8
+query cd encode (2 : nat8) reject 4 candid: a text that isn't UTF-8
+query cd encode (3 : nat8) reply ("✓")
+query cd encode (4 : nat8) reject 4 candid: a number out of range
+query cd encode (5 : nat8) reply (principal "ssdjl-wqha4-dqoby-ha4dq-obyha-4dqob-yha4d-qobyh-a4dqo-byha4-dqo")
+query cd encode (6 : nat8) reject 4 candid: a number out of range
+query cd encode (7 : nat8) reply (255 : nat8)
+query cd encode (8 : nat8) reject 4 candid: a number out of range
+query cd encode (9 : nat8) reject 4 candid: a number out of range
+query cd encode (10 : nat8) reject 4 candid: a number out of range
+query cd encode (11 : nat8) reply (-128 : int8)
+query cd encode (12 : nat8) reject 4 candid: a number out of range
 
 # icrc1_ledger: an ICRC-1 ledger. alice is uuc56-gyb, bob hqgi5-iic, carol jmf34-nyd, and the minting account
 # z6277-2iq. The initial balance is transaction 0.
@@ -420,16 +439,22 @@ update@hqgi5-iic L2 icrc1_transfer (record { from_subaccount = opt blob "\00\00\
 # An empty memo sent as `vec {}`, whose type is `vec empty`, is the empty blob: the same transfer as `blob ""`.
 update@hqgi5-iic L2 icrc1_transfer (record { to = record { owner = principal "jmf34-nyd" }; amount = 1 : nat; created_at_time = opt $NOW; memo = opt blob "" }) reply (variant { Ok = 14 : nat })
 update@hqgi5-iic L2 icrc1_transfer (record { to = record { owner = principal "jmf34-nyd" }; amount = 1 : nat; created_at_time = opt $NOW; memo = opt vec {} }) reply (variant { Err = variant { Duplicate = record { duplicate_of = 14 : nat } } })
+# An empty memo of another type is the empty blob too, so the same transfer as `blob ""`, and not as no memo; a
+# memo of booleans with items isn't a blob, so in an `opt` it is null: the same transfer as no memo.
+update@hqgi5-iic L2 icrc1_transfer (record { to = record { owner = principal "jmf34-nyd" }; amount = 2 : nat; created_at_time = opt $NOW }) reply (variant { Ok = 15 : nat })
+update@hqgi5-iic L2 icrc1_transfer (record { to = record { owner = principal "jmf34-nyd" }; amount = 2 : nat; created_at_time = opt $NOW; memo = opt blob "" }) reply (variant { Ok = 16 : nat })
+update@hqgi5-iic L2 icrc1_transfer (record { to = record { owner = principal "jmf34-nyd" }; amount = 2 : nat; created_at_time = opt $NOW; memo = opt (vec {} : vec bool) }) reply (variant { Err = variant { Duplicate = record { duplicate_of = 16 : nat } } })
+update@hqgi5-iic L2 icrc1_transfer (record { to = record { owner = principal "jmf34-nyd" }; amount = 2 : nat; created_at_time = opt $NOW; memo = opt vec { true; false } }) reply (variant { Err = variant { Duplicate = record { duplicate_of = 15 : nat } } })
 
-# An upgrade replaces the memory and doesn't run `canister_init`: the ledger then refuses every method, rather
-# than answer from an empty state. (A `canister_post_upgrade` that refuses the upgrade itself needs the tool to
-# export it, which it doesn't yet.)
-upgrade L2 icrc1_ledger -
-query L2 icrc1_name () reject 4 the ledger is not initialized: an upgrade clears its state, reinstall it
-query L2 icrc1_fee () reject 4 the ledger is not initialized: an upgrade clears its state, reinstall it
-query L2 icrc1_total_supply () reject 4 the ledger is not initialized: an upgrade clears its state, reinstall it
-query L2 icrc1_balance_of (record { owner = principal "jmf34-nyd" }) reject 4 the ledger is not initialized: an upgrade clears its state, reinstall it
-update@hqgi5-iic L2 icrc1_transfer (record { to = record { owner = principal "jmf34-nyd" }; amount = 0 : nat }) reject 4 the ledger is not initialized: an upgrade clears its state, reinstall it
+# The ledger refuses every upgrade: its `canister_post_upgrade` traps, so the Internet Computer keeps the old module
+# and its state, and the ledger answers as before.
+upgrade L2 icrc1_ledger - refused post_upgrade: the ledger has no stable memory, so an upgrade would lose its state; reinstall it instead
+query L2 icrc1_name () reply ("Two")
+query L2 icrc1_fee () reply (10 : nat)
+query L2 icrc1_total_supply () reply (18446744073709551525 : nat)
+query L2 icrc1_balance_of (record { owner = principal "jmf34-nyd" }) reply (5 : nat)
+update@hqgi5-iic L2 icrc1_transfer (record { to = record { owner = principal "jmf34-nyd" }; amount = 3 : nat }) reply (variant { Ok = 17 : nat })
+query L2 icrc1_balance_of (record { owner = principal "jmf34-nyd" }) reply (8 : nat)
 
 # sorts: the library's sorts, which reach the intrinsic Select (NOTES-select.md). Both sorts hand 20 items or
 # fewer to insertion sort, so the cases of 64 and 200 items run quicksort and the stable sort's merge.
@@ -476,6 +501,18 @@ query so nth 0027a0aeb3fee9232f8af2211f9ee491c5b10becb5563bfc1e6f93427ecbc8fe295
 query so nth c727a0aeb3fee9232f8af2211f9ee491c5b10becb5563bfc1e6f93427ecbc8fe2955e5cd8e46dc8ed4b7c2764d2a5a4d767706f85d8690024ad6bda3401be9c8cbccc935f6cd1f61226ae15338ae1a34004d33ba0d246ac04c81b1baf23e3bf9eef5f79f2b4934af87f5520b69b94b0d982e85bb55b672a872637acd7466fcb60e0e8ff18463b0e4b2ba29703474f064ac68f700f5b02b3dc666f45bdeaa2ccaedcd2b5157410e4dee4af2b34f430a073447de636c0e806c957ba684d6431fb5ead7424d09e15d024c reply fe01
 query so nth 0a07070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707 reply 0701
 query so nth 05403f3e3d3c3b3a393837363534333231302f2e2d2c2b2a292827262524232221201f1e1d1c1b1a191817161514131211100f0e0d0c0b0a090807060504030201 reply 0601
+
+# canister_post_upgrade runs after an upgrade. upgrade_trap's traps, so the upgrade is refused and the canister
+# keeps its module and its value; upgrade_mark's sets the value to 42 in the fresh memory.
+install ut upgrade_trap -
+update ut set 0700000000000000 reply 0700000000000000
+upgrade ut upgrade_trap - refused post_upgrade: this canister refuses upgrades
+query ut get - reply 0700000000000000
+update ut set 0800000000000000 reply 0800000000000000
+install um upgrade_mark -
+update um set 0700000000000000 reply 0700000000000000
+upgrade um upgrade_mark -
+query um get - reply 2a00000000000000
 
 # context stays the last section: all cases share one PocketIC, and this section moves its clock on by more than a
 # day, so a section after it that writes times relative to the runner's start would find them out of date. A new

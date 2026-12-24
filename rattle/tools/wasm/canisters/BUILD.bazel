@@ -40,6 +40,24 @@ rattle_library(
 )
 
 rattle_library(
+    name = "upgrade_trap",
+    srcs = ["upgrade_trap.rt"],
+    const_eval = True,
+    proved = False,
+    root = "upgrade_trap.rt",
+    deps = [":ic0"],
+)
+
+rattle_library(
+    name = "upgrade_mark",
+    srcs = ["upgrade_mark.rt"],
+    const_eval = True,
+    proved = False,
+    root = "upgrade_mark.rt",
+    deps = [":ic0"],
+)
+
+rattle_library(
     name = "chain",
     srcs = ["chain.rt"],
     const_eval = True,
@@ -217,7 +235,7 @@ canister_module(
     optimized = False,
 )
 
-CANISTERS = ["hello", "echo", "counter", "library", "chain", "buffer", "journal", "buffer_heap", "journal_heap", "pool", "sorts", "context", "candid_demo", "icrc1_ledger"]
+CANISTERS = ["hello", "echo", "counter", "library", "chain", "buffer", "journal", "buffer_heap", "journal_heap", "pool", "sorts", "context", "candid_demo", "icrc1_ledger", "upgrade_trap", "upgrade_mark"]
 
 [
     canister_module(
@@ -269,6 +287,10 @@ REFUSED = [
     (
         "refuses_entry",
         "error: refuses_entry::canister_heartbeat: the export canister_heartbeat is not an entry point that this tool knows",
+    ),
+    (
+        "refuses_pre_upgrade",
+        "error: refuses_pre_upgrade::canister_pre_upgrade: the export canister_pre_upgrade is not an entry point that this tool knows",
     ),
     ("refuses_parameter", "error: refuses_parameter::bad: an entry point takes no parameters and returns nothing"),
     (

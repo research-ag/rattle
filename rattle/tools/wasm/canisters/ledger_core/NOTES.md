@@ -901,3 +901,53 @@ Bites: each of these is refused, but one:
 The last is a limit of `put_value`'s contract, which is about values that `enc` writes: for a text that isn't UTF-8, `enc` has no bytes and the contract says nothing, so the check that refuses it isn't proved to be there. The same holds for the encoder's other refusals (a principal longer than 29 bytes, a number out of range).
 
 The ledger's module is 425,882 bytes, the same bytes as before, and the same over the unproved crates on both paths. On the tip: `bazel test //tools/wasm/...` 305 pass, `tests/check.sh` 392 ok, `canisters/check.sh` 1772 ok, DFINITY's suite 8/8.
+## Every empty `vec` is a blob (pull request 13, F1)
+
+The decoder read an empty `vec` as a blob only when its element type was `empty`. Candid's subtyping says more: an
+empty `vec T` is a value of every `vec` type, so of `vec nat8`, a blob, too. Now an expected `vec nat8` takes a
+`vec nat8`, or an empty `vec` of any type, as a blob of length 0 (`inner == Type::Nat8 && (have == Type::Nat8 ||
+count == 0)`). A `vec T` with items is still a blob only if `T` is `nat8`; in an `opt` it is then null.
+
+For the ledger, this is about the memo: an empty memo sent as `vec bool` is now the empty blob, so the transfer is a
+`Duplicate` of the same one sent with `blob ""`, and not of one with no memo. A memo of booleans with items is null,
+so the same transfer as no memo.
+
+- Cases: `reverse` of an empty `vec bool`, `vec nat`, `vec int`, `vec record { .. }` and `vec empty` gives a blob of
+  length 0; of `vec { true }` it is refused. On the ledger: no memo, `blob ""`, an empty `vec bool` and
+  `vec { true; false }`, as above.
+- Proofs: one changed. In `decode`'s case of a `vec` (`candid/proofs/Lib.antt`), the branch where the test fails had
+  three ways, now two: the test has one disjunct fewer. Nothing else changed; every crate's proofs pass.
+
+## Limits: the recorded transfers have no cap (pull request 13, F7, declined)
+
+CodeRabbit's seventh finding, that the records of recent transfers can grow without bound, is right, and is left as
+it is by decision; this is what holds.
+
+- Each transfer with a `created_at_time` that succeeds adds one record: its identity, its time and its index. A
+  transfer without one adds none.
+- Records out of the window are dropped only by a later transfer with a `created_at_time`, which drops them from the
+  oldest first before it looks for a duplicate. Nothing else drops them, so a ledger that then sees only transfers
+  without one, or none, keeps them, out of the window or not.
+- How many are in the window at once is bounded by nothing but the number of transfers made over it: a record's time
+  may be from `WINDOW + DRIFT` before the ledger's time to `DRIFT` after it, 24 hours and 2 minutes. Each costs the caller a fee, so the fee is what prices them; with a fee of 0 they are free,
+  and a caller can fill the heap with them.
+- The usual remedy, as in DFINITY's ledger, is a cap on the number of records, past which a transfer with a
+  `created_at_time` gets `TemporarilyUnavailable` until some fall out of the window. It isn't built: the ledger
+  never answers `TemporarilyUnavailable`.
+
+## The encoder's refusals, held by tests
+
+`put_value`'s contract says that it writes a value's bytes where `enc` gives them; it says nothing where `enc` gives
+none, so the checks that refuse such a value aren't proved to be there. Each of the three below was removed in turn:
+the proofs passed, and so did every case. The demo's `encode` method now hands the encoder such values, and its 13
+cases fail when any of the checks is removed (3, 1, 2 and 3 cases on each of the four builds).
+
+| Check removed | Cases that then fail |
+|---|---|
+| a text that isn't UTF-8 (a lone `0xFF`, a surrogate, an overlong `0xC0 0xAF`) | 3 |
+| a principal of more than 29 bytes | 1 |
+| a `nat8` to `nat64` out of range (256 at `nat8`, 2^32 at `nat32`) | 2 |
+| an `int8` to `int64` out of range (128 and -129 at `int8`, 2^31 at `int32`) | 3 |
+
+The values at the edge (a valid text, a principal of 29 bytes, 255 at `nat8`, -128 at `int8`) are encoded. No code
+of the Candid crate changed.

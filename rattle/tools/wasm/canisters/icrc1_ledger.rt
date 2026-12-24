@@ -57,7 +57,9 @@
 //! the proved imports of `host`. This file only reads a call's Candid, calls that one function, and writes the
 //! answer.
 //!
-//! The ledger keeps all of it in its heap, so an upgrade loses it: this backend has no stable memory yet. The
+//! The ledger keeps all of it in its heap, as this backend has no stable memory yet, so an upgrade would lose it: the
+//! ledger refuses every upgrade instead, by a `canister_post_upgrade` that traps, which makes the Internet Computer
+//! keep the old module and its state. To change the module, reinstall the canister, which starts a new ledger. The
 //! recent transfers are in a map in the order of their times, and dropped from the front once out of the window.
 
 use std::vec::Vec;
@@ -285,6 +287,15 @@ pub extern "C" fn init() {
     }
 }
 
+// ---- Upgrade
+
+/// Traps, so that the Internet Computer refuses every upgrade and the ledger keeps its module and its state: an
+/// upgrade replaces the memory, which holds all of the state, as this backend has no stable memory.
+#[unsafe(export_name = "canister_post_upgrade")]
+pub extern "C" fn post_upgrade() {
+    ic0::trap(b"post_upgrade: the ledger has no stable memory, so an upgrade would lose its state; reinstall it instead");
+}
+
 fn set_up(built: &Built, values: &Values, init: usize) -> Result<(), &'static [u8]> {
     let types = &built.types;
     let text = |name: &[u8]| -> Option<&[u8]> {
@@ -330,9 +341,10 @@ fn set_up(built: &Built, values: &Values, init: usize) -> Result<(), &'static [u
     Ok(())
 }
 
-/// What every method answers before `canister_init` has set the ledger up, which after an upgrade it hasn't: an upgrade
-/// replaces the memory and doesn't run it, so the proved part has no state and answers `NotReady`.
-const NOT_READY: &[u8] = b"the ledger is not initialized: an upgrade clears its state, reinstall it";
+/// What every method answers if `canister_init` hasn't set the ledger up, when the proved part has no state and
+/// answers `NotReady`. The canister doesn't get there: `canister_init` runs at the install, and it refuses every
+/// upgrade, which would replace the memory without running it. The proved part's functions are total all the same.
+const NOT_READY: &[u8] = b"the ledger is not initialized";
 
 /// Whether the ledger is set up; if not, rejects the call with `NOT_READY`.
 fn ready_or_reject() -> bool {
