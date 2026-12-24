@@ -26,9 +26,19 @@
 //! `install_code`).
 //!
 //! `query` or `update` may be followed by `@PRINCIPAL`, the textual principal that sends the call; it is the anonymous
-//! one otherwise. `advance SECONDS` moves PocketIC's time on.
+//! one otherwise. In Candid text, `$START` stands for PocketIC's time when the runner starts, in nanoseconds since
+//! 1970, as a `nat64`. `advance SECONDS` moves PocketIC's time on, and `$NOW` stands for its time just after the
+//! last `advance`, or `$START` before the first.
 //!
-//! `ARGUMENT` and `BYTES` are lower-case hexadecimal, or `-` for no bytes; `BYTES` may be `*`, any reply.
+//! `ARGUMENT` and `BYTES` are lower-case hexadecimal, or `-` for no bytes; `BYTES` may be `*`, any reply. Either may
+//! also be Candid's text form of a list of values, such as `("Ada", 36 : nat8)`, which may hold spaces: the argument
+//! is encoded with the `candid` crate, and a reply passes if it decodes to the same values as the expected text once
+//! that is encoded. In an expected reply, `$ANY` stands for any one value, of any type, such as the time in
+//! `(variant { Err = variant { CreatedInFuture = record { ledger_time = $ANY } } })`: the reply then passes if it has
+//! the same values everywhere else, compared value by value. Only a `$ANY` that stands alone outside quotes is that:
+//! in a text, as in `"costs $ANY"`, it is those characters. A pattern with a text that spells the runner's own
+//! stand-in for `$ANY`, `"\00$ANY"` or `"\u{0}$ANY"`, is refused. An untyped number there, such as `5`, takes the type of
+//! the reply's value, as it would if it were encoded: it fits `5 : nat` and `5 : nat8`.
 //! `TEXT` is the rest of the line, which the reject message has to contain; `*` alone is any message. A `memory`
 //! case passes when the memory size that PocketIC reports for the canister is at most `BYTES`, a decimal number, and
 //! prints the size it read (section 8.9 of `SPEC-step-6.md`).
@@ -62,6 +72,8 @@ fn main() -> ExitCode {
         unsafe { std::env::set_var("POCKET_IC_MUTE_SERVER", "1") };
     }
     let pic = PocketIc::new();
+    let start = pic.get_time().as_nanos_since_unix_epoch();
+    let mut now = start;
     let mut canisters: BTreeMap<String, Option<Principal>> = BTreeMap::new();
     let mut failed = false;
     for (index, line) in text.lines().enumerate() {
@@ -69,7 +81,12 @@ fn main() -> ExitCode {
             continue;
         }
         let number = index + 1;
-        match run(&pic, &mut canisters, directory, line) {
+        let line_now = line.replace("$START", &format!("({start} : nat64)")).replace("$NOW", &format!("({now} : nat64)"));
+        let outcome = run(&pic, &mut canisters, directory, &line_now);
+        if line.starts_with("advance ") {
+            now = pic.get_time().as_nanos_since_unix_epoch();
+        }
+        match outcome {
             Ok(None) => println!("ok {number}: {line}"),
             Ok(Some(printed)) => println!("ok {number}: {line} got {printed}"),
             Err(got) => {
@@ -89,7 +106,7 @@ fn run(
     directory: &str,
     line: &str,
 ) -> Result<Option<String>, String> {
-    let words: Vec<&str> = line.split(' ').collect();
+    let words = words(line);
     match words.as_slice() {
         ["install", id, module, argument] => {
             let argument = bytes(argument)?;
@@ -204,6 +221,27 @@ fn judge(outcome: Result<Vec<u8>, RejectResponse>, expected: &[&str], line: &str
             Ok(reply) => Ok(Some(hex(reply))),
             Err(_) => Err(got(&outcome)),
         },
+        ["reply", wanted] if wanted.starts_with('(') && wildcards(wanted).1 > 0 => match &outcome {
+            Ok(reply) => match matches_pattern(wanted, reply) {
+                Ok(true) => Ok(None),
+                Ok(false) => Err(format!("reply {}", canonical(reply).unwrap_or_else(|_| hex(reply)))),
+                Err(error) => Err(error),
+            },
+            Err(_) => Err(got(&outcome)),
+        },
+        ["reply", wanted] if wanted.starts_with('(') => {
+            let named = named(wanted)?;
+            // Encoding fails for a value with no type of its own, such as a `vec` of variants of different cases.
+            let wanted = bytes(wanted).and_then(|bytes| canonical(&bytes)).ok();
+            match &outcome {
+                Ok(reply) => match canonical(reply) {
+                    Ok(reply) if Some(&reply) == wanted.as_ref() || reply == named => Ok(None),
+                    Ok(reply) => Err(format!("reply {reply}")),
+                    Err(error) => Err(format!("reply {} ({error})", hex(reply))),
+                },
+                Err(_) => Err(got(&outcome)),
+            }
+        }
         ["reply", wanted] => match &outcome {
             Ok(reply) if *reply == bytes(wanted)? => Ok(None),
             _ => Err(got(&outcome)),
@@ -225,11 +263,249 @@ fn judge(outcome: Result<Vec<u8>, RejectResponse>, expected: &[&str], line: &str
     }
 }
 
-/// The text of a `reject` case: the rest of the line after its first six fields, which are the kind, the id, the
-/// method, the argument, `reject` and the code. `run` splits a line at single spaces, so spaces in the text stay.
-/// Empty when no text follows.
+/// The word that stands for any one value in an expected reply.
+const ANY: &str = "$ANY";
+
+/// The text that a wildcard `$ANY` becomes before an expected reply is parsed, and that `fits` takes for any value. A
+/// pattern can spell this text itself, with an escape such as `"\00$ANY"` or `"\u{0}$ANY"`: `matches_pattern` refuses
+/// such a pattern, wherever its `$ANY`s stand, so a text the author wrote is never taken for a wildcard.
+const WILDCARD: &str = "\u{0}$ANY";
+
+/// A pattern with each wildcard `$ANY` written as the text `WILDCARD`, and how many it had. Only a `$ANY` that
+/// stands alone outside quotes is a wildcard: not one in a text, such as `"costs $ANY"`, nor one that starts a longer
+/// word, such as `$ANYTHING`.
+fn wildcards(pattern: &str) -> (String, usize) {
+    wildcards_as(pattern, "\"\\00$ANY\"")
+}
+
+/// A pattern with each wildcard `$ANY` written as `stand_in`, and how many it had.
+fn wildcards_as(pattern: &str, stand_in: &str) -> (String, usize) {
+    let mut out = String::new();
+    let mut found = 0;
+    let (mut quoted, mut escaped) = (false, false);
+    let word = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '$';
+    let mut at = 0;
+    while at < pattern.len() {
+        let rest = &pattern[at..];
+        let char = rest.chars().next().unwrap_or(' ');
+        if quoted {
+            if escaped {
+                escaped = false;
+            } else if char == '\\' {
+                escaped = true;
+            } else if char == '"' {
+                quoted = false;
+            }
+        } else if char == '"' {
+            quoted = true;
+        } else if rest.starts_with(ANY)
+            && !pattern[..at].chars().next_back().is_some_and(word)
+            && !rest[ANY.len()..].chars().next().is_some_and(word)
+        {
+            out.push_str(stand_in);
+            found += 1;
+            at += ANY.len();
+            continue;
+        }
+        out.push(char);
+        at += char.len_utf8();
+    }
+    (out, found)
+}
+
+/// Whether a reply has the values of a pattern, an expected reply in which `$ANY` stands for any one value.
+fn matches_pattern(pattern: &str, reply: &[u8]) -> Result<bool, String> {
+    // Parsed with each `$ANY` written as another text, a text equal to `WILDCARD` can only be one the author wrote.
+    let other = wildcards_as(pattern, "\"\\00$NOT_ANY\"").0;
+    let written = candid_parser::parse_idl_args(&other).map_err(|error| format!("{pattern} is not Candid: {error}"))?;
+    if written.args.iter().map(texts_like_wildcard).sum::<usize>() > 0 {
+        return Err(format!("{pattern} has a text that the runner uses for {ANY}; write it some other way"));
+    }
+    let (text, count) = wildcards(pattern);
+    let wanted = candid_parser::parse_idl_args(&text).map_err(|error| format!("{pattern} is not Candid: {error}"))?;
+    // Each `$ANY` is then a text value, but one in the place of a label or a blob's bytes, which is no value.
+    if wanted.args.iter().map(texts_like_wildcard).sum::<usize>() != count {
+        return Err(format!("{pattern} has a {ANY} where no value can stand, such as a field's name"));
+    }
+    let got = candid::IDLArgs::from_bytes(reply).map_err(|error| format!("reply {} (not Candid: {error})", hex(reply)))?;
+    Ok(wanted.args.len() == got.args.len()
+        && wanted.args.iter().zip(got.args.iter()).all(|(wanted, got)| fits(&plain(wanted), &plain(got))))
+}
+
+/// How many texts in a value are `WILDCARD`.
+fn texts_like_wildcard(value: &candid::IDLValue) -> usize {
+    use candid::IDLValue::*;
+    match value {
+        Text(text) if text == WILDCARD => 1,
+        Opt(inner) => texts_like_wildcard(inner),
+        Vec(items) => items.iter().map(texts_like_wildcard).sum(),
+        Record(fields) => fields.iter().map(|field| texts_like_wildcard(&field.val)).sum(),
+        Variant(variant) => texts_like_wildcard(&variant.0.val),
+        _ => 0,
+    }
+}
+
+/// Whether a value fits a pattern: `$ANY` fits any value, and otherwise the two have the same shape, labels and
+/// values. A pattern that has parts is compared part by part and never printed: `candid` prints a `vec` that starts
+/// with a `nat8` as a blob, and panics at an element that is something else, such as a `$ANY`.
+fn fits(pattern: &candid::IDLValue, value: &candid::IDLValue) -> bool {
+    use candid::IDLValue::*;
+    use candid::types::value::VariantValue;
+    match (pattern, value) {
+        (Text(text), _) if text == WILDCARD => true,
+        (Opt(pattern), Opt(value)) => fits(pattern, value),
+        (Vec(patterns), Vec(values)) => {
+            patterns.len() == values.len() && patterns.iter().zip(values.iter()).all(|(p, v)| fits(p, v))
+        }
+        // A reply's `vec nat8` is decoded to a blob.
+        (Vec(patterns), Blob(bytes)) => {
+            patterns.len() == bytes.len() && patterns.iter().zip(bytes.iter()).all(|(p, byte)| fits(p, &Nat8(*byte)))
+        }
+        (Record(patterns), Record(values)) => {
+            patterns.len() == values.len()
+                && patterns.iter().zip(values.iter()).all(|(p, v)| p.id == v.id && fits(&p.val, &v.val))
+        }
+        (Variant(VariantValue(pattern, _)), Variant(VariantValue(value, _))) => {
+            pattern.id == value.id && fits(&pattern.val, &value.val)
+        }
+        // An untyped number, such as `5`, takes the type of the value it is compared with, as it would take the type
+        // of the reply if it were encoded: `5` fits `5 : nat` and `5 : nat8`. One that doesn't fit that type, such as
+        // `-1` for a `nat`, fits nothing.
+        (Number(_), value) => {
+            let typed = pattern.annotate_type(true, &candid::TypeEnv::new(), &value.value_ty());
+            typed.is_ok_and(|typed| typed.to_string() == value.to_string())
+        }
+        // A pattern that has parts, against a value of another kind.
+        (Opt(_) | Vec(_) | Record(_) | Variant(_), _) => false,
+        (pattern, value) => pattern.to_string() == value.to_string(),
+    }
+}
+
+/// The words of a line, split at single spaces, but a word that starts with `(` runs to the `)` that closes it,
+/// outside quotes. What follows that `)` without a space is the next word.
+fn words(line: &str) -> Vec<&str> {
+    let mut words = Vec::new();
+    let mut next = Some(0);
+    while let Some(start) = next {
+        let end = word_end(line, start);
+        words.push(&line[start..end]);
+        next = next_start(line, end);
+    }
+    words
+}
+
+/// Where the word after the one that ends at `end` starts: after one space, or at once if no space is there. `None`
+/// at the end of the line.
+fn next_start(line: &str, end: usize) -> Option<usize> {
+    match line[end..].chars().next() {
+        None => None,
+        Some(' ') => Some(end + 1),
+        Some(_) => Some(end),
+    }
+}
+
+/// Where the word that starts at `start` ends.
+fn word_end(line: &str, start: usize) -> usize {
+    let rest = &line[start..];
+    if !rest.starts_with('(') {
+        return start + rest.find(' ').unwrap_or(rest.len());
+    }
+    let (mut depth, mut quoted, mut escaped) = (0usize, false, false);
+    for (at, char) in rest.char_indices() {
+        if quoted {
+            if escaped {
+                escaped = false;
+            } else if char == '\\' {
+                escaped = true;
+            } else if char == '"' {
+                quoted = false;
+            }
+            continue;
+        }
+        match char {
+            '"' => quoted = true,
+            '(' => depth += 1,
+            ')' => {
+                depth -= 1;
+                if depth == 0 {
+                    return start + at + 1;
+                }
+            }
+            _ => {}
+        }
+    }
+    line.len()
+}
+
+/// The text of a `reject` case: the rest of the line after its first six words, which are the kind, the id, the
+/// method, the argument, `reject` and the code. Spaces in the text stay. Empty when no text follows.
 fn reject_text(line: &str) -> &str {
-    line.splitn(7, ' ').nth(6).unwrap_or("")
+    let mut start = 0;
+    for _ in 0..6 {
+        match next_start(line, word_end(line, start)) {
+            Some(next) => start = next,
+            None => return "",
+        }
+    }
+    &line[start..]
+}
+
+/// Candid's text form of the values that these bytes encode.
+fn canonical(bytes: &[u8]) -> Result<String, String> {
+    candid::IDLArgs::from_bytes(bytes).map(|args| args.to_string()).map_err(|error| format!("not Candid: {error}"))
+}
+
+/// A label as its id.
+fn label(label: &candid::types::Label) -> candid::types::Label {
+    candid::types::Label::Id(label.get_id())
+}
+
+/// A value with every label as its id, and a record's fields in the order of their ids.
+fn plain(value: &candid::IDLValue) -> candid::IDLValue {
+    use candid::IDLValue::*;
+    use candid::types::value::{IDLField, VariantValue};
+    match value {
+        Opt(inner) => Opt(Box::new(plain(inner))),
+        Vec(items) => Vec(items.iter().map(plain).collect()),
+        Record(fields) => {
+            let mut fields: std::vec::Vec<IDLField> =
+                fields.iter().map(|field| IDLField { id: label(&field.id), val: plain(&field.val) }).collect();
+            fields.sort_by_key(|field| field.id.get_id());
+            Record(fields)
+        }
+        Variant(VariantValue(field, index)) => {
+            Variant(VariantValue(Box::new(IDLField { id: label(&field.id), val: plain(&field.val) }), *index))
+        }
+        other => other.clone(),
+    }
+}
+
+/// Whether a value has a `vec` that starts with a `nat8` and has an element that is none: `candid` panics when it
+/// prints one. No reply has one.
+fn has_broken_blob(value: &candid::IDLValue) -> bool {
+    use candid::IDLValue::*;
+    match value {
+        Opt(inner) => has_broken_blob(inner),
+        Vec(items) => {
+            let starts = matches!(items.first(), Some(Nat8(_)));
+            starts && items.iter().any(|item| !matches!(item, Nat8(_))) || items.iter().any(has_broken_blob)
+        }
+        Record(fields) => fields.iter().any(|field| has_broken_blob(&field.val)),
+        Variant(variant) => has_broken_blob(&variant.0.val),
+        _ => false,
+    }
+}
+
+/// Candid's text form of these values as a decoder prints them, without encoding them: a field's name becomes its
+/// id, and a record's fields are in the order of their ids. Encoding takes each value's type from the value alone, so
+/// that a `vec` of variants of different cases has no type; this form doesn't need one. A `vec` that `candid` can't
+/// print is refused.
+fn named(text: &str) -> Result<String, String> {
+    let args = candid_parser::parse_idl_args(text).map_err(|error| format!("{text} is not Candid: {error}"))?;
+    if args.args.iter().any(has_broken_blob) {
+        return Err(format!("{text} has a vec that starts with a nat8 and has an element that is none"));
+    }
+    Ok(candid::IDLArgs::new(&args.args.iter().map(plain).collect::<Vec<_>>()).to_string())
 }
 
 /// The argument of the management canister's `install_code`, for an upgrade: only what `upgrade_canister` doesn't
@@ -285,6 +561,10 @@ fn bytes(text: &str) -> Result<Vec<u8>, String> {
     if text == "-" {
         return Ok(Vec::new());
     }
+    if text.starts_with('(') {
+        let args = candid_parser::parse_idl_args(text).map_err(|error| format!("{text} is not Candid: {error}"))?;
+        return args.to_bytes().map_err(|error| format!("{text} can't be encoded: {error}"));
+    }
     let malformed = || format!("{text} is not lower-case hexadecimal");
     if text.len() % 2 != 0 || !text.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)) {
         return Err(malformed());
@@ -314,7 +594,7 @@ fn message(payload: &Box<dyn std::any::Any + Send>) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::reject_text;
+    use super::{bytes, matches_pattern, named, reject_text, words};
 
     #[test]
     fn reject_text_is_taken_by_position() {
@@ -322,5 +602,150 @@ mod tests {
         assert_eq!(reject_text("query c reject - reject 4 no method reject"), "no method reject");
         assert_eq!(reject_text("query reject greet 00 reject 5 *"), "*");
         assert_eq!(reject_text("query c greet - reject 5"), "");
+        assert_eq!(reject_text("query c greet (\"a ) b\", 1) reject 4 candid: no"), "candid: no");
+    }
+
+    #[test]
+    fn any_matches_one_value() {
+        let pattern = "(variant { Err = variant { CreatedInFuture = record { ledger_time = $ANY } } })";
+        let future = bytes("(variant { Err = variant { CreatedInFuture = record { ledger_time = 5 : nat64 } } })").unwrap();
+        let too_old = bytes("(variant { Err = variant { TooOld } })").unwrap();
+        let other_field = bytes("(variant { Err = variant { CreatedInFuture = record { time = 5 : nat64 } } })").unwrap();
+        let ok = bytes("(variant { Ok = 3 : nat })").unwrap();
+        assert!(matches_pattern(pattern, &future).unwrap());
+        assert!(!matches_pattern(pattern, &too_old).unwrap());
+        assert!(!matches_pattern(pattern, &other_field).unwrap());
+        assert!(!matches_pattern(pattern, &ok).unwrap());
+        assert!(matches_pattern("(1 : nat, $ANY)", &bytes("(1 : nat, \"x\")").unwrap()).unwrap());
+        assert!(!matches_pattern("(1 : nat, $ANY)", &bytes("(2 : nat, \"x\")").unwrap()).unwrap());
+        assert!(!matches_pattern("(1 : nat, $ANY)", &bytes("(1 : nat)").unwrap()).unwrap());
+    }
+
+    #[test]
+    fn any_is_a_wildcard_only_alone_outside_quotes() {
+        // In a text, `$ANY` is those four characters, and the reply has to have them.
+        let pattern = r#"(1 : nat, "costs $ANY")"#;
+        assert!(matches_pattern(pattern, &bytes(r#"(1 : nat, "costs $ANY")"#).unwrap()).unwrap());
+        assert!(!matches_pattern(pattern, &bytes(r#"(1 : nat, "costs 5")"#).unwrap()).unwrap());
+        // A text that is exactly `$ANY` is a text too, not a wildcard.
+        let pattern = r#"("$ANY", $ANY)"#;
+        assert!(matches_pattern(pattern, &bytes(r#"("$ANY", 7 : nat)"#).unwrap()).unwrap());
+        assert!(!matches_pattern(pattern, &bytes(r#"("x", 7 : nat)"#).unwrap()).unwrap());
+        // `$ANYTHING` is not a wildcard, and not Candid.
+        assert!(matches_pattern("(1 : nat, $ANYTHING)", &bytes("(1 : nat, 2 : nat)").unwrap()).is_err());
+        // An escaped quote doesn't end the text.
+        let pattern = r#"("a \" $ANY", $ANY)"#;
+        assert!(matches_pattern(pattern, &bytes(r#"("a \" $ANY", 1 : nat)"#).unwrap()).unwrap());
+        assert!(!matches_pattern(pattern, &bytes(r#"("a \" b", 1 : nat)"#).unwrap()).unwrap());
+    }
+
+    #[test]
+    fn a_text_spelled_as_the_wildcard_is_refused() {
+        // CodeRabbit's case: a text written with the escape that the runner uses for `$ANY` is not a wildcard.
+        let reply = bytes(r#"("wrong", 7 : nat)"#).unwrap();
+        assert!(matches_pattern(r#"("\00$ANY", $ANY)"#, &reply).is_err());
+        assert!(matches_pattern(r#"("\u{0}$ANY", $ANY)"#, &reply).is_err());
+        assert!(matches_pattern(r#"("\00$ANY")"#, &bytes("(42 : nat)").unwrap()).is_err());
+        assert!(matches_pattern(r#"(record { a = vec { "\u{0}$ANY" }; b = $ANY })"#, &reply).is_err());
+        // The count of wildcards can't be balanced by a `$ANY` in a place that is no value.
+        let reply = bytes(r#"(record { "\00$ANY" = 1 : nat }, 42 : nat)"#).unwrap();
+        let corner = matches_pattern(r#"(record { $ANY = 1 : nat }, "\00$ANY")"#, &reply);
+        assert!(corner.unwrap_err().contains("uses for"));
+        let blob = matches_pattern(r#"(blob $ANY, "\00$ANY")"#, &bytes(r#"(blob "a", 42 : nat)"#).unwrap());
+        assert!(blob.unwrap_err().contains("uses for"));
+        // A `$ANY` in a field name's place alone is refused, with its own message.
+        let alone = matches_pattern(r#"(record { $ANY = 1 : nat })"#, &bytes(r#"(record { a = 1 : nat })"#).unwrap());
+        assert!(alone.unwrap_err().contains("where no value can stand"));
+        let reply = bytes(r#"("wrong", 7 : nat)"#).unwrap();
+        // Without the escape, it fits only what it says.
+        assert!(!matches_pattern(r#"("$ANY", $ANY)"#, &reply).unwrap());
+        // A NUL elsewhere in a text is an ordinary text.
+        assert!(matches_pattern(r#"("\00x", $ANY)"#, &bytes(r#"("\00x", 7 : nat)"#).unwrap()).unwrap());
+    }
+
+    #[test]
+    fn a_vec_pattern_fits_a_blob_byte_by_byte() {
+        let ab = bytes(r#"(blob "ab")"#).unwrap();
+        for pattern in ["(vec { $ANY; $ANY })", "(vec { 97 : nat8; $ANY })", "(vec { $ANY; 98 : nat8 })", "(vec { 97; $ANY })"] {
+            assert!(matches_pattern(pattern, &ab).unwrap(), "{pattern}");
+        }
+        for pattern in ["(vec { $ANY })", "(vec { $ANY; $ANY; $ANY })", "(vec { 98 : nat8; $ANY })", "(vec { \"a\"; $ANY })"] {
+            assert!(!matches_pattern(pattern, &ab).unwrap(), "{pattern}");
+        }
+        let reply = bytes(r#"(record { a = blob "ab"; b = 1 : nat })"#).unwrap();
+        assert!(matches_pattern("(record { a = vec { $ANY; 98 : nat8 }; b = 1 : nat })", &reply).unwrap());
+        assert!(!matches_pattern("(record { a = vec { $ANY; 99 : nat8 }; b = 1 : nat })", &reply).unwrap());
+        // A blob in the pattern, and bytes written as a `vec`, fit the blob beside a `$ANY`.
+        let reply = bytes(r#"(blob "ab", 1 : nat)"#).unwrap();
+        assert!(matches_pattern(r#"(blob "ab", $ANY)"#, &reply).unwrap());
+        assert!(matches_pattern("(vec { 97 : nat8; 98 : nat8 }, $ANY)", &reply).unwrap());
+    }
+
+    #[test]
+    fn a_vec_of_a_byte_and_something_else_is_never_printed() {
+        // `candid` panics when it prints such a `vec`. Against a value of any other kind the pattern doesn't fit.
+        let values = [
+            "(\"ab\")", "(1 : nat)", "(97 : nat8)", "(null)", "(opt 1)", "(vec {})", "(vec { 1 : nat; 2 : nat })",
+            "(record { a = 1 })", "(variant { A })", "(principal \"aaaaa-aa\")", "(true)",
+        ];
+        for value in values {
+            let reply = bytes(value).unwrap();
+            assert!(!matches_pattern("(vec { 97 : nat8; $ANY })", &reply).unwrap(), "{value}");
+            assert!(!matches_pattern("(opt vec { 97 : nat8; $ANY })", &reply).unwrap(), "{value}");
+            assert!(!matches_pattern("(record { a = vec { 97 : nat8; $ANY } })", &reply).unwrap(), "{value}");
+            assert!(!matches_pattern("(variant { A = vec { 97 : nat8; $ANY } })", &reply).unwrap(), "{value}");
+        }
+        // Without a `$ANY` the pattern is printed, so it is refused.
+        for text in [r#"(vec { 97 : nat8; "x" })"#, r#"(record { a = opt vec { 97 : nat8; 98 } })"#] {
+            assert!(named(text).unwrap_err().contains("starts with a nat8"), "{text}");
+        }
+        assert_eq!(named("(vec { 97 : nat8; 98 : nat8 })").unwrap(), "(blob \"ab\")");
+    }
+
+    #[test]
+    fn untyped_number_takes_the_type_of_the_reply() {
+        let pattern = "(record { a = 5; b = $ANY })";
+        for typed in ["5 : nat", "5 : int", "5 : nat8", "5 : int64"] {
+            let reply = bytes(&format!("(record {{ a = {typed}; b = 1 : nat }})")).unwrap();
+            assert!(matches_pattern(pattern, &reply).unwrap(), "{typed}");
+        }
+        assert!(!matches_pattern(pattern, &bytes("(record { a = 6 : nat; b = 1 : nat })").unwrap()).unwrap());
+        assert!(!matches_pattern(pattern, &bytes(r#"(record { a = "5"; b = 1 : nat })"#).unwrap()).unwrap());
+        assert!(!matches_pattern("(-1, $ANY)", &bytes("(1 : nat, 1 : nat)").unwrap()).unwrap());
+        assert!(!matches_pattern("(300, $ANY)", &bytes("(44 : nat8, 1 : nat)").unwrap()).unwrap());
+    }
+
+    #[test]
+    fn candid_text_is_one_word() {
+        assert_eq!(words("query c f (record { a = \"x y\" }) reply (1 : nat)"), [
+            "query", "c", "f", "(record { a = \"x y\" })", "reply", "(1 : nat)"
+        ]);
+        assert_eq!(words("query c f 00 reply -"), ["query", "c", "f", "00", "reply", "-"]);
+    }
+
+    #[test]
+    fn what_follows_a_closed_word_starts_the_next() {
+        // Only a space is skipped between words: nothing panics and nothing is lost.
+        let line = "query c f - reject 5 (x)é";
+        assert_eq!(words(line), ["query", "c", "f", "-", "reject", "5", "(x)", "é"]);
+        assert_eq!(reject_text(line), "(x)é");
+        let line = "query c f (x)é reject 4 y";
+        assert_eq!(words(line), ["query", "c", "f", "(x)", "é", "reject", "4", "y"]);
+        assert_eq!(reject_text(line), "4 y");
+        let line = "query c f (x)y reply (1 : nat)";
+        assert_eq!(words(line), ["query", "c", "f", "(x)", "y", "reply", "(1 : nat)"]);
+        // Two spaces have an empty word between them, and a space at the end has one after it, as before.
+        assert_eq!(words("a  b "), ["a", "", "b", ""]);
+        assert_eq!(words(""), [""]);
+    }
+
+    #[test]
+    fn named_fields_become_ids_in_order() {
+        assert_eq!(
+            named(r#"(record { b = 1 : nat; a = variant { x = null } })"#).unwrap(),
+            candid::IDLArgs::from_bytes(&bytes(r#"(record { a = variant { x = null }; b = 1 : nat })"#).unwrap())
+                .unwrap()
+                .to_string()
+        );
     }
 }
