@@ -2,12 +2,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Writes WebAssembly modules: a type, an import, a function, a table, a memory, a global, an export, an element, a
-//! code and a data section, and nothing else. The table and the element section are there only when a function
-//! pointer needs them.
+//! code and a data section, and nothing else unless a [`Module`] asks for it. The table and the element section are
+//! there only when a function pointer needs them.
 //!
 //! The imports are functions, and come first: with K of them, import `i` has index and type `i`, and function `j`
 //! has index and type `K + j`. A program's module has none. The module has one memory with 64-bit addresses,
 //! exported as `memory`, and one global, the stack pointer.
+//!
+//! A [`Module`] can also name a start function, hold its data as a passive segment, which adds the data count
+//! section, and end with custom sections.
 
 #![targets("x86_64-linux")]
 #![dialect(Rust)]
@@ -20,6 +23,7 @@ mod tests;
 /// The magic number and the version.
 const HEADER: [u8; 8] = [0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00];
 
+const CUSTOM_SECTION: u8 = 0;
 const TYPE_SECTION: u8 = 1;
 const IMPORT_SECTION: u8 = 2;
 const FUNCTION_SECTION: u8 = 3;
@@ -27,9 +31,12 @@ const TABLE_SECTION: u8 = 4;
 const MEMORY_SECTION: u8 = 5;
 const GLOBAL_SECTION: u8 = 6;
 const EXPORT_SECTION: u8 = 7;
+const START_SECTION: u8 = 8;
 const ELEMENT_SECTION: u8 = 9;
 const CODE_SECTION: u8 = 10;
 const DATA_SECTION: u8 = 11;
+/// It comes before the code section, although its number is higher.
+const DATA_COUNT_SECTION: u8 = 12;
 
 const FUNCTION_TYPE: u8 = 0x60;
 const FUNCTION_EXPORT: u8 = 0x00;
@@ -46,6 +53,8 @@ const NO_MAXIMUM: u8 = 0x00;
 const ACTIVE_IN_TABLE_0: u8 = 0x00;
 /// An active data segment in memory 0.
 const ACTIVE_IN_MEMORY_0: u8 = 0x00;
+/// A passive data segment.
+const PASSIVE: u8 = 0x01;
 const PAGE: u64 = 65536;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -210,6 +219,16 @@ impl Code {
         self.bytes.push(0);
     }
 
+    /// `memory.init` from the module's one data segment into memory 0: it takes the target, which is an `i64`, and
+    /// then the offset in the segment and the length, which are `i32`. Only a module whose data is
+    /// [`Data::Passive`] is valid with it.
+    pub fn memory_init(&mut self) {
+        self.bytes.push(op::PREFIX_FC);
+        self.bytes.push(op::MEMORY_INIT);
+        self.bytes.push(0);
+        self.bytes.push(0);
+    }
+
     /// `memory.grow` of memory 0: it takes a number of pages and gives the old size in pages, or -1.
     pub fn memory_grow(&mut self) {
         self.bytes.push(op::MEMORY_GROW);
@@ -315,6 +334,50 @@ pub fn module_with_table(
     exports: &[Export],
     memory: &Memory,
 ) -> Option<Vec<u8>> {
+    encode(&Module { imports, functions, table, exports, memory, start: None, data: Data::Active, custom: &[] })
+}
+
+/// How the data of a module's [`Memory`] reaches the memory.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Data {
+    /// An active segment: the engine writes the data at `data_base` when it instantiates the module. Without data
+    /// there is no segment.
+    Active,
+    /// A passive segment, and the data count section that the code section then needs: the engine writes nothing,
+    /// and the module's code copies from the segment with [`Code::memory_init`]. The segment is there even without
+    /// data, so that the instruction is valid. `data_base` then only counts for [`Memory::pages`].
+    Passive,
+}
+
+/// A custom section: a name, and bytes that mean nothing to WebAssembly.
+#[derive(Clone, Debug)]
+pub struct Custom {
+    pub name: String,
+    pub contents: Vec<u8>,
+}
+
+/// Every part of a module. [`module_with_table`] is this without a start function, with active data and without
+/// custom sections.
+#[derive(Clone, Copy, Debug)]
+pub struct Module<'m> {
+    pub imports: &'m [Import],
+    pub functions: &'m [Function],
+    /// As for [`module_with_table`].
+    pub table: &'m [u32],
+    pub exports: &'m [Export],
+    pub memory: &'m Memory,
+    /// The index, imports included, of a function without parameters and results that the engine calls when it has
+    /// instantiated the module, before any export.
+    pub start: Option<u32>,
+    pub data: Data,
+    /// These come last, in this order.
+    pub custom: &'m [Custom],
+}
+
+/// The bytes of a [`Module`]. `None` as for [`module`], or when a custom section is longer than Wasm's 32-bit lengths
+/// allow.
+pub fn encode(module: &Module) -> Option<Vec<u8>> {
+    let Module { imports, functions, table, exports, memory, start, custom, .. } = *module;
     let mut out = Vec::new();
     out.extend_from_slice(&HEADER);
 
@@ -392,6 +455,12 @@ pub fn module_with_table(
     count(&mut entries, 0);
     section(&mut out, EXPORT_SECTION, &entries)?;
 
+    if let Some(function) = start {
+        let mut index = Vec::new();
+        unsigned(&mut index, function as u64);
+        section(&mut out, START_SECTION, &index)?;
+    }
+
     if !table.is_empty() {
         let mut elements = Vec::new();
         count(&mut elements, 1);
@@ -406,6 +475,12 @@ pub fn module_with_table(
         section(&mut out, ELEMENT_SECTION, &elements)?;
     }
 
+    if module.data == Data::Passive {
+        let mut segments = Vec::new();
+        count(&mut segments, 1);
+        section(&mut out, DATA_COUNT_SECTION, &segments)?;
+    }
+
     let mut code = Vec::new();
     count(&mut code, functions.len());
     for function in functions {
@@ -415,7 +490,14 @@ pub fn module_with_table(
     }
     section(&mut out, CODE_SECTION, &code)?;
 
-    if !memory.data.is_empty() {
+    if module.data == Data::Passive {
+        let mut segment = Vec::new();
+        count(&mut segment, 1);
+        segment.push(PASSIVE);
+        length(&mut segment, memory.data.len())?;
+        segment.extend_from_slice(&memory.data);
+        section(&mut out, DATA_SECTION, &segment)?;
+    } else if !memory.data.is_empty() {
         if memory.data_base > i64::MAX as u64 {
             return None;
         }
@@ -429,6 +511,14 @@ pub fn module_with_table(
         length(&mut data, memory.data.len())?;
         data.extend_from_slice(&memory.data);
         section(&mut out, DATA_SECTION, &data)?;
+    }
+
+    for it in custom {
+        let mut contents = Vec::new();
+        length(&mut contents, it.name.len())?;
+        contents.extend_from_slice(it.name.as_bytes());
+        contents.extend_from_slice(&it.contents);
+        section(&mut out, CUSTOM_SECTION, &contents)?;
     }
     Some(out)
 }
