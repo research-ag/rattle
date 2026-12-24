@@ -166,6 +166,7 @@ The release build is what a user gets. Every test, count and benchmark runs on i
 | `wasm-opt` (Binaryen) | 133 | the release build |
 | PocketIC server | 15.0.0 | running canisters; path in `POCKET_IC_BIN` |
 | Cargo | 1.97.0 | the runner |
+| Python 3 | any | `canisters/vectors-spec.sh` only (Candid) |
 
 Every module passes `wasm-tools validate` without flags.
 
@@ -193,7 +194,7 @@ All paths are under `rattle/tools/wasm/`.
 | `runtime/pages.rt` | The crate `wasm_runtime`: the page runtime (section 13.2). It is not part of the tool; its MIR is an input of the tool (step 7) |
 | `defs.bzl`, `BUILD.bazel` | The rules of 2.3 and the tool's target |
 | `tests/` | Test programs, their lists and `check.sh` |
-| `canisters/` | Test canisters, `ic0.rt`, `cases.txt`, the runner, `check.sh`, `measure.sh`; the crate `candid`, with its own `NOTES.md`, and `vectors.sh` (Candid) |
+| `canisters/` | Test canisters, `ic0.rt`, `cases.txt`, the runner, `check.sh`, `measure.sh`; the crate `candid`, with its own `NOTES.md`, and `vectors.sh` and `vectors-spec.sh` with `vectors_spec.py` (Candid) |
 
 The tool is `rattle_binary(mir_to_wasm, proved = False, const_eval = True, logic = "//compiler:logic")`. It links these crates of the compiler: `foreign`, `layout`, `mir_library`, `backend`, `mir_optimizer`, `apply`, `codegen`, `base`, `file_header`, `encoding`, `goal_lemmas`, `limits`, `mir`, `pool`; and `//library/std` and `wasm_encoder`.
 
@@ -1131,7 +1132,7 @@ All three run from `rattle/`, outside Bazel's sandbox, and go on after a failure
 | `canisters/check.sh` | Each module valid in all four builds; the three written by hand are in each, after `wasm-opt` in the two builds that have it (upgrades 0). Every case in all four builds. The same bytes from two runs. Four dumps, one of them `journal_heap`'s with the two `page runtime:` lines. That the release build and the plain build give the same replies; counts of `cost` and memory sizes are left out, because both depend on the code. That the runner fails a case that is wrong: its output for `wrong-cases.txt`, 17 cases that are wrong and 4 that are right, is that of `wrong-expected.txt` (upgrades 0) |
 | `canisters/measure.sh` | Prints the tables of section 17 and `ok measure`. Fails unless the release sort takes at most a fifth of the plain build after `wasm-opt`; unless the memory of `journal_heap` is the same after the third round as after the first, for fill and clear, for `churn` and for `spread`; and unless its memory after the first fill is at most `MEMORY_HEAP_FILLED`, 8,600,932 bytes, in every build |
 
-`canisters/vectors.sh` stands apart (Candid). It needs a clone of Candid's repository in `CANDID_REPOSITORY` and the server in `POCKET_IC_BIN`. It has the canister `candid_vectors` read each message of that repository's conformance vectors, and fails on a message read as another value, on one read that has to be refused, and on counts other than those of `vectors-expected.txt`. No other script runs it, and no count of 16.5 has it.
+`canisters/vectors.sh` stands apart (Candid). It needs a clone of Candid's repository in `CANDID_REPOSITORY` and the server in `POCKET_IC_BIN`. It has the canister `candid_vectors` read each message of that repository's conformance vectors, and fails on a message read as another value, on one read that has to be refused, and on counts other than those of `vectors-expected.txt`. No other script runs it, and no count of 16.5 has it. `canisters/vectors-spec.sh` stands apart as well (Candid). It checks the specification of a Candid message, `canisters/candid/specs/Message.antt`, and not the decoder, against the same vectors: `vectors_spec.py` writes each of 8,433 vectors as an equation, 2,104 with a value and 6,329 refused, into a package that is there only while the script runs, and the proof checker computes them. It fails on an equation that does not hold and on other counts than its own. It needs Python 3 and the clone in `CANDID_REPOSITORY`, at the commit that `vectors.sh` names, and no PocketIC server, and takes about 6 seconds once the compiler is built. No other script calls it, and neither `bazel test` nor a `check.sh` does, as the vectors are not in this repository. It is to be run after a change of `specs/Message.antt` or `specs/Basics.antt`.
 
 ### 16.5 Counts at `6c31220c9`
 
@@ -1281,7 +1282,7 @@ The order is not decided.
 
 Side branches of the fork hold work that is not part of this document: proofs of the test programs, a small canister built with proofs, an ICRC-1 ledger, and the benchmarks against Motoko.
 
-The Candid crate is in `canisters/candid` since 2026-12-24 (Candid). This document has its demo canister, its part of the runner and its place in the checks. The crate itself, its contracts and its proofs are in its own `NOTES.md`.
+The Candid crate is in `canisters/candid` since 2026-12-24 (Candid). This document has its demo canister, its part of the runner and its place in the checks. The crate itself, its contracts and its proofs are in its own `NOTES.md`. Since the branch `wasm-backend-candid-reads` the crate also has a specification of what any message means, whatever its table and however its numbers are padded, and the first parts of the decoder are proved against it for every input: the readers of numbers and primitive values, the header in `Decoder::new`, and `skip`. `decode` and `arguments` have no such contract yet. No code of the crate changed for it, and no module.
 
 The ledger is on the branch `wasm-backend-icrc1-proved`. That branch is not merged into `wasm-backend`; new work of `wasm-backend` is merged into it. Step 8 took from the ledger's line what is general: the three system API rows, `caller` and `time`, and the runner's sender and `advance`. The Candid crate followed, and with it the runner's Candid text for arguments and replies and its `$START`, `$NOW` and `$ANY` (Candid). The branch with the rotates and fills is part of step 8.
 
@@ -1300,7 +1301,7 @@ The ledger is on the branch `wasm-backend-icrc1-proved`. That branch is not merg
 | 9 | Arithmetic with two results (`Wide`); saturating arithmetic, bit counts, byte swaps, bit reversal and rotates on every integer type up to 64 bits; `Abs` | `BRIEF-step-9.md`, `NOTES-step-9.md` |
 | Select | The intrinsic `Select` at a type of one Wasm value, so that the library's sorts compile. Not a numbered step: one commit on its own branch | `NOTES-select.md` |
 | post-upgrade | The upgrade hooks `canister_pre_upgrade` and `canister_post_upgrade`, exported as `canister_init` is; the runner's `upgrade` case. Not a numbered step: its own branch | `NOTES-post-upgrade.md` |
-| Candid | The crate `candid`, a proved decoder and encoder; `candid_demo`; Candid text in the runner's cases; `vectors.sh`. Not a numbered step: it came from the ledger's line | `canisters/candid/NOTES.md` |
+| Candid | The crate `candid`, a proved decoder and encoder; `candid_demo`; Candid text in the runner's cases; `vectors.sh`. Later, with the decoder's reads: the specification of any message, the first readers proved against it, and `vectors-spec.sh`. Not a numbered step: it came from the ledger's line | `canisters/candid/NOTES.md` |
 | upgrades 1 and 0 | The first two steps of the upgrades that keep state. Step 1: the encoder's start function, passive data with the data count section, `memory.init` and custom sections. Step 0: the runner's `keep`, `replace` and `status`. No module of the tool changes | `NOTES-upgrades-step-1.md`, `NOTES-upgrades-step-0.md` |
 | proof 0 | The encoder and the tool's sources as proved crates, at the level of safety. One call in `types.rt` goes through `owned.rt`, as rule R10 asks. No module changes | `NOTES-proof-step-0.md` |
 | proof A1 | The encoder's two LEB128 writers are total and equal to a spec; the spec's readers and the round trips. No module changes | `NOTES-proof-step-a1.md` |
