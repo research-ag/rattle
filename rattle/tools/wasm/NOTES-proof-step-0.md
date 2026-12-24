@@ -3,7 +3,8 @@
 The first step towards proofs about the backend: the encoder and the tool's sources are proved crates. No contract is
 written yet, so the claim is the one that every proved crate in the Rust dialect carries: no function has undefined
 behaviour, and every call meets the `requires` of what it calls. The branch `wasm-backend-proof` starts at
-`wasm-backend` (`9d345ec2e`). `BACKEND.md` is not edited; the last section lists what it says that is now out of date.
+`wasm-backend` (`9d345ec2e`) and takes in `457cf78b0` by merge. `BACKEND.md` is not edited; a section below lists what
+it says that is now out of date.
 
 ## What changed
 
@@ -118,6 +119,23 @@ custom sections, a passive data segment and `Code::memory_init`. Merged with thi
 - the 227 modules are the same bytes, beside the new `tests/encoded.wasm`.
 
 So the two can land in either order.
+
+## After the merge of `wasm-backend` at `457cf78b0`
+
+`wasm-backend` then took that branch in, with a `BACKEND.md` that describes it, and this branch took `457cf78b0` in by
+merge, without a conflict. The same checks on the result, against `457cf78b0` itself:
+
+| Check | `457cf78b0` | This branch |
+|---|---|---|
+| `bazel build //tools/wasm/...` | passes | passes, and proves the encoder, its tests and `mir_to_wasm_proved` |
+| The sha256 of each module (35 of canisters, 193 of tests) | | 228 of 228 the same |
+| `bazel test //tools/wasm/...` | 305 of 305 pass | 305 of 305 pass |
+| `tools/wasm/tests/check.sh` | 397 `ok`, no `FAILED` | 397 `ok`, no `FAILED`, the same lines |
+
+`tests:encoded`, the program that writes a module from the encoder alone, is a `rattle_binary` with `proved = False`,
+and stays so here. Every program of `tests/` is built unproved, and what is checked of this one is the module that it
+writes. Tried once and put back: without `proved = False` the prover takes it as it is and gives it a verdict in 15
+seconds, so it can be made a proved binary whenever that is wanted.
 
 ## What `BACKEND.md` says that is now out of date
 
