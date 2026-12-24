@@ -63,6 +63,10 @@ memory_copy = [ 0xfc, 0x0a, 0x00, 0x00 ]
 abbrev pub memory_fill : List ℕ
 memory_fill = [ 0xfc, 0x0b, 0x00 ]
 
+-- `memory.size` of memory 0.
+abbrev pub memory_size : List ℕ
+memory_size = [ 0x3f, 0x00 ]
+
 -- `memory.grow` of memory 0.
 abbrev pub memory_grow : List ℕ
 memory_grow = [ 0x40, 0x00 ]

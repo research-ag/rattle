@@ -290,7 +290,10 @@ impl Code {
     }
 
     /// `memory.size` of memory 0: it gives the size in pages.
-    pub fn memory_size(&mut self) {
+    #[total]
+    pub fn memory_size(&mut self)
+        ensures { self.new.bytes ≡ self.old.bytes ++ specs.memory_size }
+    {
         self.bytes.push(op::MEMORY_SIZE);
         self.bytes.push(0);
     }
