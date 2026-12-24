@@ -503,6 +503,53 @@ What the ledger's proof asks of this crate beside the round trip. Only contracts
 Refused, one at a time: a sort that swaps equal ids too; an `insert` that puts a field before those of its id; another
 text for an error; a bound of 1,000 on the nodes.
 
+## What any message means, specified (F1)
+
+The contracts above speak of messages that `encode` writes. `specs/Message.antt` says what any message gives a receiver,
+whatever its table and however its numbers are padded: the first step towards proving that the decoder reads other
+encoders' messages. **No contract of the decoder uses it yet.** It has three parts, after the functions of the formal
+model in Candid's repository:
+
+- `read_message`: the header and the values at the message's own types, as trees (`Tree`), or `None`;
+- `fit_args`: these values at the types that the receiver expects. `Misfit` turns into `null` at an `opt`, and
+  `Undefined` doesn't;
+- `HoldsAll`: the nodes of a `Values` hold these trees. A list of `nat8` may be a `Blob` or a `List`.
+
+`received` is the first two together. It differs from the model in form:
+
+- A record's or variant's fields go by their places in the type, as in `Values`, not by their ids.
+- `reserved`, a missing option and `null` are three trees, where the model has one value, since the decoder gives three
+  different nodes.
+- Reading and fitting have fuel, a number of levels, where the model has relations. `received-more`
+  (`proofs/Message.antt`) proves that a message which gives trees gives the same ones with more fuel.
+- At an option without an end, `type T = opt T`, a `nat` fits at no fuel (`endless-undefined`). The decoder refuses
+  it by its depth limit.
+- The types that the crate can't express, `func`, `service` and later ones, can be sent but not expected.
+
+It reads what the decoder refuses: numbers of any size and any padding, and floats, as their bytes.
+
+`../vectors-spec.sh` checks it against the conformance vectors in Candid's repository: each vector becomes an equation
+that the proof checker computes, 2,104 with a value and 6,329 refused, in 6 s. All hold. Of the others, 2,522 expect a
+type that the crate doesn't have, and 433 are ones that Candid calls costly and gives no answer for. The vectors aren't in
+this repository, so `proofs/Message.antt` has examples of its own, fourteen messages accepted or refused, which every build computes.
+
+Faults planted in the specification, one at a time:
+
+| Change | Vectors | Own examples |
+|---|---|---|
+| the sign of an `int` starts at 65, not 64 | refused | refused |
+| an `opt` turns `Undefined` into `null` | refused | refused |
+| a missing `nat` counts as `null` | refused | refused |
+| a variant keeps the message's case number | refused | refused |
+| bytes after the last argument are allowed | refused | refused |
+| a `nat` doesn't fit an `int` | refused | refused |
+| a record may have one id twice | refused | refused |
+| a service's method may have a type that isn't a function | **pass** | refused |
+| only a comment, as a control | pass | pass |
+
+The service's method needs its own example because no vector has such a message. What `Holds` says is
+tested by one example only; the vectors don't reach it.
+
 ## Checks
 
 No contract or proof changes a module: at each step the ledger's module over `candid.unproved` was the same bytes, on

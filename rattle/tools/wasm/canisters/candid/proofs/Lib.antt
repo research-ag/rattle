@@ -176,6 +176,7 @@ from Rattle.core.specs.Numbers.Int use signed
 from RattleGenerated.Prelude use bit_and
 from Rattle.candid.crate.proofs.Fixed use le-low1, le-low2, le-low4, le-low8, sext8, sext16, sext32, sext64
 pub mod Order
+pub mod Message
 
 pub ruleset default_tactic = (auto, append-nil, append_assoc)
 

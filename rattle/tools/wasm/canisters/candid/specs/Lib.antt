@@ -4,6 +4,7 @@
 -- What the contracts of `candid` speak of: the bytes of Candid's numbers.
 
 pub mod Lemmas
+pub mod Message
 
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use ⊤, Bool, true, false, ◌⊎◌, Err, None, Ok, Option, Result, Some, List, cond, eqb, leb, ltb, ◌≤◌, ◌&&◌, ◌++◌, ◌≡◌, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌∷◌, [], ◌<◌, ◌^◌
