@@ -166,7 +166,7 @@ The release build is what a user gets. Every test, count and benchmark runs on i
 | `wasm-opt` (Binaryen) | 133 | the release build |
 | PocketIC server | 15.0.0 | running canisters; path in `POCKET_IC_BIN` |
 | Cargo | 1.97.0 | the runner |
-| Python 3 | any | `canisters/vectors-spec.sh` only (Candid) |
+| Python 3 | 3.10 or later | `canisters/vectors-spec.sh` only (Candid) |
 
 Every module passes `wasm-tools validate` without flags.
 
