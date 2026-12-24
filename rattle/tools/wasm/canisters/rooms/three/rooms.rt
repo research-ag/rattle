@@ -1,10 +1,11 @@
 // Copyright 2026 Anthropic PBC
 // SPDX-License-Identifier: Apache-2.0
 
-//! `rooms`, version three: version one (`../one`) without `A_BIG` and `C_BIG` and with `D_FIT`, which fits the room
-//! that `A_BIG` leaves. `D_FIT` starts with two numbers and zeros between them: the zeros are in no data segment,
-//! and the room held the bytes of `A_BIG`. The module `rooms_wasm` drops the two statics. `rooms_half` drops one of
-//! them and `rooms_strict` none, and an upgrade from version one to either is refused.
+//! `rooms`, version three: version one (`../one`) without `A_BIG` and `C_BIG` and with `A_B`, which fits the room
+//! that `A_BIG` leaves. Its name is how `A_BIG`'s starts, and it is another static all the same. `A_B` starts with
+//! two numbers and zeros between them: the zeros are in no data segment, and the room held the bytes of `A_BIG`.
+//! The module `rooms_wasm` drops the two statics. `rooms_half` drops one of them and `rooms_strict` none, and an
+//! upgrade from version one to either is refused.
 
 use ic0::State;
 
@@ -15,7 +16,7 @@ struct Fit {
 }
 
 static B_MID: State<[u8; 64]> = State::new([0; 64]);
-static D_FIT: State<Fit> = State::new(Fit { head: 17, body: [0; 1000], tail: 34 });
+static A_B: State<Fit> = State::new(Fit { head: 17, body: [0; 1000], tail: 34 });
 
 /// `B_MID`.
 #[unsafe(export_name = "canister_query_b")]
@@ -23,10 +24,10 @@ pub extern "C" fn b() {
     B_MID.with(|b| ic0::reply(&b[..]));
 }
 
-/// Of `D_FIT`: its first number, the sum of the bytes between the two, and its last number.
-#[unsafe(export_name = "canister_query_d")]
-pub extern "C" fn d() {
-    D_FIT.with(|d| {
+/// Of `A_B`: its first number, the sum of the bytes between the two, and its last number.
+#[unsafe(export_name = "canister_query_fit")]
+pub extern "C" fn fit() {
+    A_B.with(|d| {
         let mut sum = 0u64;
         let mut k = 0;
         while k < 1000 {

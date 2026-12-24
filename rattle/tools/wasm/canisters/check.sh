@@ -324,13 +324,13 @@ else
   failed=1
 fi
 # The versions of rooms: the names that each module drops, in the order of their bytes and each once, though the
-# command of rooms_two has them in another order and one of them twice; and `D_FIT`'s first bytes.
+# command of rooms_two has them in another order and one of them twice; and `A_B`'s first bytes.
 if [ "$(grep '^kept: drops ' "$scratch/kept-rooms_three" | tr '\n' '|')" = "kept: drops rooms::A_BIG|kept: drops rooms::C_BIG|" ] \
   && [ "$(grep '^kept: drops ' "$scratch/kept-rooms_two" | tr '\n' '|')" = "kept: drops rooms::A_BIG|kept: drops rooms::C_BIG|" ] \
   && [ "$(grep '^kept: drops ' "$scratch/kept-rooms_half" | tr '\n' '|')" = "kept: drops rooms::A_BIG|" ] \
   && ! grep -q '^kept: drops ' "$scratch/kept-rooms_strict" && ! grep -q '^kept: drops ' "$scratch/kept-rooms_one" \
   && [ "$(items_of rooms_three)" = "$(items_of rooms_strict)" ] && [ "$(items_of rooms_three)" = "$(items_of rooms_half)" ] \
-  && grep -qE '^kept: static rooms::D_FIT, 1024 bytes, aligned to 8, slot 1 at 1114120: 00( 00){7} 11( 00){1007} 22( 00){7}$' \
+  && grep -qE '^kept: static rooms::A_B, 1024 bytes, aligned to 8, slot 0 at 1114112: 00( 00){7} 11( 00){1007} 22( 00){7}$' \
     "$scratch/items-rooms_three" \
   && [ "$(sed 's/: [0-9a-f ]*$//' "$scratch/items-rooms_one" | tr '\n' '|')" \
   = "kept: static rooms::A_BIG, 900004 bytes, aligned to 4, slot 0 at 1114112|kept: static rooms::B_MID, 68 bytes, aligned to 4, slot 1 at 1114120|kept: static rooms::C_BIG, 900004 bytes, aligned to 4, slot 2 at 1114128|" ]; then

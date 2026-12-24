@@ -663,35 +663,36 @@ query kr ends - reply ffff00cc
 upgrade kr rooms_two - keep refused kept: the kept area has no room for the static rooms::D_WIDE
 status kr module rooms_one
 query kr ends - reply ffff00cc
-# Version three has `D_FIT` in their place. Its module that drops neither is refused with the first of the two, by
-# its address, and the one that drops only `A_BIG` with the other.
+# Version three has `A_B` in their place, whose name is how `A_BIG`'s starts: it is another static. Its module that
+# drops neither is refused with the first of the two, by its address, and the one that drops only `A_BIG` with the
+# other.
 upgrade kr rooms_strict - keep refused kept: the memory has a static that this module neither has nor drops: rooms::A_BIG
 upgrade kr rooms_half - keep refused kept: the memory has a static that this module neither has nor drops: rooms::C_BIG
 query kr ends - reply ffff00cc
-# The one that drops both gives `D_FIT` the room that `A_BIG` had. `d` replies its first number, the sum of the 1000
+# The one that drops both gives `A_B` the room that `A_BIG` had. `fit` replies its first number, the sum of the 1000
 # bytes after it, which are zeros in no data segment and were 255 in `A_BIG`, and its last number.
 upgrade kr rooms_three - keep
 query kr version - reply 7468726565
 query kr b - reply 0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f40
-query kr d - reply 110000000000000000000000000000002200000000000000
-upgrade kr rooms_one - keep refused kept: the memory has a static that this module neither has nor drops: rooms::D_FIT
-# kept_peek shows where `D_FIT` is: the first entry is its own, with the name `rooms::D_FIT`, 1024 bytes at the place
-# that `A_BIG` had, and the next entry is still that of `B_MID`. The first room that fits is taken, though the room
-# after `B_MID` is larger.
+query kr fit - reply 110000000000000000000000000000002200000000000000
+upgrade kr rooms_one - keep refused kept: the memory has a static that this module neither has nor drops: rooms::A_B
+# kept_peek shows where `A_B` is: the first entry is its own, with a name of 10 bytes that ends with `oms::A_B`, 1024
+# bytes at the next multiple of 8 after it, and the next entry is still that of `B_MID`. The first room that fits is
+# taken, though the room after `B_MID` is larger.
 upgrade kr kept_peek - keep
 query kr peek 1000200000000000 reply 2000200000000000
 query kr peek 2000200000000000 reply 10bc2d0000000000
 query kr peek 3000200000000000 reply 7000200000000000
 query kr peek 3800200000000000 reply 0004000000000000
-query kr peek 5800200000000000 reply 0c00000000000000
-query kr peek 6000200000000000 reply 726f6f6d733a3a44
+query kr peek 5800200000000000 reply 0a00000000000000
+query kr peek 6200200000000000 reply 6f6d733a3a415f42
 query kr peek 50bc2d0000000000 reply 726f6f6d733a3a42
 query kr peek 10bc2d0000000000 reply 0000000000000000
 upgrade kr rooms_three - keep
 # The memory has nothing left that the other two modules of version three would have to drop.
 upgrade kr rooms_strict - keep
 upgrade kr rooms_half - keep
-query kr d - reply 110000000000000000000000000000002200000000000000
+query kr fit - reply 110000000000000000000000000000002200000000000000
 query kr b - reply 0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f40
 # In a new memory `D_WIDE` has room.
 install kw rooms_two -
@@ -756,6 +757,48 @@ upgrade kd rooms_one - keep refused kept: the memory's record is damaged
 update kd poke 3800200000000000a0bb0d0000000000 reply -
 upgrade kd rooms_one - keep refused kept: a static of the memory has another size or alignment in this module: rooms::A_BIG
 update kd poke 3800200000000000a4bb0d0000000000 reply -
+# A name's length that wraps around to the address after the entry, and an alignment of 0 with the address 0, which
+# is what rounding up to a multiple of 0 gives.
+update kd poke 5800200000000000ffffffffffffffff reply -
+update kd poke 30002000000000006000200000000000 reply -
+upgrade kd rooms_one - keep refused kept: the memory's record is damaged
+update kd poke 58002000000000000c00000000000000 reply -
+update kd poke 40002000000000000000000000000000 reply -
+update kd poke 30002000000000000000000000000000 reply -
+upgrade kd rooms_one - keep refused kept: the memory's record is damaged
+update kd poke 40002000000000000400000000000000 reply -
+update kd poke 30002000000000006c00200000000000 reply -
+# The last entry, that of `C_BIG`. Its static may end where the kept area ends: the entry is sound then, and not this
+# module's static. One byte more is damage. So is an alignment of 2^40, which puts the static beyond the area.
+query kd peek 10bc2d0000000000 reply a0bc2d0000000000
+query kd peek a0bc2d0000000000 reply 0000000000000000
+query kd peek b0bc2d0000000000 reply ecbc2d0000000000
+query kd peek b8bc2d0000000000 reply a4bb0d0000000000
+update kd poke b8bc2d00000000001443120000000000 reply -
+upgrade kd rooms_one - keep refused kept: a static of the memory has another size or alignment in this module: rooms::C_BIG
+update kd poke b8bc2d00000000001543120000000000 reply -
+upgrade kd rooms_one - keep refused kept: the memory's record is damaged
+update kd poke b8bc2d0000000000a4bb0d0000000000 reply -
+update kd poke c0bc2d00000000000000000000010000 reply -
+update kd poke b0bc2d00000000000000000000010000 reply -
+upgrade kd rooms_one - keep refused kept: the memory's record is damaged
+update kd poke c0bc2d00000000000400000000000000 reply -
+update kd poke b0bc2d0000000000ecbc2d0000000000 reply -
+# An entry after the last, in the room that is free: no name, and a static of no bytes. At a multiple of 8 it is
+# sound, a static that this module doesn't have. At an odd address it is damage.
+update kd poke a0783b0000000000d0783b0000000000 reply -
+update kd poke b0783b00000000000100000000000000 reply -
+update kd poke a0bc2d000000000090783b0000000000 reply -
+upgrade kd rooms_one - keep refused kept: the memory has a static that this module neither has nor drops:
+update kd poke 21793b000000000051793b0000000000 reply -
+update kd poke 31793b00000000000100000000000000 reply -
+update kd poke a0bc2d000000000011793b0000000000 reply -
+upgrade kd rooms_one - keep refused kept: the memory's record is damaged
+update kd poke a0bc2d00000000000000000000000000 reply -
+update kd poke a0783b00000000000000000000000000 reply -
+update kd poke b0783b00000000000000000000000000 reply -
+update kd poke 21793b00000000000000000000000000 reply -
+update kd poke 31793b00000000000000000000000000 reply -
 # With every word back, the memory is that of rooms_one again.
 upgrade kd rooms_one - keep
 query kd ends - reply ffff00cc
