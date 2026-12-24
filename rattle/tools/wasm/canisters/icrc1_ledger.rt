@@ -59,8 +59,8 @@
 //! function, and puts the state back; for a transfer it reads the caller and the time from the host itself, through
 //! the proved imports of `host`. This file only reads the argument's bytes from the host, calls that one function, and
 //! answers the call with what it gave. Both crates are proved total, and the shell's contracts say what an install
-//! makes, what a transfer does to the state, which text or number a query's reply carries, and which fields of the
-//! decoded argument each of them takes.
+//! makes, what a transfer does to the state, which value each reply carries, and which fields of the decoded
+//! argument each method takes.
 //!
 //! The ledger keeps all of it in its heap, as this backend has no stable memory yet, so an upgrade would lose it. Both
 //! upgrade hooks trap, and a trap in either makes the Internet Computer refuse the upgrade and keep the old module

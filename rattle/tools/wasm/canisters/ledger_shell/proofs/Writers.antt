@@ -1,0 +1,454 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Writing a reply: the node that a builder of `Values` adds holds its tree, and what the values held they still hold.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Err, List, None, Ok, Option, Result, Some, [], eqb, inl, inr, length, refl, take, ℕ, ◌&&◌, ◌+◌, ◌++◌, ◌<◌,
+    ◌≡◌, ◌⊎◌, ◌∷◌
+from Rattle.candid.specs use
+    Filled, Fills, Grows, Increasing, absent, blob_of, bytes_of, field_at, hash_of, list_of, named, nat_value,
+    node_at, null_value, present, principal_of, record_of, record_shape, shape, text_of, variant_shape,
+    variant_value
+from Rattle.candid.specs.Lemmas.Holding use all-grow, holds-grows, list-holds, record-holds
+from Rattle.candid.specs.Lemmas.Tables use grows-items, grows-node, grows-trans, node-last, piece-end
+from std.List use append-nil
+from Rattle.candid.specs.Message use Holds, HoldsAll, Tree, Trees
+from Rattle.ledger_shell.crate.proofs.Readers use rising-increasing
+from Rattle.candid.types use Error, Field, Types, Value, Values, «Type»
+from Rattle.ledger_shell.specs use
+    CaseAt, OneField, Wrote, all_zero, built, interface, name_error_code,
+    name_message, name_name, name_owner, name_subaccount, name_url, one_nat, subaccount_type
+from Rattle.ledger_shell.types use Built
+from native.List use get_elem?
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- Short lists
+
+only : {A : Type 0} (p q : A) (j : ℕ) → get_elem? (p ∷ []) j ≡ Some q → (j ≡ 0) × (p ≡ q)
+only p q zero g = (refl, cc g)
+only p q (suc j) g = absurd (cc g)
+
+single : (l : List ℕ) (x : ℕ) → length l ≡ 1 → get_elem? l 0 ≡ Some x → l ≡ x ∷ []
+single [] x h g = absurd (cc g)
+single (y ∷ []) x h g = ap (λ z. z ∷ []) (cc g)
+single (y ∷ z ∷ l) x h g = absurd (grind (h))
+
+-- ---- A subaccount of zeros
+
+-- One more byte of the scan: all are zero up to it and it is zero.
+pub zero-step : (l : List ℕ) (i x : ℕ) → get_elem? l i ≡ Some x
+  → all_zero (take (suc i) l) ≡ (all_zero (take i l) && eqb x 0)
+zero-step [] i x g = absurd (cc g)
+zero-step (y ∷ ys) zero x g = let e : y ≡ x = cc g in grind (e)
+zero-step (y ∷ ys) (suc i) x g = grind (zero-step ys i x g)
+
+-- ---- One builder's step
+--
+-- `e` is what the builder ensures: its result is the next node, the node that it adds, the items and the bytes
+-- after it, and that the result is no mark of a missing field.
+
+pub null-holds : (a b : Values) (n : ℕ)
+  → (n ≡ length a.nodes) × (b.nodes ≡ a.nodes ++ (null_value ∷ [])) × (b.items ≡ a.items) × (b.bytes ≡ a.bytes)
+    × (n < 18446744073709551615)
+  → Holds b n Tree.Null × Grows a b
+null-holds a b n e = (rw e.0 (node-last a b null_value e.1), grows-node a b null_value e.1 e.2 e.3)
+
+pub nat-holds : (a b : Values) (n x : ℕ)
+  → (n ≡ length a.nodes) × (b.nodes ≡ a.nodes ++ (nat_value x ∷ [])) × (b.items ≡ a.items) × (b.bytes ≡ a.bytes)
+    × (n < 18446744073709551615)
+  → Holds b n (Tree.Nat x) × Grows a b
+nat-holds a b n x e = (rw e.0 (node-last a b (nat_value x) e.1), grows-node a b (nat_value x) e.1 e.2 e.3)
+
+pub absent-holds : (a b : Values) (n : ℕ)
+  → (n ≡ length a.nodes) × (b.nodes ≡ a.nodes ++ (absent ∷ [])) × (b.items ≡ a.items) × (b.bytes ≡ a.bytes)
+    × (n < 18446744073709551615)
+  → Holds b n Tree.Absent × Grows a b
+absent-holds a b n e = (rw e.0 (node-last a b absent e.1), grows-node a b absent e.1 e.2 e.3)
+
+pub present-holds : (a b : Values) (n inner : ℕ) (t : Tree)
+  → (n ≡ length a.nodes) × (b.nodes ≡ a.nodes ++ (present inner ∷ [])) × (b.items ≡ a.items)
+    × (b.bytes ≡ a.bytes) × (n < 18446744073709551615)
+  → Holds a inner t → Holds b n (Tree.Present t) × Grows a b
+present-holds a b n inner t e held =
+    let g = grows-node a b (present inner) e.1 e.2 e.3 in
+    ((inner, rw e.0 (node-last a b (present inner) e.1), holds-grows a b inner t g held), g)
+
+pub variant-holds : (a b : Values) (n case item : ℕ) (t : Tree)
+  → (n ≡ length a.nodes) × (b.nodes ≡ a.nodes ++ (variant_value case item ∷ [])) × (b.items ≡ a.items)
+    × (b.bytes ≡ a.bytes) × (n < 18446744073709551615)
+  → Holds a item t → Holds b n (Tree.Variant case t) × Grows a b
+variant-holds a b n case item t e held =
+    let g = grows-node a b (variant_value case item) e.1 e.2 e.3 in
+    ((item, rw e.0 (node-last a b (variant_value case item) e.1), holds-grows a b item t g held), g)
+
+-- `Types::case`, then `Values::variant` with the case that it found: `c` is what `case` ensures of its result
+-- `found`, `r` that result through `ok_or`, and `e` what `variant` ensures.
+pub cased : (T : Types) (ty : «Type») (name : List ℕ) (k : ℕ) (a b : Values) (n case item : ℕ) (t : Tree)
+  (found : Option ℕ) (r : Result ℕ Error) (miss : Error)
+  → CaseAt T ty name k
+  → ((first count k : ℕ) (f : Field) → shape T ty ≡ variant_shape first count → k < count
+      → Increasing T first count → field_at T first k ≡ Ok f → hash_of name ≡ f.id → found ≡ Some k)
+  → r ≡ elim found [ Some value ↦ Ok value | None ↦ Err miss ]
+  → r ≡ Ok case
+  → (n ≡ length a.nodes) × (b.nodes ≡ a.nodes ++ (variant_value case item ∷ [])) × (b.items ≡ a.items)
+    × (b.bytes ≡ a.bytes) × (n < 18446744073709551615)
+  → Holds a item t → Holds b n (Tree.Variant k t) × Grows a b
+cased T ty name k a b n case item t found r miss at c through ok e held =
+    let f = c at.0 at.1 k at.2 at.3 at.4 at.5 at.6 at.7 in
+    let same : case ≡ k = grind (f, through, ok) in
+    rw (sym same) (variant-holds a b n case item t e held)
+
+-- `Values::record` and `Values::list` of nodes that hold their trees.
+pub record-step : (a b : Values) (n : ℕ) (ns : List ℕ) (ts : Trees)
+  → (n ≡ length a.nodes) × (b.nodes ≡ a.nodes ++ (record_of (length a.items) (length ns) ∷ []))
+    × (b.items ≡ a.items ++ ns) × (b.bytes ≡ a.bytes) × (n < 18446744073709551615)
+  → HoldsAll a ns ts → Holds b n (Tree.Record ts) × Grows a b
+record-step a b n ns ts e h =
+    let g = grows-items a b (record_of (length a.items) (length ns)) ns e.1 e.2 e.3 in
+    let node : node_at b n ≡ Some (Value.Record (length a.items) (length ns)) =
+        rw e.0 (node-last a b (record_of (length a.items) (length ns)) e.1) in
+    (record-holds b n a.items ns ts node e.2 (all-grow a b ns ts g h), g)
+
+pub list-step : (a b : Values) (n : ℕ) (ns : List ℕ) (ts : Trees)
+  → (n ≡ length a.nodes) × (b.nodes ≡ a.nodes ++ (list_of (length a.items) (length ns) ∷ []))
+    × (b.items ≡ a.items ++ ns) × (b.bytes ≡ a.bytes) × (n < 18446744073709551615)
+  → HoldsAll a ns ts → Holds b n (Tree.Vec ts) × Grows a b
+list-step a b n ns ts e h =
+    let g = grows-items a b (list_of (length a.items) (length ns)) ns e.1 e.2 e.3 in
+    let node : node_at b n ≡ Some (Value.List (length a.items) (length ns)) =
+        rw e.0 (node-last a b (list_of (length a.items) (length ns)) e.1) in
+    (list-holds b n a.items ns ts node e.2 (all-grow a b ns ts g h), g)
+
+-- A node with bytes: the values grow by the node and its bytes.
+grows-bytes : (a b : Values) (v : Value) (p : List ℕ) → b.nodes ≡ a.nodes ++ (v ∷ []) → b.items ≡ a.items
+  → b.bytes ≡ a.bytes ++ p → Grows a b
+grows-bytes a b v p n i y = ((v ∷ [], n), ([], i ∙ sym (append-nil a.items)), (p, y))
+
+pub text-holds : (a b : Values) (n : ℕ) (p : List ℕ)
+  → (n ≡ length a.nodes) × (b.nodes ≡ a.nodes ++ (text_of (length a.bytes) (length p) ∷ []))
+    × (b.items ≡ a.items) × (b.bytes ≡ a.bytes ++ p) × (n < 18446744073709551615)
+  → Holds b n (Tree.Text p) × Grows a b
+text-holds a b n p e =
+    let node : node_at b n ≡ Some (Value.Text (length a.bytes) (length p)) =
+        rw e.0 (node-last a b (text_of (length a.bytes) (length p)) e.1) in
+    let bytes : bytes_of b (node_at b n) ≡ Some p = rw (node, e.3) (piece-end a.bytes p) in
+    ((length a.bytes, length p, node, bytes),
+     grows-bytes a b (text_of (length a.bytes) (length p)) p e.1 e.2 e.3)
+
+pub principal-holds : (a b : Values) (n : ℕ) (p : List ℕ)
+  → (n ≡ length a.nodes) × (b.nodes ≡ a.nodes ++ (principal_of (length a.bytes) (length p) ∷ []))
+    × (b.items ≡ a.items) × (b.bytes ≡ a.bytes ++ p) × (n < 18446744073709551615)
+  → Holds b n (Tree.Principal p) × Grows a b
+principal-holds a b n p e =
+    let node : node_at b n ≡ Some (Value.Principal (length a.bytes) (length p)) =
+        rw e.0 (node-last a b (principal_of (length a.bytes) (length p)) e.1) in
+    let bytes : bytes_of b (node_at b n) ≡ Some p = rw (node, e.3) (piece-end a.bytes p) in
+    ((length a.bytes, length p, node, bytes),
+     grows-bytes a b (principal_of (length a.bytes) (length p)) p e.1 e.2 e.3)
+
+pub blob-holds : (a b : Values) (n : ℕ) (p : List ℕ)
+  → (n ≡ length a.nodes) × (b.nodes ≡ a.nodes ++ (blob_of (length a.bytes) (length p) ∷ []))
+    × (b.items ≡ a.items) × (b.bytes ≡ a.bytes ++ p) × (n < 18446744073709551615)
+  → Holds b n (Tree.Blob p) × Grows a b
+blob-holds a b n p e =
+    let node : node_at b n ≡ Some (Value.Blob (length a.bytes) (length p)) =
+        rw e.0 (node-last a b (blob_of (length a.bytes) (length p)) e.1) in
+    let bytes : bytes_of b (node_at b n) ≡ Some p = rw (node, e.3) (piece-end a.bytes p) in
+    ((length a.bytes, length p, node, bytes),
+     grows-bytes a b (blob_of (length a.bytes) (length p)) p e.1 e.2 e.3)
+
+-- ---- A record of one named field
+
+fills-one : {A : Type 0} (id value : A → ℕ) (T : Types) (first : ℕ) (f : Field) (p : A)
+  → field_at T first 0 ≡ Ok f → id p ≡ f.id → value p < 18446744073709551615 → Fills (p ∷ []) id value T first 1
+fills-one {A} id value T first f p hf hid small =
+    (λ i j a b ij jc ha hb. absurd omega, names, apart, each)
+  where
+    names : (j : ℕ) (q : A) → get_elem? (p ∷ []) j ≡ Some q
+      → (value q < 18446744073709551615) × (k : ℕ) × (g : Field) × (k < 1) × (field_at T first k ≡ Ok g)
+        × (id q ≡ g.id)
+    names j q e =
+        let o = only p q j e in
+        (subst (λ x. value x < 18446744073709551615) o.1 small, 0, f, omega, hf, subst (λ x. id x ≡ f.id) o.1 hid)
+
+    apart : (i j : ℕ) (a b : A) → get_elem? (p ∷ []) i ≡ Some a → get_elem? (p ∷ []) j ≡ Some b → id a ≡ id b
+      → i ≡ j
+    apart i j a b ga gb same = (only p a i ga).0 ∙ sym (only p b j gb).0
+
+    each : (k : ℕ) → k < 1
+      → (j : ℕ) × (q : A) × (g : Field) × (get_elem? (p ∷ []) j ≡ Some q) × (field_at T first k ≡ Ok g)
+        × (id q ≡ g.id)
+    each zero lt = (0, p, f, refl, hf, hid)
+    each (suc k) lt = absurd omega
+
+-- `fills` is what `Values::record_named` ensures of a call with the one entry `p`; `r` is its result.
+pub named-one : {A : Type 0} (id value : A → ℕ) (T : Types) (ty : «Type») (first : ℕ) (f : Field) (p : A)
+  (a b : Values) (r : Result ℕ Error) (t : Tree)
+  → shape T ty ≡ record_shape first 1 → field_at T first 0 ≡ Ok f → id p ≡ f.id
+  → value p < 18446744073709551615
+  → ((first count : ℕ) → shape T ty ≡ record_shape first count → Fills (p ∷ []) id value T first count
+      → (slots : List ℕ) × (r ≡ Ok (length a.nodes))
+        × (b.nodes ≡ a.nodes ++ (record_of (length a.items) count ∷ [])) × (b.items ≡ a.items ++ slots)
+        × (b.bytes ≡ a.bytes) × (length slots ≡ count)
+        × Filled (p ∷ []) id value T first count (length (p ∷ [])) slots)
+  → Holds a (value p) t
+  → (r ≡ Ok (length a.nodes)) × Holds b (length a.nodes) (Tree.Record (Trees.More t Trees.End)) × Grows a b
+named-one id value T ty first f p a b r t hs hf hid small fills held =
+    let w = fills first 1 hs (fills-one id value T first f p hf hid small) in
+    let at0 : get_elem? w.0 0 ≡ Some (value p) = w.6 0 0 p f omega omega refl hf hid in
+    let slots : w.0 ≡ value p ∷ [] = single w.0 (value p) w.5 at0 in
+    let grows : Grows a b = grows-items a b (record_of (length a.items) 1) w.0 w.2 w.3 w.4 in
+    let node : node_at b (length a.nodes) ≡ Some (Value.Record (length a.items) (length (value p ∷ []))) =
+        node-last a b (record_of (length a.items) 1) w.2 in
+    (w.1,
+     record-holds b (length a.nodes) a.items (value p ∷ []) (Trees.More t Trees.End) node (rw (sym slots) w.3)
+       (holds-grows a b (value p) t grows held, tt),
+     grows)
+
+-- ---- A record of two named fields
+
+both : {A : Type 0} (p q r : A) (j : ℕ) → get_elem? (p ∷ q ∷ []) j ≡ Some r
+  → ((j ≡ 0) × (p ≡ r)) ⊎ ((j ≡ 1) × (q ≡ r))
+both p q r zero g = inl (refl, cc g)
+both p q r (suc zero) g = inr (refl, cc g)
+both p q r (suc (suc j)) g = absurd (cc g)
+
+double : (l : List ℕ) (x y : ℕ) → length l ≡ 2 → get_elem? l 0 ≡ Some x → get_elem? l 1 ≡ Some y → l ≡ x ∷ y ∷ []
+double [] x y h g0 g1 = absurd (cc g0)
+double (u ∷ []) x y h g0 g1 = absurd (cc g1)
+double (u ∷ v ∷ []) x y h g0 g1 =
+    let e0 : u ≡ x = cc g0 in
+    let e1 : v ≡ y = cc g1 in
+    rw (e0, e1) refl
+double (u ∷ v ∷ w ∷ l) x y h g0 g1 = absurd (grind (h))
+
+-- The entries `p` and `q` name the fields at the places 0 and 1, in this order.
+pub fills-two : {A : Type 0} (id value : A → ℕ) (T : Types) (first : ℕ) (f g : Field) (p q : A)
+  → field_at T first 0 ≡ Ok f → field_at T first 1 ≡ Ok g → f.id < g.id → id p ≡ f.id → id q ≡ g.id
+  → value p < 18446744073709551615 → value q < 18446744073709551615 → Fills (p ∷ q ∷ []) id value T first 2
+fills-two {A} id value T first f g p q hf hg lt hp hq sp sq = (rising, names, apart, each)
+  where
+    rising : (i j : ℕ) (a b : Field) → i < j → j < 2 → field_at T first i ≡ Ok a → field_at T first j ≡ Ok b
+      → a.id < b.id
+    rising zero zero a b ij jc ha hb = absurd omega
+    rising zero (suc zero) a b ij jc ha hb =
+        let ea : f ≡ a = cc (sym hf ∙ ha) in
+        let eb : g ≡ b = cc (sym hg ∙ hb) in
+        subst (λ x. x.id < b.id) ea (subst (λ y. f.id < y.id) eb lt)
+    rising zero (suc (suc j)) a b ij jc ha hb = absurd omega
+    rising (suc i) zero a b ij jc ha hb = absurd omega
+    rising (suc i) (suc zero) a b ij jc ha hb = absurd omega
+    rising (suc i) (suc (suc j)) a b ij jc ha hb = absurd omega
+
+    names : (j : ℕ) (r : A) → get_elem? (p ∷ q ∷ []) j ≡ Some r
+      → (value r < 18446744073709551615) × (k : ℕ) × (h : Field) × (k < 2) × (field_at T first k ≡ Ok h)
+        × (id r ≡ h.id)
+    names j r e =
+        elim (both p q r j e) [
+          inl way ↦
+            (subst (λ x. value x < 18446744073709551615) way.1 sp, 0, f, omega, hf, subst (λ x. id x ≡ f.id) way.1 hp)
+        | inr way ↦
+            (subst (λ x. value x < 18446744073709551615) way.1 sq, 1, g, omega, hg, subst (λ x. id x ≡ g.id) way.1 hq)
+        ]
+
+    apart : (i j : ℕ) (a b : A) → get_elem? (p ∷ q ∷ []) i ≡ Some a → get_elem? (p ∷ q ∷ []) j ≡ Some b
+      → id a ≡ id b → i ≡ j
+    apart i j a b ga gb same =
+        elim (both p q a i ga) [
+          inl wa ↦
+            elim (both p q b j gb) [
+              inl wb ↦ wa.0 ∙ sym wb.0
+            | inr wb ↦
+                let ia : id a ≡ f.id = subst (λ x. id x ≡ f.id) wa.1 hp in
+                let ib : id b ≡ g.id = subst (λ x. id x ≡ g.id) wb.1 hq in
+                absurd (omega (ia, ib, same, lt))
+            ]
+        | inr wa ↦
+            elim (both p q b j gb) [
+              inl wb ↦
+                let ia : id a ≡ g.id = subst (λ x. id x ≡ g.id) wa.1 hq in
+                let ib : id b ≡ f.id = subst (λ x. id x ≡ f.id) wb.1 hp in
+                absurd (omega (ia, ib, same, lt))
+            | inr wb ↦ wa.0 ∙ sym wb.0
+            ]
+        ]
+
+    each : (k : ℕ) → k < 2
+      → (j : ℕ) × (r : A) × (h : Field) × (get_elem? (p ∷ q ∷ []) j ≡ Some r) × (field_at T first k ≡ Ok h)
+        × (id r ≡ h.id)
+    each zero lt2 = (0, p, f, refl, hf, hp)
+    each (suc zero) lt2 = (1, q, g, refl, hg, hq)
+    each (suc (suc k)) lt2 = absurd omega
+
+-- The same entries the other way round fill it too.
+pub fills-swap : {A : Type 0} (id value : A → ℕ) (T : Types) (first count : ℕ) (p q : A)
+  → Fills (p ∷ q ∷ []) id value T first count → Fills (q ∷ p ∷ []) id value T first count
+fills-swap {A} id value T first count p q F = (F.0, names, apart, each)
+  where
+    names : (j : ℕ) (r : A) → get_elem? (q ∷ p ∷ []) j ≡ Some r
+      → (value r < 18446744073709551615) × (k : ℕ) × (h : Field) × (k < count) × (field_at T first k ≡ Ok h)
+        × (id r ≡ h.id)
+    names j r e =
+        elim (both q p r j e) [
+          inl way ↦ F.1 1 r (ap Some way.1)
+        | inr way ↦ F.1 0 r (ap Some way.1)
+        ]
+
+    apart : (i j : ℕ) (a b : A) → get_elem? (q ∷ p ∷ []) i ≡ Some a → get_elem? (q ∷ p ∷ []) j ≡ Some b
+      → id a ≡ id b → i ≡ j
+    apart i j a b ga gb same =
+        elim (both q p a i ga) [
+          inl wa ↦
+            elim (both q p b j gb) [
+              inl wb ↦ wa.0 ∙ sym wb.0
+            | inr wb ↦ absurd (cc (F.2 1 0 a b (ap Some wa.1) (ap Some wb.1) same))
+            ]
+        | inr wa ↦
+            elim (both q p b j gb) [
+              inl wb ↦ absurd (cc (F.2 0 1 a b (ap Some wa.1) (ap Some wb.1) same))
+            | inr wb ↦ wa.0 ∙ sym wb.0
+            ]
+        ]
+
+    turned : (j : ℕ) (r : A) → get_elem? (p ∷ q ∷ []) j ≡ Some r → (i : ℕ) × (get_elem? (q ∷ p ∷ []) i ≡ Some r)
+    turned j r e =
+        elim (both p q r j e) [
+          inl way ↦ (1, ap Some way.1)
+        | inr way ↦ (0, ap Some way.1)
+        ]
+
+    each : (k : ℕ) → k < count
+      → (j : ℕ) × (r : A) × (h : Field) × (get_elem? (q ∷ p ∷ []) j ≡ Some r) × (field_at T first k ≡ Ok h)
+        × (id r ≡ h.id)
+    each k lt =
+        let w = F.3 k lt in
+        let t = turned w.0 w.1 w.3 in
+        (t.0, w.1, w.2, t.1, w.4, w.5)
+
+-- A record of two fields that the entries `es` fill: `x` is the entry of the field at the place 0 and `y` the one of
+-- the field at 1, wherever they stand in `es`. `fills` is what `Values::record_named` ensures; `r` is its result.
+pub named-two : {A : Type 0} (id value : A → ℕ) (T : Types) (ty : «Type») (first : ℕ) (f g : Field) (es : List A)
+  (i j : ℕ) (x y : A) (a b : Values) (r : Result ℕ Error) (t u : Tree)
+  → shape T ty ≡ record_shape first 2 → field_at T first 0 ≡ Ok f → field_at T first 1 ≡ Ok g
+  → get_elem? es i ≡ Some x → get_elem? es j ≡ Some y → i < length es → j < length es
+  → id x ≡ f.id → id y ≡ g.id → Fills es id value T first 2
+  → ((first count : ℕ) → shape T ty ≡ record_shape first count → Fills es id value T first count
+      → (slots : List ℕ) × (r ≡ Ok (length a.nodes))
+        × (b.nodes ≡ a.nodes ++ (record_of (length a.items) count ∷ [])) × (b.items ≡ a.items ++ slots)
+        × (b.bytes ≡ a.bytes) × (length slots ≡ count) × Filled es id value T first count (length es) slots)
+  → Holds a (value x) t → Holds a (value y) u
+  → (r ≡ Ok (length a.nodes)) × Holds b (length a.nodes) (Tree.Record (Trees.More t (Trees.More u Trees.End)))
+    × Grows a b
+named-two id value T ty first f g es i j x y a b r t u hs hf hg gx gy li lj hx hy F fills hx' hy' =
+    let w = fills first 2 hs F in
+    let at0 : get_elem? w.0 0 ≡ Some (value x) = w.6 i 0 x f li omega gx hf hx in
+    let at1 : get_elem? w.0 1 ≡ Some (value y) = w.6 j 1 y g lj omega gy hg hy in
+    let slots : w.0 ≡ value x ∷ value y ∷ [] = double w.0 (value x) (value y) w.5 at0 at1 in
+    let grows : Grows a b = grows-items a b (record_of (length a.items) 2) w.0 w.2 w.3 w.4 in
+    let node : node_at b (length a.nodes) ≡ Some (Value.Record (length a.items) (length (value x ∷ value y ∷ []))) =
+        node-last a b (record_of (length a.items) 2) w.2 in
+    (w.1,
+     record-holds b (length a.nodes) a.items (value x ∷ value y ∷ []) (Trees.More t (Trees.More u Trees.End)) node
+       (rw (sym slots) w.3)
+       (holds-grows a b (value x) t grows hx', (holds-grows a b (value y) u grows hy', tt)),
+     grows)
+
+-- The record type `ty` has two fields: `x` names the one at the place 0 and `y` the one at 1.
+abbrev pub TwoFields : Types → «Type» → List ℕ → List ℕ → Type 0
+TwoFields T ty x y =
+    (first : ℕ) × (f g : Field) × (shape T ty ≡ record_shape first 2) × (field_at T first 0 ≡ Ok f)
+    × (field_at T first 1 ≡ Ok g) × (f.id < g.id) × (hash_of x ≡ f.id) × (hash_of y ≡ g.id)
+
+-- `Values::record_named` with the entry of the place 0 first.
+pub named-straight : {A : Type 0} (id value : A → ℕ) (T : Types) (ty : «Type») (nx ny : List ℕ) (x y : A)
+  (a b : Values) (r : Result ℕ Error) (t u : Tree)
+  → TwoFields T ty nx ny → id x ≡ hash_of nx → id y ≡ hash_of ny
+  → value x < 18446744073709551615 → value y < 18446744073709551615
+  → ((first count : ℕ) → shape T ty ≡ record_shape first count → Fills (x ∷ y ∷ []) id value T first count
+      → (slots : List ℕ) × (r ≡ Ok (length a.nodes))
+        × (b.nodes ≡ a.nodes ++ (record_of (length a.items) count ∷ [])) × (b.items ≡ a.items ++ slots)
+        × (b.bytes ≡ a.bytes) × (length slots ≡ count)
+        × Filled (x ∷ y ∷ []) id value T first count (length (x ∷ y ∷ [])) slots)
+  → Holds a (value x) t → Holds a (value y) u
+  → (r ≡ Ok (length a.nodes)) × Holds b (length a.nodes) (Tree.Record (Trees.More t (Trees.More u Trees.End)))
+    × Grows a b
+named-straight id value T ty nx ny x y a b r t u two ix iy sx sy fills hx hy =
+    named-two id value T ty two.0 two.1 two.2 (x ∷ y ∷ []) 0 1 x y a b r t u two.3 two.4 two.5 refl refl omega omega
+      (ix ∙ two.7) (iy ∙ two.8)
+      (fills-two id value T two.0 two.1 two.2 x y two.4 two.5 two.6 (ix ∙ two.7) (iy ∙ two.8) sx sy)
+      fills hx hy
+
+-- The same with the entry of the place 1 first.
+pub named-back : {A : Type 0} (id value : A → ℕ) (T : Types) (ty : «Type») (nx ny : List ℕ) (x y : A)
+  (a b : Values) (r : Result ℕ Error) (t u : Tree)
+  → TwoFields T ty nx ny → id x ≡ hash_of nx → id y ≡ hash_of ny
+  → value x < 18446744073709551615 → value y < 18446744073709551615
+  → ((first count : ℕ) → shape T ty ≡ record_shape first count → Fills (y ∷ x ∷ []) id value T first count
+      → (slots : List ℕ) × (r ≡ Ok (length a.nodes))
+        × (b.nodes ≡ a.nodes ++ (record_of (length a.items) count ∷ [])) × (b.items ≡ a.items ++ slots)
+        × (b.bytes ≡ a.bytes) × (length slots ≡ count)
+        × Filled (y ∷ x ∷ []) id value T first count (length (y ∷ x ∷ [])) slots)
+  → Holds a (value x) t → Holds a (value y) u
+  → (r ≡ Ok (length a.nodes)) × Holds b (length a.nodes) (Tree.Record (Trees.More t (Trees.More u Trees.End)))
+    × Grows a b
+named-back id value T ty nx ny x y a b r t u two ix iy sx sy fills hx hy =
+    named-two id value T ty two.0 two.1 two.2 (y ∷ x ∷ []) 1 0 x y a b r t u two.3 two.4 two.5 refl refl omega omega
+      (ix ∙ two.7) (iy ∙ two.8)
+      (fills-swap id value T two.0 2 x y
+        (fills-two id value T two.0 two.1 two.2 x y two.4 two.5 two.6 (ix ∙ two.7) (iy ∙ two.8) sx sy))
+      fills hx hy
+
+-- ---- The interface's records, for a table that is the interface's
+
+pub account-two : (B : Built) → B ≡ built → TwoFields B.types B.account name_owner name_subaccount
+account-two B e =
+    rw e
+      (0, named name_owner «Type».Principal, named name_subaccount subaccount_type, refl, refl, refl, omega, refl,
+       refl)
+
+pub standard-two : (B : Built) → B ≡ built → TwoFields B.types B.standard name_url name_name
+standard-two B e =
+    rw e (39, named name_url «Type».Text, named name_name «Type».Text, refl, refl, refl, omega, refl, refl)
+
+pub generic-two : (B : Built) → B ≡ built → TwoFields B.types B.generic name_message name_error_code
+generic-two B e =
+    rw e (13, named name_message «Type».Text, named name_error_code «Type».Nat, refl, refl, refl, omega, refl, refl)
+
+-- The record of one field that a case of `TransferError` has, from this place of the table's fields on.
+pub one-at : (B : Built) (ty : «Type») (first : ℕ) (name : List ℕ) (f : Field)
+  → shape B.types ty ≡ record_shape first 1 → field_at B.types first 0 ≡ Ok f → hash_of name ≡ f.id
+  → OneField B.types ty name
+one-at B ty first name f hs hf hh = (first, f, hs, hf, hh)
+
+-- The case `name` is at the place `k` of `Value`, of `TransferError` and of a transfer's result.
+pub value-at : (B : Built) (name : List ℕ) (k : ℕ) (f : Field) → B ≡ built → k < 4
+  → field_at interface 33 k ≡ Ok f → hash_of name ≡ f.id → CaseAt B.types B.value name k
+value-at B name k f e lt hf hh = rw e (33, 4, f, refl, lt, rising-increasing interface 33 4 refl, hf, hh)
+
+pub error-at : (B : Built) (name : List ℕ) (k : ℕ) (f : Field) → B ≡ built → k < 8
+  → field_at interface 15 k ≡ Ok f → hash_of name ≡ f.id → CaseAt B.types B.error name k
+error-at B name k f e lt hf hh = rw e (15, 8, f, refl, lt, rising-increasing interface 15 8 refl, hf, hh)
+
+pub result-at : (B : Built) (name : List ℕ) (k : ℕ) (f : Field) → B ≡ built → k < 2
+  → field_at interface 23 k ≡ Ok f → hash_of name ≡ f.id → CaseAt B.types B.result name k
+result-at B name k f e lt hf hh = rw e (23, 2, f, refl, lt, rising-increasing interface 23 2 refl, hf, hh)
+
+-- ---- A case of `TransferError` with a record of one number
+--
+-- `one` is what `one_field` ensures of its result `r`, and `cased` what `error_case` ensures of its result `q`.
+pub one-case : (B : Built) (a m b : Values) (r q : Result ℕ Error) (inner n : ℕ) (ty : «Type»)
+  (field case : List ℕ) (k x : ℕ)
+  → OneField B.types ty field → CaseAt B.types B.error case k
+  → ((n : ℕ) → OneField B.types ty field → r ≡ Ok n → Wrote a m n (one_nat field x))
+  → r ≡ Ok inner
+  → ((n k : ℕ) (tree : Tree) → CaseAt B.types B.error case k → Holds m inner tree → q ≡ Ok n
+      → Wrote m b n (Tree.Variant k tree))
+  → q ≡ Ok n
+  → Wrote a b n (Tree.Variant k (one_nat field x))
+one-case B a m b r q inner n ty field case k x has at one okr cased okq =
+    let w = one inner has okr in
+    let v = cased n k (one_nat field x) at w.0 okq in
+    (v.0, grows-trans a m b w.1 v.1)
+

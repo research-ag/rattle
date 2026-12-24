@@ -12,16 +12,19 @@
 //! Every reject comes before the state changes; where the reply to a transfer can't be made, the state has changed,
 //! and the answer is a trap, which makes the Internet Computer undo the change.
 //!
-//! All of it is proved total, and the state, the actions and the readers have contracts (`../ledger_core/NOTES.md`,
-//! H2 to H4). An install's token is the argument's token opened, then its initial balances minted in their order,
-//! each a request from the minting account that the core carried out at time 0 (`specs.Made`). A transfer that is
-//! rejected leaves the token as it was; one that gets a reply is the core's answer to a request of the message's
-//! caller, at the message's time (`specs.Answered`). The table of types that every method reads and writes with is
-//! the interface's, written out in the specs (`specs.interface`). The reply of a query for a text or a number is a
-//! Candid message of that text or number of the token under that table (`specs.TextReply`, `specs.NumberReply`). The
-//! argument of a transfer, of an install and of `icrc1_balance_of` is the one that the decoded values hold at the
-//! node that the decoder gave, field by field (`specs.transfer_arg_of`, `specs.init_arg_of`, `specs.account_of`).
-//! That those values are the ones of the argument's bytes, and the bytes of the other replies, have no contract yet.
+//! All of it is proved total, and the state, the actions, the readers and the writers have contracts
+//! (`../ledger_core/NOTES.md`, H2 to H5). An install's token is the argument's token opened, then its initial
+//! balances minted in their order, each a request from the minting account that the core carried out at time 0
+//! (`specs.Made`). A transfer that is rejected leaves the token as it was; one that gets a reply is the core's
+//! answer to a request of the message's caller, at the message's time, and the reply is that answer
+//! (`specs.Answered`). The table of types that every method reads and writes with is the interface's, written out
+//! in the specs (`specs.interface`). The reply of a query for a text or a number is a Candid message of that text or
+//! number of the token under that table (`specs.TextReply`, `specs.NumberReply`). Every other reply is a Candid
+//! message under that table of a value that holds the reply's tree (`specs.Reply`): the minting account, the
+//! metadata, the standards, and a transfer's `Ok` with the index or `Err` with the error of what the core refused.
+//! The argument of a transfer, of an install and of `icrc1_balance_of` is the one that the decoded values hold at
+//! the node that the decoder gave, field by field (`specs.transfer_arg_of`, `specs.init_arg_of`,
+//! `specs.account_of`). That those values are the ones of the argument's bytes has no contract yet.
 
 #![total]
 
@@ -31,6 +34,7 @@ use host::Message;
 use ledger_core::{Ledger, Refused, Request, Rules};
 
 ghost { from Rattle.ledger_core.specs use key_of, request_of };
+ghost { from Rattle.candid.specs.Message use Holds, Tree };
 
 // ---- The interface
 
@@ -485,7 +489,13 @@ fn number_reply(built: &Built, ty: Type, number: u64) -> Result<Vec<u8>, Error>
 }
 
 /// An `Account` value of an owner and a subaccount, as the core gives them back, without a subaccount of zeros.
-fn account_value(built: &Built, values: &mut Values, owner: Vec<u8>, sub: Vec<u8>) -> Result<usize, Error> {
+/// Where the table is the interface's, the node that it gives holds `specs.account_tree`.
+fn account_value(built: &Built, values: &mut Values, owner: Vec<u8>, sub: Vec<u8>) -> Result<usize, Error>
+    ensures {
+        (n : ℕ) → built.now ≡ specs.built → result ≡ Ok n
+          → specs.Wrote values.old values.new n (specs.account_tree owner sub)
+    }
+{
     let owner = values.principal(owner.as_slice());
     let mut zero = true;
     let mut i = 0;
@@ -505,24 +515,42 @@ fn account_value(built: &Built, values: &mut Values, owner: Vec<u8>, sub: Vec<u8
     values.record_named(&built.types, built.account, &named)
 }
 
-/// The reply of an `opt Account` that is there.
-fn account_reply(built: &Built, owner: Vec<u8>, sub: Vec<u8>) -> Result<Vec<u8>, Error> {
+/// The reply of an `opt Account` that is there: a message of a value that holds this account, present.
+fn account_reply(built: &Built, owner: Vec<u8>, sub: Vec<u8>) -> Result<Vec<u8>, Error>
+    ensures {
+        (bytes : _) → built.now ≡ specs.built → result ≡ Ok bytes
+          → specs.Reply built.now.types built.now.maybe_account (Tree.Present (specs.account_tree owner sub)) bytes
+    }
+{
     let mut values = Values::new();
     let account = account_value(built, &mut values, owner, sub)?;
     let node = values.some(account);
     candid::encode(&built.types, &[built.maybe_account], &values, &[node])
 }
 
-/// One entry of the metadata: a name and a value of one case of `Value`.
-fn entry(built: &Built, values: &mut Values, name: &[u8], case: &[u8], value: usize) -> Result<usize, Error> {
+/// One entry of the metadata: a name and a value of one case of `Value`. The node holds the pair of the name and of
+/// that case with the value's tree, where the case's name is at the place `k` of `Value`.
+fn entry(built: &Built, values: &mut Values, name: &[u8], case: &[u8], value: usize) -> Result<usize, Error>
+    ensures {
+        (n k : ℕ) (tree : _) → specs.CaseAt built.now.types built.now.value case.now k
+          → Holds values.old value tree → result ≡ Ok n
+          → specs.Wrote values.old values.new n (specs.pair_tree (Tree.Text name.now) (Tree.Variant k tree))
+    }
+{
     let name = values.text(name);
     let case = built.types.case(built.value, case).ok_or(Error::Mismatch)?;
     let value = values.variant(case, value);
     Ok(values.record(&[name, value]))
 }
 
-/// The reply of the metadata: the name, the symbol, the decimals and the fee.
-fn metadata_reply(built: &Built, name: &[u8], symbol: &[u8], decimals: u64, fee: u64) -> Result<Vec<u8>, Error> {
+/// The reply of the metadata: the name, the symbol, the decimals and the fee, as `specs.metadata_tree` has them.
+fn metadata_reply(built: &Built, name: &[u8], symbol: &[u8], decimals: u64, fee: u64) -> Result<Vec<u8>, Error>
+    ensures {
+        (bytes : _) → built.now ≡ specs.built → result ≡ Ok bytes
+          → specs.Reply built.now.types built.now.metadata
+              (specs.metadata_tree name.now symbol.now decimals fee) bytes
+    }
+{
     let mut values = Values::new();
     let name = values.text(name);
     let symbol = values.text(symbol);
@@ -536,8 +564,13 @@ fn metadata_reply(built: &Built, name: &[u8], symbol: &[u8], decimals: u64, fee:
     candid::encode(&built.types, &[built.metadata], &values, &[node])
 }
 
-/// The reply of the standards that the ledger supports: ICRC-1.
-fn standards_reply(built: &Built) -> Result<Vec<u8>, Error> {
+/// The reply of the standards that the ledger supports: ICRC-1, as `specs.standards_tree` has it.
+fn standards_reply(built: &Built) -> Result<Vec<u8>, Error>
+    ensures {
+        (bytes : _) → built.now ≡ specs.built → result ≡ Ok bytes
+          → specs.Reply built.now.types built.now.standards specs.standards_tree bytes
+    }
+{
     let mut values = Values::new();
     let name = values.text(b"ICRC-1");
     let url = values.text(b"https://github.com/dfinity/ICRC-1/tree/main/standards/ICRC-1");
@@ -559,8 +592,11 @@ enum Refusal {
     Generic(u64, &'static [u8]),
 }
 
-/// The refusal that the core's answer is in the interface.
-fn refusal(refused: Refused) -> Refusal {
+/// The refusal that the core's answer is in the interface: its `TransferError` is the one of what the core refused
+/// with (`specs.error_tree`).
+fn refusal(refused: Refused) -> Refusal
+    ensures { specs.refusal_tree result ≡ specs.error_tree refused }
+{
     match refused {
         Refused::MemoTooLong => Refusal::Generic(1, b"a memo has at most 32 bytes"),
         Refused::MinterToItself => Refusal::Generic(2, b"the minting account can't send to itself"),
@@ -576,20 +612,36 @@ fn refusal(refused: Refused) -> Refusal {
 }
 
 /// A record of one `nat` field, of the type `ty`.
-fn one_field(built: &Built, values: &mut Values, ty: Type, name: &[u8], number: u64) -> Result<usize, Error> {
+fn one_field(built: &Built, values: &mut Values, ty: Type, name: &[u8], number: u64) -> Result<usize, Error>
+    ensures {
+        (n : ℕ) → specs.OneField built.now.types ty name.now → result ≡ Ok n
+          → specs.Wrote values.old values.new n (specs.one_nat name.now number)
+    }
+{
     let number = values.nat(number);
     let named: [(&[u8], usize); 1] = [(name, number)];
     values.record_named(&built.types, ty, &named)
 }
 
 /// A `TransferError` value: the case of this name, with this value.
-fn error_case(built: &Built, values: &mut Values, name: &[u8], value: usize) -> Result<usize, Error> {
+fn error_case(built: &Built, values: &mut Values, name: &[u8], value: usize) -> Result<usize, Error>
+    ensures {
+        (n k : ℕ) (tree : _) → specs.CaseAt built.now.types built.now.error name.now k
+          → Holds values.old value tree → result ≡ Ok n
+          → specs.Wrote values.old values.new n (Tree.Variant k tree)
+    }
+{
     let case = built.types.case(built.error, name).ok_or(Error::Mismatch)?;
     Ok(values.variant(case, value))
 }
 
-/// The `TransferError` of a refusal.
-fn error_value(built: &Built, values: &mut Values, refusal: &Refusal) -> Result<usize, Error> {
+/// The `TransferError` of a refusal: where the table is the interface's, the node holds `specs.refusal_tree`.
+fn error_value(built: &Built, values: &mut Values, refusal: &Refusal) -> Result<usize, Error>
+    ensures {
+        (n : ℕ) → built.now ≡ specs.built → result ≡ Ok n
+          → specs.Wrote values.old values.new n (specs.refusal_tree refusal.now)
+    }
+{
     match refusal {
         Refusal::BadFee(fee) => {
             let record = one_field(built, values, built.bad_fee, b"expected_fee", *fee)?;
@@ -626,8 +678,13 @@ fn error_value(built: &Built, values: &mut Values, refusal: &Refusal) -> Result<
 }
 
 /// The reply to a transfer that the core has answered: `Ok` with the transaction's index, or `Err` with why the
-/// core refused it.
-fn transfer_reply(built: &Built, outcome: Result<u64, Refused>) -> Result<Vec<u8>, Error> {
+/// core refused it, as `specs.outcome_tree` has them.
+fn transfer_reply(built: &Built, outcome: Result<u64, Refused>) -> Result<Vec<u8>, Error>
+    ensures {
+        (bytes : _) → built.now ≡ specs.built → result ≡ Ok bytes
+          → specs.Reply built.now.types built.now.result (specs.outcome_tree outcome) bytes
+    }
+{
     let mut values = Values::new();
     let node = match outcome {
         Ok(index) => {
@@ -721,6 +778,11 @@ pub fn icrc1_total_supply(token: &Token, argument: Vec<u8>) -> Answer
 
 /// `icrc1_minting_account`: the minting account's owner and subaccount, as the core gives them back from its key.
 pub fn icrc1_minting_account(token: &Token, argument: Vec<u8>) -> Answer
+    ensures replied {
+        (bytes : _) → result ≡ types.Reply bytes
+          → specs.Reply specs.interface specs.maybe_account_type
+              (specs.minter_tree token.now.core.book.rules.minter) bytes
+    }
     ensures never_traps { (text : _) → result ≢ types.Trap text }
 {
     let built = interface();
@@ -733,6 +795,12 @@ pub fn icrc1_minting_account(token: &Token, argument: Vec<u8>) -> Answer
 
 /// `icrc1_metadata`: the name, the symbol, the decimals and the fee, each under its name.
 pub fn icrc1_metadata(token: &Token, argument: Vec<u8>) -> Answer
+    ensures replied {
+        (bytes : _) → result ≡ types.Reply bytes
+          → specs.Reply specs.interface specs.metadata_type
+              (specs.metadata_tree token.now.name token.now.symbol token.now.decimals token.now.core.book.rules.fee)
+              bytes
+    }
     ensures never_traps { (text : _) → result ≢ types.Trap text }
 {
     let built = interface();
@@ -745,6 +813,10 @@ pub fn icrc1_metadata(token: &Token, argument: Vec<u8>) -> Answer
 
 /// `icrc1_supported_standards`: ICRC-1. It reads nothing of the state.
 pub fn icrc1_supported_standards(argument: Vec<u8>) -> Answer
+    ensures replied {
+        (bytes : _) → result ≡ types.Reply bytes
+          → specs.Reply specs.interface specs.standards_type specs.standards_tree bytes
+    }
     ensures never_traps { (text : _) → result ≢ types.Trap text }
 {
     let built = interface();
@@ -808,7 +880,8 @@ pub fn transfer_at(
 pub fn icrc1_transfer(token: &mut Token, message: Message, argument: Vec<u8>) -> Answer
     ensures rejected { (text : _) → result ≡ types.Reject text → token.new ≡ token.old }
     ensures replied {
-        (bytes : _) → result ≡ types.Reply bytes → specs.Answered token.old token.new message.caller message.time
+        (bytes : _) → result ≡ types.Reply bytes
+          → specs.Answered token.old token.new message.caller message.time bytes
     }
 {
     let built = interface();

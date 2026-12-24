@@ -7,15 +7,30 @@ mod proofs ⦃this_target : ThisTarget⦄ where
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_end
 from Rattle.candid.specs use
-    blob_entry, named, nat_value, node_at, opt_entry, piece, record_entry, text_of, variant_entry, vec_entry
+    blob_entry, hash_of, named, nat_value, node_at, opt_entry, piece, record_entry, text_of, variant_entry,
+    vec_entry
 from Rattle.candid.specs.Lemmas.Header use types-ext
-from Rattle.candid.specs.Lemmas.Tables use piece-end
+from Rattle.candid.specs.Lemmas.Holding use holds-grows
+from Rattle.candid.specs.Lemmas.Tables use grows-trans, piece-end
+from Rattle.candid.specs.Message use Holds, Tree, Trees
 from Rattle.candid.types use Field, «Type»
 from Rattle.ledger_shell.crate.needs use
     interface-returns-goal, number_reply-returns-goal, text_reply-returns-goal,
     token_of-loop-holding-preserved-goal, token_of-returns-clause-made-goal
 from Rattle.ledger_shell.crate.proofs.Interface use Upto, fielded, placed-is, plain
 from Rattle.ledger_shell.crate.proofs.Readers use init-places, read-end, read-step, read-stop, transfer-places
+from Rattle.ledger_shell.crate.proofs.Writers use
+    absent-holds, account-two, blob-holds, cased, error-at, generic-two, list-step, named-back, named-one,
+    named-straight, nat-holds, null-holds, one-at, one-case, present-holds, principal-holds, record-step,
+    result-at, standard-two, text-holds, value-at, zero-step
+from Rattle.ledger_shell.crate.needs use
+    account_reply-returns-goal, account_value-loop-i-preserved-goal, account_value-returns-goal,
+    entry-returns-goal, error_case-returns-goal, error_value-returns-goal,
+    icrc1_transfer-returns-clause-replied-goal, metadata_reply-returns-goal, one_field-returns-goal,
+    standards_reply-returns-goal, transfer_reply-returns-goal
+from Rattle.candid.specs use Grows
+from Rattle.candid.specs.Lemmas.Header use get-some
+from native.List use take, take-length
 from Rattle.ledger_shell.crate.needs use
     transfer_arg-returns-in_err-to-goal, transfer_arg-returns-in_err-to_owner-goal,
     transfer_arg-returns-in_err-amount-goal, transfer_arg-returns-in_err-field-2-goal,
@@ -31,16 +46,23 @@ from Rattle.ledger_shell.crate.needs use
     init_arg-returns-in_err-owner-clause-refuses-goal, init_arg-loop-k-preserved-goal,
     init_arg-returns-clause-reads-goal
 from Rattle.ledger_shell.specs use
-    Minted, MintedAll, account_fields, bad_burn_fields, bad_fee_fields, duplicate_fields, entry_fields, error_cases,
+    Handled, Kept, Minted, MintedAll, Reply, account_fields, bad_burn_fields, bad_fee_fields, duplicate_fields, entry_fields, error_cases,
     generic_fields, holding_fields, holding_of, in_future_fields, init_fields, insufficient_fields, interface,
-    result_cases, standard_fields, transfer_arg_fields, value_cases
+    result_cases, standard_fields, transfer_arg_fields, value_cases, account_tree, all_zero, built,
+    entry_tree, error_tree, key_decimals, key_fee, key_name, key_symbol, name_BadBurn, name_BadFee,
+    name_CreatedInFuture, name_Duplicate, name_Err, name_GenericError, name_InsufficientFunds, name_Nat, name_Ok,
+    name_Text, name_TooOld, name_balance, name_duplicate_of, name_error_code, name_expected_fee, name_ledger_time,
+    name_message, name_min_burn_amount, name_name, name_owner, name_subaccount, name_url, outcome_tree,
+    request, result_type, text_standard, text_standard_url
 from Rattle.ledger_shell.types use Holding, Token
-from RattleGenerated.Prelude use List, None, Some, [], length, refl, ◌++◌, ◌∷◌, ◌≡◌
+from RattleGenerated.Prelude use
+    List, None, Some, [], cond, eqb, false, inl, inr, length, refl, true, ◌++◌, ◌<◌, ◌∷◌, ◌≡◌
 from std.List use append-nil, append_assoc
-from std.Path use ap, subst
+from std.Path use ap, subst, sym, ◌∙◌
 
 pub mod Interface
 pub mod Readers
+pub mod Writers
 
 pub ruleset default_tactic = (auto)
 
@@ -453,3 +475,335 @@ init_arg-returns-clause-reads known arg hb is =
       ( known.bytes_field.ensures.value 5 p.0, known.bytes_field-2.ensures.value 1 p.1,
         known.nat_field.ensures.value 0 p.2, known.nat_field-2.ensures.value 2 p.3, p.4 _ known.field.ensures.named,
         known.account_parts.ensures.value p.6 p.7, p.5 _ known.field-2.ensures.named, all )
+
+-- ---- Writing a reply
+
+pub one_field-returns {𝓁} : one_field-returns-goal {𝓁}
+one_field-returns known n one ok =
+    let a = known.args.values.old in
+    let m = known.borrow-nat.new in
+    let b = known.args.values.new in
+    let e = known.nat-number.ensures.value in
+    let number = nat-holds a m known.nat-number.result known.args.number e in
+    let r = named-one (λ p. hash_of p.0.now) (λ p. p.1) known.args.built.now.types known.args.ty one.0 one.1
+        (known.args.name, known.nat-number.result) m b known.record_named.result (Tree.Nat known.args.number)
+        one.2 one.3 one.4 e.4 known.record_named.ensures.fills number.0 in
+    let same : length m.nodes ≡ n = cc (r.0, ok) in
+    (subst (λ x. Holds b x (Tree.Record (Trees.More (Tree.Nat known.args.number) Trees.End))) same r.1,
+     grows-trans a m b number.1 r.2)
+
+pub error_case-returns {𝓁} : error_case-returns-goal {𝓁}
+error_case-returns known n k tree at held ok =
+    let node : known.variant.result ≡ n = cc ok in
+    rw (sym node)
+      (cased known.args.built.now.types known.args.built.now.error known.args.name.now k known.args.values.old
+        known.args.values.new known.variant.result known.in_ok-case.field-0 known.args.value tree
+        known.case.result known.ok_or-case.result _ at known.case.ensures.named known.ok_or-case.ensures.value
+        known.in_ok-case.is known.variant.ensures.value held)
+
+pub account_value-loop-i-preserved {𝓁} : account_value-loop-i-preserved-goal {𝓁}
+account_value-loop-i-preserved known =
+    let inv = known.loop-i.invariant in
+    let below : known.loop-i.i < length known.args.sub = grind (known.loop-i-test.is, known.len.ensures.value) in
+    let at = get-some known.args.sub known.loop-i.i below in
+    let step = zero-step known.args.sub known.loop-i.i at.0 at.1 in
+    elim known.if-not-eq.branch [
+      inl way ↦
+        let other : eqb at.0 0 ≡ false =
+            grind (at.1, known.get.ensures.value, known.eq.ensures.value, known.deref.ensures.value,
+                   way.if-not-eq.is) in
+        grind (inv, below, step, other, way.zero-is, known.i.is)
+    | inr way ↦
+        let same : eqb at.0 0 ≡ true =
+            grind (at.1, known.get.ensures.value, known.eq.ensures.value, known.deref.ensures.value,
+                   way.if-not-eq.is) in
+        grind (inv, below, step, same, way.zero-is, known.i.is)
+    ]
+
+pub account_value-returns {𝓁} : account_value-returns-goal {𝓁}
+account_value-returns known n hb ok =
+    let a = known.args.values.old in
+    let m = known.borrow-principal.new in
+    let c = known.if-zero.values in
+    let b = known.args.values.new in
+    let o = known.principal-owner.result in
+    let s = known.if-zero.subaccount in
+    let sub = known.args.sub in
+    let eo = known.principal-owner.ensures.value in
+    let owner : Holds m o (Tree.Principal known.args.owner) × Grows a m =
+        rw (sym known.as_slice.ensures.value) (principal-holds a m o known.as_slice.result.now eo) in
+    let inv = known.loop-i.invariant in
+    let full : known.loop-i.i ≡ length sub = omega (inv.0, known.loop-i-test.is, known.len.ensures.value) in
+    let all : known.loop-i.zero ≡ all_zero sub =
+        inv.1 ∙ ap (λ k. all_zero (take k sub)) full ∙ ap all_zero (take-length sub) in
+    let second : Holds c s (cond (all_zero sub) Tree.Absent (Tree.Present (Tree.Blob sub))) × Grows m c
+        × (s < 18446744073709551615) =
+        elim known.if-zero.branch [
+          inl way ↦
+            let yes : all_zero sub ≡ true = sym all ∙ way.if-zero.is in
+            let e = way.none-subaccount.ensures.value in
+            let r = absent-holds m way.borrow-none.new way.none-subaccount.result e in
+            rw (way.values-is, way.subaccount-is, yes) (r.0, r.1, e.4)
+        | inr way ↦
+            let no : all_zero sub ≡ false = sym all ∙ way.if-zero.is in
+            let eb = way.blob-blob.ensures.value in
+            let es = way.some-subaccount.ensures.value in
+            let blob : Holds way.borrow-blob.new way.blob-blob.result (Tree.Blob sub) × Grows m way.borrow-blob.new =
+                rw (sym way.as_slice-else-zero.ensures.value)
+                  (blob-holds m way.borrow-blob.new way.blob-blob.result way.as_slice-else-zero.result.now eb) in
+            let r = present-holds way.borrow-blob.new way.borrow-some.new way.some-subaccount.result
+                way.blob-blob.result (Tree.Blob sub) es blob.0 in
+            rw (way.values-is, way.subaccount-is, no)
+              (r.0, grows-trans m way.borrow-blob.new way.borrow-some.new blob.1 r.1, es.4)
+        ] in
+    let made = named-straight _ _ known.args.built.now.types known.args.built.now.account name_owner name_subaccount
+        _ _ c b known.record_named.result (Tree.Principal known.args.owner)
+        (cond (all_zero sub) Tree.Absent (Tree.Present (Tree.Blob sub)))
+        (account-two known.args.built.now hb) refl refl eo.4 second.2 known.record_named.ensures.fills
+        (holds-grows m c o (Tree.Principal known.args.owner) second.1 owner.0) second.0 in
+    let same : length c.nodes ≡ n = cc (made.0, ok) in
+    rw (sym same) (made.1, grows-trans a m b owner.1 (grows-trans m c b second.1 made.2))
+
+pub account_reply-returns {𝓁} : account_reply-returns-goal {𝓁}
+account_reply-returns known bytes hb ok =
+    let made = known.encode.ensures.only bytes ok in
+    let account = known.account_value-account.ensures.value known.in_ok-account.field-0 hb known.in_ok-account.is in
+    let node = present-holds known.borrow-account_value.new known.borrow-some.new known.some-node.result
+        known.in_ok-account.field-0 (account_tree known.args.owner known.args.sub) known.some-node.ensures.value
+        account.0 in
+    (known.borrow-some.new, known.some-node.result, node.0, (made.0, made.1, made.2, made.4, made.5, made.6))
+
+pub entry-returns {𝓁} : entry-returns-goal {𝓁}
+entry-returns known n k tree at held ok =
+    let a = known.args.values.old in
+    let m = known.borrow-text.new in
+    let c = known.borrow-variant.new in
+    let b = known.args.values.new in
+    let key = Tree.Text known.args.name.now in
+    let name = text-holds a m known.text-name.result known.args.name.now known.text-name.ensures.value in
+    let value = cased known.args.built.now.types known.args.built.now.value known.args.case.now k m c
+        known.variant-value.result known.in_ok-case.field-0 known.args.value tree known.case.result
+        known.ok_or-case.result _ at known.case.ensures.named known.ok_or-case.ensures.value known.in_ok-case.is
+        known.variant-value.ensures.value (holds-grows a m known.args.value tree name.1 held) in
+    let pair = record-step c b known.record.result (known.text-name.result ∷ known.variant-value.result ∷ [])
+        (Trees.More key (Trees.More (Tree.Variant k tree) Trees.End)) known.record.ensures.value
+        (holds-grows m c known.text-name.result key value.1 name.0, (value.0, tt)) in
+    let node : known.record.result ≡ n = cc ok in
+    rw (sym node) (pair.0, grows-trans a m b name.1 (grows-trans m c b value.1 pair.1))
+
+pub metadata_reply-returns {𝓁} : metadata_reply-returns-goal {𝓁}
+metadata_reply-returns known bytes hb ok =
+    let made = known.encode.ensures.only bytes ok in
+    let B = known.args.built.now in
+    let v0 = known.new-values.result in
+    let v1 = known.borrow-text.new in
+    let v2 = known.borrow-text-2.new in
+    let v3 = known.borrow-nat.new in
+    let v4 = known.borrow-nat-2.new in
+    let v5 = known.borrow-entry.new in
+    let v6 = known.borrow-entry-2.new in
+    let v7 = known.borrow-entry-3.new in
+    let v8 = known.borrow-entry-4.new in
+    let v9 = known.borrow-list.new in
+    let n1 = known.in_ok-name.field-0 in
+    let n2 = known.in_ok-symbol.field-0 in
+    let n3 = known.in_ok-decimals.field-0 in
+    let n4 = known.in_ok-fee.field-0 in
+    let tn = Tree.Text known.args.name.now in
+    let ts = Tree.Text known.args.symbol.now in
+    let td = Tree.Nat known.args.decimals in
+    let tf = Tree.Nat known.args.fee in
+    let name = text-holds v0 v1 known.text-name.result known.args.name.now known.text-name.ensures.value in
+    let symbol = text-holds v1 v2 known.text-symbol.result known.args.symbol.now known.text-symbol.ensures.value in
+    let decimals = nat-holds v2 v3 known.nat-decimals.result known.args.decimals known.nat-decimals.ensures.value in
+    let fee = nat-holds v3 v4 known.nat-fee.result known.args.fee known.nat-fee.ensures.value in
+    let text = value-at B name_Text 3 _ hb (omega) refl refl in
+    let nat = value-at B name_Nat 1 _ hb (omega) refl refl in
+    let e1 = known.entry-name.ensures.value n1 3 tn text
+        (holds-grows v1 v4 known.text-name.result tn
+          (grows-trans v1 v2 v4 symbol.1 (grows-trans v2 v3 v4 decimals.1 fee.1)) name.0)
+        known.in_ok-name.is in
+    let e2 = known.entry-symbol.ensures.value n2 3 ts text
+        (holds-grows v2 v5 known.text-symbol.result ts
+          (grows-trans v2 v3 v5 decimals.1 (grows-trans v3 v4 v5 fee.1 e1.1)) symbol.0)
+        known.in_ok-symbol.is in
+    let e3 = known.entry-decimals.ensures.value n3 1 td nat
+        (holds-grows v3 v6 known.nat-decimals.result td
+          (grows-trans v3 v4 v6 fee.1 (grows-trans v4 v5 v6 e1.1 e2.1)) decimals.0)
+        known.in_ok-decimals.is in
+    let e4 = known.entry-fee.ensures.value n4 1 tf nat
+        (holds-grows v4 v7 known.nat-fee.result tf
+          (grows-trans v4 v5 v7 e1.1 (grows-trans v5 v6 v7 e2.1 e3.1)) fee.0)
+        known.in_ok-fee.is in
+    let t1 = entry_tree key_name name_Text tn in
+    let t2 = entry_tree key_symbol name_Text ts in
+    let t3 = entry_tree key_decimals name_Nat td in
+    let t4 = entry_tree key_fee name_Nat tf in
+    let list = list-step v8 v9 known.list-node.result (n1 ∷ n2 ∷ n3 ∷ n4 ∷ [])
+        (Trees.More t1 (Trees.More t2 (Trees.More t3 (Trees.More t4 Trees.End)))) known.list-node.ensures.value
+        (holds-grows v5 v8 n1 t1 (grows-trans v5 v6 v8 e2.1 (grows-trans v6 v7 v8 e3.1 e4.1)) e1.0,
+         (holds-grows v6 v8 n2 t2 (grows-trans v6 v7 v8 e3.1 e4.1) e2.0,
+          (holds-grows v7 v8 n3 t3 e4.1 e3.0, (e4.0, tt)))) in
+    (v9, known.list-node.result, list.0, (made.0, made.1, made.2, made.4, made.5, made.6))
+
+pub standards_reply-returns {𝓁} : standards_reply-returns-goal {𝓁}
+standards_reply-returns known bytes hb ok =
+    let made = known.encode.ensures.only bytes ok in
+    let B = known.args.built.now in
+    let v0 = known.new-values.result in
+    let v1 = known.borrow-text.new in
+    let v2 = known.borrow-text-2.new in
+    let v3 = known.borrow-record_named.new in
+    let v4 = known.borrow-list.new in
+    let tn = Tree.Text text_standard in
+    let tu = Tree.Text text_standard_url in
+    let en = known.text-name.ensures.value in
+    let eu = known.text-url.ensures.value in
+    let name = text-holds v0 v1 known.text-name.result text_standard en in
+    let url = text-holds v1 v2 known.text-url.result text_standard_url eu in
+    let made2 = named-back _ _ B.types B.standard name_url name_name _ _ v2 v3 known.record_named-standard.result
+        tu tn (standard-two B hb) refl refl eu.4 en.4 known.record_named-standard.ensures.fills url.0
+        (holds-grows v1 v2 known.text-name.result tn url.1 name.0) in
+    let node : length v2.nodes ≡ known.in_ok-standard.field-0 = cc (made2.0, known.in_ok-standard.is) in
+    let standard = Tree.Record (Trees.More tu (Trees.More tn Trees.End)) in
+    let list = list-step v3 v4 known.list-node.result (known.in_ok-standard.field-0 ∷ [])
+        (Trees.More standard Trees.End) known.list-node.ensures.value
+        (subst (λ x. Holds v3 x standard) node made2.1, tt) in
+    (v4, known.list-node.result, list.0, (made.0, made.1, made.2, made.4, made.5, made.6))
+
+pub error_value-returns {𝓁} : error_value-returns-goal {𝓁}
+error_value-returns known n hb ok =
+    let B = known.args.built.now in
+    let a = known.args.values.old in
+    let b = known.args.values.new in
+    elim known.match-refusal.branch [
+      inl way ↦
+        rw way.in-BadFee.is
+          (one-case B a way.borrow-one_field.new b way.one_field-record.result way.error_case.result
+            way.in_ok-record.field-0 n B.bad_fee name_expected_fee name_BadFee 4 way.in-BadFee.field-0
+            (rw hb (one-at built built.bad_fee 8 name_expected_fee _ refl refl refl))
+            (error-at B name_BadFee 4 _ hb (omega) refl refl)
+            way.one_field-record.ensures.value way.in_ok-record.is way.error_case.ensures.value
+            (sym way.value-is ∙ ok))
+    | inr (inl way) ↦
+        rw way.in-BadBurn.is
+          (one-case B a way.borrow-one_field-in-BadBurn.new b way.one_field-record-in-BadBurn.result
+            way.error_case-in-BadBurn.result way.in_ok-record-2.field-0 n B.bad_burn name_min_burn_amount
+            name_BadBurn 2 way.in-BadBurn.field-0
+            (rw hb (one-at built built.bad_burn 9 name_min_burn_amount _ refl refl refl))
+            (error-at B name_BadBurn 2 _ hb (omega) refl refl)
+            way.one_field-record-in-BadBurn.ensures.value way.in_ok-record-2.is
+            way.error_case-in-BadBurn.ensures.value (sym way.value-is ∙ ok))
+    | inr (inr (inl way)) ↦
+        rw way.in-InsufficientFunds.is
+          (one-case B a way.borrow-one_field-in-InsufficientFunds.new b
+            way.one_field-record-in-InsufficientFunds.result way.error_case-in-InsufficientFunds.result
+            way.in_ok-record-3.field-0 n B.insufficient name_balance name_InsufficientFunds 7
+            way.in-InsufficientFunds.field-0
+            (rw hb (one-at built built.insufficient 10 name_balance _ refl refl refl))
+            (error-at B name_InsufficientFunds 7 _ hb (omega) refl refl)
+            way.one_field-record-in-InsufficientFunds.ensures.value way.in_ok-record-3.is
+            way.error_case-in-InsufficientFunds.ensures.value (sym way.value-is ∙ ok))
+    | inr (inr (inr (inl way))) ↦
+        let m = way.borrow-null.new in
+        let null = null-holds a m way.null-null.result way.null-null.ensures.value in
+        let v = way.error_case-in-TooOld.ensures.value n 6 Tree.Null
+            (error-at B name_TooOld 6 _ hb (omega) refl refl) null.0 (sym way.value-is ∙ ok) in
+        rw way.in-TooOld.is (v.0, grows-trans a m b null.1 v.1)
+    | inr (inr (inr (inr (inl way)))) ↦
+        rw way.in-CreatedInFuture.is
+          (one-case B a way.borrow-one_field-in-CreatedInFuture.new b
+            way.one_field-record-in-CreatedInFuture.result way.error_case-in-CreatedInFuture.result
+            way.in_ok-record-4.field-0 n B.in_future name_ledger_time name_CreatedInFuture 5
+            way.in-CreatedInFuture.field-0
+            (rw hb (one-at built built.in_future 11 name_ledger_time _ refl refl refl))
+            (error-at B name_CreatedInFuture 5 _ hb (omega) refl refl)
+            way.one_field-record-in-CreatedInFuture.ensures.value way.in_ok-record-4.is
+            way.error_case-in-CreatedInFuture.ensures.value (sym way.value-is ∙ ok))
+    | inr (inr (inr (inr (inr (inl way))))) ↦
+        rw way.in-Duplicate.is
+          (one-case B a way.borrow-one_field-in-Duplicate.new b way.one_field-record-in-Duplicate.result
+            way.error_case-in-Duplicate.result way.in_ok-record-5.field-0 n B.duplicate name_duplicate_of
+            name_Duplicate 3 way.in-Duplicate.field-0
+            (rw hb (one-at built built.duplicate 12 name_duplicate_of _ refl refl refl))
+            (error-at B name_Duplicate 3 _ hb (omega) refl refl)
+            way.one_field-record-in-Duplicate.ensures.value way.in_ok-record-5.is
+            way.error_case-in-Duplicate.ensures.value (sym way.value-is ∙ ok))
+    | inr (inr (inr (inr (inr (inr way))))) ↦
+        let v1 = way.borrow-nat.new in
+        let v2 = way.borrow-text.new in
+        let v3 = way.borrow-record_named.new in
+        let tc = Tree.Nat way.in-Generic.field-0 in
+        let tm = Tree.Text way.in-Generic.field-1.now in
+        let ec = way.nat-code.ensures.value in
+        let em = way.text-message.ensures.value in
+        let code = nat-holds a v1 way.nat-code.result way.in-Generic.field-0 ec in
+        let message = text-holds v1 v2 way.text-message.result way.in-Generic.field-1.now em in
+        let made = named-back _ _ B.types B.generic name_message name_error_code _ _ v2 v3
+            way.record_named-record.result tm tc (generic-two B hb) refl refl em.4 ec.4
+            way.record_named-record.ensures.fills message.0
+            (holds-grows v1 v2 way.nat-code.result tc message.1 code.0) in
+        let node : length v2.nodes ≡ way.in_ok-record-6.field-0 = cc (made.0, way.in_ok-record-6.is) in
+        let inner = Tree.Record (Trees.More tm (Trees.More tc Trees.End)) in
+        let v = way.error_case-in-Generic.ensures.value n 0 inner
+            (error-at B name_GenericError 0 _ hb (omega) refl refl)
+            (subst (λ x. Holds v3 x inner) node made.1) (sym way.value-is ∙ ok) in
+        rw way.in-Generic.is
+          (v.0, grows-trans a v1 b code.1 (grows-trans v1 v2 b message.1 (grows-trans v2 v3 b made.2 v.1)))
+    ]
+
+pub transfer_reply-returns {𝓁} : transfer_reply-returns-goal {𝓁}
+transfer_reply-returns known bytes hb ok =
+    let made = known.encode.ensures.only bytes ok in
+    let B = known.args.built.now in
+    let v0 = known.new-values.result in
+    let held : Holds known.match-outcome.values known.match-outcome.node (outcome_tree known.args.outcome) =
+        elim known.match-outcome.branch [
+          inl way ↦
+            let v1 = way.borrow-nat.new in
+            let index = nat-holds v0 v1 way.nat-index.result way.in-Ok.field-0 way.nat-index.ensures.value in
+            let v = cased B.types B.result name_Ok 0 v1 way.borrow-variant.new way.variant-node.result
+                way.in_ok-case.field-0 way.nat-index.result (Tree.Nat way.in-Ok.field-0) way.case.result
+                way.ok_or-case.result _ (result-at B name_Ok 0 _ hb (omega) refl refl) way.case.ensures.named
+                way.ok_or-case.ensures.value way.in_ok-case.is way.variant-node.ensures.value index.0 in
+            rw (way.values-is, way.node-is, way.in-Ok.is) v.0
+        | inr way ↦
+            let v1 = way.borrow-error_value.new in
+            let error = way.error_value-error.ensures.value way.in_ok-error.field-0 hb way.in_ok-error.is in
+            let tree = error_tree way.in-Err.field-0 in
+            let v = cased B.types B.result name_Err 1 v1 way.borrow-variant-in-Err.new
+                way.variant-node-in-Err.result way.in_ok-case-2.field-0 way.in_ok-error.field-0 tree
+                way.case-in-Err.result way.ok_or-case-in-Err.result _
+                (result-at B name_Err 1 _ hb (omega) refl refl) way.case-in-Err.ensures.named
+                way.ok_or-case-in-Err.ensures.value way.in_ok-case-2.is way.variant-node-in-Err.ensures.value
+                (subst (λ t. Holds v1 way.in_ok-error.field-0 t) way.refusal.ensures.value error.0) in
+            rw (way.values-is, way.node-is, way.in-Err.is) v.0
+        ] in
+    (known.match-outcome.values, known.match-outcome.node, held, (made.0, made.1, made.2, made.4, made.5, made.6))
+
+-- ---- A transfer's reply
+
+-- The reply is the one of the core's answer, under the interface's table.
+pub icrc1_transfer-returns-clause-replied {𝓁} : icrc1_transfer-returns-clause-replied-goal {𝓁}
+icrc1_transfer-returns-clause-replied known bytes is =
+    let hb = known.interface-built.ensures.value in
+    let old = known.args.token.old in
+    let new = known.args.token.new in
+    let arg = known.in-Some.field-0 in
+    let outcome = known.in-Some-outcome.field-0 in
+    elim known.match-transfer_reply.branch [
+      inl way ↦
+        let same : way.in-Ok-transfer_reply.field-0 ≡ bytes = cc (sym way.value-is ∙ is) in
+        let reply = known.transfer_reply.ensures.value way.in-Ok-transfer_reply.field-0 hb
+            way.in-Ok-transfer_reply.is in
+        let handled : Handled old.core new.core (request known.args.message.caller arg) known.args.message.time
+            (Some outcome) =
+            grind (known.transfer_at-outcome.ensures.value, known.in-Some-outcome.is, known.end-token) in
+        let kept : Kept old new = grind (known.end-token) in
+        (known.borrow-read_one.new, known.in-Ok.field-0, arg, outcome,
+         sym (known.transfer_arg-arg.ensures.value hb) ∙ known.in-Some.is, handled, kept,
+         subst (λ x. Reply interface result_type (outcome_tree outcome) x) same
+           (subst (λ B. Reply B.types B.result (outcome_tree outcome) way.in-Ok-transfer_reply.field-0) hb reply))
+    | inr way ↦ absurd (cc (sym way.value-is ∙ is))
+    ]
+

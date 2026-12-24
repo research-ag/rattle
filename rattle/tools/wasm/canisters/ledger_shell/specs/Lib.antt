@@ -7,15 +7,18 @@
 -- under that table.
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
-    Err, List, None, Ok, Option, Result, Some, [], cond, eqb, length, ℕ, ◌++◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌⊎◌
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, eqb, length, ltb, true, ℕ, ◌&&◌, ◌++◌, ◌-◌, ◌<◌, ◌∷◌,
+    ◌≡◌, ◌≤◌, ◌⊎◌
 from Rattle.candid.specs use
-    Increasing, args_from, at_type, blob_entry, bytes_of, count_of, field_at, hash_of, header_bytes, item_of, named,
+    Grows, Increasing, args_from, at_type, blob_entry, bytes_of, count_of, field_at, hash_of, header_bytes, item_of, named,
     nat_of, nat_value, node_at, opt_entry, opt_of, piece, record_entry, record_shape, shape, sorted, text_of,
-    variant_entry, vec_entry
+    variant_entry, variant_shape, vec_entry
+from Rattle.candid.specs.Message use Holds, Tree, Trees
 from Rattle.candid.types use Entry, Field, Types, Values, «Type»
-from Rattle.ledger_core.specs use Ledger, Request, Transferred, balance_of, key_of, request_of
+from Rattle.ledger_core.specs use
+    Ledger, Request, Transferred, account_of as account_of_key, balance_of, key_of, request_of
 from Rattle.ledger_core.types use Refused
-from Rattle.ledger_shell.types use Built, Holding, InitArg, Token, TransferArg
+from Rattle.ledger_shell.types use Built, Holding, InitArg, Refusal, Token, TransferArg
 
 -- A transfer's outcome: none and the ledger as it was if the request has no keys, and otherwise the core's answer to
 -- the request at `now`.
@@ -508,15 +511,217 @@ init_arg_of values node =
       holdings = holdings;
     }))))))))))
 
+-- ---- The value of a reply
+--
+-- What a reply carries is written as a tree of Candid's (`../candid/specs/Message.antt`): the value as a receiver of
+-- the interface's type has it, whatever table the values are built in.
+
+-- The fields of a record, each with its name, in the order of their ids. That is the order of the record type's
+-- fields, so the tree at a place is the one of the field there.
+abbrev pub put : ℕ → Tree → List (ℕ × Tree) → List (ℕ × Tree)
+put id tree [] = (id, tree) ∷ []
+put id tree (e ∷ es) = cond (ltb id e.0) ((id, tree) ∷ e ∷ es) (e ∷ put id tree es)
+
+abbrev pub by_id : List (List ℕ × Tree) → List (ℕ × Tree)
+by_id [] = []
+by_id (e ∷ es) = put (hash_of e.0) e.1 (by_id es)
+
+abbrev pub trees_of : List (ℕ × Tree) → Trees
+trees_of [] = Trees.End
+trees_of (e ∷ es) = Trees.More e.1 (trees_of es)
+
+-- A record of these fields: each one's name and tree.
+abbrev pub record_tree : List (List ℕ × Tree) → Tree
+record_tree fields = Tree.Record (trees_of (by_id fields))
+
+-- A record of fields without names, at the positions 0 and 1.
+abbrev pub pair_tree : Tree → Tree → Tree
+pair_tree a b = Tree.Record (Trees.More a (Trees.More b Trees.End))
+
+-- The case of this name, of a variant of these cases, with this tree: a variant's cases are numbered in the order of
+-- their ids.
+abbrev pub case_at : List Field → List ℕ → ℕ
+case_at cases name = elim (place_from (hash_of name) (sorted cases) 0) [ Some k ↦ k | None ↦ 0 ]
+
+abbrev pub case_tree : List Field → List ℕ → Tree → Tree
+case_tree cases name tree = Tree.Variant (case_at cases name) tree
+
+abbrev pub all_zero : List ℕ → Bool
+all_zero [] = true
+all_zero (b ∷ bs) = eqb b 0 && all_zero bs
+
+-- An `Account` as a reply has it: the owner, and the subaccount unless it is all zeros.
+abbrev pub account_tree : List ℕ → List ℕ → Tree
+account_tree owner sub =
+    record_tree
+      ( (name_owner, Tree.Principal owner)
+      ∷ (name_subaccount, cond (all_zero sub) Tree.Absent (Tree.Present (Tree.Blob sub))) ∷ [])
+
+-- The minting account's: the `opt Account` of the account of this key, which is there.
+abbrev pub minter_tree : List ℕ → Tree
+minter_tree key = Tree.Present (account_tree (account_of_key key).0 (account_of_key key).1)
+
+-- "icrc1:name"
+abbrev pub key_name : List ℕ
+key_name =
+    105 ∷ 99 ∷ 114 ∷ 99 ∷ 49 ∷ 58 ∷ 110 ∷ 97 ∷ 109 ∷ 101 ∷ []
+
+-- "icrc1:symbol"
+abbrev pub key_symbol : List ℕ
+key_symbol =
+    105 ∷ 99 ∷ 114 ∷ 99 ∷ 49 ∷ 58 ∷ 115 ∷ 121 ∷ 109 ∷ 98 ∷ 111 ∷ 108 ∷ []
+
+-- "icrc1:decimals"
+abbrev pub key_decimals : List ℕ
+key_decimals =
+    105 ∷ 99 ∷ 114 ∷ 99 ∷ 49 ∷ 58 ∷ 100 ∷ 101 ∷ 99 ∷ 105 ∷ 109 ∷ 97 ∷ 108 ∷ 115 ∷ []
+
+-- "icrc1:fee"
+abbrev pub key_fee : List ℕ
+key_fee =
+    105 ∷ 99 ∷ 114 ∷ 99 ∷ 49 ∷ 58 ∷ 102 ∷ 101 ∷ 101 ∷ []
+
+-- An entry of the metadata: its key, and its value as the case of `Value` of this name.
+abbrev pub entry_tree : List ℕ → List ℕ → Tree → Tree
+entry_tree key case value = pair_tree (Tree.Text key) (case_tree value_cases case value)
+
+-- The metadata: the name, the symbol, the decimals and the fee, in this order.
+abbrev pub metadata_tree : List ℕ → List ℕ → ℕ → ℕ → Tree
+metadata_tree name symbol decimals fee =
+    Tree.Vec
+      (Trees.More (entry_tree key_name name_Text (Tree.Text name))
+      (Trees.More (entry_tree key_symbol name_Text (Tree.Text symbol))
+      (Trees.More (entry_tree key_decimals name_Nat (Tree.Nat decimals))
+      (Trees.More (entry_tree key_fee name_Nat (Tree.Nat fee)) Trees.End))))
+
+-- "ICRC-1"
+abbrev pub text_standard : List ℕ
+text_standard =
+    73 ∷ 67 ∷ 82 ∷ 67 ∷ 45 ∷ 49 ∷ []
+
+-- "https://github.com/dfinity/ICRC-1/tree/main/standards/ICRC-1"
+abbrev pub text_standard_url : List ℕ
+text_standard_url =
+    104 ∷ 116 ∷ 116 ∷ 112 ∷ 115 ∷ 58 ∷ 47 ∷ 47 ∷ 103 ∷ 105 ∷ 116 ∷ 104 ∷ 117 ∷ 98 ∷ 46 ∷ 99 ∷ 111 ∷ 109 ∷ 47 ∷ 100 ∷
+    102 ∷ 105 ∷ 110 ∷ 105 ∷ 116 ∷ 121 ∷ 47 ∷ 73 ∷ 67 ∷ 82 ∷ 67 ∷ 45 ∷ 49 ∷ 47 ∷ 116 ∷ 114 ∷ 101 ∷ 101 ∷ 47 ∷ 109 ∷
+    97 ∷ 105 ∷ 110 ∷ 47 ∷ 115 ∷ 116 ∷ 97 ∷ 110 ∷ 100 ∷ 97 ∷ 114 ∷ 100 ∷ 115 ∷ 47 ∷ 73 ∷ 67 ∷ 82 ∷ 67 ∷ 45 ∷ 49 ∷ []
+
+-- The standards that the ledger supports: ICRC-1 alone.
+abbrev pub standards_tree : Tree
+standards_tree =
+    Tree.Vec
+      (Trees.More
+        (record_tree ((name_name, Tree.Text text_standard) ∷ (name_url, Tree.Text text_standard_url) ∷ []))
+        Trees.End)
+
+-- "a memo has at most 32 bytes"
+abbrev pub text_memo_too_long : List ℕ
+text_memo_too_long =
+    97 ∷ 32 ∷ 109 ∷ 101 ∷ 109 ∷ 111 ∷ 32 ∷ 104 ∷ 97 ∷ 115 ∷ 32 ∷ 97 ∷ 116 ∷ 32 ∷ 109 ∷ 111 ∷ 115 ∷ 116 ∷ 32 ∷ 51 ∷
+    50 ∷ 32 ∷ 98 ∷ 121 ∷ 116 ∷ 101 ∷ 115 ∷ []
+
+-- "the minting account can't send to itself"
+abbrev pub text_minter_to_itself : List ℕ
+text_minter_to_itself =
+    116 ∷ 104 ∷ 101 ∷ 32 ∷ 109 ∷ 105 ∷ 110 ∷ 116 ∷ 105 ∷ 110 ∷ 103 ∷ 32 ∷ 97 ∷ 99 ∷ 99 ∷ 111 ∷ 117 ∷ 110 ∷ 116 ∷ 32
+    ∷ 99 ∷ 97 ∷ 110 ∷ 39 ∷ 116 ∷ 32 ∷ 115 ∷ 101 ∷ 110 ∷ 100 ∷ 32 ∷ 116 ∷ 111 ∷ 32 ∷ 105 ∷ 116 ∷ 115 ∷ 101 ∷ 108 ∷
+    102 ∷ []
+
+-- "the supply would not fit in 64 bits"
+abbrev pub text_supply_overflow : List ℕ
+text_supply_overflow =
+    116 ∷ 104 ∷ 101 ∷ 32 ∷ 115 ∷ 117 ∷ 112 ∷ 112 ∷ 108 ∷ 121 ∷ 32 ∷ 119 ∷ 111 ∷ 117 ∷ 108 ∷ 100 ∷ 32 ∷ 110 ∷ 111 ∷
+    116 ∷ 32 ∷ 102 ∷ 105 ∷ 116 ∷ 32 ∷ 105 ∷ 110 ∷ 32 ∷ 54 ∷ 52 ∷ 32 ∷ 98 ∷ 105 ∷ 116 ∷ 115 ∷ []
+
+-- "the ledger has no index left for a transaction"
+abbrev pub text_no_index_left : List ℕ
+text_no_index_left =
+    116 ∷ 104 ∷ 101 ∷ 32 ∷ 108 ∷ 101 ∷ 100 ∷ 103 ∷ 101 ∷ 114 ∷ 32 ∷ 104 ∷ 97 ∷ 115 ∷ 32 ∷ 110 ∷ 111 ∷ 32 ∷ 105 ∷ 110
+    ∷ 100 ∷ 101 ∷ 120 ∷ 32 ∷ 108 ∷ 101 ∷ 102 ∷ 116 ∷ 32 ∷ 102 ∷ 111 ∷ 114 ∷ 32 ∷ 97 ∷ 32 ∷ 116 ∷ 114 ∷ 97 ∷ 110 ∷
+    115 ∷ 97 ∷ 99 ∷ 116 ∷ 105 ∷ 111 ∷ 110 ∷ []
+
+-- A record of one field, a `nat`.
+abbrev pub one_nat : List ℕ → ℕ → Tree
+one_nat name number = record_tree ((name, Tree.Nat number) ∷ [])
+
+-- A `TransferError`: the case of this name with this tree.
+abbrev pub error_case : List ℕ → Tree → Tree
+error_case name tree = case_tree error_cases name tree
+
+-- `GenericError` with this code and this message.
+abbrev pub generic_tree : ℕ → List ℕ → Tree
+generic_tree code message =
+    error_case name_GenericError
+      (record_tree ((name_error_code, Tree.Nat code) ∷ (name_message, Tree.Text message) ∷ []))
+
+-- The `TransferError` of what the core refuses a transfer with. Four of them have no case of their own in ICRC-1 and
+-- are a `GenericError`, with the codes 1 to 4.
+abbrev pub error_tree : Refused → Tree
+error_tree Refused.MemoTooLong = generic_tree 1 text_memo_too_long
+error_tree Refused.MinterToItself = generic_tree 2 text_minter_to_itself
+error_tree Refused.SupplyOverflow = generic_tree 3 text_supply_overflow
+error_tree Refused.NoIndexLeft = generic_tree 4 text_no_index_left
+error_tree (Refused.BadFee expected) = error_case name_BadFee (one_nat name_expected_fee expected)
+error_tree (Refused.BadBurn least) = error_case name_BadBurn (one_nat name_min_burn_amount least)
+error_tree (Refused.InsufficientFunds balance) = error_case name_InsufficientFunds (one_nat name_balance balance)
+error_tree Refused.TooOld = error_case name_TooOld Tree.Null
+error_tree (Refused.CreatedInFuture now) = error_case name_CreatedInFuture (one_nat name_ledger_time now)
+error_tree (Refused.Duplicate index) = error_case name_Duplicate (one_nat name_duplicate_of index)
+
+-- The same of the shell's own form of a refusal.
+abbrev pub refusal_tree : Refusal → Tree
+refusal_tree (Refusal.BadFee expected) = error_case name_BadFee (one_nat name_expected_fee expected)
+refusal_tree (Refusal.BadBurn least) = error_case name_BadBurn (one_nat name_min_burn_amount least)
+refusal_tree (Refusal.InsufficientFunds balance) = error_case name_InsufficientFunds (one_nat name_balance balance)
+refusal_tree Refusal.TooOld = error_case name_TooOld Tree.Null
+refusal_tree (Refusal.CreatedInFuture now) = error_case name_CreatedInFuture (one_nat name_ledger_time now)
+refusal_tree (Refusal.Duplicate index) = error_case name_Duplicate (one_nat name_duplicate_of index)
+refusal_tree (Refusal.Generic code message) = generic_tree code message.now
+
+-- What a transfer that the core answered replies: `Ok` with the transaction's index, or `Err` with the error.
+abbrev pub outcome_tree : Result ℕ Refused → Tree
+outcome_tree (Ok index) = case_tree result_cases name_Ok (Tree.Nat index)
+outcome_tree (Err refused) = case_tree result_cases name_Err (error_tree refused)
+
+-- A Candid message of one argument of the type `ty`: the header under the table `types`, then the value at `node`.
+abbrev pub Message : Types → «Type» → Values → ℕ → List ℕ → Type 0
+Message types ty values node bytes =
+    (header value : List ℕ) × (cost : ℕ) × (header_bytes types [ ty ] ≡ Some header)
+    × (args_from types [ ty ] values [ node ] 0 1 ≡ Some (value, cost)) × (bytes ≡ header ++ value)
+
+-- A writer's step: the node holds this tree, and what the values held before they still hold.
+abbrev pub Wrote : Values → Values → ℕ → Tree → Type 0
+Wrote old new node tree = Holds new node tree × Grows old new
+
+-- The record type `ty` has one field, of the name `name`: what `Values::record_named` asks, to fill it.
+abbrev pub OneField : Types → «Type» → List ℕ → Type 0
+OneField types ty name =
+    (first : ℕ) × (f : Field) × (shape types ty ≡ record_shape first 1) × (field_at types first 0 ≡ Ok f)
+    × (hash_of name ≡ f.id)
+
+-- The case `name` is at the place `k` of the variant type `ty` of the table `types`, whose cases' ids rise: what
+-- `Types::case` asks, to give `k`.
+abbrev pub CaseAt : Types → «Type» → List ℕ → ℕ → Type 0
+CaseAt types ty name k =
+    (first count : ℕ) × (f : Field) × (shape types ty ≡ variant_shape first count) × (k < count)
+    × Increasing types first count × (field_at types first k ≡ Ok f) × (hash_of name ≡ f.id)
+
+-- A reply of this tree: a message, under the table `types`, of one value of the type `ty` that holds it.
+abbrev pub Reply : Types → «Type» → Tree → List ℕ → Type 0
+Reply types ty tree bytes =
+    (values : Values) × (node : ℕ) × Holds values node tree × Message types ty values node bytes
+
 -- ---- What a method does with its argument
 
 -- A transfer that got a reply: its argument is the `TransferArg` that some decoded values hold at a node, the core
--- answered the request of this caller with it, at this time, and nothing else of the token changed.
-abbrev pub Answered : Token → Token → List ℕ → ℕ → Type 0
-Answered old new caller now =
+-- answered the request of this caller with it, at this time, nothing else of the token changed, and the reply is
+-- that answer as the interface's result: `Ok` with the index, or `Err` with the error of the refusal.
+abbrev pub Answered : Token → Token → List ℕ → ℕ → List ℕ → Type 0
+Answered old new caller now bytes =
     (values : Values) × (node : ℕ) × (arg : TransferArg) × (outcome : Result ℕ Refused)
     × (transfer_arg_of values node ≡ Some arg)
     × Handled old.core new.core (request caller arg) now (Some outcome) × Kept old new
+    × Reply interface result_type (outcome_tree outcome) bytes
 
 -- What an install makes: the token of the `InitArgs` that some decoded values hold at a node, with all its initial
 -- balances minted.
@@ -526,12 +731,6 @@ Made token =
     × Installed arg arg.holdings token
 
 -- ---- A query's reply
-
--- A Candid message of one argument of the type `ty`: the header under the table `types`, then the value at `node`.
-abbrev pub Message : Types → «Type» → Values → ℕ → List ℕ → Type 0
-Message types ty values node bytes =
-    (header value : List ℕ) × (cost : ℕ) × (header_bytes types [ ty ] ≡ Some header)
-    × (args_from types [ ty ] values [ node ] 0 1 ≡ Some (value, cost)) × (bytes ≡ header ++ value)
 
 -- A message of this number, as the type `ty`, under the table `types`.
 abbrev pub NumberReply : Types → «Type» → ℕ → List ℕ → Type 0

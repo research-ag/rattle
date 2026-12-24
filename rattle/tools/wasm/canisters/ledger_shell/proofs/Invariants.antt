@@ -5,14 +5,15 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Rattle.ledger_shell.crate.given use account_value-given, init_arg-given, token_of-given
-from Rattle.ledger_shell.specs use Installed, ReadSoFar, built
+from Rattle.ledger_shell.specs use Installed, ReadSoFar, all_zero, built
 from Rattle.ledger_shell.types use Holding
-from RattleGenerated.Prelude use List, length, ⊤, ◌++◌, ◌-◌, ◌≡◌
+from RattleGenerated.Prelude use List, length, take, ⊤, ◌++◌, ◌-◌, ◌≡◌, ◌≤◌
 
--- The scan of a subaccount for a byte that isn't zero goes on by one byte, up to the subaccount's length.
+-- The scan of a subaccount for a byte that isn't zero goes on by one byte, up to the subaccount's length, and `zero`
+-- says whether the bytes that it has passed are all zero. It leaves the values as they are.
 abbrev pub account_value {𝓁} : account_value-given {𝓁, _}
 account_value = record {
-  loop-i = λ now. ⊤;
+  loop-i = λ now. (now.i ≤ length now.args.sub) × (now.zero ≡ all_zero (take now.i now.args.sub));
   loop-i-measure = λ now. length now.sub - now.i;
 }
 
