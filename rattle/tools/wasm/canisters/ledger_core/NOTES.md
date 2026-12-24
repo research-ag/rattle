@@ -737,3 +737,68 @@ The ledger's modules over the crates built without proofs are the same bytes on 
 
 On the tip of S4b1: `bazel test //tools/wasm/...` 302 pass, `tests/check.sh` 388 ok, `canisters/check.sh` 1631 ok,
 DFINITY's suite 8/8.
+
+## Candid: tables, values and the Account read back (S4b2)
+
+The second step of S4b: a whole message is read back. `specs/Lib.antt` says what a message's bytes are, from the
+table of types and the values as trees over node indices:
+
+- `enc fuel types ty values node`: the bytes of the value at `node`, and its cost (the values the decoder makes for
+  it), by the shape of `ty`: primitives, principals, options, vectors and blobs, records and variants;
+- `header_bytes types args`: `DIDL`, the table's entries (`entries_from`, with each record's or variant's fields by
+  `fields_from`) and the arguments' codes (`codes_from`);
+- `args_from types args values nodes`: the arguments' bytes, each by `enc 65`.
+
+The writers ensure they write exactly these: `put_value` writes `enc`'s bytes, and `encode` gives
+`Ok (header_bytes ++ args_from)`. The readers ensure, at a position where these bytes are, that they read them back:
+
+| Reader | Ensures, if the bytes are there |
+|---|---|
+| `decode` | on a wire type equal to the wanted one, a node whose value `enc` writes as the same bytes, at the same cost, within the budget; the values only grow |
+| `type_ref`, `fields`, `header` | on a `Readable` table: the table and the argument types as they were written |
+| `Decoder::new` | a decoder past the header, holding them; a budget of 4 values a byte plus 1024, for inputs up to 16 MiB |
+| `arguments` | when the wire's types are the expected ones: nodes written as the same argument bytes, and no byte left |
+
+`Readable` says what the decoder's checks need of a table: each record's and variant's fields follow those of the
+entries before it, and their ids rise and have 32 bits. The builders keep a table `Readable`: `opt`, `vec` and `blob`
+always, `record` and `variant` when the ids they are given are distinct, since `add_fields` now ensures that it
+appends the fields sorted (the insertion sort is proved: every field up to `k` but the moving one rises, and the
+moving one is below those after it; `proofs/Sort.antt` has what a swap does). `hash` ensures it computes `hash_of`,
+and `field` that it makes the field so named; `proofs/Ledger.antt` computes the hashes of the names of each of the
+ledger's records and variants (Account, TransferArg, TransferError and its GenericError, the result, InitArgs, the
+metadata value, the standard) and shows them distinct, whatever the fields' types. The ledger's table is made only by
+these builders, from those fields and from positions 0 and 1.
+
+`round_trip` in `candid/round_trip/` joins the contracts: on a `Readable` table, values written by `encode` and read
+back by `Decoder::new` and `arguments` are written as the same bytes, at the same cost (for messages up to 16 MiB within
+the budget). For an Account, the values read back are written as the same owner's principal and the same subaccount,
+if any; that the getters the shell reads them with (`Values::field`, `principal`, `blob`, the option) give them back
+is left for S4b3. It is a crate of
+its own: in `candid` it gave `encode`, `Decoder::new` and `arguments` a second caller, and the ledger's module, which
+calls them once, came out 194 bytes smaller from other inlining. No canister depends on it.
+
+**What it took.** 4,909 lines of AnTT and contracts: 66 lemmas in `proofs/Header.antt`, `Sort.antt`, `Build.antt`
+and `Ledger.antt`, more in `Tables.antt`, 93 answers to goals in `proofs/Lib.antt`, and 46 new contracts. No axiom. The
+shell is not proved, so that it builds its table from these calls is read from `interface`, not checked.
+
+**What changed in the code:** nothing in `candid` but contracts; `round_trip` is new code in its own crate. Hypotheses
+in the contracts, each a fact of every use: the table is `Readable`, the ids a record is given are distinct, the
+message is at most 16 MiB and its cost within the budget, and `decode` is called on equal wire and wanted types.
+
+The proofs bite. Each of these is refused:
+
+| Change | Refused in |
+|---|---|
+| `add_fields` sorts down (`<` for `>`) | `add_fields` |
+| `add_fields` never moves a field to `first` | `add_fields` |
+| `hash` multiplies by 224 | `hash` |
+| `id_at` gives 1 past the end | `id_at` |
+| `Decoder::new` leaves out the 1024 spare values | `Decoder::new` |
+| `header` checks for `DIDM` | `header` |
+| `arguments` decodes at depth 1 | `arguments` |
+
+The ledger's modules over the crates built without proofs are the same bytes on both paths; the module is 425,882
+bytes, as at S4b1.
+
+On the tip of S4b2: `bazel test //tools/wasm/...` 302 pass, `tests/check.sh` 388 ok, `canisters/check.sh` 1631 ok,
+DFINITY's suite 8/8.
