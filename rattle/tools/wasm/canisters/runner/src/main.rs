@@ -8,6 +8,7 @@
 //! ```text
 //! install ID MODULE ARGUMENT
 //! upgrade ID MODULE ARGUMENT
+//! upgrade ID MODULE ARGUMENT refused TEXT
 //! query ID METHOD ARGUMENT reply BYTES
 //! update ID METHOD ARGUMENT reply BYTES
 //! query ID METHOD ARGUMENT reject CODE TEXT
@@ -17,7 +18,8 @@
 //!
 //! `upgrade` installs `MODULE` again in the canister `ID` as an upgrade: the canister keeps nothing but what it
 //! keeps across one, which for this backend is nothing, as it has no stable memory, and `canister_init` doesn't run.
-//! It passes when PocketIC accepts the upgrade.
+//! It passes when PocketIC accepts the upgrade; with `refused TEXT`, when PocketIC refuses it with a message that
+//! contains `TEXT`, and the canister then keeps the module and the state it had.
 //!
 //! `query` or `update` may be followed by `@PRINCIPAL`, the textual principal that sends the call; it is the anonymous
 //! one otherwise. In Candid text, `$START` stands for PocketIC's time when the runner starts, in nanoseconds since
@@ -122,7 +124,7 @@ fn run(
                 }
             }
         }
-        ["upgrade", id, module, argument] => {
+        ["upgrade", id, module, argument, expected @ ..] => {
             let canister = match canisters.get(*id) {
                 Some(Some(canister)) => *canister,
                 Some(None) => return Err(format!("the canister {id} was not installed")),
@@ -131,9 +133,20 @@ fn run(
             let argument = bytes(argument)?;
             let path = format!("{directory}/{module}.wasm");
             let wasm = std::fs::read(&path).map_err(|error| format!("can't read {path}: {error}"))?;
-            match pic.upgrade_canister(canister, wasm, argument, None) {
-                Ok(()) => Ok(None),
-                Err(reject) => Err(format!("not upgraded: {}", reject.reject_message)),
+            let outcome = pic.upgrade_canister(canister, wasm, argument, None);
+            match (expected, outcome) {
+                ([], Ok(())) => Ok(None),
+                ([], Err(reject)) => Err(format!("not upgraded: {}", reject.reject_message)),
+                (["refused", text @ ..], Ok(())) => Err(format!("upgraded, not refused with {}", text.join(" "))),
+                (["refused", text @ ..], Err(reject)) => {
+                    let text = text.join(" ");
+                    if reject.reject_message.contains(&text) {
+                        Ok(None)
+                    } else {
+                        Err(format!("refused: {}", reject.reject_message))
+                    }
+                }
+                _ => Err(String::from("a line that is no case")),
             }
         }
         [kind, id, method, argument, expected @ ..] if kind.starts_with("query") || kind.starts_with("update") => {
