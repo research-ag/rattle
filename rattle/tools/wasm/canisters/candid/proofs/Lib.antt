@@ -8,19 +8,24 @@ from Rattle.core.specs.Lemmas.Auto use auto
 from std.List use append-nil, append_assoc
 from RattleGenerated.Prelude use ◌%◌, ◌+◌, false, inl, inr, length, ltb, true, ◌<◌, ◌≤◌, ◌≢◌, ◌⊎◌
 from native.Bits use bit_laws
+from std.Path use ap, ◌∙◌
 from Rattle.candid.crate.needs use put_unsigned-returns-then-rest-eq0-goal, put_unsigned-loop-rest-preserved-goal
 from Rattle.candid.crate.proofs.Leb use div-byte, flag128, le-step, low7, low8, uleb-large, uleb-small
 from Rattle.candid.crate.needs use put_little_endian-loop-i-preserved-goal, put_signed-returns-then-done-goal,
     put_signed-loop-done-preserved-goal
 from Rattle.candid.crate.proofs.Leb use sleb-done, sleb-more
 from Rattle.candid.crate.needs use impl-Decoder-byte-returns-clause-reads-goal
-from native.List use get_elem?-eq-get_or
+from native.List use get_elem?-eq-get_or, get_or, take
 from Rattle.candid.crate.needs use impl-Decoder-unsigned-returns-in_err-byte-goal,
     impl-Decoder-unsigned-returns-then-low-gt1-goal, impl-Decoder-unsigned-returns-then-byte-eq0-goal,
     impl-Decoder-unsigned-loop-shift-preserved-goal
 from Rattle.candid.crate.proofs.Leb use below-next, bit128, div-seven, length-uleb-large, length-uleb-small,
     or-add, read-last, read-more, room, shifted-fits, step-sum
 from Rattle.candid.specs use uleb
+from Rattle.candid.crate.needs use impl-Decoder-little_endian-loop-i-preserved-goal, put_bytes-loop-i-preserved-goal,
+    put_bytes-returns-goal
+from native.List use take-length, take-suc
+from Rattle.candid.crate.proofs.Leb use byte-below, le-at, length-le, or-byte, shifted-byte-fits
 from RattleGenerated.Prelude use ◌-◌, ◌^◌, ◌/◌, ◌*◌, ◌≡◌
 
 pub mod Leb
@@ -183,3 +188,47 @@ impl-Decoder-unsigned-loop-shift-preserved known =
                 grind (moved, known.shift.is, div-seven v s, i.5, length-uleb-large x ge))
            ]
        ])
+
+-- `little_endian`: byte `i - 1` goes below the bytes read so far.
+pub impl-Decoder-little_endian-loop-i-preserved {𝓁} : impl-Decoder-little_endian-loop-i-preserved-goal {𝓁}
+impl-Decoder-little_endian-loop-i-preserved known v rest pz p8 pv pd =
+    let i = known.loop-i.invariant v rest pz p8 pv pd in
+    let size = known.args.size in
+    let j = known.i.result in
+    let below : j < size = omega (known.i.is, known.loop-i-test.is, i.1) in
+    let at-j = le-at size v j below in
+    let count : length known.in_ok-bytes.field-0.now ≡ size = ap length i.0 ∙ length-le size v in
+    let up : j + 1 ≡ known.loop-i.i = omega (known.i.is, known.loop-i-test.is) in
+    elim known.after-match-get.branch [
+      inl way ↦
+        let read : way.in-Some.field-0.now ≡ v / 2 ^ (8 * j) % 256 =
+          grind (known.get.ensures.value, way.in-Some.is, i.0, at-j) in
+        let so-far : known.loop-i.value ≡ v / 2 ^ (8 * (j + 1)) * 1 = grind (i.2, up) in
+        let value : known.after-match-get.value ≡ v / 2 ^ (8 * j) =
+          grind (way.value-is, way.value.is, read, so-far, shifted-byte-fits v size j p8 below pv,
+            or-byte (v / 2 ^ (8 * (j + 1))) (v / 2 ^ (8 * j) % 256) (omega), byte-below v j) in
+        (i.0, omega (known.i.is, i.1), value, i.3, i.4)
+    | inr way ↦ absurd (grind (known.get.ensures.value, way.in-None.is, count, below))
+    ]
+
+-- `put_bytes`: the bytes so far are the first `i`.
+pub put_bytes-loop-i-preserved {𝓁} : put_bytes-loop-i-preserved-goal {𝓁}
+put_bytes-loop-i-preserved known =
+    let bytes = known.args.bytes.now in
+    let i = known.loop-i.i in
+    let below : i < length bytes = grind (known.loop-i-test.is, known.len-2.ensures.value) in
+    elim known.after-match-get.branch [
+      inl way ↦
+        let read : way.in-Some.field-0.now ≡ get_or bytes i 0 =
+          grind (known.get.ensures.value, way.in-Some.is, get_elem?-eq-get_or bytes 0 below) in
+        (omega (known.i.is, below),
+         grind (way.out-is, way.push.ensures.value, known.loop-i.invariant.1, read, known.i.is,
+           take-suc bytes i 0 below, append_assoc))
+    | inr way ↦ absurd (grind (known.get.ensures.value, way.in-None.is, below))
+    ]
+
+pub put_bytes-returns {𝓁} : put_bytes-returns-goal {𝓁}
+put_bytes-returns known =
+    let all : known.loop-i.i ≡ length known.args.bytes.now =
+      omega (known.loop-i-test.is, known.len-2.ensures.value, known.loop-i.invariant.0) in
+    grind (known.loop-i.invariant.1, all, take-length known.args.bytes.now)

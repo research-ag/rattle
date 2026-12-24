@@ -312,7 +312,10 @@ pub struct Values {
 }
 
 /// `count` bytes of `bytes` from `start` on, if there are as many.
-fn part(bytes: &[u8], start: usize, count: usize) -> Option<&[u8]> {
+fn part(bytes: &[u8], start: usize, count: usize) -> Option<&[u8]>
+    ensures parts { (it : _) → result ≡ Some it → it.now ≡ take count (drop start bytes.now) }
+    ensures fits { start + count ≤ length bytes.now → result ≢ None }
+{
     if start > bytes.len() || bytes.len() - start < count {
         return None;
     }
@@ -691,7 +694,13 @@ impl Decoder {
     }
 
     /// Skips `count` bytes, and gives where they start.
-    fn take(&mut self, count: usize) -> Result<usize, Error> {
+    fn take(&mut self, count: usize) -> Result<usize, Error>
+        ensures taken {
+            (start : ℕ) → result ≡ Ok start
+              → (start ≡ self.old.at) × (self.new.at ≡ self.old.at + count) × (self.new.input ≡ self.old.input)
+        }
+        ensures room { self.old.at + count ≤ length self.old.input → result ≡ Ok self.old.at }
+    {
         let start = self.at;
         if start > self.input.len() || self.input.len() - start < count {
             return Err(Error::Truncated);
@@ -764,7 +773,13 @@ impl Decoder {
     }
 
     /// A size: an unsigned LEB128 number that fits in a `usize`.
-    fn size(&mut self) -> Result<usize, Error> {
+    fn size(&mut self) -> Result<usize, Error>
+        ensures {
+            (n : ℕ) (rest : List ℕ) → n < 2 ^ 64 → n ≤ length self.old.input
+              → drop self.old.at self.old.input ≡ specs.uleb n ++ rest
+              → (result ≡ Ok n) × (self.new.at ≡ self.old.at + length (specs.uleb n)) × (self.new.input ≡ self.old.input)
+        }
+    {
         let value = self.unsigned()?;
         if value > usize::MAX as u64 {
             return Err(Error::Range);
@@ -1150,7 +1165,13 @@ impl Decoder {
     }
 
     /// A number of `size` bytes, least significant first.
-    fn little_endian(&mut self, size: usize) -> Result<u64, Error> {
+    fn little_endian(&mut self, size: usize) -> Result<u64, Error>
+        ensures {
+            (v : ℕ) (rest : List ℕ) → 0 < size → size ≤ 8 → v < 2 ^ (8 * size)
+              → drop self.old.at self.old.input ≡ specs.le size v ++ rest
+              → (result ≡ Ok v) × (self.new.at ≡ self.old.at + size) × (self.new.input ≡ self.old.input)
+        }
+    {
         let start = self.take(size)?;
         let bytes = part(self.input.as_slice(), start, size).ok_or(Error::Truncated)?;
         let mut value: u64 = 0;
@@ -1297,7 +1318,10 @@ fn put_little_endian(out: &mut Vec<u8>, value: u64, size: usize)
     }
 }
 
-fn put_bytes(out: &mut Vec<u8>, bytes: &[u8]) {
+/// Appends `bytes`, after their count in unsigned LEB128.
+fn put_bytes(out: &mut Vec<u8>, bytes: &[u8])
+    ensures { out.new ≡ out.old ++ specs.uleb (length bytes.now) ++ bytes.now }
+{
     put_unsigned(out, bytes.len() as u64);
     let mut i = 0;
     while i < bytes.len() {

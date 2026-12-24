@@ -13,7 +13,11 @@ from Rattle.candid.specs use le, sleb, sleb_neg, sleb_pos, uleb, uleb_go
 from RattleIntegers.Integer use floor_div, modulo, neg_ℤ, negsuc, pos, ℤ
 from native.Nat use div-div-eq-div-mul, div-mul-le_self, le-div_iff_mul-le, mod-add-div', mod-eq_of_lt, mul-le-mul_right, pow-add
 from native.Bits use bit_and_comm, bit_or-eq-add, mul-two-pow-bit_and, two-pow-le-two-pow, two-pow-pos
-from native.List use drop, get_or
+from native.List use drop, drop-drop, drop_left, get_elem?, get_or, length-append, length-drop, take, take_left
+from std.Option use Option, none, some
+from std.List use append_assoc
+from native.Nat use div-eq_of_lt, mul-le-mul_left, mul_comm
+from native.Bits use bit_or_comm
 from RattleGenerated.Prelude use length, ◌++◌
 from RattleGenerated.Prelude use ◌-◌, ◌^◌
 
@@ -242,3 +246,77 @@ step-sum v s a p =
     let split : x % 128 + x / 128 * 128 ≡ x = mod-add-div' x 128 in
     let next : 2 ^ (s + 7) ≡ 2 ^ s * 128 = pow-add 2 s 7 in
     grind (p, split, next, div-seven v s)
+
+-- ---- Reading little-endian numbers
+
+pub none-or-some : {A : Type 0} (o : Option A) → (o ≡ none) ⊎ ((it : A) × (o ≡ some it))
+none-or-some none = inl refl
+none-or-some (some it) = inr (it, refl)
+
+pub length-le : (size n : ℕ) → length (le size n) ≡ size
+length-le zero n = refl
+length-le (suc size) n = ap suc (length-le size (n / 256))
+
+-- (`n / 256 / 2 ^ (8 j)` and `n / 2 ^ (8 j) / 256` are both `n / 2 ^ (8 (j + 1))`)
+pub div-byte' : (n j : ℕ) → n / 256 / 2 ^ (8 * j) ≡ n / 2 ^ (8 * (j + 1))
+div-byte' n j =
+    div-div-eq-div-mul n 256 (2 ^ (8 * j)) ∙ ap (λ x. n / x) (mul_comm 256 (2 ^ (8 * j)))
+    ∙ sym (div-div-eq-div-mul n (2 ^ (8 * j)) 256) ∙ div-byte n j
+
+pub le-at : (size n i : ℕ) → i < size → get_elem? (le size n) i ≡ some (n / 2 ^ (8 * i) % 256)
+le-at zero n i p = absurd (omega p)
+le-at (suc size) n zero p = let one : n / 2 ^ (8 * 0) ≡ n = grind in rw one
+le-at (suc size) n (suc j) p =
+    le-at size (n / 256) j (omega p) ∙ ap (λ x. some (x % 256)) (div-byte' n j ∙ ap (λ e. n / 2 ^ e) (omega))
+
+pub take-le : (size v : ℕ) (rest : List ℕ) → take size (le size v ++ rest) ≡ le size v
+take-le size v rest = ap (λ k. take k (le size v ++ rest)) (sym (length-le size v)) ∙ take_left (le size v) rest
+
+-- Where a read of `n` bytes starts, there are `n` of them.
+pub room-at : (l s t : List ℕ) (at : ℕ) → drop at l ≡ s ++ t → 0 < length s → at + length s ≤ length l
+room-at l s t at p q = omega (length-drop at l, ap length p, length-append s t, q)
+
+-- One byte more, below those read: `v / 2 ^ (8 (j + 1))`, shifted up a byte, with byte `j`.
+pub byte-below : (v j : ℕ) → v / 2 ^ (8 * (j + 1)) * 256 + v / 2 ^ (8 * j) % 256 ≡ v / 2 ^ (8 * j)
+byte-below v j =
+    let x = v / 2 ^ (8 * j) in
+    rw (sym (div-byte v j)) (omega (mod-add-div' x 256))
+
+pub or-byte : (y b : ℕ) → b < 256 → bit_or (y * 256) b ≡ y * 256 + b
+or-byte y b p = let sum : b + y * 2 ^ 8 ≡ y * 256 + b = grind in bit_or_comm (y * 256) b ∙ or-add 8 b y p ∙ sum
+
+-- The bytes read so far, shifted up a byte, still fit in 64 bits.
+pub shifted-byte-fits : (v size j : ℕ) → size ≤ 8 → j < size → v < 2 ^ (8 * size)
+    → v / 2 ^ (8 * (j + 1)) * 256 % 2 ^ 64 ≡ v / 2 ^ (8 * (j + 1)) * 256
+shifted-byte-fits v size j p q r =
+    let big : 256 ≤ 2 ^ (8 * (j + 1)) = two-pow-le-two-pow 8 (8 * (j + 1)) (omega) in
+    let below : v / 2 ^ (8 * (j + 1)) * 256 ≤ v / 2 ^ (8 * (j + 1)) * 2 ^ (8 * (j + 1)) =
+      mul-le-mul_left (v / 2 ^ (8 * (j + 1))) big in
+    let whole : v / 2 ^ (8 * (j + 1)) * 2 ^ (8 * (j + 1)) ≤ v = div-mul-le_self v (2 ^ (8 * (j + 1))) in
+    let most : 2 ^ (8 * size) ≤ 2 ^ 64 = two-pow-le-two-pow (8 * size) 64 (omega) in
+    mod-eq_of_lt (omega (below, whole, r, most))
+
+pub all-read : (v size : ℕ) → v < 2 ^ (8 * size) → v / 2 ^ (8 * size) ≡ 0
+all-read v size p = div-eq_of_lt p
+
+-- ---- Reading what `put_bytes` wrote
+
+pub length-uleb-pos : (n : ℕ) → 0 < length (uleb n)
+length-uleb-pos n =
+    let cases : (ltb n 128 ≡ true) ⊎ (ltb n 128 ≡ false) = grind in
+    elim cases [
+      inl small ↦ omega (length-uleb-small n (grind small))
+    | inr large ↦ omega (length-uleb-large n (grind large))
+    ]
+
+-- After the count, the `length bs` bytes are `bs`, and they are there.
+pub counted-bytes : (l bs rest : List ℕ) (at : ℕ) → drop at l ≡ uleb (length bs) ++ bs ++ rest
+    → (take (length bs) (drop (at + length (uleb (length bs))) l) ≡ bs)
+      × (at + length (uleb (length bs)) + length bs ≤ length l)
+counted-bytes l bs rest at p =
+    let k = length (uleb (length bs)) in
+    let after : drop (at + k) l ≡ bs ++ rest =
+      sym (drop-drop k at l) ∙ ap (drop k) (p ∙ append_assoc (uleb (length bs)) bs rest) ∙ drop_left (uleb (length bs)) (bs ++ rest) in
+    (ap (take (length bs)) after ∙ take_left bs rest,
+     omega (length-drop (at + k) l, ap length after, length-append bs rest,
+       room-at l (uleb (length bs)) (bs ++ rest) at (p ∙ append_assoc (uleb (length bs)) bs rest) (length-uleb-pos (length bs))))

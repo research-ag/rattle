@@ -14,7 +14,7 @@ from Rattle.candid.crate.given use
     impl-Decoder-skip-size-type, put_value-size-type
 from RattleIntegers.Integer use negsuc, pos, ℤ
 from Rattle.candid.specs use le, sleb, uleb
-from native.List use drop
+from native.List use drop, take
 from RattleGenerated.Prelude use List, length, ◌++◌, ℕ, ⊤, ◌%◌, ◌/◌, ◌^◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≤◌, ◌⊎◌
 
 -- How far a signed number still is from 0 or -1, where its LEB128 form ends.
@@ -42,7 +42,8 @@ impl-Values-add_bytes = record {
 
 abbrev pub put_bytes {𝓁} : put_bytes-given {𝓁, _}
 put_bytes = record {
-  loop-i = λ now. now.i ≤ length now.bytes.now;
+  loop-i = λ now. (now.i ≤ length now.bytes.now)
+    × (now.out.old ≡ now.args.out.old ++ uleb (length now.bytes.now) ++ take now.i now.bytes.now);
   loop-i-measure = λ now. length now.bytes - now.i;
 }
 
@@ -142,7 +143,10 @@ impl-Decoder-decode = record {
 
 abbrev pub impl-Decoder-little_endian {𝓁} : impl-Decoder-little_endian-given {𝓁, _}
 impl-Decoder-little_endian = record {
-  loop-i = λ now. ⊤;
+  loop-i = λ now. (v : ℕ) (rest : List ℕ) → 0 < now.size → now.size ≤ 8 → v < 2 ^ (8 * now.size)
+    → drop now.args.self.old.at now.args.self.old.input ≡ le now.size v ++ rest
+    → (now.bytes.now ≡ le now.size v) × (now.i ≤ now.size) × (now.value ≡ v / 2 ^ (8 * now.i))
+      × (now.self.old.at ≡ now.args.self.old.at + now.size) × (now.self.old.input ≡ now.args.self.old.input);
   loop-i-measure = λ now. now.i;
 }
 
