@@ -305,6 +305,15 @@ impl Code {
         self.bytes.push(0);
     }
 
+    /// `memory.size` of memory 0: it gives the size in pages.
+    #[total]
+    pub fn memory_size(&mut self)
+        ensures { self.new.bytes ≡ self.old.bytes ++ specs.memory_size }
+    {
+        self.bytes.push(op::MEMORY_SIZE);
+        self.bytes.push(0);
+    }
+
     /// `memory.grow` of memory 0: it takes a number of pages and gives the old size in pages, or -1.
     #[total]
     pub fn memory_grow(&mut self)
@@ -406,7 +415,8 @@ pub struct Export {
 #[total]
 pub fn module(functions: &[Function], export: &str, memory: &Memory) -> Option<Vec<u8>>
     ensures {
-        result ≡ specs.binary [] functions.now [] [ specs.export_of export.now 0 ] memory.now None types.Active []
+        result
+            ≡ specs.binary [] functions.now [] [ specs.export_of export.now 0 ] memory.now None types.Active [] None
     }
 {
     let export = Export { name: String::from(export), function: 0 };
@@ -417,7 +427,7 @@ pub fn module(functions: &[Function], export: &str, memory: &Memory) -> Option<V
 /// It exports `exports` in this order, and then its memory as `memory`. Import `i` has type `i`, and function `j`
 /// has type `K + j`: equal types are not merged. `None` as for [`module`].
 pub fn module_with(imports: &[Import], functions: &[Function], exports: &[Export], memory: &Memory) -> Option<Vec<u8>>
-    ensures { result ≡ specs.binary imports.now functions.now [] exports.now memory.now None types.Active [] }
+    ensures { result ≡ specs.binary imports.now functions.now [] exports.now memory.now None types.Active [] None }
     total_if { ⊤ }
     panics_only_if { specs.too_many imports.now functions.now exports.now }
 {
@@ -434,11 +444,15 @@ pub fn module_with_table(
     exports: &[Export],
     memory: &Memory,
 ) -> Option<Vec<u8>>
-    ensures { result ≡ specs.binary imports.now functions.now table.now exports.now memory.now None types.Active [] }
+    ensures {
+        result
+            ≡ specs.binary imports.now functions.now table.now exports.now memory.now None types.Active [] None
+    }
     total_if { ⊤ }
     panics_only_if { specs.too_many imports.now functions.now exports.now }
 {
-    encode(&Module { imports, functions, table, exports, memory, start: None, data: Data::Active, custom: &[] })
+    let (start, data, pages) = (None, Data::Active, None);
+    encode(&Module { imports, functions, table, exports, memory, start, data, custom: &[], pages })
 }
 
 /// How the data of a module's [`Memory`] reaches the memory.
@@ -476,6 +490,9 @@ pub struct Module<'m> {
     pub data: Data,
     /// These come last, in this order.
     pub custom: &'m [Custom],
+    /// The memory's first size in pages. `None` is what [`Memory::pages`] gives, enough for the data and the stack.
+    /// A size that is given is written as it is: the encoder doesn't check that the data and the stack fit.
+    pub pages: Option<u64>,
 }
 
 /// Appends the type section: a type for each import, and then one for each function.
@@ -550,6 +567,17 @@ fn table_section(out: &mut Vec<u8>, table: &[u32]) -> Option<()>
         section(out, TABLE_SECTION, &tables)?;
     }
     Some(())
+}
+
+/// The memory's first size in pages: the size that the module gives, or else what the data and the stack need.
+#[total]
+fn first_pages(given: Option<u64>, memory: &Memory) -> Option<u64>
+    ensures { result ≡ specs.first_pages given memory.now }
+{
+    match given {
+        Some(pages) => Some(pages),
+        None => memory.pages(),
+    }
 }
 
 /// Appends the memory section, for a memory of `pages` pages.
@@ -726,7 +754,7 @@ pub fn encode(module: &Module) -> Option<Vec<u8>>
     import_section(&mut out, imports)?;
     function_section(&mut out, imports.len(), functions.len())?;
     table_section(&mut out, table)?;
-    memory_section(&mut out, memory.pages()?)?;
+    memory_section(&mut out, first_pages(module.pages, memory)?)?;
     global_section(&mut out, memory.stack_top)?;
     export_section(&mut out, exports)?;
     start_section(&mut out, start)?;

@@ -106,8 +106,8 @@ encode-returns known =
       grind (imports, known.len.ensures.value, known.len-2.ensures.value, known.function_section.ensures.value,
         known.in_ok-function_section.is) in
     let table = written functions known.table_section.ensures.value known.in_ok-table_section.is in
-    let size : spec.pages it.memory.now ≡ Some known.in_ok-pages.field-0 =
-      sym known.pages.ensures.value ∙ known.in_ok-pages.is in
+    let size : spec.first_pages it.pages it.memory.now ≡ Some known.in_ok-first_pages.field-0 =
+      sym known.first_pages.ensures.value ∙ known.in_ok-first_pages.is in
     let memory =
       written_as table (ap spec.memory_section size) known.memory_section.ensures.value
         known.in_ok-memory_section.is in

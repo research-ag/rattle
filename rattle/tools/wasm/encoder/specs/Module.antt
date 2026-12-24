@@ -151,6 +151,11 @@ pages_of data_base data_length (pos stack_top) =
 abbrev pub pages : Memory → Option ℕ
 pages memory = pages_of memory.data_base (length memory.«data») memory.stack_top
 
+-- The memory's first size: the size that the module gives, as it is, or else what the data and the stack need.
+abbrev pub first_pages : Option ℕ → Memory → Option ℕ
+first_pages (Some given) _ = Some given
+first_pages None memory = pages memory
+
 -- The memory section: one memory with 64-bit addresses and no maximum (0x04).
 abbrev pub memory_section : Option ℕ → Option (List ℕ)
 memory_section None = None
@@ -247,14 +252,15 @@ header = [ 0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00 ]
 -- The bytes of a module: the header and then its sections, in the order that the format asks for. The data count
 -- section comes before the code section, and the custom sections come last.
 abbrev pub binary :
-    List Import → List Function → List ℕ → List Export → Memory → Option ℕ → Data → List Custom → Option (List ℕ)
-binary imports functions table exports memory start kind custom =
+    List Import → List Function → List ℕ → List Export → Memory → Option ℕ → Data → List Custom → Option ℕ
+    → Option (List ℕ)
+binary imports functions table exports memory start kind custom given =
     after (Some header) [
       type_section imports functions,
       import_section imports,
       function_section (length imports) (length functions),
       table_section (length table),
-      memory_section (pages memory),
+      memory_section (first_pages given memory),
       global_section memory.stack_top,
       export_section exports,
       start_section start,
@@ -269,7 +275,7 @@ binary imports functions table exports memory start kind custom =
 abbrev pub module_binary : Module → Option (List ℕ)
 module_binary it =
     binary it.imports.now it.functions.now it.table.now it.exports.now it.memory.now it.start it.«data»
-      it.custom.now
+      it.custom.now it.pages
 
 -- ---- Counts that a word does not hold
 

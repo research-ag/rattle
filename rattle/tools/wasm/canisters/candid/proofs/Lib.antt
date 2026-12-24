@@ -176,6 +176,14 @@ from Rattle.core.specs.Numbers.Int use signed
 from RattleGenerated.Prelude use bit_and
 from Rattle.candid.crate.proofs.Fixed use le-low1, le-low2, le-low4, le-low8, sext8, sext16, sext32, sext64
 pub mod Order
+pub mod Meaning
+pub mod Headers
+pub mod Skips
+from Rattle.candid.specs.Message use Added, functions, of_le, read_code, read_entries, read_ids, read_magic
+from Rattle.candid.crate.needs use impl-Decoder-header-known-50
+from Rattle.candid.specs.Lemmas.Reading use code-opt, code-vec, entries-done, entries-more, entries-start, header-list, header-step, ids-step, low-first, low-next, low_id, not-own, reads-ok, reads-start
+from Rattle.candid.specs.Lemmas.Numbers use flag-more, le-more, means-ok, put-bits, sleb-more', uleb-more, unsigned-bits
+pub mod Message
 
 pub ruleset default_tactic = (auto, append-nil, append_assoc)
 
@@ -335,12 +343,30 @@ impl-Decoder-unsigned-loop-shift-preserved known =
                 grind (moved, known.shift.is, div-seven v s, i.5, length-uleb-large x ge))
            ]
        ]),
-     grind (known.byte-byte.ensures.keeps, known.loop-shift.invariant.3))
+     grind (known.byte-byte.ensures.keeps, known.loop-shift.invariant.3),
+     (let b = known.in_ok-byte.field-0 in
+      let v = known.loop-shift.value in
+      let s = known.loop-shift.shift in
+      let r = means-ok known.byte-byte.result b _ _ known.byte-byte.ensures.means known.in_ok-byte.is in
+      let more : 128 ≤ b = flag-more b known.ranges-value-field-0.value known.if-byte-eq0.is in
+      let i = known.loop-shift.invariant.4 in
+      let bits : known.if-shift-gt63.value ≡ v + b % 128 * 2 ^ s =
+        unsigned-bits v s b known.low.result known.if-shift-gt63.value i.0 known.loop-shift.invariant.1 known.low.is
+          (elim known.not-then-shift-eq63.branch [ inl w ↦ inl w.if-shift-eq63.is | inr w ↦ inr w.if-low-gt1.is ])
+          (elim known.if-shift-gt63.branch [
+            inl w ↦ inl (w.if-shift-gt63.is, w.if-low-ne0.is, w.value-is)
+          | inr w ↦ inr (w.if-shift-gt63.is, w.value-is ∙ w.value.is)
+          ]) in
+      let to : known.shift.result ≡ s + 7 = known.shift.is in
+      (rw (bits, to) (below-next s v (b % 128) i.0 (omega)),
+       rw to (uleb-more _ _ _ v s b known.if-shift-gt63.value i.1 r more bits),
+       λ h. known.byte-byte.ensures.within (i.2 h))))
 
 -- `little_endian`: byte `i - 1` goes below the bytes read so far.
 pub impl-Decoder-little_endian-loop-i-preserved {𝓁} : impl-Decoder-little_endian-loop-i-preserved-goal {𝓁}
-impl-Decoder-little_endian-loop-i-preserved known v rest pz p8 pv pd =
-    let i = known.loop-i.invariant v rest pz p8 pv pd in
+impl-Decoder-little_endian-loop-i-preserved known =
+   ((λ v rest pz p8 pv pd.
+    let i = known.loop-i.invariant.0 v rest pz p8 pv pd in
     let size = known.args.size in
     let j = known.i.result in
     let below : j < size = omega (known.i.is, known.loop-i-test.is, i.1) in
@@ -357,7 +383,23 @@ impl-Decoder-little_endian-loop-i-preserved known v rest pz p8 pv pd =
             or-byte (v / 2 ^ (8 * (j + 1))) (v / 2 ^ (8 * j) % 256) (omega), byte-below v j) in
         (i.0, omega (known.i.is, i.1), value, i.3, i.4)
     | inr way ↦ absurd (grind (known.get.ensures.value, way.in-None.is, count, below))
-    ]
+    ]),
+    (λ p8.
+      let i = known.loop-i.invariant.1 p8 in
+      let j = known.i.result in
+      let l = known.in_ok-bytes.field-0.now in
+      let up : known.loop-i.i ≡ j + 1 = omega (known.i.is, known.loop-i-test.is) in
+      let below : j < known.args.size = omega (up, i.1) in
+      let value = subst (λ x. known.loop-i.value ≡ of_le (drop x l)) up i.2 in
+      let small = subst (λ x. known.loop-i.value < 2 ^ (8 * (known.args.size - x))) up i.3 in
+      elim known.after-match-get.branch [
+        inl way ↦
+          let there : get_elem? l j ≡ Some way.in-Some.field-0.now = grind (known.get.ensures.value, way.in-Some.is) in
+          let r = le-more l known.args.size j way.in-Some.field-0.now known.loop-i.value known.after-match-get.value p8 below there
+            way.ranges-byte.byte value small (way.value-is ∙ way.value.is) in
+          (i.0, omega (below), r.0, r.1)
+      | inr way ↦ absurd (grind (known.get.ensures.value, way.in-None.is, i.0, below))
+      ]))
 
 -- `put_bytes`: the bytes so far are the first `i`.
 pub put_bytes-loop-i-preserved {𝓁} : put_bytes-loop-i-preserved-goal {𝓁}
@@ -498,7 +540,19 @@ impl-Decoder-signed-loop-shift-preserved known =
             grind (moved, r.2, known.shift.is, floor_div-step z s),
             grind (moved, known.shift.is, floor_div-step z s, i.3, length-sleb-more z' more))
        ]),
-     grind (known.byte-byte.ensures.keeps, known.loop-shift.invariant.3))
+     grind (known.byte-byte.ensures.keeps, known.loop-shift.invariant.3),
+     (let b = known.in_ok-byte.field-0 in
+      let v = known.loop-shift.value in
+      let r = means-ok known.byte-byte.result b _ _ known.byte-byte.ensures.means known.in_ok-byte.is in
+      let more : 128 ≤ b = flag-more b known.ranges-value-field-0.value (λ e. grind (e, known.last.is, known.if-last.is)) in
+      let i = known.loop-shift.invariant.4 in
+      let low : known.low.result ≡ b % 128 = known.low.is ∙ low7 b in
+      let bits : known.value.result ≡ v + b % 128 * 2 ^ s =
+        known.value.is ∙ put-bits v s known.low.result i.0 (inl (omega (low), omega (low-s))) ∙ ap (λ x. v + x * 2 ^ s) low in
+      let to : known.shift.result ≡ s + 7 = known.shift.is in
+      (rw (bits, to) (below-next s v (b % 128) i.0 (omega)),
+       rw to (sleb-more' _ _ _ v s b known.value.result i.1 r more i.0 bits),
+       λ h. known.byte-byte.ensures.within (i.2 h))))
 
 -- ---- The tables' lookups
 
@@ -3111,7 +3165,13 @@ impl-Decoder-fields-returns-then-fields-left-clause-reads known types first c fb
 
 pub impl-Decoder-fields-loop-k-init {𝓁} : impl-Decoder-fields-loop-k-init-goal {𝓁}
 impl-Decoder-fields-loop-k-init known =
-  (omega, λ types first c fb rest h1 h2 h3 h4 h5 h6 h7.
+  ((let r = means-ok known.size-fields.result known.in_ok-fields.field-0 _ _ known.size-fields.ensures.means known.in_ok-fields.is in
+    let keeps = known.size-fields.ensures.keeps in
+    let c = drop known.borrow-size.new.at known.borrow-size.new.input in
+    let whole : known.in_ok-fields.field-0 - 0 ≡ known.in_ok-fields.field-0 = omega in
+    let fields : known.borrow-size.new.wire.fields ≡ known.args.self.old.wire.fields = ap (λ w. w.fields) keeps.1 in
+    (omega, grind (known.len-first.ensures.value, fields), keeps.0, keeps.2, keeps.3, ap (λ w. w.entries) keeps.1, known.size-fields.ensures.within,
+     (c, [], r, rw whole (reads-start (read_ids known.args.count 0 known.in_ok-fields.field-0 c)), rw fields (sym (append-nil known.args.self.old.wire.fields))))), λ types first c fb rest h1 h2 h3 h4 h5 h6 h7.
     let s0 = known.args.self.old in
     let hd : drop s0.at s0.input ≡ uleb c ++ (fb ++ rest) = h7 ∙ append_assoc (uleb c) fb rest in
     let fl = fields-length types first 0 c fb h6 in
@@ -3199,7 +3259,30 @@ impl-Decoder-fields-returns-in_err-ty-clause-reads known types first c fb rest h
 
 pub impl-Decoder-fields-loop-k-preserved {𝓁} : impl-Decoder-fields-loop-k-preserved-goal {𝓁}
 impl-Decoder-fields-loop-k-preserved known =
-  (omega (known.k.is, known.loop-k-test.is, (known.loop-k.invariant.0)), λ types first c fb rest h1 h2 h3 h4 h5 h6 h7.
+  ((let L = known.loop-k in
+    let iv = L.invariant.0 in
+    let i = iv.7 in
+    let n = known.in_ok-fields.field-0 in
+    let id = known.in_ok-id.field-0 in
+    let t = known.in_ok-ty.field-0 in
+    let uk = known.unsigned-id.ensures.keeps in
+    let tk = known.type_ref-ty.ensures.keeps in
+    let left : n - L.k ≡ suc (n - suc L.k) = omega (known.loop-k-test.is) in
+    let kk : known.k.result ≡ suc L.k = omega (known.k.is) in
+    let u = means-ok known.unsigned-id.result id _ _ known.unsigned-id.ensures.means known.in_ok-id.is in
+    let e = means-ok known.type_ref-ty.result t _ _ known.type_ref-ty.ensures.means known.in_ok-ty.is in
+    let low : low_id L.k L.previous ≤ id = elim known.not-then-k-gt0.branch [
+        inl w ↦ low-first L.k L.previous id w.if-k-gt0.is
+      | inr w ↦ low-next L.k L.previous id w.if-id-previous.is
+      ] in
+    let small : id < 4294967296 = omega (known.if-id.is) in
+    let step = ids-step _ known.args.count (low_id L.k L.previous) (n - suc L.k) id i.1 (drop L.self.at L.self.input) (drop known.borrow-unsigned.new.at known.borrow-unsigned.new.input)
+        (drop known.borrow-type_ref.new.at known.borrow-type_ref.new.input) t (rw left at (i.3)) u low small e in
+    (omega (kk, known.loop-k-test.is), iv.1, tk.0 ∙ uk.0 ∙ iv.2, tk.2 ∙ uk.2 ∙ iv.3, tk.3 ∙ uk.3 ∙ iv.4, ap (λ w. w.entries) (tk.1 ∙ uk.1) ∙ iv.5,
+     λ h. known.type_ref-ty.ensures.within (known.unsigned-id.ensures.within (iv.6 h)),
+     (i.0, i.1 ++ (record { id = id; ty = t } ∷ []), i.2, rw kk step,
+      known.push.ensures.value ∙ ap (λ w. w.fields ++ (record { id = id; ty = t } ∷ [])) (tk.1 ∙ uk.1)
+        ∙ ap (λ l. l ++ (record { id = id; ty = t } ∷ [])) i.4 ∙ append_assoc known.args.self.old.wire.fields i.1 (record { id = id; ty = t } ∷ [])))), λ types first c fb rest h1 h2 h3 h4 h5 h6 h7.
     let L = known.loop-k in
     let iv = L.invariant.1 types first c fb rest h1 h2 h3 h4 h5 h6 h7 in
     let lt : L.k < c = omega (known.loop-k-test.is, iv.1) in
@@ -3326,7 +3409,25 @@ impl-Decoder-header-returns-then-count-left-clause-reads known types args hb res
 
 pub impl-Decoder-header-loop-k-init {𝓁} : impl-Decoder-header-loop-k-init-goal {𝓁}
 impl-Decoder-header-loop-k-init known =
-  (omega, λ types args hb rest hR hh hd he hf ha.
+  ((let L = known.loop-i in
+    let i = L.invariant in
+    let keeps = known.size-count.ensures.keeps in
+    let n = known.in_ok-count.field-0 in
+    let D = known.borrow-size.new in
+    let c = drop D.at D.input in
+    let cur = drop L.self.at L.self.input in
+    let end : L.i ≡ 4 = omega (i.0, known.loop-i-test.is) in
+    let magic : read_magic (drop known.args.self.old.at known.args.self.old.input) ≡ Some cur = i.6 ∙ rw end refl in
+    let u = means-ok known.size-count.result n _ _ known.size-count.ensures.means known.in_ok-count.is in
+    let whole : n - 0 ≡ n = omega in
+    let wire : D.wire ≡ known.args.self.old.wire = keeps.1 ∙ i.3 in
+    (omega, keeps.0 ∙ i.2, keeps.3 ∙ i.5, λ h. known.size-count.ensures.within (i.7 h),
+     λ he hf ha.
+       let es : D.wire.entries ≡ [] = ap (λ w. w.entries) wire ∙ he in
+       let fs : D.wire.fields ≡ [] = ap (λ w. w.fields) wire ∙ hf in
+       (cur, c, magic, u,
+        rw (ap length fs, whole) (entries-start (read_entries n 0 n c) D.wire.entries D.wire.fields known.new-methods.result es fs (grind (known.new-methods))),
+        keeps.2 ∙ i.4 ∙ ha))), λ types args hb rest hR hh hd he hf ha.
     let s0 = known.args.self.old in
     let hs = header-split types args hb hh in
     let n = length types.entries in
@@ -3604,9 +3705,90 @@ impl-Decoder-header-returns-in_err-foreign-clause-reads known types args hb rest
     | inr (inr (inr c)) ↦ absurd (known.if-opcode-eq-else-opcode-eq-3.is (oe ∙ c))
     ]
 
+-- The next entry, by its code.
+header-entry {𝓁} : (known : impl-Decoder-header-known-50 {𝓁})
+  → (known.if-opcode-eq.self.input ≡ known.loop-k.self.input) × (known.if-opcode-eq.self.budget ≡ known.loop-k.self.budget)
+    × (known.if-opcode-eq.self.arguments ≡ known.loop-k.self.arguments)
+    × (known.loop-k.self.at ≤ length known.loop-k.self.input → known.if-opcode-eq.self.at ≤ length known.if-opcode-eq.self.input)
+    × (known.if-opcode-eq.self.wire.entries ≡ known.loop-k.self.wire.entries)
+    × ((a : Added)
+      × (read_code known.in_ok-opcode.field-0 known.in_ok-count.field-0 (length known.loop-k.self.wire.fields)
+          (drop known.borrow-signed.new.at known.borrow-signed.new.input)
+        ≡ Some (a, drop known.if-opcode-eq.self.at known.if-opcode-eq.self.input))
+      × (known.if-opcode-eq.entry ≡ a.0) × (known.if-opcode-eq.self.wire.fields ≡ known.loop-k.self.wire.fields ++ a.1)
+      × (known.if-opcode-eq.methods ≡ known.loop-k.methods ++ a.2))
+header-entry known =
+    let L = known.loop-k in
+    let n = known.in_ok-count.field-0 in
+    let S1 = known.borrow-signed.new in
+    let c = drop S1.at S1.input in
+    let next = length L.self.wire.fields in
+    let sk = known.signed-opcode.ensures.keeps in
+    let sw = known.signed-opcode.ensures.within in
+    let fl : length S1.wire.fields ≡ next = ap (λ w. length w.fields) sk.1 in
+    elim known.if-opcode-eq.branch [
+      inl w ↦
+        let tk = w.type_ref.ensures.keeps in
+        let t = w.in_ok-type_ref.field-0 in
+        let e = means-ok w.type_ref.result t _ _ w.type_ref.ensures.means w.in_ok-type_ref.is in
+        rw (w.self-is, w.methods-is, w.entry-is, w.if-opcode-eq.is)
+          (tk.0 ∙ sk.0, tk.3 ∙ sk.3, tk.2 ∙ sk.2, λ h. w.type_ref.ensures.within (sw h), ap (λ w. w.entries) (tk.1 ∙ sk.1),
+           ((Entry.Opt t, [], []), code-opt n next c _ t e, refl, ap (λ w. w.fields) (tk.1 ∙ sk.1) ∙ sym (append-nil _), sym (append-nil _)))
+    | inr w1 ↦ rw (w1.self-is, w1.methods-is, w1.entry-is) (elim w1.if-opcode-eq-else-opcode-eq.branch [
+        inl w ↦
+          let tk = w.type_ref-then-opcode-eq.ensures.keeps in
+          let t = w.in_ok-type_ref-2.field-0 in
+          let e = means-ok w.type_ref-then-opcode-eq.result t _ _ w.type_ref-then-opcode-eq.ensures.means w.in_ok-type_ref-2.is in
+          rw (w.self-is, w.methods-is, w.entry-is, w.if-opcode-eq-else-opcode-eq.is)
+            (tk.0 ∙ sk.0, tk.3 ∙ sk.3, tk.2 ∙ sk.2, λ h. w.type_ref-then-opcode-eq.ensures.within (sw h), ap (λ w. w.entries) (tk.1 ∙ sk.1),
+             ((Entry.Vec t, [], []), code-vec n next c _ t e, refl, ap (λ w. w.fields) (tk.1 ∙ sk.1) ∙ sym (append-nil _), sym (append-nil _)))
+      | inr w2 ↦ rw (w2.self-is, w2.methods-is, w2.entry-is) (elim w2.if-opcode-eq-else-opcode-eq-2.branch [
+          inl w ↦
+            let f = w.fields-first in
+            let fk = f.ensures.keeps in
+            let m = reads-ok f.result w.in_ok-first.field-0 _ _ _ (f.ensures.means (λ first c. Entry.Record first c)) w.in_ok-first.is in
+            rw (w.self-is, w.methods-is, w.entry-is, w.if-opcode-eq-else-opcode-eq-2.is)
+              (fk.0 ∙ sk.0, fk.2 ∙ sk.3, fk.1 ∙ sk.2, λ h. f.ensures.within (sw h), fk.3 ∙ ap (λ w. w.entries) sk.1,
+               (m.0, rw (sym fl) m.1, sym m.2.0, m.2.1 ∙ ap (λ w. w.fields ++ m.0.1) sk.1, rw m.2.2 (sym (append-nil _))))
+        | inr w3 ↦ rw (w3.self-is, w3.methods-is, w3.entry-is) (elim w3.if-opcode-eq-else-opcode-eq-3.branch [
+            inl w ↦
+              let f = w.fields-first-then-opcode-eq in
+              let fk = f.ensures.keeps in
+              let m = reads-ok f.result w.in_ok-first-2.field-0 _ _ _ (f.ensures.means (λ first c. Entry.Variant first c)) w.in_ok-first-2.is in
+              rw (w.self-is, w.methods-is, w.entry-is, w.if-opcode-eq-else-opcode-eq-3.is)
+                (fk.0 ∙ sk.0, fk.2 ∙ sk.3, fk.1 ∙ sk.2, λ h. f.ensures.within (sw h), fk.3 ∙ ap (λ w. w.entries) sk.1,
+                 (m.0, rw (sym fl) m.1, sym m.2.0, m.2.1 ∙ ap (λ w. w.fields ++ m.0.1) sk.1, rw m.2.2 (sym (append-nil _))))
+          | inr w ↦
+              let f = w.foreign in
+              let fk = f.ensures.keeps in
+              let own = not-own known.in_ok-opcode.field-0 w1.if-opcode-eq.is w2.if-opcode-eq-else-opcode-eq.is w3.if-opcode-eq-else-opcode-eq-2.is
+                  w.if-opcode-eq-else-opcode-eq-3.is in
+              let m = reads-ok f.result w.in_ok-foreign.field-0 _ _ _ (f.ensures.means next own) w.in_ok-foreign.is in
+              rw (w.self-is, w.methods-is, w.entry-is)
+                (fk.0 ∙ sk.0, fk.3 ∙ sk.3, fk.2 ∙ sk.2, λ h. f.ensures.within (sw h), ap (λ w. w.entries) (fk.1 ∙ sk.1),
+                 (m.0, m.1, sym m.2.0, ap (λ w. w.fields) (fk.1 ∙ sk.1) ∙ rw m.2.1 (sym (append-nil _)), m.2.2))
+          ])
+        ])
+      ])
+    ]
+
 pub impl-Decoder-header-loop-k-preserved {𝓁} : impl-Decoder-header-loop-k-preserved-goal {𝓁}
 impl-Decoder-header-loop-k-preserved known =
-  (omega (known.k.is, known.loop-k-test.is), λ types args hb rest hR hh hd he hf ha.
+  ((let L = known.loop-k in
+    let i = L.invariant.0 in
+    let n = known.in_ok-count.field-0 in
+    let sk = known.signed-opcode.ensures.keeps in
+    let D = known.if-opcode-eq.self in
+    let m = header-entry known in
+    let code = means-ok known.signed-opcode.result known.in_ok-opcode.field-0 _ _ known.signed-opcode.ensures.means known.in_ok-opcode.is in
+    let kk : known.k.result ≡ suc L.k = omega (known.k.is) in
+    (omega (kk, known.loop-k-test.is), m.0 ∙ i.1, m.1 ∙ i.2, λ h. m.3 (i.3 h),
+     λ he hf ha.
+       let j = i.4 he hf ha in
+       (j.0, j.1, j.2, j.3,
+        entries-more _ n L.k known.k.result _ _ L.self.wire.fields _ L.methods _ _ _ _ _ m.5.0 j.4 known.loop-k-test.is kk code m.5.1
+          (known.push.ensures.value ∙ rw (m.4, m.5.2) refl) m.5.3 m.5.4,
+        m.2 ∙ j.5))), λ types args hb rest hR hh hd he hf ha.
     let s0 = known.args.self.old in
     let hs = header-split types args hb hh in
     let n = length types.entries in
@@ -3833,7 +4015,21 @@ impl-Decoder-header-returns-then-arguments-left-clause-reads known types args hb
 
 pub impl-Decoder-header-loop-k-2-init {𝓁} : impl-Decoder-header-loop-k-2-init-goal {𝓁}
 impl-Decoder-header-loop-k-2-init known =
-  (omega, λ types args hb rest hR hh hd he hf ha.
+  ((let L = known.loop-k in
+    let i = L.invariant.0 in
+    let keeps = known.size-arguments.ensures.keeps in
+    let n = known.in_ok-count.field-0 in
+    let D = known.borrow-size-2.new in
+    let v = means-ok known.size-arguments.result known.in_ok-arguments.field-0 _ _ known.size-arguments.ensures.means known.in_ok-arguments.is in
+    let whole : known.in_ok-arguments.field-0 - 0 ≡ known.in_ok-arguments.field-0 = omega in
+    let good : functions L.self.wire.entries L.methods ≡ true = grind (known.functions.ensures.agrees, known.in_ok-functions.is, known.as_slice.ensures.value) in
+    (omega, keeps.0 ∙ i.1, keeps.3 ∙ i.2, λ h. known.size-arguments.ensures.within (i.3 h),
+     λ he hf ha.
+       let j = i.4 he hf ha in
+       let table = entries-done _ n L.k n L.self.wire.entries L.self.wire.fields L.methods _ known.loop-k-test.is j.4 in
+       let all = header-list (drop known.args.self.old.at known.args.self.old.input) j.0 j.1 (drop L.self.at L.self.input) (drop D.at D.input) n known.in_ok-arguments.field-0 L.self.wire L.methods j.2 j.3 table good v in
+       let none : D.arguments ≡ [] = keeps.2 ∙ j.5 in
+       rw (keeps.1, none, whole) all)), λ types args hb rest hR hh hd he hf ha.
     let s0 = known.args.self.old in
     let hs = header-split types args hb hh in
     let n = length types.entries in
@@ -3899,7 +4095,19 @@ impl-Decoder-header-returns-in_err-ty-clause-reads known types args hb rest hR h
 
 pub impl-Decoder-header-loop-k-2-preserved {𝓁} : impl-Decoder-header-loop-k-2-preserved-goal {𝓁}
 impl-Decoder-header-loop-k-2-preserved known =
-  (omega (known.k.is, known.loop-k-2-test.is), λ types args hb rest hR hh hd he hf ha.
+  ((let L = known.loop-k-2 in
+    let i = L.invariant.0 in
+    let keeps = known.type_ref-ty.ensures.keeps in
+    let n = known.in_ok-arguments.field-0 in
+    let t = known.in_ok-ty.field-0 in
+    let kk : known.k.result ≡ suc L.k = omega (known.k.is) in
+    let left : n - L.k ≡ suc (n - suc L.k) = omega (known.loop-k-2-test.is) in
+    let e = means-ok known.type_ref-ty.result t _ _ known.type_ref-ty.ensures.means known.in_ok-ty.is in
+    (omega (kk, known.loop-k-2-test.is), keeps.0 ∙ i.1, keeps.3 ∙ i.2, λ h. known.type_ref-ty.ensures.within (i.3 h),
+     λ he hf ha.
+       let j = i.4 he hf ha in
+       rw (known.push-2.ensures.value, keeps.1, keeps.2, kk)
+         (header-step _ known.in_ok-count.field-0 (n - suc L.k) L.self.wire L.self.arguments (drop L.self.at L.self.input) (drop known.borrow-type_ref-2.new.at known.borrow-type_ref-2.new.input) t (rw left at j) e))), λ types args hb rest hR hh hd he hf ha.
     let s0 = known.args.self.old in
     let hs = header-split types args hb hh in
     let n = length types.entries in
