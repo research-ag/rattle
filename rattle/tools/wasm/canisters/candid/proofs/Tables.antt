@@ -3,12 +3,12 @@
 
 -- The tables of types and values: what their lookups give, and the bytes of a value.
 
-from Prim.Native.Nat use suc
-from native.List use drop, length, length-drop, length-take, take
-from RattleGenerated.Prelude use Bool, List, None, Ok, Option, Result, Some, [], false, leb, true, ◌-◌, ◌≤◌, ◌∷◌, cond, inl, inr, ltb, refl, ℕ, ◌+◌, ◌++◌, ◌≡◌, ◌⊎◌
+from Prim.Native.Nat use suc, zero
+from native.List use drop, drop-append_of_le, length, length-append, length-drop, length-take, take, take-append_of_le
+from RattleGenerated.Prelude use Bool, Err, List, None, Ok, Option, Result, Some, [], eqb, false, leb, true, ◌-◌, ◌≤◌, ◌∷◌, cond, inl, inr, ltb, refl, ℕ, ◌+◌, ◌++◌, ◌≡◌, ◌⊎◌
 from std.Path use ap, sym, ◌∙◌
 from native.List use get_elem?
-from Rattle.candid.specs use enc, enc_rest, enc_value, piece, uleb, field_at, item_of, join, node_at, shape
+from Rattle.candid.specs use Grows, enc, enc_rest, enc_value, piece, uleb, field_at, item_of, join, node_at, shape
 from Rattle.candid.types use Error, Field, Shape, Types, Value, Values, «Type»
 
 -- A type is an index into the table, or a primitive, which is its own shape.
@@ -168,3 +168,133 @@ enc-present e types values node inner n x y h =
     let j = join-some (Some ([ 1 ], 1)) (e inner n) x y h in
     let one : j.0 ≡ [ 1 ] = ap (λ o. elim o [ None ↦ [] | Some z ↦ z.0 ]) (sym j.4) in
     (j.2, j.3, j.5, j.6 ∙ ap (λ l. l ++ j.2) one)
+
+-- ---- A value keeps its bytes as the tables grow
+
+pub get-append : {A : Type 0} (l r : List A) (i : ℕ) (x : A) → get_elem? l i ≡ Some x → get_elem? (l ++ r) i ≡ Some x
+get-append [] r i x h = absurd (cc h)
+get-append (y ∷ ys) r zero x h = h
+get-append (y ∷ ys) r (suc i) x h = get-append ys r i x h
+
+pub piece-append : (l r : List ℕ) (first count : ℕ) (p : List ℕ)
+  → piece l first count ≡ Some p → piece (l ++ r) first count ≡ Some p
+piece-append l r first count p h = go (leb (first + count) (length l)) refl
+  where
+    go : (b : Bool) → leb (first + count) (length l) ≡ b → piece (l ++ r) first count ≡ Some p
+    go true e =
+        let room : first + count ≤ length l = grind (e) in
+        let longer : leb (first + count) (length (l ++ r)) ≡ true = grind (room, length-append l r) in
+        let same : take count (drop first (l ++ r)) ≡ take count (drop first l) =
+          ap (take count) (drop-append_of_le first l r (omega (room)))
+          ∙ take-append_of_le count (drop first l) r (grind (room, length-drop)) in
+        rw (longer, same) (rw e at h)
+    go false e = absurd (cc (rw e at h))
+
+pub item_of-append : (a b : Values) (o : Option Value) (k n : ℕ) → Grows a b → item_of a o k ≡ Some n → item_of b o k ≡ Some n
+item_of-append a b (Some v) k n g h = elim (item_of-cases a v k) [
+    inl p ↦ absurd (cc (sym p ∙ h))
+  | inr q ↦
+      let ha = sym (item_of-items a v q.0 q.1 k q.2) ∙ h in
+      let go : (t : Bool) → ltb k q.1 ≡ t → item_of b (Some v) k ≡ Some n =
+        elim [
+          true ↦ λ e.
+            let got : get_elem? a.items (q.0 + k) ≡ Some n = rw e at ha in
+            item_of-items b v q.0 q.1 k q.2 ∙ rw (e, g.1.1) (get-append a.items g.1.0 (q.0 + k) n got)
+        | false ↦ λ e. absurd (cc (rw e at ha))
+        ] in
+      go (ltb k q.1) refl
+  ]
+item_of-append a b None k n g h = absurd (cc h)
+
+-- What `enc_value` encodes is a node that is there.
+pub matches-opt : (e : «Type» → ℕ → Option (List ℕ × ℕ)) (types : Types) (values : Values) (node : ℕ)
+    (s : Result Shape Error) (o : Option Value) (x : List ℕ × ℕ)
+  → enc_value e types values node s o ≡ Some x → (v : Value) × (o ≡ Some v) × Matches s v
+matches-opt e types values node s (Some v) x h = (v, refl, matches e types values node s v x h)
+matches-opt e types values node (Ok (Shape.Primitive «Type».Principal)) None x h = absurd (cc h)
+matches-opt e types values node (Ok (Shape.Vec «Type».Nat8)) None x h = absurd (cc h)
+matches-opt e types values node (Ok (Shape.Opt i)) None x h = absurd (cc h)
+matches-opt e types values node (Ok (Shape.Record f c)) None x h = absurd (cc h)
+matches-opt e types values node s None x h = absurd (cc h)
+
+-- A record's fields keep their bytes, field by field.
+pub rest-grows : (ea eb : «Type» → ℕ → Option (List ℕ × ℕ))
+    (ih : (t : «Type») (n : ℕ) (r : List ℕ) (c : ℕ) → ea t n ≡ Some (r, c) → eb t n ≡ Some (r, c))
+    (types : Types) (a b : Values) (node first k left : ℕ) (r : List ℕ) (c : ℕ)
+  → Grows a b → node_at b node ≡ node_at a node
+  → enc_rest ea types a node first k left ≡ Some (r, c) → enc_rest eb types b node first k left ≡ Some (r, c)
+rest-grows ea eb ih types a b node first k zero r c g same h = h
+rest-grows ea eb ih types a b node first k (suc left) r c g same h =
+    go (λ r' c' h'. rest-grows ea eb ih types a b node first (suc k) left r' c' g same h') (field_at types first k) refl
+  where
+    go : ((r' : List ℕ) (c' : ℕ) → enc_rest ea types a node first (suc k) left ≡ Some (r', c')
+          → enc_rest eb types b node first (suc k) left ≡ Some (r', c'))
+      → (o : Result Field Error) → field_at types first k ≡ o
+      → enc_rest eb types b node first k (suc left) ≡ Some (r, c)
+    go more (Err x) p = absurd (cc (rw p at h))
+    go more (Ok f) p = go2 (item_of a (node_at a node) k) refl
+      where
+        go2 : (o : Option ℕ) → item_of a (node_at a node) k ≡ o
+          → enc_rest eb types b node first k (suc left) ≡ Some (r, c)
+        go2 None q = absurd (cc (rw (p, q) at h))
+        go2 (Some n) q =
+            let st = enc_rest-step ea types a node first k left r c f n p q h in
+            let qb : item_of b (node_at b node) k ≡ Some n = rw same (item_of-append a b (node_at a node) k n g q) in
+            let one = ih f.ty n st.0 st.1 st.4 in
+            let two = more st.2 st.3 st.5 in
+            let ha : Some (st.0 ++ st.2, st.1 + st.3) ≡ Some (r, c) = rw (p, q, st.4, st.5) at h in
+            rw (p, qb, one, two) ha
+
+pub node_at-append : (a b : Values) (node : ℕ) (v : Value) → Grows a b → node_at a node ≡ Some v → node_at b node ≡ Some v
+node_at-append a b node v g h = rw g.0.1 (get-append a.nodes g.0.0 node v h)
+
+-- One level of a value keeps its bytes, if the levels below do.
+pub value-grows : (ea eb : «Type» → ℕ → Option (List ℕ × ℕ))
+    (ih : (t : «Type») (n : ℕ) (r : List ℕ) (c : ℕ) → ea t n ≡ Some (r, c) → eb t n ≡ Some (r, c))
+    (types : Types) (a b : Values) (node : ℕ) (s : Result Shape Error) (r : List ℕ) (c : ℕ)
+  → Grows a b → enc_value ea types a node s (node_at a node) ≡ Some (r, c)
+  → enc_value eb types b node s (node_at b node) ≡ Some (r, c)
+value-grows ea eb ih types a b node s r c g h =
+    let mo = matches-opt ea types a node s (node_at a node) (r, c) h in
+    let v = mo.0 in
+    let nb : node_at b node ≡ Some v = node_at-append a b node v g mo.1 in
+    let same : node_at b node ≡ node_at a node = nb ∙ sym mo.1 in
+    let h1 : enc_value ea types a node s (Some v) ≡ Some (r, c) = rw mo.1 at h in
+    rw nb (elim mo.2 [
+      inl p ↦
+        let h2 = rw (p.2, p.3) at h1 in
+        let q = enc-principal ea types a node p.0 p.1 r c h2 in
+        let pb : piece b.bytes p.0 p.1 ≡ Some q.0 = rw g.2.1 (piece-append a.bytes g.2.0 p.0 p.1 q.0 q.1) in
+        rw (p.2, p.3, pb) (rw q.1 at h2)
+    | inr (inl p) ↦
+        let h2 = rw (p.2, p.3) at h1 in
+        let q = enc-blob ea types a node p.0 p.1 r c h2 in
+        let pb : piece b.bytes p.0 p.1 ≡ Some q.0 = rw g.2.1 (piece-append a.bytes g.2.0 p.0 p.1 q.0 q.1) in
+        rw (p.2, p.3, pb) (rw q.1 at h2)
+    | inr (inr (inl p)) ↦ rw (p.1, p.2) (rw (p.1, p.2) at h1)
+    | inr (inr (inr (inl p))) ↦
+        let h2 : join (Some ([ 1 ], 1)) (ea p.0 p.1) ≡ Some (r, c) = rw (p.2, p.3) at h1 in
+        let j = join-some (Some ([ 1 ], 1)) (ea p.0 p.1) r c h2 in
+        let one = ih p.0 p.1 j.2 j.3 j.5 in
+        rw (p.2, p.3, one) (rw j.5 at h2)
+    | inr (inr (inr (inr p))) ↦
+        let h2 = rw (p.4, p.5) at h1 in
+        let go : (t : Bool) → eqb p.3 p.1 ≡ t → enc_value eb types b node s (Some v) ≡ Some (r, c) =
+          elim [
+            true ↦ λ e.
+              let h3 : join (Some ([], 1)) (enc_rest ea types a node p.0 0 p.1) ≡ Some (r, c) = rw e at h2 in
+              let j = join-some (Some ([], 1)) (enc_rest ea types a node p.0 0 p.1) r c h3 in
+              let more = rest-grows ea eb ih types a b node p.0 0 p.1 j.2 j.3 g same j.5 in
+              rw (p.4, p.5, e, more) (rw j.5 at h3)
+          | false ↦ λ e. absurd (cc (rw e at h2))
+          ] in
+        go (eqb p.3 p.1) refl
+    ])
+
+-- A value keeps its bytes as the tables grow: later values are added after it, never in its place.
+pub enc-grows : (fuel : ℕ) (types : Types) (ty : «Type») (a b : Values) (node : ℕ) (r : List ℕ) (c : ℕ)
+  → Grows a b → enc fuel types ty a node ≡ Some (r, c) → enc fuel types ty b node ≡ Some (r, c)
+enc-grows zero types ty a b node r c g h = absurd (cc h)
+enc-grows (suc f) types ty a b node r c g h =
+    value-grows (λ t n. enc f types t a n) (λ t n. enc f types t b n)
+      (λ t n r' c' q. enc-grows f types t a b n r' c' g q) types a b node (shape types ty) r c g h

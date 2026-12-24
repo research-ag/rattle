@@ -30,13 +30,13 @@ hash = record {
 
 abbrev pub impl-Values-add_items {𝓁} : impl-Values-add_items-given {𝓁, _}
 impl-Values-add_items = record {
-  loop-i = λ now. now.i ≤ length now.items.now;
+  loop-i = λ now. (now.i ≤ length now.items.now) × (now.self.old.items ≡ now.args.self.old.items ++ take now.i now.items.now);
   loop-i-measure = λ now. length now.items - now.i;
 }
 
 abbrev pub impl-Values-add_bytes {𝓁} : impl-Values-add_bytes-given {𝓁, _}
 impl-Values-add_bytes = record {
-  loop-i = λ now. now.i ≤ length now.bytes.now;
+  loop-i = λ now. (now.i ≤ length now.bytes.now) × (now.self.old.bytes ≡ now.args.self.old.bytes ++ take now.i now.bytes.now);
   loop-i-measure = λ now. length now.bytes - now.i;
 }
 

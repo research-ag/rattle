@@ -333,13 +333,23 @@ impl Values {
         Values { nodes: Vec::new(), items: Vec::new(), bytes: Vec::new() }
     }
 
-    fn add(&mut self, value: Value) -> usize {
+    fn add(&mut self, value: Value) -> usize
+        ensures {
+            (result ≡ length self.old.nodes) × (self.new.nodes ≡ self.old.nodes ++ [ value ])
+              × (self.new.items ≡ self.old.items) × (self.new.bytes ≡ self.old.bytes)
+        }
+    {
         let index = self.nodes.len();
         self.nodes.push(value);
         index
     }
 
-    fn add_items(&mut self, items: &[usize]) -> usize {
+    fn add_items(&mut self, items: &[usize]) -> usize
+        ensures {
+            (result ≡ length self.old.items) × (self.new.items ≡ self.old.items ++ items.now)
+              × (self.new.nodes ≡ self.old.nodes) × (self.new.bytes ≡ self.old.bytes)
+        }
+    {
         let first = self.items.len();
         let mut i = 0;
         while i < items.len() {
@@ -351,7 +361,12 @@ impl Values {
         first
     }
 
-    fn add_bytes(&mut self, bytes: &[u8]) -> usize {
+    fn add_bytes(&mut self, bytes: &[u8]) -> usize
+        ensures {
+            (result ≡ length self.old.bytes) × (self.new.bytes ≡ self.old.bytes ++ bytes.now)
+              × (self.new.nodes ≡ self.old.nodes) × (self.new.items ≡ self.old.items)
+        }
+    {
         let first = self.bytes.len();
         let mut i = 0;
         while i < bytes.len() {
@@ -402,7 +417,12 @@ impl Values {
         self.add(Value::Absent)
     }
 
-    pub fn some(&mut self, value: usize) -> usize {
+    pub fn some(&mut self, value: usize) -> usize
+        ensures {
+            (result ≡ length self.old.nodes) × (self.new.nodes ≡ self.old.nodes ++ [ specs.present value ])
+              × (self.new.items ≡ self.old.items) × (self.new.bytes ≡ self.old.bytes)
+        }
+    {
         self.add(Value::Present(value))
     }
 
@@ -412,7 +432,13 @@ impl Values {
     }
 
     /// A record of these values, in the order of the fields' ids. For a tuple that is the order of its positions.
-    pub fn record(&mut self, items: &[usize]) -> usize {
+    pub fn record(&mut self, items: &[usize]) -> usize
+        ensures {
+            (result ≡ length self.old.nodes)
+              × (self.new.nodes ≡ self.old.nodes ++ [ specs.record_of (length self.old.items) (length items.now) ])
+              × (self.new.items ≡ self.old.items ++ items.now) × (self.new.bytes ≡ self.old.bytes)
+        }
+    {
         let first = self.add_items(items);
         self.add(Value::Record(first, items.len()))
     }

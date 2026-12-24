@@ -4,7 +4,7 @@
 -- What the contracts of `candid` speak of: the bytes of Candid's numbers.
 
 from Prim.Native.Nat use suc, zero
-from RattleGenerated.Prelude use Err, None, Ok, Option, Result, Some, List, cond, eqb, leb, ltb, ◌&&◌, ◌++◌, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌∷◌, [], ◌<◌, ◌^◌
+from RattleGenerated.Prelude use Err, None, Ok, Option, Result, Some, List, cond, eqb, leb, ltb, ◌&&◌, ◌++◌, ◌≡◌, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌∷◌, [], ◌<◌, ◌^◌
 from RattleIntegers.Integer use negsuc, pos, ℤ
 from native.List use drop, get_elem?, get_or, length, take
 from Rattle.candid.types use Entry, Error, Field, Shape, Types, Value, Values, «Type»
@@ -136,3 +136,16 @@ abbrev pub enc : ℕ → Types → «Type» → Values → ℕ → Option (List 
 enc zero types ty values node = None
 enc (suc fuel) types ty values node =
     enc_value (λ t n. enc fuel types t values n) types values node (shape types ty) (node_at values node)
+
+-- `after` holds all that `before` holds, and perhaps more at the end of each list.
+abbrev pub Grows : Values → Values → Type 0
+Grows before after =
+    ((x : List Value) × (after.nodes ≡ before.nodes ++ x)) × ((y : List ℕ) × (after.items ≡ before.items ++ y))
+    × ((z : List ℕ) × (after.bytes ≡ before.bytes ++ z))
+
+-- Names for two values, for the contracts.
+abbrev pub present : ℕ → Value
+present n = Value.Present n
+
+abbrev pub record_of : ℕ → ℕ → Value
+record_of first count = Value.Record first count

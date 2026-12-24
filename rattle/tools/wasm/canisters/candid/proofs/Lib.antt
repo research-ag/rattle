@@ -39,6 +39,8 @@ from Rattle.candid.crate.proofs.Tables use enc_rest-step, enc_rest-zero, item_of
 from Rattle.candid.crate.needs use put_value-loop-k-in-Record-preserved-goal, put_value-returns-clause-writes-goal
 from Rattle.candid.crate.proofs.Tables use enc-absent, enc-blob, enc-present, enc-principal, enc-step, matches
 from Rattle.candid.specs use bytes_of, enc_value, shape
+from Rattle.candid.crate.needs use impl-Values-add_bytes-loop-i-preserved-goal, impl-Values-add_bytes-returns-goal,
+    impl-Values-add_items-loop-i-preserved-goal, impl-Values-add_items-returns-goal
 from Rattle.candid.types use Shape, Value, «Type»
 from Rattle.candid.specs use enc, enc_rest, field_at, node_at
 from std.Path use subst
@@ -606,3 +608,45 @@ put_value-returns-clause-writes known bs cost h =
         | inr (inr (inr (inr x))) ↦ absurd (grind (m, x.in-Variant.is))
         ]
     ]
+
+pub impl-Values-add_bytes-loop-i-preserved {𝓁} : impl-Values-add_bytes-loop-i-preserved-goal {𝓁}
+impl-Values-add_bytes-loop-i-preserved known =
+    let xs = known.args.bytes.now in
+    let i = known.loop-i.i in
+    let below : i < length xs = grind (known.loop-i-test.is, known.len.ensures.value) in
+    elim known.after-match-get.branch [
+      inl way ↦
+        let read : way.in-Some.field-0.now ≡ get_or xs i 0 =
+          grind (known.get.ensures.value, way.in-Some.is, get_elem?-eq-get_or xs 0 below) in
+        (omega (known.i.is, below),
+         grind (way.self-bytes-is, way.push.ensures.value, known.loop-i.invariant.1, read, known.i.is,
+           take-suc xs i 0 below, append_assoc))
+    | inr way ↦ absurd (grind (known.get.ensures.value, way.in-None.is, below))
+    ]
+
+pub impl-Values-add_bytes-returns {𝓁} : impl-Values-add_bytes-returns-goal {𝓁}
+impl-Values-add_bytes-returns known =
+    let all : known.loop-i.i ≡ length known.args.bytes.now =
+      omega (known.loop-i-test.is, known.len.ensures.value, known.loop-i.invariant.0) in
+    grind (known.loop-i.invariant.1, all, take-length known.args.bytes.now, known.end-self, known.len-first.ensures.value)
+
+pub impl-Values-add_items-loop-i-preserved {𝓁} : impl-Values-add_items-loop-i-preserved-goal {𝓁}
+impl-Values-add_items-loop-i-preserved known =
+    let xs = known.args.items.now in
+    let i = known.loop-i.i in
+    let below : i < length xs = grind (known.loop-i-test.is, known.len.ensures.value) in
+    elim known.after-match-get.branch [
+      inl way ↦
+        let read : way.in-Some.field-0.now ≡ get_or xs i 0 =
+          grind (known.get.ensures.value, way.in-Some.is, get_elem?-eq-get_or xs 0 below) in
+        (omega (known.i.is, below),
+         grind (way.self-items-is, way.push.ensures.value, known.loop-i.invariant.1, read, known.i.is,
+           take-suc xs i 0 below, append_assoc))
+    | inr way ↦ absurd (grind (known.get.ensures.value, way.in-None.is, below))
+    ]
+
+pub impl-Values-add_items-returns {𝓁} : impl-Values-add_items-returns-goal {𝓁}
+impl-Values-add_items-returns known =
+    let all : known.loop-i.i ≡ length known.args.items.now =
+      omega (known.loop-i-test.is, known.len.ensures.value, known.loop-i.invariant.0) in
+    grind (known.loop-i.invariant.1, all, take-length known.args.items.now, known.end-self, known.len-first.ensures.value)
