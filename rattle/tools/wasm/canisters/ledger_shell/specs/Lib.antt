@@ -1,11 +1,15 @@
 -- Copyright 2026 Anthropic PBC
 -- SPDX-License-Identifier: Apache-2.0
 
--- What the shell promises of a transfer: the request that it hands the core, if the two accounts have keys, and the
--- core's answer to it.
-from RattleGenerated.Prelude use None, Option, Result, Some, ℕ, ◌≡◌
-from Rattle.ledger_core.specs use Ledger, Request, Transferred
+-- What the shell promises. Of a transfer: the request that it hands the core, if the two accounts have keys, and the
+-- core's answer to it. Of an install: the token that it makes, as initial balances minted one after the other. Of a
+-- query's reply: the value that the message carries.
+from RattleGenerated.Prelude use Err, List, None, Ok, Option, Result, Some, [], length, ℕ, ◌++◌, ◌∷◌, ◌≡◌, ◌⊎◌
+from Rattle.candid.specs use args_from, header_bytes, nat_value, node_at, piece, text_of
+from Rattle.candid.types use Types, Values, «Type»
+from Rattle.ledger_core.specs use Ledger, Request, Transferred, balance_of, key_of, request_of
 from Rattle.ledger_core.types use Refused
+from Rattle.ledger_shell.types use Holding, InitArg, Token, TransferArg
 
 -- A transfer's outcome: none and the ledger as it was if the request has no keys, and otherwise the core's answer to
 -- the request at `now`.
@@ -13,3 +17,121 @@ abbrev pub Handled : Ledger → Ledger → Option Request → ℕ → Option (Re
 Handled old new None now result = (result ≡ None) × (new ≡ old)
 Handled old new (Some request) now None = ⊥
 Handled old new (Some request) now (Some outcome) = Transferred old new request now outcome
+
+-- ---- The state
+
+-- All of the token but its core is as it was.
+abbrev pub Kept : Token → Token → Type 0
+Kept old new =
+    (new.name ≡ old.name) × (new.symbol ≡ old.symbol) × (new.decimals ≡ old.decimals)
+    × (new.minter_owner ≡ old.minter_owner) × (new.minter_subaccount ≡ old.minter_subaccount)
+
+-- ---- A transfer
+
+-- The request of a caller with an argument's fields as they came, none if an account has no key.
+abbrev pub request : List ℕ → TransferArg → Option Request
+request caller arg =
+    request_of caller arg.from_subaccount arg.to_owner arg.to_subaccount arg.amount arg.fee arg.memo
+      arg.created_at_time
+
+-- A transfer that got a reply: the core answered the request of this caller with some argument, at this time, and
+-- nothing else of the token changed.
+abbrev pub Answered : Token → Token → List ℕ → ℕ → Type 0
+Answered old new caller now =
+    (arg : TransferArg) × (outcome : Result ℕ Refused)
+    × Handled old.core new.core (request caller arg) now (Some outcome) × Kept old new
+
+-- ---- An install
+
+-- No balances and no transactions: what the core's `open` gives.
+abbrev pub Empty : Ledger → Type 0
+Empty ledger =
+    (ledger.book.supply ≡ 0) × ((key : List ℕ) → balance_of key ledger.book.balances ≡ 0) × (ledger.count ≡ 0)
+    × (ledger.recent ≡ [])
+
+-- A token of these fields before its initial balances: an empty ledger under this fee and the key of this minting
+-- account.
+abbrev pub Fresh : List ℕ → List ℕ → ℕ → ℕ → List ℕ → Option (List ℕ) → Token → Type 0
+Fresh name symbol decimals fee minter_owner minter_subaccount token =
+    (token.name ≡ name) × (token.symbol ≡ symbol) × (token.decimals ≡ decimals)
+    × (token.minter_owner ≡ minter_owner) × (token.minter_subaccount ≡ minter_subaccount)
+    × (key_of minter_owner minter_subaccount ≡ Some token.core.book.rules.minter)
+    × (token.core.book.rules.fee ≡ fee) × Empty token.core
+
+abbrev pub Opened : InitArg → Token → Type 0
+Opened arg token = Fresh arg.name arg.symbol arg.decimals arg.fee arg.minter_owner arg.minter_subaccount token
+
+abbrev pub holding : List ℕ → Option (List ℕ) → ℕ → Holding
+holding owner subaccount amount = record { owner = owner; subaccount = subaccount; amount = amount }
+
+-- The request of an initial balance: a transfer of the amount from the minting account as it came, which names no
+-- fee, no memo and no time.
+abbrev pub initial : Token → Holding → Option Request
+initial token holding =
+    request_of token.minter_owner token.minter_subaccount holding.owner holding.subaccount holding.amount None None
+      None
+
+-- An initial balance minted: the core carried its request out, at time 0, and nothing else of the token changed.
+abbrev pub Minted : Token → Token → Holding → Type 0
+Minted old new holding =
+    (index : ℕ) × Handled old.core new.core (initial old holding) 0 (Some (Ok index)) × Kept old new
+
+-- Initial balances minted one after the other, in their order.
+abbrev pub MintedAll : Token → Token → List Holding → Type 0
+MintedAll old new [] = new ≡ old
+MintedAll old new (first ∷ rest) = (between : Token) × Minted old between first × MintedAll between new rest
+
+-- The token of an install argument once the initial balances `done` are minted: opened with the argument's fields,
+-- then those.
+abbrev pub Installed : InitArg → List Holding → Token → Type 0
+Installed arg done token = (opened : Token) × Opened arg opened × MintedAll opened token done
+
+-- What an install makes: the token of some argument with all its initial balances minted.
+abbrev pub Made : Token → Type 0
+Made token = (arg : InitArg) × Installed arg arg.holdings token
+
+-- An initial balance that can't be minted: an account has no key, or the core refuses the request.
+abbrev pub Unminted : Token → Holding → Type 0
+Unminted token holding =
+    (initial token holding ≡ None)
+    ⊎ ((why : Refused) × (after : Ledger) × Handled token.core after (initial token holding) 0 (Some (Err why)))
+
+-- Why an install argument makes no token: the minting account has no key, or after some of the initial balances
+-- the next one can't be minted.
+abbrev pub Unmade : InitArg → Type 0
+Unmade arg =
+    (key_of arg.minter_owner arg.minter_subaccount ≡ None)
+    ⊎ ((done : List Holding) × (next : Holding) × (rest : List Holding) × (token : Token)
+       × (arg.holdings ≡ done ++ (next ∷ rest)) × Installed arg done token × Unminted token next)
+
+-- ---- A query's reply
+
+-- A Candid message of one argument of the type `ty`: the header under the table `types`, then the value at `node`.
+abbrev pub Message : Types → «Type» → Values → ℕ → List ℕ → Type 0
+Message types ty values node bytes =
+    (header value : List ℕ) × (cost : ℕ) × (header_bytes types [ ty ] ≡ Some header)
+    × (args_from types [ ty ] values [ node ] 0 1 ≡ Some (value, cost)) × (bytes ≡ header ++ value)
+
+-- A message of this number, as the type `ty`, under some table.
+abbrev pub NumberReply : «Type» → ℕ → List ℕ → Type 0
+NumberReply ty number bytes =
+    (types : Types) × (values : Values) × (node : ℕ) × (node_at values node ≡ Some (nat_value number))
+    × Message types ty values node bytes
+
+-- A message of this text, under some table.
+abbrev pub TextReply : List ℕ → List ℕ → Type 0
+TextReply text bytes =
+    (types : Types) × (values : Values) × (node first : ℕ) × (node_at values node ≡ Some (text_of first (length text)))
+    × (piece values.bytes first (length text) ≡ Some text) × Message types «Type».Text values node bytes
+
+abbrev pub nat_type : «Type»
+nat_type = «Type».Nat
+
+abbrev pub nat8_type : «Type»
+nat8_type = «Type».Nat8
+
+-- The balance that `icrc1_balance_of` replies with: that of the key of some account.
+abbrev pub BalanceReply : Token → List ℕ → Type 0
+BalanceReply token bytes =
+    (owner : List ℕ) × (subaccount : Option (List ℕ)) × (key : List ℕ) × (key_of owner subaccount ≡ Some key)
+    × NumberReply nat_type (balance_of key token.core.book.balances) bytes

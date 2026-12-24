@@ -4,4 +4,88 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
-pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_end
+from Rattle.candid.specs use nat_value, node_at, piece, text_of
+from Rattle.candid.specs.Lemmas.Tables use piece-end
+from Rattle.ledger_shell.crate.needs use
+    number_reply-returns-goal, text_reply-returns-goal, token_of-loop-holding-preserved-goal,
+    token_of-returns-clause-made-goal
+from Rattle.ledger_shell.specs use Minted, MintedAll
+from Rattle.ledger_shell.types use Holding, Token
+from RattleGenerated.Prelude use List, Some, [], length, refl, ◌++◌, ◌∷◌, ◌≡◌
+from std.List use append-nil, append_assoc
+from std.Path use subst
+
+pub ruleset default_tactic = (auto)
+
+-- ---- An install
+
+-- One more initial balance minted, after those that are.
+pub minted-snoc : (a b c : Token) (done : List Holding) (h : Holding)
+    → MintedAll a b done → Minted b c h → MintedAll a c (done ++ [ h ])
+minted-snoc a b c [] h all one = (c, subst (λ x. Minted x c h) all one, refl)
+minted-snoc a b c (first ∷ rest) h all one = (all.0, all.1, minted-snoc all.0 b c rest h all.2 one)
+
+-- The loop's step: the iterator gives the next initial balance, `mint_initial` mints it, and it joins those done.
+pub token_of-loop-holding-preserved {𝓁} : token_of-loop-holding-preserved-goal {𝓁}
+token_of-loop-holding-preserved known =
+  let inv = known.loop-holding.invariant in
+  let h = known.in-Some-next.field-0 in
+  let step : known.loop-holding.holding-iterator ≡ h ∷ known.borrow-next.new =
+    grind only (known.next.ensures.value, known.in-Some-next.is) in
+  let left : (inv.0 ++ [ h ]) ++ known.borrow-next.new ≡ known.args.arg.holdings =
+    grind only (append_assoc, inv.1, step) in
+  ( inv.0 ++ [ h ]
+  , left
+  , ( inv.2.0
+    , inv.2.1
+    , minted-snoc inv.2.0 known.loop-holding.token known.borrow-mint_initial.new inv.0 h inv.2.2
+        (known.mint_initial.ensures.minted known.in_ok-mint_initial.is) ) )
+
+-- At the loop's end the iterator has nothing left, so those done are all of the argument's.
+pub token_of-returns-clause-made {𝓁} : token_of-returns-clause-made-goal {𝓁}
+token_of-returns-clause-made known token same =
+  let inv = known.loop-holding.invariant in
+  let none : known.loop-holding.holding-iterator ≡ [] =
+    grind only (known.next.ensures.value, known.in-None-next.is) in
+  let all : inv.0 ≡ known.args.arg.holdings = grind only (append-nil, inv.1, none) in
+  let it : known.loop-holding.token ≡ token = cc only (same) in
+  ( inv.2.0
+  , inv.2.1
+  , subst (λ t. MintedAll inv.2.0 t known.args.arg.holdings) it
+      (subst (λ d. MintedAll inv.2.0 known.loop-holding.token d) all inv.2.2) )
+
+-- ---- A query's reply
+
+-- The node that `nat` adds is the number, and the message is the encoder's for it.
+pub number_reply-returns {𝓁} : number_reply-returns-goal {𝓁}
+number_reply-returns known bytes same =
+  let made = known.encode.ensures.only bytes same in
+  let grown = known.nat-node.ensures.value in
+  let node : node_at known.borrow-nat.new known.nat-node.result ≡ Some (nat_value known.args.number) =
+    rw (grown.0, grown.1) (at_end known.new-values.result.nodes (nat_value known.args.number)) in
+  ( known.args.built.now.types
+  , known.borrow-nat.new
+  , known.nat-node.result
+  , node
+  , (made.0, made.1, made.2, made.4, made.5, made.6) )
+
+-- The node that `text` adds is a text of the bytes that it adds, and the message is the encoder's for it.
+pub text_reply-returns {𝓁} : text_reply-returns-goal {𝓁}
+text_reply-returns known bytes same =
+  let made = known.encode.ensures.only bytes same in
+  let grown = known.text-node.ensures.value in
+  let first = length known.new-values.result.bytes in
+  let node : node_at known.borrow-text.new known.text-node.result
+      ≡ Some (text_of first (length known.args.text.now)) =
+    rw (grown.0, grown.1) (at_end known.new-values.result.nodes (text_of first (length known.args.text.now))) in
+  let held : piece known.borrow-text.new.bytes first (length known.args.text.now) ≡ Some known.args.text.now =
+    rw grown.3 (piece-end known.new-values.result.bytes known.args.text.now) in
+  ( known.args.built.now.types
+  , known.borrow-text.new
+  , known.text-node.result
+  , first
+  , node
+  , held
+  , (made.0, made.1, made.2, made.4, made.5, made.6) )

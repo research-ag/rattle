@@ -12,7 +12,13 @@
 //! Every reject comes before the state changes; where the reply to a transfer can't be made, the state has changed,
 //! and the answer is a trap, which makes the Internet Computer undo the change.
 //!
-//! All of it is proved total. Only `transfer_at` has a contract yet (`../ledger_core/NOTES.md`, H1).
+//! All of it is proved total, and the state and the actions have contracts (`../ledger_core/NOTES.md`, H2). An
+//! install's token is the argument's token opened, then its initial balances minted in their order, each a request
+//! from the minting account that the core carried out at time 0 (`specs.Made`). A transfer that is rejected leaves
+//! the token as it was; one that gets a reply is the core's answer to a request of the message's caller, at the
+//! message's time (`specs.Answered`). The reply of a query for a text or a number is a Candid message of that text
+//! or number of the token (`specs.TextReply`, `specs.NumberReply`). Which argument's fields the request and the token
+//! have, and the bytes of the other replies, have no contract yet.
 
 #![total]
 
@@ -21,7 +27,7 @@ use candid::{Decoder, Error, Type, Types, Values, field, position};
 use host::Message;
 use ledger_core::{Ledger, Refused, Request, Rules};
 
-ghost { from Rattle.ledger_core.specs use request_of };
+ghost { from Rattle.ledger_core.specs use key_of, request_of };
 
 // ---- The interface
 
@@ -187,7 +193,9 @@ fn account_parts<'v>(types: &Types, account_type: Type, values: &'v Values, node
 }
 
 /// A copy of some bytes.
-fn owned(bytes: &[u8]) -> Vec<u8> {
+fn owned(bytes: &[u8]) -> Vec<u8>
+    ensures { result ≡ bytes.now }
+{
     let mut out = Vec::new();
     out.extend_from_bytes(bytes);
     out
@@ -202,7 +210,9 @@ fn owned_opt(bytes: Option<&[u8]>) -> Option<Vec<u8>> {
 }
 
 /// A copy of bytes that may be missing.
-fn copied_opt(bytes: &Option<Vec<u8>>) -> Option<Vec<u8>> {
+fn copied_opt(bytes: &Option<Vec<u8>>) -> Option<Vec<u8>>
+    ensures { result ≡ bytes.now }
+{
     match bytes {
         Some(bytes) => Some(owned(bytes.as_slice())),
         None => None,
@@ -327,7 +337,8 @@ fn init_arg(built: &Built, values: &Values, node: usize) -> Result<InitArg, &'st
 
 // ---- Install
 
-/// The token of these fields, with no balances, or `None` if the minting account has no key.
+/// The token of these fields, with no balances and no transactions, under this fee and the minting account's key, or
+/// `None` if the minting account has no key.
 fn open(
     name: Vec<u8>,
     symbol: Vec<u8>,
@@ -335,14 +346,25 @@ fn open(
     fee: u64,
     minter_owner: Vec<u8>,
     minter_subaccount: Option<Vec<u8>>,
-) -> Option<Token> {
+) -> Option<Token>
+    ensures none { result ≡ None → key_of minter_owner minter_subaccount ≡ None }
+    ensures some {
+        (token : _) → result ≡ Some token
+          → specs.Fresh name symbol decimals fee minter_owner minter_subaccount token
+    }
+{
     let minter = ledger_core::key_of(minter_owner.as_slice(), &minter_subaccount)?;
     Some(Token { name, symbol, decimals, minter_owner, minter_subaccount, core: Ledger::open(Rules { fee, minter }) })
 }
 
 /// Mints an initial balance: a transfer from the minting account without a time, at time 0, which the core judges
-/// like any other. Gives the text of why it can't.
-fn mint_initial(token: &mut Token, owner: Vec<u8>, subaccount: Option<Vec<u8>>, amount: u64) -> Result<(), &'static [u8]> {
+/// like any other. Gives the text of why it can't: the account has no key, or the core refuses the request.
+fn mint_initial(token: &mut Token, owner: Vec<u8>, subaccount: Option<Vec<u8>>, amount: u64) -> Result<(), &'static [u8]>
+    ensures minted { result ≡ Ok tt → specs.Minted token.old token.new (specs.holding owner subaccount amount) }
+    ensures refused {
+        (text : _) → result ≡ Err text → specs.Unminted token.old (specs.holding owner subaccount amount)
+    }
+{
     let request = Request::new(
         owned(token.minter_owner.as_slice()),
         copied_opt(&token.minter_subaccount),
@@ -364,8 +386,12 @@ fn mint_initial(token: &mut Token, owner: Vec<u8>, subaccount: Option<Vec<u8>>, 
     }
 }
 
-/// The token of an install argument's fields: opened, then each initial balance minted, in their order.
-fn token_of(arg: InitArg) -> Result<Token, &'static [u8]> {
+/// The token of an install argument's fields: opened, then each initial balance minted, in their order. It gives no
+/// token if the minting account has no key, or once an initial balance can't be minted.
+fn token_of(arg: InitArg) -> Result<Token, &'static [u8]>
+    ensures made { (token : _) → result ≡ Ok token → specs.Installed arg arg.holdings token }
+    ensures refused { (text : _) → result ≡ Err text → specs.Unmade arg }
+{
     let Some(mut token) = open(arg.name, arg.symbol, arg.decimals, arg.fee, arg.minter_owner, arg.minter_subaccount) else {
         return Err(b"init: a malformed minting_account");
     };
@@ -376,8 +402,11 @@ fn token_of(arg: InitArg) -> Result<Token, &'static [u8]> {
 }
 
 /// `canister_init`: the token of the install argument, or the text of why there is none. It stores nothing: the
-/// canister keeps the token if there is one, and traps with the text otherwise.
-pub fn install(argument: Vec<u8>) -> Result<Token, &'static [u8]> {
+/// canister keeps the token if there is one, and traps with the text otherwise. A token that it gives is that of some
+/// argument's fields, with all its initial balances minted.
+pub fn install(argument: Vec<u8>) -> Result<Token, &'static [u8]>
+    ensures { (token : _) → result ≡ Ok token → specs.Made token }
+{
     let built = interface();
     let mut values = Values::new();
     let node = match read_one(&built.types, built.init, argument, &mut values) {
@@ -389,23 +418,30 @@ pub fn install(argument: Vec<u8>) -> Result<Token, &'static [u8]> {
 
 // ---- Writing
 
-/// A query's answer: a reply of these bytes, or a reject with the text of why there are none.
-fn answer(reply: Result<Vec<u8>, Error>) -> Answer {
+/// A query's answer: a reply of these bytes, or a reject with the text of why there are none. Never a trap.
+fn answer(reply: Result<Vec<u8>, Error>) -> Answer
+    ensures replied { (bytes : _) → result ≡ types.Reply bytes → reply ≡ Ok bytes }
+    ensures never_traps { (text : _) → result ≢ types.Trap text }
+{
     match reply {
         Ok(bytes) => Answer::Reply(bytes),
         Err(error) => Answer::Reject(error.text()),
     }
 }
 
-/// The reply of a text.
-fn text_reply(built: &Built, text: &[u8]) -> Result<Vec<u8>, Error> {
+/// The reply of a text: a message whose one value is a text of these bytes.
+fn text_reply(built: &Built, text: &[u8]) -> Result<Vec<u8>, Error>
+    ensures { (bytes : _) → result ≡ Ok bytes → specs.TextReply text.now bytes }
+{
     let mut values = Values::new();
     let node = values.text(text);
     candid::encode(&built.types, &[Type::Text], &values, &[node])
 }
 
-/// The reply of a number of the type `ty`, which is `nat` or `nat8`.
-fn number_reply(built: &Built, ty: Type, number: u64) -> Result<Vec<u8>, Error> {
+/// The reply of a number of the type `ty`, which is `nat` or `nat8`: a message whose one value is this number.
+fn number_reply(built: &Built, ty: Type, number: u64) -> Result<Vec<u8>, Error>
+    ensures { (bytes : _) → result ≡ Ok bytes → specs.NumberReply ty number bytes }
+{
     let mut values = Values::new();
     let node = values.nat(number);
     candid::encode(&built.types, &[ty], &values, &[node])
@@ -574,7 +610,10 @@ fn transfer_reply(built: &Built, outcome: Result<u64, Refused>) -> Result<Vec<u8
 // ---- Queries
 
 /// `icrc1_name`: the token's name.
-pub fn icrc1_name(token: &Token, argument: Vec<u8>) -> Answer {
+pub fn icrc1_name(token: &Token, argument: Vec<u8>) -> Answer
+    ensures replied { (bytes : _) → result ≡ types.Reply bytes → specs.TextReply token.now.name bytes }
+    ensures never_traps { (text : _) → result ≢ types.Trap text }
+{
     let built = interface();
     if let Err(error) = read_none(&built.types, argument) {
         return Answer::Reject(error.text());
@@ -583,7 +622,10 @@ pub fn icrc1_name(token: &Token, argument: Vec<u8>) -> Answer {
 }
 
 /// `icrc1_symbol`: the token's symbol.
-pub fn icrc1_symbol(token: &Token, argument: Vec<u8>) -> Answer {
+pub fn icrc1_symbol(token: &Token, argument: Vec<u8>) -> Answer
+    ensures replied { (bytes : _) → result ≡ types.Reply bytes → specs.TextReply token.now.symbol bytes }
+    ensures never_traps { (text : _) → result ≢ types.Trap text }
+{
     let built = interface();
     if let Err(error) = read_none(&built.types, argument) {
         return Answer::Reject(error.text());
@@ -592,7 +634,12 @@ pub fn icrc1_symbol(token: &Token, argument: Vec<u8>) -> Answer {
 }
 
 /// `icrc1_decimals`: the token's decimals.
-pub fn icrc1_decimals(token: &Token, argument: Vec<u8>) -> Answer {
+pub fn icrc1_decimals(token: &Token, argument: Vec<u8>) -> Answer
+    ensures replied {
+        (bytes : _) → result ≡ types.Reply bytes → specs.NumberReply specs.nat8_type token.now.decimals bytes
+    }
+    ensures never_traps { (text : _) → result ≢ types.Trap text }
+{
     let built = interface();
     if let Err(error) = read_none(&built.types, argument) {
         return Answer::Reject(error.text());
@@ -601,7 +648,12 @@ pub fn icrc1_decimals(token: &Token, argument: Vec<u8>) -> Answer {
 }
 
 /// `icrc1_fee`: the fee of a transfer.
-pub fn icrc1_fee(token: &Token, argument: Vec<u8>) -> Answer {
+pub fn icrc1_fee(token: &Token, argument: Vec<u8>) -> Answer
+    ensures replied {
+        (bytes : _) → result ≡ types.Reply bytes → specs.NumberReply specs.nat_type token.now.core.book.rules.fee bytes
+    }
+    ensures never_traps { (text : _) → result ≢ types.Trap text }
+{
     let built = interface();
     if let Err(error) = read_none(&built.types, argument) {
         return Answer::Reject(error.text());
@@ -610,7 +662,12 @@ pub fn icrc1_fee(token: &Token, argument: Vec<u8>) -> Answer {
 }
 
 /// `icrc1_total_supply`: the supply.
-pub fn icrc1_total_supply(token: &Token, argument: Vec<u8>) -> Answer {
+pub fn icrc1_total_supply(token: &Token, argument: Vec<u8>) -> Answer
+    ensures replied {
+        (bytes : _) → result ≡ types.Reply bytes → specs.NumberReply specs.nat_type token.now.core.book.supply bytes
+    }
+    ensures never_traps { (text : _) → result ≢ types.Trap text }
+{
     let built = interface();
     if let Err(error) = read_none(&built.types, argument) {
         return Answer::Reject(error.text());
@@ -619,7 +676,9 @@ pub fn icrc1_total_supply(token: &Token, argument: Vec<u8>) -> Answer {
 }
 
 /// `icrc1_minting_account`: the minting account's owner and subaccount, as the core gives them back from its key.
-pub fn icrc1_minting_account(token: &Token, argument: Vec<u8>) -> Answer {
+pub fn icrc1_minting_account(token: &Token, argument: Vec<u8>) -> Answer
+    ensures never_traps { (text : _) → result ≢ types.Trap text }
+{
     let built = interface();
     if let Err(error) = read_none(&built.types, argument) {
         return Answer::Reject(error.text());
@@ -629,7 +688,9 @@ pub fn icrc1_minting_account(token: &Token, argument: Vec<u8>) -> Answer {
 }
 
 /// `icrc1_metadata`: the name, the symbol, the decimals and the fee, each under its name.
-pub fn icrc1_metadata(token: &Token, argument: Vec<u8>) -> Answer {
+pub fn icrc1_metadata(token: &Token, argument: Vec<u8>) -> Answer
+    ensures never_traps { (text : _) → result ≢ types.Trap text }
+{
     let built = interface();
     if let Err(error) = read_none(&built.types, argument) {
         return Answer::Reject(error.text());
@@ -639,7 +700,9 @@ pub fn icrc1_metadata(token: &Token, argument: Vec<u8>) -> Answer {
 }
 
 /// `icrc1_supported_standards`: ICRC-1. It reads nothing of the state.
-pub fn icrc1_supported_standards(argument: Vec<u8>) -> Answer {
+pub fn icrc1_supported_standards(argument: Vec<u8>) -> Answer
+    ensures never_traps { (text : _) → result ≢ types.Trap text }
+{
     let built = interface();
     if let Err(error) = read_none(&built.types, argument) {
         return Answer::Reject(error.text());
@@ -648,7 +711,10 @@ pub fn icrc1_supported_standards(argument: Vec<u8>) -> Answer {
 }
 
 /// `icrc1_balance_of`: the balance of the argument's account.
-pub fn icrc1_balance_of(token: &Token, argument: Vec<u8>) -> Answer {
+pub fn icrc1_balance_of(token: &Token, argument: Vec<u8>) -> Answer
+    ensures replied { (bytes : _) → result ≡ types.Reply bytes → specs.BalanceReply token.now bytes }
+    ensures never_traps { (text : _) → result ≢ types.Trap text }
+{
     let built = interface();
     let mut values = Values::new();
     let node = match read_one(&built.types, built.account, argument, &mut values) {
@@ -691,8 +757,16 @@ pub fn transfer_at(
 }
 
 /// `icrc1_transfer`: the transfer of the argument's fields from the message's caller, at the message's time. The
-/// core takes the caller and the time from the message as the host gave it, and makes both keys from the fields.
-pub fn icrc1_transfer(token: &mut Token, message: Message, argument: Vec<u8>) -> Answer {
+/// core takes the caller and the time from the message as the host gave it, and makes both keys from the fields. A
+/// reject leaves the token as it was. A reply means that the core answered the request of this caller with some
+/// argument's fields at this time, and that nothing else of the token changed. A trap says nothing of the token, as
+/// the Internet Computer doesn't keep it.
+pub fn icrc1_transfer(token: &mut Token, message: Message, argument: Vec<u8>) -> Answer
+    ensures rejected { (text : _) → result ≡ types.Reject text → token.new ≡ token.old }
+    ensures replied {
+        (bytes : _) → result ≡ types.Reply bytes → specs.Answered token.old token.new message.caller message.time
+    }
+{
     let built = interface();
     let mut values = Values::new();
     let node = match read_one(&built.types, built.transfer_arg, argument, &mut values) {
