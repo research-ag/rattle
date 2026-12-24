@@ -11,8 +11,8 @@ from native.Decide use dec_lt
 from native.List use drop, get_elem?, take
 from Rattle.candid.specs use Ids, Increasing, Readable, counts, field_at, header_bytes, header_parts, laid, rising, width
 from Rattle.candid.types use Entry, Error, Field, Types, «Type»
-from Rattle.candid.crate.proofs.Header use get-some, some-inj
-from Rattle.candid.crate.proofs.Tables use field_at-of-get
+from Rattle.candid.specs.Lemmas.Header use get-some, some-inj
+from Rattle.candid.specs.Lemmas.Tables use field_at-of-get
 
 pub and-split : (a b : Bool) → a && b ≡ true → (a ≡ true) × (b ≡ true)
 and-split true b h = (refl, h)
@@ -124,6 +124,7 @@ pub laid-tail : (types : Types) (e : Entry) (es : List Entry) (next : ℕ) → l
   → laid types es (next + width e) ≡ true
 laid-tail types (Entry.Opt i) es next h = let z : next + 0 ≡ next = omega in rw z h
 laid-tail types (Entry.Vec i) es next h = let z : next + 0 ≡ next = omega in rw z h
+laid-tail types (Entry.Foreign k) es next h = let z : next + 0 ≡ next = omega in rw z h
 laid-tail types (Entry.Record f c) es next h = (laid-open types (Entry.Record f c) es next f c (inl refl) h).2
 laid-tail types (Entry.Variant f c) es next h = (laid-open types (Entry.Variant f c) es next f c (inr refl) h).2
 
@@ -179,6 +180,9 @@ laid-from types (e ∷ es) next each total =
         let z : next + 0 ≡ next = omega in
         rw q (rw (q, z) at rest)
     go (Entry.Vec i) q rest =
+        let z : next + 0 ≡ next = omega in
+        rw q (rw (q, z) at rest)
+    go (Entry.Foreign i) q rest =
         let z : next + 0 ≡ next = omega in
         rw q (rw (q, z) at rest)
     go (Entry.Record f c) q rest = fielded f c (inl q) (ap width q) rest

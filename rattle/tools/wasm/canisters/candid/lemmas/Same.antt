@@ -14,8 +14,8 @@ from native.List use get_elem?, set
 from native.Nat use add-mul-mod_self_left, mod-add-div, mod-eq_of_lt, mod-lt, pow-add
 from native.Bits use two-pow-pos
 from RattleIntegers.Integer use floor_div, modulo, negsuc, pos, ℤ
-from Rattle.candid.crate.proofs.Leb use sleb-neg-large, sleb-neg-small, sleb-pos-large, sleb-pos-small, uleb-large, uleb-small
-from Rattle.candid.crate.proofs.Tables use Matches, enc-absent, enc-blob, enc-list, enc-present, enc-principal,
+from Rattle.candid.specs.Lemmas.Leb use sleb-neg-large, sleb-neg-small, sleb-pos-large, sleb-pos-small, uleb-large, uleb-small
+from Rattle.candid.specs.Lemmas.Tables use Matches, enc-absent, enc-blob, enc-list, enc-present, enc-principal,
     enc-record, enc-text, enc-variant, enc_items-step, enc_items-zero, enc_rest-step, enc_rest-zero, get-lt, get-set-other, get-set-same, join-some, ltb-lt, matches, matches-opt, prim-Int16-inv,
     prim-Int32-inv, prim-Int64-inv, prim-Int8-inv, prim-Nat16-inv, prim-Nat32-inv, prim-Nat64-inv, prim-Nat8-inv,
     prim-back, prim-bool-inv, prim-int-inv, prim-nat-inv, prim-null-inv
@@ -530,6 +530,7 @@ parts-same : (ea eb : «Type» → ℕ → Option (List ℕ × ℕ)) (rel : «Ty
   → enc_value ea types a n sh (Some v) ≡ Some (x, c) → enc_value eb types b m sh (Some w) ≡ Some (y, d)
   → x ++ r ≡ y ++ s → (r ≡ s) × SameParts rel types a (Some v) b (Some w) sh
 parts-same ea eb rel ih types a b n m (Err e) v w x y r s c d nv nw hx hy h = absurd (cc hx)
+parts-same ea eb rel ih types a b n m (Ok (Shape.Foreign kind)) v w x y r s c d nv nw hx hy h = absurd (cc hx)
 parts-same ea eb rel ih types a b n m (Ok (Shape.Primitive «Type».Principal)) v w x y r s c d nv nw hx hy h =
     let u = principal-inv ea types a n v x c hx in
     let z = principal-inv eb types b m w y d hy in

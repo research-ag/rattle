@@ -17,7 +17,7 @@ from RattleIntegers.Integer use floor_div, modulo, negsuc, pos, ℤ
 from Rattle.candid.specs use fits64, sleb
 from Rattle.core.specs.Numbers.Int use signed
 from native.Nat use div-eq_of_lt
-from Rattle.candid.crate.proofs.Leb use div-seven, drop-cons, or-add, sleb-neg-large, sleb-neg-small, sleb-pos-large,
+from Rattle.candid.specs.Lemmas.Leb use div-seven, drop-cons, or-add, sleb-neg-large, sleb-neg-small, sleb-pos-large,
     sleb-pos-small
 
 -- Whether `sleb` of a number is one byte: from -64 to 63.

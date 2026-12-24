@@ -6,7 +6,7 @@
 
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use List, None, Option, Some, [], length, refl, ℕ, ◌+◌, ◌++◌, ◌≡◌, ◌∷◌, ◌≤◌, ◌-◌, ◌<◌, ◌⊎◌, inl, inr
-from Rattle.candid.crate.proofs.Sleb use bool-cases, length-sleb-last, length-sleb-more, small
+from Rattle.candid.specs.Lemmas.Sleb use bool-cases, length-sleb-last, length-sleb-more, small
 from RattleIntegers.Integer use negsuc, pos, ℤ
 from std.Path use ap, subst, sym, ◌∙◌
 from native.List use drop, drop-drop, drop_left, get_elem?, get_or, length-append, length-drop, take
@@ -14,7 +14,7 @@ from std.List use append-nil, append_assoc
 from Rattle.candid.specs use args_from, cat, code_bytes, codes_from, enc, entries_from, entry_bytes, fields_from, header_parts, join, magic,
     sleb, type_code, uleb, counts, fits64, header_tail, width, Grows
 from Rattle.candid.types use Entry, Field, Types, Values, «Type»
-from Rattle.candid.crate.proofs.Tables use enc-grows, get-append, join-some, uleb-nonempty
+from Rattle.candid.specs.Lemmas.Tables use enc-grows, get-append, join-some, uleb-nonempty
 
 pub some-inj : {A : Type 0} (a b : A) → Some a ≡ Some b → a ≡ b
 some-inj a b h = ap (λ o. elim o [ None ↦ a | Some z ↦ z ]) h
@@ -173,12 +173,14 @@ opcode_of (Entry.Opt _) = negsuc 17
 opcode_of (Entry.Vec _) = negsuc 18
 opcode_of (Entry.Record _ _) = negsuc 19
 opcode_of (Entry.Variant _ _) = negsuc 20
+opcode_of (Entry.Foreign _) = negsuc 21
 
 pub opcode-fits : (e : Entry) → fits64 (opcode_of e)
 opcode-fits (Entry.Opt _) = omega
 opcode-fits (Entry.Vec _) = omega
 opcode-fits (Entry.Record _ _) = omega
 opcode-fits (Entry.Variant _ _) = omega
+opcode-fits (Entry.Foreign _) = omega
 
 pub entry-opcode : (types : Types) (e : Entry) (p : List ℕ) → entry_bytes types e ≡ Some p
   → (x : List ℕ) × (p ≡ sleb (opcode_of e) ++ x)
@@ -186,6 +188,7 @@ entry-opcode types (Entry.Opt i) p h = let r = entry-inner types (negsuc 17) i p
 entry-opcode types (Entry.Vec i) p h = let r = entry-inner types (negsuc 18) i p h in (sleb r.0, r.2)
 entry-opcode types (Entry.Record f c) p h =
     let r = entry-fields types (negsuc 19) f c p h in (uleb c ++ r.0, r.2 ∙ append_assoc (sleb (negsuc 19)) (uleb c) r.0)
+entry-opcode types (Entry.Foreign k) p h = absurd (grind (h))
 entry-opcode types (Entry.Variant f c) p h =
     let r = entry-fields types (negsuc 20) f c p h in (uleb c ++ r.0, r.2 ∙ append_assoc (sleb (negsuc 20)) (uleb c) r.0)
 
@@ -194,32 +197,37 @@ opcode-opt (Entry.Opt i) h = (i, refl)
 opcode-opt (Entry.Vec i) h = absurd (omega (ap nat-of h))
 opcode-opt (Entry.Record f c) h = absurd (omega (ap nat-of h))
 opcode-opt (Entry.Variant f c) h = absurd (omega (ap nat-of h))
+opcode-opt (Entry.Foreign k) h = absurd (omega (ap nat-of h))
 
 pub opcode-vec : (e : Entry) → opcode_of e ≡ negsuc 18 → (i : «Type») × (e ≡ Entry.Vec i)
 opcode-vec (Entry.Opt i) h = absurd (omega (ap nat-of h))
 opcode-vec (Entry.Vec i) h = (i, refl)
 opcode-vec (Entry.Record f c) h = absurd (omega (ap nat-of h))
 opcode-vec (Entry.Variant f c) h = absurd (omega (ap nat-of h))
+opcode-vec (Entry.Foreign k) h = absurd (omega (ap nat-of h))
 
 pub opcode-record : (e : Entry) → opcode_of e ≡ negsuc 19 → (f : ℕ) × (c : ℕ) × (e ≡ Entry.Record f c)
 opcode-record (Entry.Opt i) h = absurd (omega (ap nat-of h))
 opcode-record (Entry.Vec i) h = absurd (omega (ap nat-of h))
 opcode-record (Entry.Record f c) h = (f, c, refl)
 opcode-record (Entry.Variant f c) h = absurd (omega (ap nat-of h))
+opcode-record (Entry.Foreign k) h = absurd (omega (ap nat-of h))
 
 pub opcode-variant : (e : Entry) → opcode_of e ≡ negsuc 20 → (f : ℕ) × (c : ℕ) × (e ≡ Entry.Variant f c)
 opcode-variant (Entry.Opt i) h = absurd (omega (ap nat-of h))
 opcode-variant (Entry.Vec i) h = absurd (omega (ap nat-of h))
 opcode-variant (Entry.Record f c) h = absurd (omega (ap nat-of h))
 opcode-variant (Entry.Variant f c) h = (f, c, refl)
+opcode-variant (Entry.Foreign k) h = absurd (omega (ap nat-of h))
 
 -- Every opcode is one of the four.
-pub opcode-cases : (e : Entry)
+pub opcode-cases : (types : Types) (e : Entry) (p : List ℕ) → entry_bytes types e ≡ Some p
   → (opcode_of e ≡ negsuc 17) ⊎ ((opcode_of e ≡ negsuc 18) ⊎ ((opcode_of e ≡ negsuc 19) ⊎ (opcode_of e ≡ negsuc 20)))
-opcode-cases (Entry.Opt _) = inl refl
-opcode-cases (Entry.Vec _) = inr (inl refl)
-opcode-cases (Entry.Record _ _) = inr (inr (inl refl))
-opcode-cases (Entry.Variant _ _) = inr (inr (inr refl))
+opcode-cases types (Entry.Opt _) p h = inl refl
+opcode-cases types (Entry.Vec _) p h = inr (inl refl)
+opcode-cases types (Entry.Record _ _) p h = inr (inr (inl refl))
+opcode-cases types (Entry.Variant _ _) p h = inr (inr (inr refl))
+opcode-cases types (Entry.Foreign k) p h = absurd (grind (h))
 
 pub counts-append : (a b : List Entry) → counts (a ++ b) ≡ counts a + counts b
 counts-append [] b = omega
