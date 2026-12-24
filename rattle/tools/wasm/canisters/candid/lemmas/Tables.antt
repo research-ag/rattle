@@ -716,6 +716,10 @@ pub grows-node : (a b : Values) (v : Value) → b.nodes ≡ a.nodes ++ (v ∷ []
   → Grows a b
 grows-node a b v p q r = ((v ∷ [], p), ([], q ∙ sym (append-nil a.items)), ([], r ∙ sym (append-nil a.bytes)))
 
+pub grows-items : (a b : Values) (v : Value) (items : List ℕ) → b.nodes ≡ a.nodes ++ (v ∷ []) → b.items ≡ a.items ++ items → b.bytes ≡ a.bytes
+  → Grows a b
+grows-items a b v items p q r = ((v ∷ [], p), (items, q), ([], r ∙ sym (append-nil a.bytes)))
+
 pub node-last : (a b : Values) (v : Value) → b.nodes ≡ a.nodes ++ (v ∷ []) → node_at b (length a.nodes) ≡ Some v
 node-last a b v p = rw p (get-last a.nodes v)
 

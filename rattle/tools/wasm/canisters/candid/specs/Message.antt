@@ -17,8 +17,9 @@ from Rattle.candid.specs.Basics use bytes_of, count_of, field_at, item_of, node_
 -- ---- Values as trees
 
 -- A value as it was sent, or as the receiver gets it. The numbers of all sizes are `Nat` and `Int`, as in `Values`. A
--- record's or a variant's fields go by their places in its type, not by their ids. `Float` keeps the bytes; `Func` and
--- `Future` are values that no receiver can expect, so what they hold is left out.
+-- record's or a variant's fields go by their places in its type, not by their ids. `Blob` is a list of `nat8` as a receiver
+-- of a `vec nat8` gets it, also an empty one; as it was sent it is a `Vec`. `Float` keeps the bytes; `Func` and `Future` are
+-- values that no receiver can expect, so what they hold is left out.
 mutual
   pub data Tree : Type 0 where
     Null : Tree
@@ -32,6 +33,7 @@ mutual
     Absent : Tree
     Present : Tree → Tree
     Vec : Trees → Tree
+    Blob : List ℕ → Tree
     Record : Trees → Tree
     Variant : ℕ → Tree → Tree
     Service : List ℕ → Tree
@@ -393,6 +395,20 @@ fit_items c Trees.End = Fit.Fits Trees.End
 fit_items c (Trees.More v vs) =
     fit_then (c v) (λ w. fit_then (fit_items c vs) (λ ws. Fit.Fits (Trees.More w ws)))
 
+-- The bytes that a list of `nat8` holds.
+abbrev pub byte_items : Trees → Option (List ℕ)
+byte_items Trees.End = Some []
+byte_items (Trees.More (Tree.Nat b) vs) = and_then (byte_items vs) (λ bs. Some (b ∷ bs))
+byte_items (Trees.More v vs) = None
+
+-- A list whose items fit, as a receiver of a `vec` of `want` gets it. Items that fit `nat8` are all bytes.
+abbrev pub as_blob : Option (List ℕ) → Fit Tree
+as_blob (Some p) = Fit.Fits (Tree.Blob p)
+as_blob None = Fit.Misfit
+
+abbrev pub as_list : «Type» → Trees → Fit Tree
+as_list want ws = cond (eqb (rank want) (rank «Type».Nat8)) (as_blob (byte_items ws)) (Fit.Fits (Tree.Vec ws))
+
 -- One expected field: the value sent for it, at its type there, or what stands for a missing one.
 abbrev pub fit_field : («Type» → «Type» → Tree → Fit Tree) → (sent types : Types) → (have have_count : ℕ) → Trees → Field → Fit Tree
 fit_field c sent types have have_count vs f = elim (find_id sent have 0 have_count f.id) [
@@ -447,7 +463,7 @@ fit_shape c sent types (Ok (Shape.Primitive have)) t (Ok (Shape.Primitive want))
 fit_shape c sent types (Ok (Shape.Foreign KindService)) t (Ok (Shape.Primitive «Type».Principal)) (Tree.Service p) =
     Fit.Fits (Tree.Principal p)
 fit_shape c sent types (Ok (Shape.Vec have)) t (Ok (Shape.Vec want)) (Tree.Vec vs) =
-    fit_then (fit_items (c have want) vs) (λ ws. Fit.Fits (Tree.Vec ws))
+    fit_then (fit_items (c have want) vs) (as_list want)
 fit_shape c sent types (Ok (Shape.Record have have_count)) t (Ok (Shape.Record first count)) (Tree.Record vs) =
     fit_then (fit_fields c sent types have have_count vs first 0 count) (λ ws. Fit.Fits (Tree.Record ws))
 fit_shape c sent types (Ok (Shape.Variant have have_count)) t (Ok (Shape.Variant first count)) (Tree.Variant case v) =
@@ -474,15 +490,19 @@ abbrev pub received : ℕ → List ℕ → Types → List «Type» → Option Tr
 received fuel bs types expected = and_then (read_message fuel bs) (λ m.
     elim (fit_args fuel m.0 types m.1 m.2 expected) [ Fit.Fits ws ↦ Some ws | _ ↦ None ])
 
+abbrev pub kept : Fit Trees → Option Trees
+kept (Fit.Fits ws) = Some ws
+kept _ = None
+
+-- The same from the arguments on, for `Decoder::arguments`: `ts` are the types that they were sent as. With the header
+-- before them this is `received` (`received-taken` in `lemmas/Taking.antt`).
+abbrev pub taken : ℕ → (sent types : Types) → List «Type» → List «Type» → List ℕ → Option Trees
+taken fuel sent types ts us bs = and_then (read_args fuel sent ts bs) (λ vs.
+    provided (eqb (length vs.1) 0) (kept (fit_args fuel sent types ts vs.0 us)))
+
 -- ---- What the decoder gives
 
--- The bytes that a list of `nat8` holds.
-abbrev pub byte_items : Trees → Option (List ℕ)
-byte_items Trees.End = Some []
-byte_items (Trees.More (Tree.Nat b) vs) = and_then (byte_items vs) (λ bs. Some (b ∷ bs))
-byte_items (Trees.More v vs) = None
-
--- A node of `values` holds a tree that a receiver can get. A list of `nat8` may be a blob.
+-- A node of `values` holds a tree that a receiver can get. A `vec nat8` is a blob, and no other list is one.
 abbrev mutual
   pub Holds : Values → ℕ → Tree → Type 0
   Holds values node Tree.Null = node_at values node ≡ Some Value.Null
@@ -500,9 +520,10 @@ abbrev mutual
   Holds values node (Tree.Present v) =
       (inner : ℕ) × (node_at values node ≡ Some (Value.Present inner)) × Holds values inner v
   Holds values node (Tree.Vec vs) =
-      ((first : ℕ) × (count : ℕ) × (p : List ℕ) × (node_at values node ≡ Some (Value.Blob first count))
-        × (bytes_of values (node_at values node) ≡ Some p) × (byte_items vs ≡ Some p))
-      ⊎ ((first : ℕ) × (count : ℕ) × (node_at values node ≡ Some (Value.List first count)) × HoldsItems values node 0 vs)
+      (first : ℕ) × (count : ℕ) × (node_at values node ≡ Some (Value.List first count)) × HoldsItems values node 0 vs
+  Holds values node (Tree.Blob p) =
+      (first : ℕ) × (count : ℕ) × (node_at values node ≡ Some (Value.Blob first count))
+      × (bytes_of values (node_at values node) ≡ Some p)
   Holds values node (Tree.Record vs) =
       (first : ℕ) × (count : ℕ) × (node_at values node ≡ Some (Value.Record first count)) × HoldsItems values node 0 vs
   Holds values node (Tree.Variant case v) =
@@ -552,13 +573,23 @@ Reads (Ok b) r P rest = (a : _) × (r ≡ Some (a, rest)) × P b a
 Reads (Err e) r P rest = (soft e ≡ false) × ((r ≡ None) ⊎ (limit e ≡ true))
 
 -- A function gives a node that holds what `r` reads, fitted by `fitted`, with `rest` left; or an error, where `r` reads
--- nothing, or the decoder is at a limit, or the value doesn't fit: a `soft` error if it is a misfit, and only then.
+-- nothing, or the decoder is at a limit, or the value is a misfit. The last is a `soft` error.
 abbrev pub Gives : Result ℕ Error → Read Tree → (Tree → Fit Tree) → Values → List ℕ → Type 0
 Gives (Ok n) r fitted values rest =
     (v : Tree) × (w : Tree) × (r ≡ Some (v, rest)) × (fitted v ≡ Fit.Fits w) × Holds values n w
 Gives (Err e) r fitted values rest =
-    (r ≡ None) ⊎ ((limit e ≡ true) ⊎ ((v : Tree) × (after : List ℕ) × (r ≡ Some (v, after))
-      × (fitted v ≡ cond (soft e) Fit.Misfit Fit.Undefined)))
+    (r ≡ None) ⊎ ((limit e ≡ true) ⊎ ((soft e ≡ true) × (v : Tree) × (after : List ℕ) × (r ≡ Some (v, after))
+      × (fitted v ≡ Fit.Misfit)))
+
+-- A node stands for a missing field or argument; or a `soft` error, if it may not be missing.
+abbrev pub Stands : Result ℕ Error → Fit Tree → Values → Type 0
+Stands (Ok n) o values = (w : Tree) × (o ≡ Fit.Fits w) × Holds values n w
+Stands (Err e) o values = ((soft e ≡ true) × (o ≡ Fit.Misfit)) ⊎ (o ≡ Fit.Undefined)
+
+-- The nodes hold the trees of `o`; or an error, where `o` has none or the decoder is at a limit.
+abbrev pub Takes : Result (List ℕ) Error → Option Trees → Values → Type 0
+Takes (Ok ns) o values = (ws : Trees) × (o ≡ Some ws) × HoldsAll values ns ws
+Takes (Err e) o values = (o ≡ None) ⊎ (limit e ≡ true)
 
 -- A function skips what `r` reads, with `rest` left; or gives an error, where `r` reads nothing or the decoder is at a
 -- limit. The error may be `soft` where `r` reads nothing, as for a value of type `empty`.

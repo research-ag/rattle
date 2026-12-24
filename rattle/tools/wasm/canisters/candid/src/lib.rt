@@ -211,6 +211,7 @@ impl Types {
               × (self.new.entries ≡ self.old.entries ++ [ specs.opt_entry inner ]) × (self.new.fields ≡ self.old.fields)
               × (specs.Tabled self.old → specs.Tabled self.new)
         }
+        ensures closed { specs.Closed self.old → specs.Known self.new inner → specs.Closed self.new }
     {
         self.add(Entry::Opt(inner))
     }
@@ -221,6 +222,7 @@ impl Types {
               × (self.new.entries ≡ self.old.entries ++ [ specs.vec_entry inner ]) × (self.new.fields ≡ self.old.fields)
               × (specs.Tabled self.old → specs.Tabled self.new)
         }
+        ensures closed { specs.Closed self.old → specs.Known self.new inner → specs.Closed self.new }
     {
         self.add(Entry::Vec(inner))
     }
@@ -232,6 +234,7 @@ impl Types {
               × (self.new.entries ≡ self.old.entries ++ [ specs.blob_entry ]) × (self.new.fields ≡ self.old.fields)
               × (specs.Tabled self.old → specs.Tabled self.new)
         }
+        ensures closed { specs.Closed self.old → specs.Closed self.new }
     {
         self.add(Entry::Vec(Type::Nat8))
     }
@@ -287,6 +290,9 @@ impl Types {
               × (specs.Distinct fields.now 0 → specs.Tabled self.old → specs.Tabled self.new)
               × (drop (length self.old.fields) self.new.fields ≡ specs.sorted fields.now)
         }
+        ensures closed {
+            specs.Closed self.old → specs.KnownFields self.new fields.now → specs.Closed self.new
+        }
     {
         let first = self.add_fields(fields);
         self.add(Entry::Record(first, fields.len()))
@@ -302,6 +308,9 @@ impl Types {
               × (specs.Distinct fields.now 0 → specs.Tabled self.old → specs.Tabled self.new)
               × (drop (length self.old.fields) self.new.fields ≡ specs.sorted fields.now)
         }
+        ensures closed {
+            specs.Closed self.old → specs.KnownFields self.new fields.now → specs.Closed self.new
+        }
     {
         let first = self.add_fields(fields);
         self.add(Entry::Variant(first, fields.len()))
@@ -313,6 +322,7 @@ impl Types {
             (k : ℕ) (f : _) → k < count → specs.Increasing self.now first count
               → specs.field_at self.now first k ≡ Ok f → id ≡ f.id → result ≡ Some k
         }
+        ensures agrees { result ≡ specs.message.find_id self.now first 0 count id }
     {
         let mut k = 0;
         while k < count {
@@ -772,12 +782,21 @@ impl Values {
         }
     }
 
-    fn size(&self) -> (usize, usize, usize) {
+    fn size(&self) -> (usize, usize, usize)
+        ensures {
+            (result.0 ≡ length self.now.nodes) × (result.1 ≡ length self.now.items) × (result.2 ≡ length self.now.bytes)
+        }
+    {
         (self.nodes.len(), self.items.len(), self.bytes.len())
     }
 
     /// Forgets what was added since `size` was read.
-    fn cut(&mut self, size: (usize, usize, usize)) {
+    fn cut(&mut self, size: (usize, usize, usize))
+        ensures {
+            (self.new.nodes ≡ take size.0 self.old.nodes) × (self.new.items ≡ take size.1 self.old.items)
+              × (self.new.bytes ≡ take size.2 self.old.bytes)
+        }
+    {
         let (nodes, items, bytes) = size;
         self.nodes.truncate(nodes);
         self.items.truncate(items);
@@ -932,6 +951,7 @@ impl Decoder {
               (λ d a. (a.0 ≡ d.wire) × (a.1 ≡ d.arguments) × (d.input ≡ input) × (d.at ≤ length input))
               (elim result [ Ok d ↦ drop d.at input | Err _ ↦ [] ])
         }
+        ensures formed { (d : _) → result ≡ Ok d → specs.WellFormed d.wire }
     {
         let budget = if input.len() > (usize::MAX - SPARE_VALUES) / VALUES_PER_BYTE {
             usize::MAX
@@ -1438,6 +1458,14 @@ impl Decoder {
               → self.old.at ≤ length self.old.input → drop self.old.at self.old.input ≡ bs → cost ≤ self.old.budget
               → (ns : List ℕ) × (result ≡ Ok ns) × specs.ArgsSame types.now expected.now vs nodes0 values.new ns
         }
+        ensures gives {
+            (fuel : ℕ) → 65 < fuel → specs.WellFormed self.old.wire → specs.Sound types.now
+              → specs.KnownTypes types.now expected.now
+              → self.old.at ≤ length self.old.input
+              → specs.message.Takes result
+                  (specs.message.taken fuel self.old.wire types.now self.old.arguments expected.now (drop self.old.at self.old.input))
+                  values.new
+        }
     {
         let mut nodes = Vec::new();
         let mut k = 0;
@@ -1488,6 +1516,19 @@ impl Decoder {
         ensures float {
             (t : _) → specs.shape types.now want ≡ specs.primitive_shape t → specs.is_float t ≡ true → specs.Refused result
         }
+        ensures gives {
+            (r f : ℕ) → 65 < r + depth → 65 < f + depth → specs.WellFormed self.old.wire → specs.Sound types.now
+              → specs.Known types.now want → self.old.at ≤ length self.old.input
+              → specs.message.Gives result
+                  (specs.message.read_value r self.old.wire wire (drop self.old.at self.old.input))
+                  (specs.message.fit f self.old.wire types.now wire want) values.new (drop self.new.at self.new.input)
+        }
+        ensures keeps {
+            (self.new.input ≡ self.old.input) × (self.new.wire ≡ self.old.wire) × (self.new.arguments ≡ self.old.arguments)
+        }
+        ensures within { self.old.at ≤ length self.old.input → self.new.at ≤ length self.new.input }
+        ensures grew { specs.Grows values.old values.new }
+        ensures small { (n : ℕ) → result ≡ Ok n → n < 18446744073709551615 }
     {
         if depth > MAX_DEPTH {
             return Err(Error::TooDeep);
@@ -1612,6 +1653,21 @@ impl Decoder {
                 × (self.old.budget + 1 ≤ self.new.budget + cost) × (self.new.budget ≤ self.old.budget)
                 × specs.Grows values.old values.new
         }
+        ensures gives {
+            (r f : ℕ) → 64 < r + depth → 64 < f + depth → specs.WellFormed self.old.wire → specs.Sound types.now
+              → specs.Known types.now inner → self.old.at ≤ length self.old.input
+              → specs.shape self.old.wire wire ≡ Ok wire_shape
+              → specs.message.Gives result
+                  (specs.message.read_value (r + 1) self.old.wire wire (drop self.old.at self.old.input))
+                  (specs.message.fit_opt (specs.message.fit f self.old.wire types.now) (Ok wire_shape) wire inner)
+                  values.new (drop self.new.at self.new.input)
+        }
+        ensures keeps {
+            (self.new.input ≡ self.old.input) × (self.new.wire ≡ self.old.wire) × (self.new.arguments ≡ self.old.arguments)
+        }
+        ensures within { self.old.at ≤ length self.old.input → self.new.at ≤ length self.new.input }
+        ensures grew { specs.Grows values.old values.new }
+        ensures small { (n : ℕ) → result ≡ Ok n → n < 18446744073709551615 }
     {
         match wire_shape {
             Shape::Primitive(Type::Null) | Shape::Primitive(Type::Reserved) => Ok(values.add(Value::Absent)),
@@ -1648,6 +1704,20 @@ impl Decoder {
                 × (self.old.budget ≤ self.new.budget + cost) × (self.new.budget ≤ self.old.budget)
                 × specs.Grows values.old values.new
         }
+        ensures gives {
+            (r f : ℕ) → 64 < r + depth → 64 < f + depth → specs.WellFormed self.old.wire → specs.Sound types.now
+              → specs.Known types.now inner → self.old.at ≤ length self.old.input
+              → specs.message.Gives result
+                  (specs.message.read_value r self.old.wire wire (drop self.old.at self.old.input))
+                  (λ v. specs.message.optional (specs.message.fit f self.old.wire types.now wire inner v))
+                  values.new (drop self.new.at self.new.input)
+        }
+        ensures keeps {
+            (self.new.input ≡ self.old.input) × (self.new.wire ≡ self.old.wire) × (self.new.arguments ≡ self.old.arguments)
+        }
+        ensures within { self.old.at ≤ length self.old.input → self.new.at ≤ length self.new.input }
+        ensures grew { specs.Grows values.old values.new }
+        ensures small { (n : ℕ) → result ≡ Ok n → n < 18446744073709551615 }
     {
         let at = self.at;
         let budget = self.budget;
@@ -1703,6 +1773,8 @@ impl Decoder {
               × (self.new.arguments ≡ self.old.arguments) × (self.new.budget ≡ self.old.budget)
         }
         ensures grows { (n : ℕ) → result ≡ Ok n → specs.Grows values.old values.new }
+        ensures errs { (e : _) → result ≡ Err e → values.new ≡ values.old }
+        ensures small { (n : ℕ) → result ≡ Ok n → n < 18446744073709551615 }
         ensures means {
             self.old.at ≤ length self.old.input → specs.message.Gives result (specs.message.read_primitive have (drop self.old.at self.old.input))
               (specs.message.fit_primitive have want) values.new (drop self.new.at self.new.input)
@@ -1945,7 +2017,11 @@ impl Decoder {
 }
 
 /// The value of a missing field or argument: `null` for an `opt` or a `null`, and `reserved` for a `reserved`.
-fn default(types: &Types, want: Type, values: &mut Values) -> Result<usize, Error> {
+fn default(types: &Types, want: Type, values: &mut Values) -> Result<usize, Error>
+    ensures gives { specs.message.Stands result (specs.message.missing (specs.shape types.now want)) values.new }
+    ensures grew { specs.Grows values.old values.new }
+    ensures small { (n : ℕ) → result ≡ Ok n → n < 18446744073709551615 }
+{
     match types.shape(want)? {
         Shape::Opt(_) => Ok(values.add(Value::Absent)),
         Shape::Primitive(Type::Null) => Ok(values.null()),
