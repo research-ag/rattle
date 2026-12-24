@@ -3,13 +3,20 @@
 
 -- What the contracts of `candid` speak of: the bytes of Candid's numbers.
 
+pub mod Basics
 pub mod Lemmas
+pub mod Message
 
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use ⊤, Bool, true, false, ◌⊎◌, Err, None, Ok, Option, Result, Some, List, cond, eqb, leb, ltb, ◌≤◌, ◌&&◌, ◌++◌, ◌≡◌, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌∷◌, [], ◌<◌, ◌^◌
 from RattleIntegers.Integer use modulo, negsuc, pos, ℤ
-from native.List use drop, get_elem?, get_or, length, take
+from native.List use get_elem?, get_or, length, take
 from Rattle.candid.types use Entry, Error, Field, Shape, Types, Value, Values, «Type»
+pub from Rattle.candid.specs.Basics use
+    shape, field_at, piece, node_at, item_of, bytes_of, count_of, size_of, lead, follows, utf8_from, utf8, primitives, primitive_of
+
+-- What a message means, for the decoder's contracts.
+pub use Rattle.candid.specs.Message as message
 
 -- Unsigned LEB128: seven bits a byte, the least significant first, the high bit set on every byte but the last.
 -- `uleb_go` takes a bound on the number of bytes, which `uleb` makes `n` itself: `n / 128 < n` once `n ≥ 128`.
@@ -51,30 +58,6 @@ fits64 (negsuc n) = n < 2 ^ 63
 
 -- ---- Values and their bytes
 
--- What a type is, as `Types::shape` looks it up.
-abbrev pub shape : Types → «Type» → Result Shape Error
-shape types («Type».At index) = elim (get_elem? types.entries index) [
-    None ↦ Err Error.NoSuchValue
-  | Some e ↦ Ok (elim e [
-        Entry.Opt inner ↦ Shape.Opt inner
-      | Entry.Vec inner ↦ Shape.Vec inner
-      | Entry.Record first count ↦ Shape.Record first count
-      | Entry.Variant first count ↦ Shape.Variant first count
-      | Entry.Foreign kind ↦ Shape.Foreign kind ])
-  ]
-shape types ty = Ok (Shape.Primitive ty)
-
--- The field `offset` places after `first`, as `Types::field_at` gives it.
-abbrev pub field_at : Types → ℕ → ℕ → Result Field Error
-field_at types first offset = elim (get_elem? types.fields (first + offset)) [
-    None ↦ Err Error.NoSuchValue
-  | Some f ↦ Ok f
-  ]
-
--- `count` bytes of `bytes` from `first` on, as `part` gives them.
-abbrev pub piece : List ℕ → ℕ → ℕ → Option (List ℕ)
-piece bytes first count = cond (leb (first + count) (length bytes)) (Some (take count (drop first bytes))) None
-
 -- There are bytes: `o` isn't `None`.
 abbrev pub Written : {A : Type 0} → Option A → Type 0
 Written o = (z : _) × (o ≡ Some z)
@@ -83,25 +66,6 @@ Written o = (z : _) × (o ≡ Some z)
 abbrev pub join : Option (List ℕ × ℕ) → Option (List ℕ × ℕ) → Option (List ℕ × ℕ)
 join (Some a) (Some b) = Some (a.0 ++ b.0, a.1 + b.1)
 join _ _ = None
-
--- The value of a node, as `Values::get` gives it.
-abbrev pub node_at : Values → ℕ → Option Value
-node_at values node = get_elem? values.nodes node
-
--- An item of a vector or a field of a record, as `Values::item` gives it.
-abbrev pub item_of : Values → Option Value → ℕ → Option ℕ
-item_of values (Some (Value.List first count)) index =
-    cond (ltb index count) (get_elem? values.items (first + index)) None
-item_of values (Some (Value.Record first count)) index =
-    cond (ltb index count) (get_elem? values.items (first + index)) None
-item_of values _ index = None
-
--- The bytes of a text, a blob or a principal, as `Values::as_bytes` gives them.
-abbrev pub bytes_of : Values → Option Value → Option (List ℕ)
-bytes_of values (Some (Value.Text first count)) = piece values.bytes first count
-bytes_of values (Some (Value.Blob first count)) = piece values.bytes first count
-bytes_of values (Some (Value.Principal first count)) = piece values.bytes first count
-bytes_of values _ = None
 
 -- What the other getters give for a node's value: `as_bool`, `as_nat`, `as_int`, `as_opt`, `count` and `as_variant`.
 abbrev pub bool_of : Option Value → Option Bool
@@ -120,11 +84,6 @@ abbrev pub opt_of : Option Value → Option (Option ℕ)
 opt_of (Some Value.Absent) = Some None
 opt_of (Some (Value.Present n)) = Some (Some n)
 opt_of _ = None
-
-abbrev pub count_of : Option Value → Option ℕ
-count_of (Some (Value.List first count)) = Some count
-count_of (Some (Value.Record first count)) = Some count
-count_of _ = None
 
 abbrev pub case_of : Option Value → Option (ℕ × ℕ)
 case_of (Some (Value.Variant case item)) = Some (case, item)
@@ -170,20 +129,6 @@ fixed_nat size n = cond (ltb n (2 ^ (8 * size))) (Some (le size n)) None
 abbrev pub fixed_int : ℕ → ℤ → Option (List ℕ)
 fixed_int size z = cond (fits (8 * size - 1) z) (Some (le size (modulo z (2 ^ 64)))) None
 
--- The bytes of a fixed-size number type.
-abbrev pub size_of : «Type» → ℕ
-size_of «Type».Nat8 = 1
-size_of «Type».Int8 = 1
-size_of «Type».Nat16 = 2
-size_of «Type».Int16 = 2
-size_of «Type».Nat32 = 4
-size_of «Type».Int32 = 4
-size_of «Type».Float32 = 4
-size_of «Type».Nat64 = 8
-size_of «Type».Int64 = 8
-size_of «Type».Float64 = 8
-size_of _ = 0
-
 -- The bytes of a primitive value that holds none of the table's bytes, as `put_value` writes them: null, bool and the
 -- numbers. `None` for a value of another type, or out of range.
 abbrev pub prim_bytes : «Type» → Value → Option (List ℕ)
@@ -202,43 +147,6 @@ prim_bytes «Type».Int64 (Value.Int z) = fixed_int 8 z
 prim_bytes _ _ = None
 
 -- ---- UTF-8, as Unicode's table of well-formed byte sequences gives it
-
--- After a first byte: how many bytes follow it, and the bounds of the second; none if it can't start a character.
-abbrev pub lead : ℕ → Option (ℕ × ℕ × ℕ)
-lead b =
-    cond (ltb b 128) (Some (0, 128, 191))
-      (cond (leb 194 b && leb b 223) (Some (1, 128, 191))
-        (cond (eqb b 224) (Some (2, 160, 191))
-          (cond (eqb b 237) (Some (2, 128, 159))
-            (cond (leb 225 b && leb b 239) (Some (2, 128, 191))
-              (cond (eqb b 240) (Some (3, 144, 191))
-                (cond (leb 241 b && leb b 243) (Some (3, 128, 191))
-                  (cond (eqb b 244) (Some (3, 128, 143)) None)))))))
-
--- Whether the bytes `at + k`, `at + k + 1` and on, `left` of them, are there and continue a character: the second
--- byte (`k` = 1) between `low` and `high`, the others between 128 and 191.
-abbrev pub follows : List ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → Bool
-follows bytes at k zero low high = true
-follows bytes at k (suc left) low high =
-    ltb (at + k) (length bytes)
-      && leb (cond (eqb k 1) low 128) (get_or bytes (at + k) 0)
-      && leb (get_or bytes (at + k) 0) (cond (eqb k 1) high 191)
-      && follows bytes at (suc k) left low high
-
--- Whether the bytes from `at` on are characters, with `fuel` steps for them.
-abbrev pub utf8_from : ℕ → List ℕ → ℕ → Bool
-utf8_from zero bytes at = true
-utf8_from (suc fuel) bytes at =
-    cond (ltb at (length bytes))
-      (elim (lead (get_or bytes at 0)) [
-          None ↦ false
-        | Some m ↦ follows bytes at 1 m.0 m.1 m.2 && utf8_from fuel bytes (at + 1 + m.0)
-        ])
-      true
-
--- Whether bytes are UTF-8.
-abbrev pub utf8 : List ℕ → Bool
-utf8 bytes = utf8_from (length bytes) bytes 0
 
 -- One level of `enc`, with `e` for the levels below.
 abbrev pub enc_value : («Type» → ℕ → Option (List ℕ × ℕ)) → Types → Values → ℕ → Result Shape Error → Option Value
@@ -585,22 +493,6 @@ ArgsSame types args a ns b ms =
       → (t : «Type») × (n : ℕ) × (m : ℕ) × (get_elem? args k ≡ Some t) × (get_elem? ns k ≡ Some n)
         × (get_elem? ms k ≡ Some m) × Same 65 types t a n b m
 
--- The primitive types by their codes, `-1` first: `-18` to `-23` are none.
-abbrev pub primitives : List (Option «Type»)
-primitives =
-    Some «Type».Null ∷ Some «Type».Bool ∷ Some «Type».Nat ∷ Some «Type».Int ∷ Some «Type».Nat8 ∷ Some «Type».Nat16
-      ∷ Some «Type».Nat32 ∷ Some «Type».Nat64 ∷ Some «Type».Int8 ∷ Some «Type».Int16 ∷ Some «Type».Int32
-      ∷ Some «Type».Int64 ∷ Some «Type».Float32 ∷ Some «Type».Float64 ∷ Some «Type».Text ∷ Some «Type».Reserved
-      ∷ Some «Type».Empty ∷ None ∷ None ∷ None ∷ None ∷ None ∷ None ∷ Some «Type».Principal ∷ []
-
--- The primitive type of a negative code, as `primitive` reads it.
-abbrev pub primitive_of : ℤ → Result «Type» Error
-primitive_of (pos n) = Err Error.BadType
-primitive_of (negsuc n) = elim (get_elem? primitives n) [
-    None ↦ Err Error.BadType
-  | Some o ↦ elim o [ None ↦ Err Error.BadType | Some t ↦ Ok t ]
-  ]
-
 -- The `count` fields from `first` on are as `Decoder::fields` takes them: each id fits in 32 bits, and they rise.
 abbrev pub Ids : Types → ℕ → ℕ → Type 0
 Ids types first count =
@@ -749,3 +641,6 @@ error_text Error.Unsupported =
 -- candid: no such value
 error_text Error.NoSuchValue =
     [ 99, 97, 110, 100, 105, 100, 58, 32, 110, 111, 32, 115, 117, 99, 104, 32, 118, 97, 108, 117, 101 ]
+
+abbrev pub bad_type : Error
+bad_type = Error.BadType

@@ -503,6 +503,141 @@ What the ledger's proof asks of this crate beside the round trip. Only contracts
 Refused, one at a time: a sort that swaps equal ids too; an `insert` that puts a field before those of its id; another
 text for an error; a bound of 1,000 on the nodes.
 
+## What any message means, specified (F1)
+
+The contracts above speak of messages that `encode` writes. `specs/Message.antt` says what any message gives a receiver,
+whatever its table and however its numbers are padded: the first step towards proving that the decoder reads other
+encoders' messages. It has three parts, after the functions of the formal
+model in Candid's repository:
+
+- `read_message`: the header and the values at the message's own types, as trees (`Tree`), or `None`;
+- `fit_args`: these values at the types that the receiver expects. `Misfit` turns into `null` at an `opt`, and
+  `Undefined` doesn't;
+- `HoldsAll`: the nodes of a `Values` hold these trees. A list of `nat8` may be a `Blob` or a `List`.
+
+`received` is the first two together. It differs from the model in form:
+
+- A record's or variant's fields go by their places in the type, as in `Values`, not by their ids.
+- `reserved`, a missing option and `null` are three trees, where the model has one value, since the decoder gives three
+  different nodes.
+- Reading and fitting have fuel, a number of levels, where the model has relations. `received-more`
+  (`proofs/Message.antt`) proves that a message which gives trees gives the same ones with more fuel.
+- At an option without an end, `type T = opt T`, a `nat` fits at no fuel (`endless-undefined`). The decoder refuses
+  it by its depth limit.
+- The types that the crate can't express, `func`, `service` and later ones, can be sent but not expected.
+
+It reads what the decoder refuses: numbers of any size and any padding, and floats, as their bytes.
+
+`../vectors-spec.sh` checks it against the conformance vectors in Candid's repository: each vector becomes an equation
+that the proof checker computes, 2,104 with a value and 6,329 refused, in 6 s. All hold. Of the others, 2,522 expect a
+type that the crate doesn't have, and 433 are ones that Candid calls costly and gives no answer for. The vectors aren't in
+this repository, so `proofs/Message.antt` has examples of its own, fourteen messages accepted or refused, which every build computes.
+
+Faults planted in the specification, one at a time:
+
+| Change | Vectors | Own examples |
+|---|---|---|
+| the sign of an `int` starts at 65, not 64 | refused | refused |
+| an `opt` turns `Undefined` into `null` | refused | refused |
+| a missing `nat` counts as `null` | refused | refused |
+| a variant keeps the message's case number | refused | refused |
+| bytes after the last argument are allowed | refused | refused |
+| a `nat` doesn't fit an `int` | refused | refused |
+| a record may have one id twice | refused | refused |
+| a service's method may have a type that isn't a function | **pass** | refused |
+| only a comment, as a control | pass | pass |
+
+The service's method needs its own example because no vector has such a message. What `Holds` says is
+tested by one example only; the vectors don't reach it.
+
+## Numbers and primitive values, read as specified (F2)
+
+The first readers of the decoder are proved against that specification, for every input and not only for `encode`'s:
+`byte`, `take`, `unsigned`, `signed`, `size`, `skip_number`, `little_endian`, `skip_text`, `skip_principal` and
+`primitive_value`. Two relations say it (`specs/Message.antt`, last part):
+
+- `Means result r rest`: with `Ok v`, the specification reads `v` and leaves `rest`, the input from the new place on. With
+  an error, it reads nothing, or the error is one of a limit: `Range`, `TooDeep`, `TooMany`, `Unsupported`. The error is
+  never `Mismatch` or `Missing`, which an `opt` turns into `null`.
+- `Gives` is the same for a value at an expected type. Its node holds what was read and fitted. `Mismatch` comes only
+  for a value that is a `Misfit`, or where nothing can be read.
+
+So a number may be padded: `unsigned` gives its value or `Range`, and `skip_number` skips any. At a limit the contract says
+only that the error is `Range`, not when: a decoder that gave `Range` for every number would satisfy these clauses. The older
+clauses exclude that for `encode`'s bytes. `within` says that the place never passes the input's end.
+
+No code changed. The proofs are in `proofs/Meaning.antt` and `lemmas/Numbers.antt`. The definitions that both
+specifications need are in `specs/Basics.antt` now; `specs/Lib.antt` still exports them. Contracts name the specification
+as `specs.message`.
+
+Planted faults that the checker refuses, by a proof that no longer holds:
+
+| Change | Where |
+|---|---|
+| bits above the 64th are dropped, not refused | `unsigned` |
+| the flag of more bytes is another bit | `skip_number` |
+| a `bool` of 2 is `true` | `primitive_value` |
+| a `nat` over 2^63 at an `int` gives `Mismatch` | `primitive_value` |
+| a wrong type gives `BadType` | `primitive_value` |
+| a skipped text isn't checked | `skip_text` |
+| a principal of 30 bytes; another first byte; text that isn't UTF-8; a sign from 63 on | the specification |
+
+## The header, read as specified (F3)
+
+For every message, `Decoder::new` reads the table and the argument types that the specification reads (`read_header`), and
+stops at the same byte. Where it gives an error, the specification reads no header, or the error is one of a limit. That
+covers `type_ref`, `fields`, `type_refs`, `foreign`, `functions`, `comes_before`, `header` and `new`: the table of `opt`,
+`vec`, `record`, `variant`, `func`, `service` and types of later versions, the order of fields and of methods, the
+annotations of a function, and that each method of a service is a function of the table.
+
+- `Reads result r P rest` (`specs/Message.antt`) is `Means` for a function that gives something else than what `r` reads:
+  `P` says how the two go together. `fields` gives a range of the table's fields, `foreign` a kind and more methods.
+- `fields` and `header` give up early where more entries are announced than bytes are left. That is no limit of its own:
+  each entry takes a byte at least (`ids-long`, `types-long`, `entries-long` in `lemmas/Reading.antt`), so the
+  specification reads nothing there either.
+- As before, the contract doesn't say when an error is one of a limit. The next section covers `skip`; `decode` and
+  `arguments` have no such contract yet.
+
+No code changed. The proofs are in `proofs/Headers.antt`, in `proofs/Lib.antt` for the loops that already had one, and in
+`lemmas/Reading.antt`.
+
+Planted faults that the checker refuses, by a proof that no longer holds:
+
+| Change | Where |
+|---|---|
+| the length of the name before isn't kept; a method's index is another number | `foreign` |
+| annotation 4 instead of 3; the code of `principal` read as a later type | `foreign` |
+| the id before isn't kept; a wrong field gives `Mismatch` | `fields` |
+| a variant is kept as a record | `header` |
+| an empty name comes before an empty one; equal ids; `oneway` with results; a later type from another code; methods of any entry; another magic; a `vec` read as an `opt` | the specification |
+
+## Values skipped as specified (F4)
+
+For every message, `skip` passes over the value that the specification reads (`read_value`), and stops at the same byte.
+Where it gives an error, the specification reads no value there, or the error is one of a limit. That covers every type a
+message can have, at the 65 levels that the decoder allows.
+
+- `Skips result r rest` (`specs/Message.antt`): `Ok` is that `r` reads some value and leaves `rest`. An error may be one
+  that an `opt` turns into `null`, as `Mismatch` for a value of type `empty`: the specification reads nothing there, and
+  `attempt`, which skips the value again, gets the same error.
+- The loops over a vector's items and a record's fields keep what is left after the whole value the same as what is left
+  after the rest of the items (`rest_of`), so they don't name the values already passed.
+- A signed number is skipped as an unsigned one: both end at the same byte (`sleb-rest`).
+- `wire_shape` and `wire_field` ensure exactly what the table has, or `BadType`; `spend`'s error is one of a limit.
+
+The contract doesn't say when an error is one of a limit, and not that the value fits the type a receiver expects: that is
+for `decode`, `decode_opt`, `attempt` and `arguments`.
+
+No code changed. The proofs are in `proofs/Skips.antt` and `lemmas/Skipping.antt`.
+
+Planted faults that the checker refuses, by a proof that no longer holds:
+
+| Change | Where |
+|---|---|
+| a variant's case, or a record's field, is always the first; a vector's first item isn't skipped; a later type's references aren't skipped | `skip` |
+| an empty budget gives `BadValue` | `spend` |
+| a `bool` may be 2; a `func` without a method's name; a `service` read as a text; an `opt` without its value; a later type without its references; `empty` has a value; a record read from its second field on | the specification |
+
 ## Checks
 
 No contract or proof changes a module: at each step the ledger's module over `candid.unproved` was the same bytes, on
@@ -516,8 +651,8 @@ refuses 136 messages that Candid reads: with a float where one is expected (116)
 bits, or more bytes than those need (19); and one that reaches the depth limit before it fails to fit an `opt`. Before
 the types below were read it refused 188 more.
 
-On this branch, with each stage's wall time: the proofs pass (20 s); `bazel test //tools/wasm/...` 305 pass; then at the
-same time `tests/check.sh` 392 ok (23 s) and `canisters/check.sh` 1422 ok (62 s).
+On this branch, with `wasm-backend` at 7a9bb2524 merged and each stage's wall time: `bazel test //tools/wasm/...` 305 pass
+(8 s, most of them cached); then at the same time `tests/check.sh` 397 ok (26 s) and `canisters/check.sh` 1667 ok (79 s).
 
 The demo's modules before `wasm-opt`, by the changes of the code:
 
@@ -528,3 +663,15 @@ The demo's modules before `wasm-opt`, by the changes of the code:
 | the table checked | 307,226 | 265,584 |
 | three more cases in the demo itself | 308,362 | 266,672 |
 | `func`, `service` and later types skipped, and the demo's `who` | 322,299 | 273,996 |
+
+## For `BACKEND.md`
+
+What it should say about `canisters/vectors-spec.sh`, which is new on this branch:
+
+- It checks the specification of a Candid message (`canisters/candid/specs/Message.antt`), not the decoder, against the
+  conformance vectors in Candid's repository: the proof checker computes an equation for each of 8,433 vectors.
+  `vectors.sh` checks the decoder's module against the same vectors.
+- It needs Python 3 and a clone of that repository in `CANDID_REPOSITORY`, at the commit that `vectors.sh` names, but
+  no PocketIC server. It takes about 6 s once the compiler is built.
+- No other script calls it, and neither `bazel test` nor `check.sh` does, as the vectors aren't in this repository. It is
+  to be run after a change of `specs/Message.antt` or `specs/Basics.antt`.

@@ -7,6 +7,7 @@
 //! integer is zero-extended to 32 bits and a narrow signed one is sign-extended.
 
 use crate::frame;
+use crate::kept;
 use crate::owned;
 use crate::program;
 use crate::statics;
@@ -20,7 +21,9 @@ use mir::{
     Statement, Ty, UnaryOp, WideOp,
 };
 use std::collections::{BTreeMap, HashMap};
-use wasm_encoder::{Code, Export, Function, Import, Memory, ValType, module_with_table, op};
+use wasm_encoder::{
+    Code, Custom, Data, Export, Function, Import, Memory, Module, ValType, encode, module_with_table, op,
+};
 
 /// The memory map of section 8.3 of `SPEC-step-2.md`. Below `STACK_LIMIT` nothing lives. The stack grows down
 /// from `STACK_TOP` to `STACK_LIMIT`. The statics start at `STATICS_BASE`.
@@ -44,7 +47,7 @@ pub fn program_plain(units: &[Unit], limits: CompilationConfig, name: &str) -> R
     let names = crate::dump::declared_names(units);
     let reached = program::instances(&functions, main, &mut types, &names);
     let exports = vec![Export { name: String::from("main"), function: 0 }];
-    module_of(units, &mut types, &reached, &Linking::program(), &exports)
+    module_of(units, &mut types, &reached, &Linking::program(), &exports, None)
 }
 
 /// `compile`: the module of a program from its optimized MIR, by section 8.5 of `SPEC-step-5.md`. `main` is found on
@@ -84,20 +87,22 @@ impl Linking {
     }
 }
 
-/// The module of the instances that the walk reached, or every error.
+/// The module of the instances that the walk reached, or every error. With `extra` it is a kept module (`kept.rt`),
+/// whose two functions follow the instances.
 pub fn module_of(
     units: &[Unit],
     types: &mut Types<'_>,
     reached: &program::Instances<'_>,
     linking: &Linking,
     exports: &[Export],
+    extra: Option<&kept::Extra>,
 ) -> Result<Vec<u8>, String> {
     // Section 8.13 of `SPEC-step-3.md`: past the limit, that is the only error.
     if reached.too_many {
         return Err(reached.errors.join("\n"));
     }
     let mut errors = reached.errors.clone();
-    let laid_out = statics::lay_out(units, &reached.functions(), types);
+    let laid_out = statics::lay_out(units, &reached.functions(), types, extra.is_some());
     let statics = match laid_out {
         Ok(statics) => statics,
         Err(found) => {
@@ -142,13 +147,48 @@ pub fn module_of(
     if !errors.is_empty() {
         return Err(errors.join("\n"));
     }
-    let memory = Memory { stack_top: STACK_TOP as i64, data_base: STATICS_BASE, data: statics.data };
     // The table's entries are Wasm function indices, which count the imports first.
     let mut table = Vec::new();
     for &number in &reached.table {
         table.push(linking.offset() + number);
     }
-    match module_with_table(&linking.imports, &lowered, &table, exports, &memory) {
+    let Some(extra) = extra else {
+        let memory = Memory { stack_top: STACK_TOP as i64, data_base: STATICS_BASE, data: statics.data };
+        return match module_with_table(&linking.imports, &lowered, &table, exports, &memory) {
+            Some(bytes) => Ok(bytes),
+            None => Err(String::from("error: the module is too large")),
+        };
+    };
+
+    // A kept module: the guard and the start function follow the instances, the data is one passive segment that
+    // the start function copies from, the memory has its fixed first size, and the custom section says that the
+    // module keeps its memory.
+    if lowered.len() + 2 > program::MAX_INSTANCES {
+        return Err(format!(
+            "error: more than {} functions, with the two that a kept module adds",
+            program::MAX_INSTANCES
+        ));
+    }
+    if linking.offset() as usize + lowered.len() != extra.guard as usize || extra.start != extra.guard + 1 {
+        return Err(String::from("error: internal error: a kept module's functions are not after its instances"));
+    }
+    let parts = kept::parts(&statics, extra)?;
+    lowered.push(parts.guard);
+    lowered.push(parts.start);
+    let memory = Memory { stack_top: STACK_TOP as i64, data_base: STATICS_BASE, data: parts.segment };
+    let custom = [Custom { name: String::from(kept::SECTION), contents: Vec::new() }];
+    let module = Module {
+        imports: &linking.imports,
+        functions: &lowered,
+        table: &table,
+        exports,
+        memory: &memory,
+        start: Some(extra.start),
+        data: Data::Passive,
+        custom: &custom,
+        pages: Some(kept::PAGES),
+    };
+    match encode(&module) {
         Some(bytes) => Ok(bytes),
         None => Err(String::from("error: the module is too large")),
     }

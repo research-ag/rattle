@@ -23,6 +23,11 @@ from Rattle.candid.specs use Grows, SlotsEmpty, SlotsRead, WellFormed, Distinct,
 from Rattle.candid.specs use args_from, codes_from, counts, entries_from, fields_from, header_parts, header_tail, Ids, magic,
     Readable, laid, rising
 from Prim.Native.Nat use suc
+from Rattle.candid.specs.Message use and_then, before, functions, of_le, read_entries, read_header, read_fields, read_ids, read_items, read_magic, read_methods, read_sleb,
+    read_types, read_uleb, read_value
+from RattleGenerated.Prelude use None
+from Rattle.candid.specs.Lemmas.Reading use didl, last_name, low_id, starts
+from Rattle.candid.specs.Lemmas.Numbers use joined, rest_of
 from Rattle.candid.types use Field, Types, Values, «Type»
 from native.List use get_elem?
 from native.List use drop, take
@@ -135,7 +140,12 @@ impl-Decoder-unsigned = record {
         × (drop now.self.old.at now.self.old.input ≡ uleb (v / 2 ^ now.shift) ++ rest)
         × (now.self.old.at + length (uleb (v / 2 ^ now.shift)) ≡ now.args.self.old.at + length (uleb v)))
     × ((now.self.old.input ≡ now.args.self.old.input) × (now.self.old.wire ≡ now.args.self.old.wire)
-      × (now.self.old.arguments ≡ now.args.self.old.arguments) × (now.self.old.budget ≡ now.args.self.old.budget));
+      × (now.self.old.arguments ≡ now.args.self.old.arguments) × (now.self.old.budget ≡ now.args.self.old.budget))
+    -- The number of any length is what was read so far and what the rest gives.
+    × ((now.value < 2 ^ now.shift)
+      × (read_uleb (drop now.args.self.old.at now.args.self.old.input)
+          ≡ and_then (read_uleb (drop now.self.old.at now.self.old.input)) (λ r. Some (now.value + 2 ^ now.shift * r.0, r.1)))
+      × (now.args.self.old.at ≤ length now.args.self.old.input → now.self.old.at ≤ length now.self.old.input));
   loop-shift-measure = λ now. 71 - now.shift;
 }
 
@@ -147,44 +157,75 @@ impl-Decoder-signed = record {
         × (drop now.self.old.at now.self.old.input ≡ sleb (floor_div z (2 ^ now.shift)) ++ rest)
         × (now.self.old.at + length (sleb (floor_div z (2 ^ now.shift))) ≡ now.args.self.old.at + length (sleb z)))
     × ((now.self.old.input ≡ now.args.self.old.input) × (now.self.old.wire ≡ now.args.self.old.wire)
-      × (now.self.old.arguments ≡ now.args.self.old.arguments) × (now.self.old.budget ≡ now.args.self.old.budget));
+      × (now.self.old.arguments ≡ now.args.self.old.arguments) × (now.self.old.budget ≡ now.args.self.old.budget))
+    × ((now.value < 2 ^ now.shift)
+      × (read_sleb (drop now.args.self.old.at now.args.self.old.input)
+          ≡ and_then (read_sleb (drop now.self.old.at now.self.old.input)) (λ r. Some (joined now.value now.shift r.0, r.1)))
+      × (now.args.self.old.at ≤ length now.args.self.old.input → now.self.old.at ≤ length now.self.old.input));
   loop-shift-measure = λ now. 63 - now.shift;
 }
 
 abbrev pub impl-Decoder-skip_number {𝓁} : impl-Decoder-skip_number-given {𝓁, _}
 impl-Decoder-skip_number = record {
-  loop-self = λ now. ⊤;
+  loop-self = λ now. ((now.self.old.input ≡ now.args.self.old.input) × (now.self.old.wire ≡ now.args.self.old.wire)
+      × (now.self.old.arguments ≡ now.args.self.old.arguments) × (now.self.old.budget ≡ now.args.self.old.budget))
+    × (rest_of (read_uleb (drop now.args.self.old.at now.args.self.old.input)) ≡ rest_of (read_uleb (drop now.self.old.at now.self.old.input)))
+    × (now.args.self.old.at ≤ length now.args.self.old.input → now.self.old.at ≤ length now.self.old.input);
   loop-self-measure = λ now. length now.self.input - now.self.at;
 }
 
 abbrev pub impl-Decoder-type_refs {𝓁} : impl-Decoder-type_refs-given {𝓁, _}
 impl-Decoder-type_refs = record {
-  loop-k = λ now. ⊤;
+  -- The count of types is read, and the `done` before `k`.
+  loop-k = λ now. (now.k ≤ now.types) × ((now.self.old.input ≡ now.args.self.old.input) × (now.self.old.wire ≡ now.args.self.old.wire)
+      × (now.self.old.arguments ≡ now.args.self.old.arguments) × (now.self.old.budget ≡ now.args.self.old.budget))
+    × (now.args.self.old.at ≤ length now.args.self.old.input → now.self.old.at ≤ length now.self.old.input)
+    × ((s : List ℕ) × (done : List «Type») × (read_uleb (drop now.args.self.old.at now.args.self.old.input) ≡ Some (now.types, s))
+      × (read_types now.args.count now.types s
+          ≡ and_then (read_types now.args.count (now.types - now.k) (drop now.self.old.at now.self.old.input)) (λ r. Some (done ++ r.0, r.1)))
+      × (length done ≡ now.k));
   loop-k-measure = λ now. now.types - now.k;
 }
 
 abbrev pub impl-Decoder-foreign {𝓁} : impl-Decoder-foreign-given {𝓁, _}
 impl-Decoder-foreign = record {
-  loop-k = λ now. ⊤;
+  -- The methods before `k` are read; the last one's name is `last_length` bytes from `last` on.
+  loop-k = λ now. (now.k ≤ now.size) × ((now.self.old.input ≡ now.args.self.old.input) × (now.self.old.wire ≡ now.args.self.old.wire)
+      × (now.self.old.arguments ≡ now.args.self.old.arguments) × (now.self.old.budget ≡ now.args.self.old.budget))
+    × (now.args.self.old.at ≤ length now.args.self.old.input → now.self.old.at ≤ length now.self.old.input)
+    × (0 < now.k → now.last + now.last_length ≤ length now.self.old.input)
+    × ((s : List ℕ) × (done : List ℕ) × (read_uleb (drop now.args.self.old.at now.args.self.old.input) ≡ Some (now.size, s))
+      × (read_methods now.args.count None now.size s
+          ≡ and_then (read_methods now.args.count (last_name now.k (take now.last_length (drop now.last now.self.old.input))) (now.size - now.k)
+              (drop now.self.old.at now.self.old.input)) (λ r. Some (done ++ r.0, r.1)))
+      × (now.methods.old ≡ now.args.methods.old ++ done));
   loop-k-measure = λ now. now.size - now.k;
 }
 
 abbrev pub impl-Decoder-functions {𝓁} : impl-Decoder-functions-given {𝓁, _}
 impl-Decoder-functions = record {
-  loop-k = λ now. ⊤;
+  loop-k = λ now. functions now.args.self.now.wire.entries now.args.methods.now
+    ≡ functions now.args.self.now.wire.entries (drop now.k now.args.methods.now);
   loop-k-measure = λ now. length now.args.methods - now.k;
 }
 
 abbrev pub comes_before {𝓁} : comes_before-given {𝓁, _}
 comes_before = record {
-  loop-i = λ now. ⊤;
+  loop-i = λ now. before now.args.left.now now.args.right.now ≡ before (drop now.i now.args.left.now) (drop now.i now.args.right.now);
   loop-i-measure = λ now. length now.args.right - now.i;
 }
 
 abbrev pub impl-Decoder-fields {𝓁} : impl-Decoder-fields-given {𝓁, _}
 impl-Decoder-fields = record {
   -- Under `fields`' hypotheses the fields from `k` on are still to read, and the table holds those before.
-  loop-k = λ now. (now.k ≤ now.fields)
+  loop-k = λ now. ((now.k ≤ now.fields) × (now.first ≡ length now.args.self.old.wire.fields)
+      × (now.self.old.input ≡ now.args.self.old.input) × (now.self.old.arguments ≡ now.args.self.old.arguments)
+      × (now.self.old.budget ≡ now.args.self.old.budget) × (now.self.old.wire.entries ≡ now.args.self.old.wire.entries)
+      × (now.args.self.old.at ≤ length now.args.self.old.input → now.self.old.at ≤ length now.self.old.input)
+      × ((s : List ℕ) × (done : List Field) × (read_uleb (drop now.args.self.old.at now.args.self.old.input) ≡ Some (now.fields, s))
+        × (read_ids now.args.count 0 now.fields s
+            ≡ and_then (read_ids now.args.count (low_id now.k now.previous) (now.fields - now.k) (drop now.self.old.at now.self.old.input)) (λ r. Some (done ++ r.0, r.1)))
+        × (now.self.old.wire.fields ≡ now.args.self.old.wire.fields ++ done)))
     × ((types : Types) (first c : ℕ) (fb rest : List ℕ) → now.args.count ≡ length types.entries
       → now.args.count ≤ length now.args.self.old.input → Ids types first c → first + c ≤ length types.fields
       → now.args.self.old.wire.fields ≡ take first types.fields → fields_from types first 0 c ≡ Some fb
@@ -204,10 +245,19 @@ impl-Decoder-header = record {
   -- The magic bytes before `i` are read.
   loop-i = λ now. (now.i ≤ 4) × (now.self.old.at ≡ now.args.self.old.at + now.i)
     × (now.self.old.input ≡ now.args.self.old.input) × (now.self.old.wire ≡ now.args.self.old.wire)
-    × (now.self.old.arguments ≡ now.args.self.old.arguments) × (now.self.old.budget ≡ now.args.self.old.budget);
+    × (now.self.old.arguments ≡ now.args.self.old.arguments) × (now.self.old.budget ≡ now.args.self.old.budget)
+    × (read_magic (drop now.args.self.old.at now.args.self.old.input) ≡ starts (drop now.i didl) (drop now.self.old.at now.self.old.input))
+    × (now.args.self.old.at ≤ length now.args.self.old.input → now.self.old.at ≤ length now.self.old.input);
   loop-i-measure = λ now. 4 - now.i;
   -- Under `header`'s hypotheses the entries from `k` on are still to read, and the table holds those before.
-  loop-k = λ now. (now.k ≤ now.count)
+  loop-k = λ now. ((now.k ≤ now.count) × (now.self.old.input ≡ now.args.self.old.input) × (now.self.old.budget ≡ now.args.self.old.budget)
+      × (now.args.self.old.at ≤ length now.args.self.old.input → now.self.old.at ≤ length now.self.old.input)
+      × (now.args.self.old.wire.entries ≡ [] → now.args.self.old.wire.fields ≡ [] → now.args.self.old.arguments ≡ []
+        → (b0 : List ℕ) × (s : List ℕ) × (read_magic (drop now.args.self.old.at now.args.self.old.input) ≡ Some b0) × (read_uleb b0 ≡ Some (now.count, s))
+          × (read_entries now.count 0 now.count s
+              ≡ and_then (read_entries now.count (length now.self.old.wire.fields) (now.count - now.k) (drop now.self.old.at now.self.old.input))
+                (λ r. Some ((now.self.old.wire.entries ++ r.0.0, now.self.old.wire.fields ++ r.0.1, now.methods ++ r.0.2), r.1)))
+          × (now.self.old.arguments ≡ [])))
     × ((types : Types) (args : List «Type») (hb rest : List ℕ) → Readable types → header_parts types args ≡ Some hb
       → drop now.args.self.old.at now.args.self.old.input ≡ hb ++ rest → now.args.self.old.wire.entries ≡ []
       → now.args.self.old.wire.fields ≡ [] → now.args.self.old.arguments ≡ []
@@ -222,7 +272,12 @@ impl-Decoder-header = record {
         × (now.methods ≡ []));
   loop-k-measure = λ now. now.count - now.k;
   -- The table is read; the arguments' types from `k` on are still to read.
-  loop-k-2 = λ now. (now.k ≤ now.arguments)
+  loop-k-2 = λ now. ((now.k ≤ now.arguments) × (now.self.old.input ≡ now.args.self.old.input) × (now.self.old.budget ≡ now.args.self.old.budget)
+      × (now.args.self.old.at ≤ length now.args.self.old.input → now.self.old.at ≤ length now.self.old.input)
+      × (now.args.self.old.wire.entries ≡ [] → now.args.self.old.wire.fields ≡ [] → now.args.self.old.arguments ≡ []
+        → read_header (drop now.args.self.old.at now.args.self.old.input)
+          ≡ and_then (read_types now.count (now.arguments - now.k) (drop now.self.old.at now.self.old.input))
+              (λ r. Some ((now.self.old.wire, now.self.old.arguments ++ r.0), r.1))))
     × ((types : Types) (args : List «Type») (hb rest : List ℕ) → Readable types → header_parts types args ≡ Some hb
       → drop now.args.self.old.at now.args.self.old.input ≡ hb ++ rest → now.args.self.old.wire.entries ≡ []
       → now.args.self.old.wire.fields ≡ [] → now.args.self.old.arguments ≡ []
@@ -324,18 +379,31 @@ impl-Decoder-decode = record {
 
 abbrev pub impl-Decoder-little_endian {𝓁} : impl-Decoder-little_endian-given {𝓁, _}
 impl-Decoder-little_endian = record {
-  loop-i = λ now. (v : ℕ) (rest : List ℕ) → 0 < now.size → now.size ≤ 8 → v < 2 ^ (8 * now.size)
+  loop-i = λ now. ((v : ℕ) (rest : List ℕ) → 0 < now.size → now.size ≤ 8 → v < 2 ^ (8 * now.size)
     → drop now.args.self.old.at now.args.self.old.input ≡ le now.size v ++ rest
     → (now.bytes.now ≡ le now.size v) × (now.i ≤ now.size) × (now.value ≡ v / 2 ^ (8 * now.i))
-      × (now.self.old.at ≡ now.args.self.old.at + now.size) × (now.self.old.input ≡ now.args.self.old.input);
+      × (now.self.old.at ≡ now.args.self.old.at + now.size) × (now.self.old.input ≡ now.args.self.old.input))
+    × (now.size ≤ 8 → (length now.bytes.now ≡ now.size) × (now.i ≤ now.size)
+      × (now.value ≡ of_le (drop now.i now.bytes.now)) × (now.value < 2 ^ (8 * (now.size - now.i))));
   loop-i-measure = λ now. now.i;
 }
 
 abbrev pub impl-Decoder-skip {𝓁} : impl-Decoder-skip-given {𝓁, _}
 impl-Decoder-skip = record {
-  loop-k = λ now. now.k ≤ now.count;
+  -- The items, or the fields, before `k` are skipped: what the rest leaves is what the whole value leaves.
+  loop-k = λ now. (now.k ≤ now.count) × ((now.self.old.input ≡ now.args.self.old.input) × (now.self.old.wire ≡ now.args.self.old.wire)
+      × (now.self.old.arguments ≡ now.args.self.old.arguments))
+    × (now.args.self.old.at ≤ length now.args.self.old.input → now.self.old.at ≤ length now.self.old.input)
+    × ((f : ℕ) → 64 ≤ f + now.args.depth → now.args.self.old.at ≤ length now.args.self.old.input
+      → rest_of (read_value (suc f) now.args.self.old.wire now.args.wire (drop now.args.self.old.at now.args.self.old.input))
+        ≡ rest_of (read_items (read_value f now.args.self.old.wire now.inner) (now.count - now.k) (drop now.self.old.at now.self.old.input)));
   loop-k-measure = λ now. now.count - now.k;
-  loop-k-in-Record = λ now. now.k ≤ now.count;
+  loop-k-in-Record = λ now. (now.k ≤ now.count) × ((now.self.old.input ≡ now.args.self.old.input) × (now.self.old.wire ≡ now.args.self.old.wire)
+      × (now.self.old.arguments ≡ now.args.self.old.arguments))
+    × (now.args.self.old.at ≤ length now.args.self.old.input → now.self.old.at ≤ length now.self.old.input)
+    × ((f : ℕ) → 64 ≤ f + now.args.depth → now.args.self.old.at ≤ length now.args.self.old.input
+      → rest_of (read_value (suc f) now.args.self.old.wire now.args.wire (drop now.args.self.old.at now.args.self.old.input))
+        ≡ rest_of (read_fields (read_value f now.args.self.old.wire) now.args.self.old.wire now.first now.k (now.count - now.k) (drop now.self.old.at now.self.old.input)));
   loop-k-in-Record-measure = λ now. now.count - now.k;
 }
 
