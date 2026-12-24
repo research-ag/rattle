@@ -827,3 +827,20 @@ so the same transfer as no memo.
   `vec { true; false }`, as above.
 - Proofs: one changed. In `decode`'s case of a `vec` (`candid/proofs/Lib.antt`), the branch where the test fails had
   three ways, now two: the test has one disjunct fewer. Nothing else changed; every crate's proofs pass.
+
+## Limits: the recorded transfers have no cap (pull request 13, F7, declined)
+
+CodeRabbit's seventh finding, that the records of recent transfers can grow without bound, is right, and is left as
+it is by decision; this is what holds.
+
+- Each transfer with a `created_at_time` that succeeds adds one record: its identity, its time and its index. A
+  transfer without one adds none.
+- Records out of the window are dropped only by a later transfer with a `created_at_time`, which drops them from the
+  oldest first before it looks for a duplicate. Nothing else drops them, so a ledger that then sees only transfers
+  without one, or none, keeps them, out of the window or not.
+- How many are in the window at once is bounded by nothing but the number of transfers made over it: a record's time
+  may be from `WINDOW + DRIFT` before the ledger's time to `DRIFT` after it, 24 hours and 2 minutes. Each costs the caller a fee, so the fee is what prices them; with a fee of 0 they are free,
+  and a caller can fill the heap with them.
+- The usual remedy, as in DFINITY's ledger, is a cap on the number of records, past which a transfer with a
+  `created_at_time` gets `TemporarilyUnavailable` until some fall out of the window. It isn't built: the ledger
+  never answers `TemporarilyUnavailable`.
