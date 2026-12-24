@@ -4,9 +4,9 @@ Specification of the whole backend, as it stands after step 9, the lowering of `
 
 ## 0. About this document
 
-**What it is.** One document that says what holds now for the whole backend. It describes the tool in `rattle/tools/wasm/` of the fork `research-ag/rattle-wasm` (named `research-ag/rattle` until 2026-12-23) at commit `6ab0c7960` (branch `wasm-backend-proof`, which holds `wasm-backend` at `457cf78b0` and step 0 of the proof). The counts of section 16 were taken at `6c31220c9`, with the first two steps of the upgrades that keep state. Step 0 of the proof changes none of them: the first two were taken again at `6ab0c7960`, and the third was not, for want of a PocketIC there, but every module that it installs has the bytes it had. The numbers of section 17 were taken at `e47b7d39b`, in step 8; step 9, the lowering of `Select`, the upgrade hooks, the Candid crate, those two steps and step 0 of the proof each changed no module that existed, so they hold.
+**What it is.** One document that says what holds now for the whole backend. It describes the tool in `rattle/tools/wasm/` of the fork `research-ag/rattle-wasm` (named `research-ag/rattle` until 2026-12-23) at commit `09b115e04` (branch `wasm-backend-proof-a1`, which holds `wasm-backend` at `f49408755` and step A1 of the proof). The counts of section 16 were taken at `6c31220c9`, with the first two steps of the upgrades that keep state. Steps 0 and A1 of the proof change none of them: the first two were taken again at `09b115e04`, and the third was not, for want of a PocketIC there, but every module that it installs has the bytes it had. The numbers of section 17 were taken at `e47b7d39b`, in step 8; step 9, the lowering of `Select`, the upgrade hooks, the Candid crate, those two steps and the two steps of the proof each changed no module that existed, so they hold.
 
-**Status on 2026-12-24.** Steps 1 to 9, the lowering of the intrinsic `Select`, which the library's sorts need, the upgrade hooks `canister_pre_upgrade` and `canister_post_upgrade`, the Candid crate with its demo canister, and the first two steps of the upgrades that keep state, step 1 on the encoder and step 0 on the runner, are merged into the permanent branch `wasm-backend`. Step 0 of the proof comes with the branch `wasm-backend-proof`, whose pull request carries this version of the document: the encoder and the tool's sources become proved crates, without contracts yet. It changes no module that the tool builds. What exists only since a step is marked with it, "(step 6)" to "(step 9)"; what the lowering of `Select` added is marked "(Select)", what the hooks' branch added "(post-upgrade)", what came with the Candid crate "(Candid)", what the two steps of the upgrades added "(upgrades 1)" and "(upgrades 0)", and what step 0 of the proof added "(proof 0)".
+**Status on 2026-12-24.** Steps 1 to 9, the lowering of the intrinsic `Select`, which the library's sorts need, the upgrade hooks `canister_pre_upgrade` and `canister_post_upgrade`, the Candid crate with its demo canister, the first two steps of the upgrades that keep state, step 1 on the encoder and step 0 on the runner, and step 0 of the proof, which made the encoder and the tool's sources proved crates, are merged into the permanent branch `wasm-backend`. Step A1 of the proof comes with the branch `wasm-backend-proof-a1`, whose pull request carries this version of the document: the encoder's two LEB128 writers get the first contracts. It changes no module that the tool builds. What exists only since a step is marked with it, "(step 6)" to "(step 9)"; what the lowering of `Select` added is marked "(Select)", what the hooks' branch added "(post-upgrade)", what came with the Candid crate "(Candid)", what the two steps of the upgrades added "(upgrades 1)" and "(upgrades 0)", and what the steps of the proof added "(proof 0)" and "(proof A1)".
 
 **The step documents stay.** `SPEC.md` (step 1), `SPEC-step-2.md` to `SPEC-step-6.md` and the `NOTES` files are history. They say why a thing was decided and in which order, and they hold the task lists, the probes and the real dumps. The code cites them by section number, so they are neither edited nor renumbered. Section 19 maps this document to them.
 
@@ -64,7 +64,7 @@ The decisions that shape it:
 | The backend starts from MIR | MIR has structured control flow (`Block`, `Loop`, `Exit` by depth, `Cond`, `Switch`) and typed locals, which map almost one to one onto Wasm |
 | It is a separate tool, not a step of the compiler | The compiler does not change. Nothing outside `rattle/tools/wasm/` changes. A rebuild of the tool takes seconds, one of the compiler most of an hour |
 | The tool is written in Rattle and links the compiler's crates | No second MIR decoder; the layouts are the compiler's own |
-| The tool is in the Rust dialect, and proved only to be safe | A backend that is proved to keep a program's meaning is a research project. In the Rust dialect a mistake of the tool panics instead of corrupting memory. The prover checks the tool's sources and the encoder for undefined behaviour and for the `requires` of every call; no function has a contract of its own yet (section 3; proof 0) |
+| The tool is in the Rust dialect, and proved only to be safe | A backend that is proved to keep a program's meaning is a research project. In the Rust dialect a mistake of the tool panics instead of corrupting memory. The prover checks the tool's sources and the encoder for undefined behaviour and for the `requires` of every call (proof 0). Contracts of their own have only the encoder's two LEB128 writers so far (section 3; proof A1) |
 | `usize` and pointers are 64 bits; one 64-bit memory | MIR fixes 8-byte pointers and the layouts are those of x86-64, so MIR is used unchanged. The Internet Computer runs 64-bit memories |
 | Aggregates always live in memory | One representation for locals, arguments, results, fields and statics; a copy is a `memory.copy` |
 | A shadow stack with one fixed frame per function | `WithStorage` needs addressable memory; a fixed frame makes `Exit` and `Return` simple |
@@ -169,7 +169,7 @@ The release build is what a user gets. Every test, count and benchmark runs on i
 
 Every module passes `wasm-tools validate` without flags.
 
-The proved crates of section 3 cost build time (proof 0). Measured on 4 cores and 15 GiB: once, on an empty cache, 8.5 minutes for the standard library's theorems and 16 minutes for the contracts of the compiler's crates below the tool; after an edit of `src/`, a minute and a half for `mir_to_wasm_proved`; after an edit of the encoder, 25 seconds for it and its tests. On a machine of that size the first build needs `--jobs=2` or `--jobs=3`: the native link of `tests:refuses_four_gib` takes 12 GB.
+The proved crates of section 3 cost build time (proof 0). Measured on 4 cores and 15 GiB: once, on an empty cache, 8.5 minutes for the standard library's theorems and 16 minutes for the contracts of the compiler's crates below the tool; after an edit of `src/`, a minute and a half for `mir_to_wasm_proved`; after an edit of the encoder, about 30 seconds for it and its tests (proof A1), and 3 to 9 seconds for its trial, `bazel run //tools/wasm/encoder:wasm_encoder.dev`. On a machine of that size the first build needs `--jobs=2` or `--jobs=3`: the native link of `tests:refuses_four_gib` takes 12 GB.
 
 ## 3. The tool's parts
 
@@ -189,7 +189,7 @@ All paths are under `rattle/tools/wasm/`.
 | `src/optimize.rt` | The one call into the compiler's optimizer |
 | `src/dump.rt` | The text of a dump, and the type names used in errors |
 | `proofs/Lib.antt` | The default tactic for the goals of `mir_to_wasm_proved`: the compiler's `usual` (proof 0) |
-| `encoder/` | The crate `wasm_encoder`: sections, instructions, LEB128. `encode` takes a `Module` that names every part; `module_with_table`, which the tool calls, is that without a start function, with active data and without custom sections (upgrades 1) |
+| `encoder/` | The crate `wasm_encoder`: sections, instructions, LEB128. `encode` takes a `Module` that names every part; `module_with_table`, which the tool calls, is that without a start function, with active data and without custom sections (upgrades 1). Beside `src/` the crate has `specs/` (LEB128 and its readers, in `specs/Numbers.antt`), `lemmas/` (how the encodings unfold, and the round trips; other crates may import them as `Rattle.wasm_encoder.specs.Lemmas.NAME`) and `proofs/` (the invariants, the loops' steps and the answers to the goals) (proof A1) |
 | `runtime/pages.rt` | The crate `wasm_runtime`: the page runtime (section 13.2). It is not part of the tool; its MIR is an input of the tool (step 7) |
 | `defs.bzl`, `BUILD.bazel` | The rules of 2.3 and the tool's target |
 | `tests/` | Test programs, their lists and `check.sh` |
@@ -200,7 +200,8 @@ The tool is `rattle_binary(mir_to_wasm, proved = False, const_eval = True, logic
 **What the prover checks (proof 0).** Beside the tool is `rattle_library(mir_to_wasm_proved, const_eval = True, logic = "//compiler:logic", root = "src/main.rt")`: the same sources and the same list of crates, as a proved crate. `wasm_encoder` and its tests are proved crates too.
 
 - Building them checks that no function has undefined behaviour and that every call meets the `requires` of what it calls, those of the compiler's crates included.
-- No function has a contract of its own. So nothing is proved about a module that is written, and nothing about panics or about ending: an overflow, an index out of range and a failed `unwrap` abort, which is defined behaviour.
+- Contracts of their own have only `unsigned` and `signed`, the encoder's two LEB128 writers (proof A1). They are `#[total]`, so they end and do not panic, and they append `specs.uleb n` and `specs.sleb n`; the spec's readers read those bytes back as the same number. That the spec is WebAssembly's LEB128 is not proved: it rests on the golden tests and on `wasm-tools`.
+- No other function has a contract. So nothing is proved about a module that is written, and for those functions nothing about panics or about ending: an overflow, an index out of range and a failed `unwrap` abort, which is defined behaviour.
 - It is no claim about the tool's executable, which is still the unproved binary. What ties the two is that both targets take `src/` and one list of crates.
 - It is a library because a proved binary gets a verdict, and a verdict on the tool would also check the proofs of every compiler crate below it. The compiler's crates are proved crates; this build uses their contracts and does not check their proofs again.
 - The logic is `//compiler:logic`, because `backend`, `mir_optimizer` and `apply` are made in it, and a proof cannot mix two logics. `//compiler:backend_logic`, which the tool named before, is refused in a proved build.
@@ -970,7 +971,7 @@ The encoder writes these sections, in this order, and no others:
 - The tool builds every module through `module_with_table`: without a start function, with active data and without custom sections. So no module of the tool has a start section, a data-count section or a custom section: no names, no canister metadata. The encoder has those three, the passive segment and `memory.init` for the upgrades that keep state. The one module with them is `tests/encoded.wasm`, which a test program writes with the encoder alone (16.4). (upgrades 1)
 - Beyond Wasm 1.0 the modules use memory64, bulk memory (`memory.copy`, `memory.fill`) and sign extension. They use no multi-value, no SIMD, no threads and no `call_indirect`. `memory.init` is bulk memory as well; no module of the tool has it yet. (upgrades 1)
 - The encoder gives up, and the tool reports `the module is too large`, when a section, a body, a name or the data is longer than 4 GiB.
-- The encoder is a crate of its own, `wasm_encoder`, with unit tests that hold golden modules byte for byte. The crate and its tests are proved, without contracts (section 3; proof 0).
+- The encoder is a crate of its own, `wasm_encoder`, with unit tests that hold golden modules byte for byte. The crate and its tests are proved (proof 0), with contracts on the two LEB128 writers so far (section 3; proof A1).
 
 ## 15. Rules
 
@@ -980,7 +981,7 @@ The numbers are those of the step documents, because the code cites them. "Produ
 |---|---|---|
 | R1, R23 | task | Nothing outside `rattle/tools/wasm/` changes: not a source file of the compiler, not one of its build files. If a step cannot be done that way, stop and report |
 | R2 | task | Work on the step's branch. Commit in small steps. Push only when told to. Open or merge a pull request only when asked |
-| R3 | product | `wasm_encoder`, its tests and `mir_to_wasm_proved` are proved crates, and stay so: no `proved = False`, no `unproved` and no axiom to get a change past the prover (proof 0). The binary `mir_to_wasm`, `runtime/`, the test programs and the test canisters are built with `proved = False`. The crate `canisters/candid` is proved, and its own notes say how (Candid) |
+| R3 | product | `wasm_encoder`, its tests and `mir_to_wasm_proved` are proved crates, and stay so: no `proved = False`, no `unproved` and no axiom to get a change past the prover (proof 0), and no contract weakened and no `#[total]` removed to that end (proof A1). The binary `mir_to_wasm`, `runtime/`, the test programs and the test canisters are built with `proved = False`. The crate `canisters/candid` is proved, and its own notes say how (Candid) |
 | R4 | product | Write defensively: `.get(i)` and handle `None`; checked arithmetic for every offset, size and address; refuse on overflow |
 | R5 | product | Refuse what is not supported. No output file is written when anything is refused |
 | R6, R26 | product | The same input gives the same bytes, on both paths. No hash map's order decides anything; the optimizer's pool has one thread |
@@ -1258,7 +1259,7 @@ The upgrade hooks at `cd3fe6f14` changed no module that existed either: every mo
 | No slot reuse | Each aggregate local has its own slot for the whole function |
 | 50,000 instances, less than 4 GiB of statics | |
 | A program's module prints no panic text | Only a canister shows it |
-| No theorem about a module | Neither path is proved to keep a program's meaning, and no function of the tool has a contract. What is proved is that the tool's sources and the encoder have no undefined behaviour (section 3; proof 0) |
+| No theorem about a module | Neither path is proved to keep a program's meaning, and no function of `src/` has a contract. What is proved is that the tool's sources and the encoder have no undefined behaviour (section 3; proof 0), and that the encoder's LEB128 writers are total and write what their spec gives (proof A1) |
 
 ### 18.2 What later steps are expected to add
 
@@ -1272,7 +1273,7 @@ The order is not decided.
 
 **The language.** 128-bit integers, floats, frames aligned above 16. Of the integer forms up to 64 bits, those that no program has reached: `Div` in `Wrapping` mode on `I32` and `I64`, `Abs` in `Strict` mode, `WideningMul` with two operands, and a `Transmute` from a value to an aggregate, for which `BRIEF-step-9.md` has sequences in its sections 6.11, 6.9, 6.5 and 6.13; and the forms that section 8 names, which have none.
 
-**Proof.** Contracts in the encoder first, since no other claim can state its result without it: the two LEB128 writers equal to a spec, each method of `Code` with an `ensures` on its bytes, then the instructions and the module as values with `encode` equal to the spec's binary form. After that the instruction sequences of the operators, and a core fragment of the lowering. None of it changes a module. `NOTES-proof-step-0.md` says what comes next. `wasm-opt` runs behind any such theorem: it would be about the module before `wasm-opt`.
+**Proof.** Contracts in the encoder first, since no other claim can state its result without it. The two LEB128 writers are done (proof A1). Next comes each method of `Code` with an `ensures` on its bytes, then the instructions and the module as values with `encode` equal to the spec's binary form. After that the instruction sequences of the operators, and a core fragment of the lowering. None of it changes a module. `NOTES-proof-step-a1.md` says what comes next. Not decided: the encoder and `canisters/candid` each hold a spec of LEB128 with its lemmas, and whether the two become one. `wasm-opt` runs behind any such theorem: it would be about the module before `wasm-opt`.
 
 **Cost.** Reuse of frame slots, small aggregates in Wasm locals, merging equal instances, a 32-bit memory variant.
 
@@ -1302,6 +1303,7 @@ The ledger is on the branch `wasm-backend-icrc1-proved`. That branch is not merg
 | Candid | The crate `candid`, a proved decoder and encoder; `candid_demo`; Candid text in the runner's cases; `vectors.sh`. Not a numbered step: it came from the ledger's line | `canisters/candid/NOTES.md` |
 | upgrades 1 and 0 | The first two steps of the upgrades that keep state. Step 1: the encoder's start function, passive data with the data count section, `memory.init` and custom sections. Step 0: the runner's `keep`, `replace` and `status`. No module of the tool changes | `NOTES-upgrades-step-1.md`, `NOTES-upgrades-step-0.md` |
 | proof 0 | The encoder and the tool's sources as proved crates, at the level of safety. One call in `types.rt` goes through `owned.rt`, as rule R10 asks. No module changes | `NOTES-proof-step-0.md` |
+| proof A1 | The encoder's two LEB128 writers are total and equal to a spec; the spec's readers and the round trips. No module changes | `NOTES-proof-step-a1.md` |
 
 Each step's spec holds the reasons, the alternatives that were not taken, the task list and the stop conditions. From step 7 on a step has a short brief in place of a spec, and this document is changed with it. Each step's notes hold what was built differently, the real dumps and every measured number. `SPEC-step-3.md` sections 8.6 to 8.10 hold designs that are not built yet; rule R21 points there. So do sections 6.5, 6.9, 6.11 and 6.13 of `BRIEF-step-9.md`, for the forms that no program reached.
 
