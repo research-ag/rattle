@@ -2563,6 +2563,24 @@ impl<'c, 't, 'a> Lowering<'c, 't, 'a> {
                 self.code.i64_const(0);
                 Ok(Class::Int(IntTy::I64))
             }
+            // `select(condition, if_true, if_false)` gives `if_true` when the condition holds, as the interpreter's
+            // denotation says (NOTES-select.md). Wasm's `select` takes the value for a nonzero condition first, then the
+            // other, then the condition, and evaluates both values: no branch. Only a type that is one Wasm value;
+            // one in memory, such as a fat pointer, no library sort reaches, so it stays refused (rule R12).
+            Intrinsic::Select(ty) => {
+                let class = self.class(ty)?;
+                if class.val().is_none() {
+                    return Err(format!("the intrinsic Select of {class:?}, which isn't one Wasm value"));
+                }
+                let [condition, if_true, if_false] = list.as_slice() else {
+                    return Err(String::from("Select without three operands"));
+                };
+                self.operand_of(class, *if_true)?;
+                self.operand_of(class, *if_false)?;
+                self.operand_of(Class::Bool, *condition)?;
+                self.code.op(op::SELECT);
+                Ok(class)
+            }
             other => Err(format!("the intrinsic {other:?}")),
         }
     }

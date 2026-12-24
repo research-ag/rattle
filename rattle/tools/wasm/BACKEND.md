@@ -1,12 +1,12 @@
 # The WebAssembly backend for Rattle
 
-Specification of the whole backend, as it stands after step 9.
+Specification of the whole backend, as it stands after step 9 and the lowering of `Select`.
 
 ## 0. About this document
 
-**What it is.** One document that says what holds now for the whole backend. It describes the tool in `rattle/tools/wasm/` of the fork `research-ag/rattle` at commit `3d82f5dc8` (branch `wasm-backend-step-9`). The counts of section 16 were taken there. The numbers of section 17 were taken at `e47b7d39b`, in step 8; step 9 changed no module that existed, so they hold.
+**What it is.** One document that says what holds now for the whole backend. It describes the tool in `rattle/tools/wasm/` of the fork `research-ag/rattle-wasm` (named `research-ag/rattle` until 2026-12-23) at commit `50f21480c` (branch `wasm-backend-select`, one commit on `64c9f4335`, the tip of `wasm-backend` with step 9 merged). The counts of section 16 were taken there. The numbers of section 17 were taken at `e47b7d39b`, in step 8; neither step 9 nor the lowering of `Select` changed a module that existed, so they hold.
 
-**Status on 2026-12-23.** Steps 1 to 8 are merged into the permanent branch `wasm-backend`. Step 9 (integer arithmetic that reports or bounds its result) is built on its own branch and is neither reviewed nor merged. What exists only since a step is marked with it, "(step 6)" to "(step 9)".
+**Status on 2026-12-24.** Steps 1 to 9 are merged into the permanent branch `wasm-backend`. The lowering of the intrinsic `Select`, which the library's sorts need, is built on its own branch `wasm-backend-select` and is not merged. What exists only since a step is marked with it, "(step 6)" to "(step 9)"; what that branch added is marked "(Select)".
 
 **The step documents stay.** `SPEC.md` (step 1), `SPEC-step-2.md` to `SPEC-step-6.md` and the `NOTES` files are history. They say why a thing was decided and in which order, and they hold the task lists, the probes and the real dumps. The code cites them by section number, so they are neither edited nor renumbered. Section 19 maps this document to them.
 
@@ -468,6 +468,7 @@ Casts to `Bool` and casts to or from pointers are refused.
 | `Fetch` | Only `Add(Wrapping)` on integers: load, add, store, the old value |
 | `Transmute(from, to)` | Only from an aggregate to a value of the same size: a load from its slot |
 | `Wide(op, pair)` | Only into an aggregate: two results, stored into the two fields of the pair (below) (step 9) |
+| `Select(type)` | Only at a type that is one Wasm value: `[if_true] [if_false] [condition] ; select` (below) (Select) |
 | `MapPages(size)` | `[size] ; call` of the page runtime's `map_pages`. In an instance of the page runtime itself: `memory.grow` (section 13.2) (step 7) |
 | `UnmapPages(pointer, size)` | `[pointer] [size] ; call` of the page runtime's `unmap_pages`. In an instance of the page runtime itself: both operands are evaluated and dropped (step 7) |
 | `RemapPages(pointer, size, new)` | All operands are evaluated and dropped; the result is 0, null (step 6) |
@@ -493,6 +494,12 @@ high = a1 * b1 + ((a0 * b1) >> 32) + ((a1 * b0) >> 32) + (mid >> 32)
 That is the unsigned high half. The signed one is `high - ((a >> 63) and b) - ((b >> 63) and a)`, with arithmetic shifts. The low half is `a * b`. The two cross products and the high half are kept in two more `i64` locals (section 6.1), and `mid` in `t64`. The carry forms keep `a + b` or `a - b` in the first of the two. The sequence is 54 instructions. One `checked_mul` on `u64` is 118 instructions on the plain path and 98 after `wasm-opt`, which keeps all five multiplications.
 
 Every other `Wide` is refused: `WideningCarrylessMul`; `WideningMul` on a signed type or with two operands; `OverflowingAdd` and `OverflowingSub` on another type than `U64` or without a carry. No program of step 9 reached one of them.
+
+**`Select`: one of two values, without a branch (Select).** `core` declares `select<T>(condition: bool, if_true: T, if_false: T) -> T`, and the library's sorts reach it: `core`'s `sort_unstable` and `std`'s stable `sort`. The MIR operands are `[condition, if_true, if_false]`, in that order. A true condition gives `if_true`; the interpreter and the x86-64 backend say the same. Wasm's `select` gives the value pushed first when the condition is not zero, so `if_true` is pushed, then `if_false`, then the condition as a `Bool`, then `select`. Both values are evaluated, and there is no branch.
+
+- **Lowered** at every type of one Wasm value: the classes `Bool`, `Int` (every integer up to 64 bits, and `char`) and `Pointer` (`NonNull`, raw pointers, thin references). The value is an `i32` or an `i64` as the class says, and the result has the operands' class.
+- **Refused** at every other class: `Memory` (a wide reference, a struct), `Unit` and `Never`. No program reaches one (rule R12). Every `Select` that the library's sorts, `select_nth_unstable` and `sort_unstable_by` reach is at `NonNull`.
+- **The optimizer makes more of them.** On the default path it also turns some branches into `Select`: the release module of the program `selects` holds 39 `select` instructions, the plain one 11.
 
 ### 7.9 Bulk operations
 
@@ -521,7 +528,7 @@ Each line is the text after `unsupported MIR: `. A form enters this backend only
 
 **Operators.** `Unary {op} on {class}`, `Binary {name} in {mode} mode on {class}`, `a cast from {class} to {class}`, `a shift by a {class}`. In words: every comparison and operator on pointers; `Div` in `Wrapping` mode on `I32` and `I64`, and `Div` in `Saturating` mode; `Abs` in `Strict` and `Saturating` mode, and on an unsigned type; `BitNand`, `BitDeposit`, `BitExtract` and `CarrylessMul`; every operator on 128-bit integers and floats. MIR has no checked mode: the library's `checked_` methods are comparisons, or the intrinsic `Wide` (section 7.8).
 
-**Intrinsics.** `the intrinsic {name}` for all not in 7.8, among them every system call but `report`, `Offset` and `Distance`; `Fetch with {operator}` for all but a wrapping add; `a Transmute from {class} to {class}` for all but aggregate to value; `the intrinsic Wide(..) into an aggregate` for every `Wide` that section 7.8 does not list. `FunnelShl`, `FunnelShr` and `Select` are among those not in 7.8.
+**Intrinsics.** `the intrinsic {name}` for all not in 7.8, among them every system call but `report`, `Offset` and `Distance`; `Fetch with {operator}` for all but a wrapping add; `a Transmute from {class} to {class}` for all but aggregate to value; `the intrinsic Wide(..) into an aggregate` for every `Wide` that section 7.8 does not list; `the intrinsic Select of {class}, which isn't one Wasm value` for a `Select` at a type in memory, at `Unit` or at `Never` (Select). `FunnelShl` and `FunnelShr` are among those not in 7.8.
 
 **Calls.** `an indirect call`; `an indirect C call`; `a method call through a table`; `a generic argument that comes from a table`; `a call to a function that has no MIR`; `a call to an import that fits no row of the table`.
 
@@ -995,8 +1002,8 @@ The test programs are in `tests/programs/`, their lists in `tests/BUILD.bazel`.
 
 | List | Count | Meaning |
 |---|---|---|
-| `PROGRAMS` | 92 | Name and expected status. Each runs natively and in the interpreter |
-| `WASM` | 92 | The names compiled to Wasm, on both paths |
+| `PROGRAMS` | 93 | Name and expected status. Each runs natively and in the interpreter |
+| `WASM` | 93 | The names compiled to Wasm, on both paths |
 | `TRAPS` | 2 | `overflow`, `heap_abort`: must trap with `unreachable` |
 | `HEAP` | 9 | Programs that also depend on `//library/alloc` and `//library/bump` |
 | `HEAP_LIBRARY` | 1 | `heap_program`, which depends on `//library/alloc` and `//library/heap` (step 7) |
@@ -1024,6 +1031,8 @@ Seven programs came with step 9. Each calls library methods with operands at the
 
 Each case is a function of its operands, and `main` passes them as constants. On the default path the optimizer inlines every case into `main` and keeps every form. In the release build `wasm-opt` then computes much of each program at compile time: four of the seven become a `main` of 52 bytes that returns the number. It evaluates the tool's sequences to get there, so a wrong sequence fails that build too; this was tried with a sequence broken on purpose. The other three builds run the sequences.
 
+One program came with `Select`. `selects` picks through `core::operations::select` at 17 types: the ten integer types, `bool` (both ways round), `char`, `&u64`, `&mut u64` (with a write through the reference picked), `*const u64`, `*mut u64` and `NonNull<u64>`. Each case takes two different operands and checks both conditions, so a lowering that swapped the operands would fail every case. It gives 89.
+
 ### 16.2 Canisters
 
 | Canister | Shows |
@@ -1037,10 +1046,11 @@ Each case is a function of its operands, and `main` passes them as constants. On
 | `buffer`, `buffer_heap` | A heap that lives for one message: `Vec`, `Box`, sorting |
 | `journal`, `journal_heap` | A `Vec<u8>` kept between messages: persistence, rollback, out of memory, reuse. `journal_heap` `spread` keeps 20 vectors of 300,000 bytes alive at once, so that `heap` unmaps (step 7) |
 | `pool` | The page runtime, without an allocator (step 7). Its direct methods call the runtime's functions: 2 MiB alignment, the same address after unmapping, zeros after reuse, unmapping a part, merging, wrong calls, a size too large, a full table, a full table whose ranges fit no request for 2 MiB, and `cost`. Its `i_` methods do the same through the intrinsics, and show that the tool sends them to the runtime |
+| `sorts` | The library's sorts, which reach `Select` (Select). `unstable`, `unstable_by` (the reverse order) and `nth` run `core`'s `sort_unstable`, `sort_unstable_by` and `select_nth_unstable` on the argument's bytes in an array on the stack; `stable` runs `std`'s `sort` on them in a `Vec`. Inputs: empty, one byte, 64 ascending, 64 descending, 64 equal, duplicates, 64 and 200 random; `nth` picks the first, the middle and the last. Both sorts hand 20 items or fewer to insertion sort, and quicksort hands parts of 16 or fewer to a sorting network, so the cases of 64 and 200 items run quicksort, the network and the stable sort's merge, where `Select` picks |
 | `context` | The caller and the time, without an allocator (step 8). `caller` replies with the sender's principal: the anonymous one, the empty one of the management canister, and an ordinary one as a query and as an update. `recent`, `stamp` and `minute` show that the time is a real clock and that it moves by what `advance` says, to the second |
 | `generic` | Only for `measure.sh` |
 
-`buffer` and `journal` use `bump`; the `_heap` copies use `heap`. The test programs of 16.1 that allocate use `bump`, except `heap_program`. Eight more crates are refused by the tool and test its refusals, among them `refuses_no_allocator`. The two tests `refuses_no_runtime` compile `buffer_heap` without the page runtime's MIR files, one on each path.
+`buffer` and `journal` use `bump`; the `_heap` copies and `sorts` use `heap`. The test programs of 16.1 that allocate use `bump`, except `heap_program`. Eight more crates are refused by the tool and test its refusals, among them `refuses_no_allocator`. The two tests `refuses_no_runtime` compile `buffer_heap` without the page runtime's MIR files, one on each path.
 
 ### 16.3 The case file and the runner
 
@@ -1072,16 +1082,16 @@ All three run from `rattle/`, outside Bazel's sandbox, and go on after a failure
 | `canisters/check.sh` | Each module valid in all four builds. Every case in all four builds. The same bytes from two runs. Four dumps, one of them `journal_heap`'s with the two `page runtime:` lines. That the release build and the plain build give the same replies; counts of `cost` and memory sizes are left out, because both depend on the code |
 | `canisters/measure.sh` | Prints the tables of section 17 and `ok measure`. Fails unless the release sort takes at most a fifth of the plain build after `wasm-opt`; unless the memory of `journal_heap` is the same after the third round as after the first, for fill and clear, for `churn` and for `spread`; and unless its memory after the first fill is at most `MEMORY_HEAP_FILLED`, 8,600,932 bytes, in every build |
 
-### 16.5 Counts at `3d82f5dc8`
+### 16.5 Counts at `50f21480c`
 
 | Check | Count | Made of |
 |---|---|---|
-| `bazel test //tools/wasm/...` | 302 tests | |
-| `tests/check.sh` | 388 `ok` lines | 94 names in 4 builds, 4 instance counts, 6 determinism, 2 crate name |
-| `canisters/check.sh` | 793 `ok` lines | 12 modules and 182 case lines in 4 builds, 12 determinism, 4 dumps, 1 same replies |
+| `bazel test //tools/wasm/...` | 305 tests | |
+| `tests/check.sh` | 392 `ok` lines | 95 names in 4 builds, 4 instance counts, 6 determinism, 2 crate name |
+| `canisters/check.sh` | 934 `ok` lines | 13 modules and 216 case lines in 4 builds, 13 determinism, 4 dumps, 1 same replies |
 | `canisters/measure.sh` | `ok measure` | |
 
-At `9b6589e33`, the end of step 6, the counts were 267, 344 and 594. At `304655e8a`, the end of step 7, they were 275, 352 and 716. At `e47b7d39b`, the end of step 8, they were 281, 360 and 793. Each program of step 9 adds three tests to the first count: natively, in the interpreter, and from the compiler's baseline generator.
+At `9b6589e33`, the end of step 6, the counts were 267, 344 and 594. At `304655e8a`, the end of step 7, they were 275, 352 and 716. At `e47b7d39b`, the end of step 8, they were 281, 360 and 793. At `3d82f5dc8`, the end of step 9, they were 302, 388 and 793. Each program of step 9, and `selects`, adds three tests to the first count: natively, in the interpreter, and from the compiler's baseline generator. `sorts` adds its module, 34 case lines and one determinism line to the third.
 
 ## 17. Measuring
 
@@ -1172,6 +1182,8 @@ Step 9 at `3d82f5dc8` changed no module that existed: `measure.sh` prints the sa
 
 `NOTES-step-9.md` has, for each program and path, what step 8's tool printed and how many of each new form the dump holds.
 
+The lowering of `Select` at `50f21480c` changed no module that existed either. `Select` was refused before, so no module that built could hold one: the 328 modules that the build made before the change, on both paths, are the same bytes after it. The new modules are those of `selects` and of `sorts`.
+
 ## 18. Limits, and what later steps add
 
 ### 18.1 Limits
@@ -1229,6 +1241,7 @@ The branch `wasm-backend-icrc1` holds the Candid crate and the ledger. It is not
 | 7 | The page runtime behind `MapPages` and `UnmapPages` | `BRIEF-step-7.md`, `NOTES-step-7.md` |
 | 8 | Rotates of 32 and 64 bits; a constant array as one `memory.fill`; the caller and the time | `BRIEF-step-8.md`, `NOTES-step-8.md`, `NOTES-rotate-fill.md` |
 | 9 | Arithmetic with two results (`Wide`); saturating arithmetic, bit counts, byte swaps, bit reversal and rotates on every integer type up to 64 bits; `Abs` | `BRIEF-step-9.md`, `NOTES-step-9.md` |
+| Select | The intrinsic `Select` at a type of one Wasm value, so that the library's sorts compile. Not a numbered step: one commit on its own branch | `NOTES-select.md` |
 
 Each step's spec holds the reasons, the alternatives that were not taken, the task list and the stop conditions. From step 7 on a step has a short brief in place of a spec, and this document is changed with it. Each step's notes hold what was built differently, the real dumps and every measured number. `SPEC-step-3.md` sections 8.6 to 8.10 hold designs that are not built yet; rule R21 points there. So do sections 6.5, 6.9, 6.11 and 6.13 of `BRIEF-step-9.md`, for the forms that no program reached.
 
@@ -1245,5 +1258,6 @@ What the code's citations mean:
 | `BRIEF-step-7.md` sections 3, 4.1, 4.2, 4.4 and 4.5 | The page runtime, the walk's part, the lowering, the dump line, the rules' attribute | 13.2, 10.2, 7.8, 2.2, 2.3 |
 | `NOTES-step-7.md` | Why the runtime is never inlined | 12.4 |
 | `BRIEF-step-9.md` sections 3 and 6.1 to 6.10 | The forms of step 9 and their sequences | 7.6, 7.8 |
+| `NOTES-select.md` | What `Select` means, and why the first value operand is the one for a true condition | 7.8 |
 | decision 3 of `SPEC-step-4.md` | An import function is the import | 11.4 |
 | task T10 of `SPEC-step-6.md` | The allocator `heap`, and with it function pointer values and saturating multiplication | 13.1, 10.4, 7.6 |
