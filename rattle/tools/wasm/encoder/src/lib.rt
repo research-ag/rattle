@@ -143,82 +143,133 @@ pub struct Code {
 }
 
 impl Code {
-    pub fn new() -> Code {
+    #[total]
+    pub fn new() -> Code
+        ensures { result.bytes ≡ [] }
+    {
         Code { bytes: Vec::new() }
     }
 
-    pub fn bytes(&self) -> &[u8] {
+    #[total]
+    pub fn bytes(&self) -> &[u8]
+        ensures { result.now ≡ self.now.bytes }
+    {
         &self.bytes
     }
 
     /// An instruction without immediates.
-    pub fn op(&mut self, opcode: u8) {
+    #[total]
+    pub fn op(&mut self, opcode: u8)
+        ensures { self.new.bytes ≡ self.old.bytes ++ [ opcode ] }
+    {
         self.bytes.push(opcode);
     }
 
     /// An instruction with one unsigned LEB128 index.
-    pub fn op_index(&mut self, opcode: u8, index: u32) {
+    #[total]
+    pub fn op_index(&mut self, opcode: u8, index: u32)
+        ensures { self.new.bytes ≡ self.old.bytes ++ specs.indexed opcode index }
+    {
         self.bytes.push(opcode);
         unsigned(&mut self.bytes, index as u64);
     }
 
-    pub fn i32_const(&mut self, n: i32) {
+    #[total]
+    pub fn i32_const(&mut self, n: i32)
+        ensures { self.new.bytes ≡ self.old.bytes ++ specs.i32_const n }
+    {
         self.bytes.push(op::I32_CONST);
         signed(&mut self.bytes, n as i64);
     }
 
-    pub fn i64_const(&mut self, n: i64) {
+    #[total]
+    pub fn i64_const(&mut self, n: i64)
+        ensures { self.new.bytes ≡ self.old.bytes ++ specs.i64_const n }
+    {
         self.bytes.push(op::I64_CONST);
         signed(&mut self.bytes, n);
     }
 
-    pub fn local_get(&mut self, index: u32) {
+    #[total]
+    pub fn local_get(&mut self, index: u32)
+        ensures { self.new.bytes ≡ self.old.bytes ++ specs.local_get index }
+    {
         self.op_index(op::LOCAL_GET, index);
     }
 
-    pub fn local_set(&mut self, index: u32) {
+    #[total]
+    pub fn local_set(&mut self, index: u32)
+        ensures { self.new.bytes ≡ self.old.bytes ++ specs.local_set index }
+    {
         self.op_index(op::LOCAL_SET, index);
     }
 
-    pub fn call(&mut self, function: u32) {
+    #[total]
+    pub fn call(&mut self, function: u32)
+        ensures { self.new.bytes ≡ self.old.bytes ++ specs.call function }
+    {
         self.op_index(op::CALL, function);
     }
 
-    pub fn br(&mut self, depth: u32) {
+    #[total]
+    pub fn br(&mut self, depth: u32)
+        ensures { self.new.bytes ≡ self.old.bytes ++ specs.br depth }
+    {
         self.op_index(op::BR, depth);
     }
 
     /// `block`, `loop` or `if`, with the empty block type.
-    pub fn begin(&mut self, opcode: u8) {
+    #[total]
+    pub fn begin(&mut self, opcode: u8)
+        ensures { self.new.bytes ≡ self.old.bytes ++ specs.begin opcode }
+    {
         self.bytes.push(opcode);
         self.bytes.push(op::EMPTY_BLOCK_TYPE);
     }
 
-    pub fn br_if(&mut self, depth: u32) {
+    #[total]
+    pub fn br_if(&mut self, depth: u32)
+        ensures { self.new.bytes ≡ self.old.bytes ++ specs.br_if depth }
+    {
         self.op_index(op::BR_IF, depth);
     }
 
-    pub fn local_tee(&mut self, index: u32) {
+    #[total]
+    pub fn local_tee(&mut self, index: u32)
+        ensures { self.new.bytes ≡ self.old.bytes ++ specs.local_tee index }
+    {
         self.op_index(op::LOCAL_TEE, index);
     }
 
-    pub fn global_get(&mut self, index: u32) {
+    #[total]
+    pub fn global_get(&mut self, index: u32)
+        ensures { self.new.bytes ≡ self.old.bytes ++ specs.global_get index }
+    {
         self.op_index(op::GLOBAL_GET, index);
     }
 
-    pub fn global_set(&mut self, index: u32) {
+    #[total]
+    pub fn global_set(&mut self, index: u32)
+        ensures { self.new.bytes ≡ self.old.bytes ++ specs.global_set index }
+    {
         self.op_index(op::GLOBAL_SET, index);
     }
 
     /// A load or a store, with the alignment hint 0 and the offset 0. The hint is always correct.
-    pub fn memory(&mut self, opcode: u8) {
+    #[total]
+    pub fn memory(&mut self, opcode: u8)
+        ensures { self.new.bytes ≡ self.old.bytes ++ specs.memory_access opcode }
+    {
         self.bytes.push(opcode);
         self.bytes.push(0);
         self.bytes.push(0);
     }
 
     /// `memory.copy` in memory 0: it takes the target, the source and the length.
-    pub fn memory_copy(&mut self) {
+    #[total]
+    pub fn memory_copy(&mut self)
+        ensures { self.new.bytes ≡ self.old.bytes ++ specs.memory_copy }
+    {
         self.bytes.push(op::PREFIX_FC);
         self.bytes.push(op::MEMORY_COPY);
         self.bytes.push(0);
@@ -228,7 +279,10 @@ impl Code {
     /// `memory.init` from the module's one data segment into memory 0: it takes the target, which is an `i64`, and
     /// then the offset in the segment and the length, which are `i32`. Only a module whose data is
     /// [`Data::Passive`] is valid with it.
-    pub fn memory_init(&mut self) {
+    #[total]
+    pub fn memory_init(&mut self)
+        ensures { self.new.bytes ≡ self.old.bytes ++ specs.memory_init }
+    {
         self.bytes.push(op::PREFIX_FC);
         self.bytes.push(op::MEMORY_INIT);
         self.bytes.push(0);
@@ -236,20 +290,29 @@ impl Code {
     }
 
     /// `memory.grow` of memory 0: it takes a number of pages and gives the old size in pages, or -1.
-    pub fn memory_grow(&mut self) {
+    #[total]
+    pub fn memory_grow(&mut self)
+        ensures { self.new.bytes ≡ self.old.bytes ++ specs.memory_grow }
+    {
         self.bytes.push(op::MEMORY_GROW);
         self.bytes.push(0);
     }
 
     /// `memory.fill` in memory 0: it takes the target, the byte and the length.
-    pub fn memory_fill(&mut self) {
+    #[total]
+    pub fn memory_fill(&mut self)
+        ensures { self.new.bytes ≡ self.old.bytes ++ specs.memory_fill }
+    {
         self.bytes.push(op::PREFIX_FC);
         self.bytes.push(op::MEMORY_FILL);
         self.bytes.push(0);
     }
 
     /// Appends the instructions of another `Code`.
-    pub fn append(&mut self, other: &Code) {
+    #[total]
+    pub fn append(&mut self, other: &Code)
+        ensures { self.new.bytes ≡ self.old.bytes ++ other.now.bytes }
+    {
         self.bytes.extend_from_slice(&other.bytes);
     }
 }
