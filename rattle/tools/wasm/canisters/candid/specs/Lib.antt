@@ -321,3 +321,4 @@ Readable types =
 -- What follows the table in a header: the number of arguments and their codes.
 abbrev pub header_tail : Types → List «Type» → Option (List ℕ)
 header_tail types args = cat (Some (uleb (length args))) (codes_from types args 0 (length args))
+

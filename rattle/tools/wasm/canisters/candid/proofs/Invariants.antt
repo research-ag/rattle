@@ -178,9 +178,29 @@ impl-Decoder-header = record {
 
 abbrev pub impl-Decoder-arguments {𝓁} : impl-Decoder-arguments-given {𝓁, _}
 impl-Decoder-arguments = record {
-  loop-k = λ now. now.k ≤ length now.expected.now;
+  -- Under `arguments`' hypotheses the first `k` arguments are read, and their bytes and the rest's make the message.
+  loop-k = λ now. (now.k ≤ length now.expected.now)
+    × ((vs : Values) (nodes0 bs : List ℕ) (cost : ℕ) → now.args.self.old.wire ≡ now.types.now
+      → now.args.self.old.arguments ≡ now.expected.now → WellFormed now.types.now
+      → args_from now.types.now now.expected.now vs nodes0 0 (length now.expected.now) ≡ Some (bs, cost)
+      → now.args.self.old.at ≤ length now.args.self.old.input → drop now.args.self.old.at now.args.self.old.input ≡ bs
+      → cost ≤ now.args.self.old.budget
+      → (p q : List ℕ) × (cp c : ℕ) × (args_from now.types.now now.expected.now now.values.old now.nodes 0 now.k ≡ Some (p, cp))
+        × (args_from now.types.now now.expected.now vs nodes0 now.k (length now.expected.now - now.k) ≡ Some (q, c))
+        × (p ++ q ≡ bs) × (cp + c ≡ cost) × (length now.nodes ≡ now.k)
+        × (drop now.self.old.at now.self.old.input ≡ q) × (now.self.old.at + length q ≡ length now.self.old.input)
+        × (c ≤ now.self.old.budget) × (now.self.old.wire ≡ now.types.now) × (now.self.old.arguments ≡ now.expected.now)
+        × Grows now.args.values.old now.values.old);
   loop-k-measure = λ now. length now.expected - now.k;
-  loop-k-2 = λ now. ⊤;
+  -- Under them every argument is read: there is none to skip, and no byte is left.
+  loop-k-2 = λ now. (vs : Values) (nodes0 bs : List ℕ) (cost : ℕ) → now.args.self.old.wire ≡ now.types.now
+      → now.args.self.old.arguments ≡ now.expected.now → WellFormed now.types.now
+      → args_from now.types.now now.expected.now vs nodes0 0 (length now.expected.now) ≡ Some (bs, cost)
+      → now.args.self.old.at ≤ length now.args.self.old.input → drop now.args.self.old.at now.args.self.old.input ≡ bs
+      → cost ≤ now.args.self.old.budget
+      → (now.k ≡ now.total) × (args_from now.types.now now.expected.now now.values.old now.nodes 0 (length now.expected.now) ≡ Some (bs, cost))
+        × (length now.nodes ≡ length now.expected.now) × (now.self.old.at ≡ length now.self.old.input)
+        × Grows now.args.values.old now.values.old;
   loop-k-2-measure = λ now. now.total - now.k;
 }
 

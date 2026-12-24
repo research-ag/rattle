@@ -67,6 +67,10 @@ from RattleIntegers.Integer use negsuc
 from Rattle.candid.types use Entry
 from RattleStatements.ThisTarget use usize_bits_cases
 from RattleGenerated.Prelude use Err
+from Rattle.candid.crate.needs use impl-Decoder-arguments-loop-k-init-goal, impl-Decoder-arguments-returns-in_err-node-clause-reads-goal, impl-Decoder-arguments-loop-k-preserved-goal
+from Rattle.candid.crate.proofs.Header use args-extend, args-snoc, args-unfold
+from Rattle.candid.crate.needs use impl-Decoder-new-returns-in_err-header-clause-reads-goal, impl-Decoder-new-returns-clause-reads-goal
+from Rattle.candid.crate.proofs.Header use types-ext
 from Rattle.candid.crate.needs use impl-Decoder-header-returns-then-not-eq-clause-reads-goal, impl-Decoder-header-returns-in_err-count-clause-reads-goal, impl-Decoder-header-returns-then-count-left-clause-reads-goal, impl-Decoder-header-loop-k-init-goal, impl-Decoder-header-returns-in_err-opcode-clause-reads-goal, impl-Decoder-header-returns-in_err-type_ref-clause-reads-goal, impl-Decoder-header-returns-in_err-type_ref-2-clause-reads-goal, impl-Decoder-header-returns-in_err-first-clause-reads-goal, impl-Decoder-header-returns-in_err-first-2-clause-reads-goal, impl-Decoder-header-returns-then-opcode-eq-clause-reads-goal, impl-Decoder-header-returns-else-opcode-eq-clause-reads-goal, impl-Decoder-header-loop-k-preserved-goal, impl-Decoder-header-returns-in_err-arguments-clause-reads-goal, impl-Decoder-header-returns-then-arguments-left-clause-reads-goal, impl-Decoder-header-loop-k-2-init-goal, impl-Decoder-header-returns-in_err-ty-clause-reads-goal, impl-Decoder-header-loop-k-2-preserved-goal, impl-Decoder-header-returns-clause-reads-goal
 from Rattle.candid.crate.proofs.Header use codes-length, counts-take-le, counts-take-suc, entries-length, four, get_or-drop,
     header-split, opcode-cases, opcode-fits, opcode-opt, opcode-record, opcode-variant, opcode-vec, opcode_of, reassoc5,
@@ -2781,3 +2785,95 @@ impl-Decoder-header-returns-clause-reads known types args hb rest hR hh hd he hf
     let q0 : iv.0 ≡ [] = sym (some-inj [] iv.0 (rw ez at i3)) in
     let ak : take L.k args ≡ args = ap (λ m. take m args) (kc ∙ iv.1) ∙ take-length args in
     grind (known.end-self, iv.6, iv.7, iv.8, ak, iv.9, iv.10, iv.5, ap length q0)
+
+-- ---- `Decoder::new`: a message's header read back.
+
+pub impl-Decoder-new-returns-in_err-header-clause-reads {𝓁} : impl-Decoder-new-returns-in_err-header-clause-reads-goal {𝓁}
+impl-Decoder-new-returns-in_err-header-clause-reads known types args hb rest hR hh hi =
+    let tn = known.new.ensures.value in
+    let hr = known.header.ensures.reads types args hb rest hR hh hi tn.0 tn.1 known.new-2.ensures.value in
+    absurd (grind (hr.0, known.in_err-header.is))
+
+pub impl-Decoder-new-returns-clause-reads {𝓁} : impl-Decoder-new-returns-clause-reads-goal {𝓁}
+impl-Decoder-new-returns-clause-reads known types args hb rest hR hh hi =
+    let tn = known.new.ensures.value in
+    let hr = known.header.ensures.reads types args hb rest hR hh hi tn.0 tn.1 known.new-2.ensures.value in
+    let D = known.borrow-header.new in
+    (D, refl, types-ext D.wire types hr.1 hr.2, hr.3, omega (hr.4), hr.5,
+     λ small.
+       elim known.if-len.branch [
+        inl way ↦ absurd (omega (small, way.if-len.is, known.len.ensures.value))
+      | inr way ↦ hr.6 ∙ way.budget-is ∙ omega (way.budget.is, way.len-else-len.ensures.value, known.len.ensures.value)
+      ])
+
+-- ---- `Decoder::arguments`: the arguments' bytes read back.
+
+pub impl-Decoder-arguments-loop-k-init {𝓁} : impl-Decoder-arguments-loop-k-init-goal {𝓁}
+impl-Decoder-arguments-loop-k-init known =
+  (omega, λ vs nodes0 bs cost h1 h2 h3 h4 h5 h6 h7.
+    let z0 : length known.args.expected.now - 0 ≡ length known.args.expected.now = omega in
+    ([], bs, 0, cost, refl, rw z0 h4, refl, omega, rw known.new-nodes.ensures.value refl, h6,
+     omega (h5, ap length h6, length-drop known.args.self.old.at known.args.self.old.input), h7, h1, h2,
+     grows-refl known.args.values.old))
+
+pub impl-Decoder-arguments-returns-in_err-node-clause-reads {𝓁} : impl-Decoder-arguments-returns-in_err-node-clause-reads-goal {𝓁}
+impl-Decoder-arguments-returns-in_err-node-clause-reads known vs nodes0 bs cost h1 h2 h3 h4 h5 h6 h7 =
+    let L = known.loop-k in
+    let T = known.args.types.now in
+    let E = known.args.expected.now in
+    let iv = L.invariant.1 vs nodes0 bs cost h1 h2 h3 h4 h5 h6 h7 in
+    let lt : L.k < length E = omega (known.loop-k-test.is, known.len.ensures.value) in
+    let left : length E - L.k ≡ suc (length E - suc L.k) = omega (lt) in
+    let i5 = iv.5 in
+    let i5' = rw left at i5 in
+    let s = args-step T E vs nodes0 L.k (length E - suc L.k) iv.1 iv.3 i5' in
+    let c0 = sym (args-unfold T E vs nodes0 L.k (length E - suc L.k) s.0 s.1 s.6 s.7) ∙ i5' in
+    let c1 = rw (s.8, s.9) at c0 in
+    let ce : iv.3 ≡ s.4 + s.5 = ap (λ o. elim o [ None ↦ iv.3 | Some z ↦ z.1 ]) (sym c1) in
+    let wa : known.in-Some.field-0.now ≡ s.0 = grind (known.get.ensures.value, known.in-Some.is, s.6) in
+    let d = known.decode-node.ensures.reads vs s.1 s.2 s.3 s.4 iv.12
+      (grind (wa, known.get-2.ensures.value, known.in-Some-get.is, known.deref.ensures.value, iv.13, s.6)) h3
+      (rw wa s.8) (iv.9 ∙ s.10) (omega (iv.11, ce)) in
+    absurd (grind (d.1, known.in_err-node.is))
+
+pub impl-Decoder-arguments-loop-k-preserved {𝓁} : impl-Decoder-arguments-loop-k-preserved-goal {𝓁}
+impl-Decoder-arguments-loop-k-preserved known =
+  (omega (known.k.is, known.loop-k-test.is, known.len.ensures.value), λ vs nodes0 bs cost h1 h2 h3 h4 h5 h6 h7.
+    let L = known.loop-k in
+    let T = known.args.types.now in
+    let E = known.args.expected.now in
+    let iv = L.invariant.1 vs nodes0 bs cost h1 h2 h3 h4 h5 h6 h7 in
+    let lt : L.k < length E = omega (known.loop-k-test.is, known.len.ensures.value) in
+    let left : length E - L.k ≡ suc (length E - suc L.k) = omega (lt) in
+    let i5 = iv.5 in
+    let i5' = rw left at i5 in
+    let s = args-step T E vs nodes0 L.k (length E - suc L.k) iv.1 iv.3 i5' in
+    let c0 = sym (args-unfold T E vs nodes0 L.k (length E - suc L.k) s.0 s.1 s.6 s.7) ∙ i5' in
+    let c1 = rw (s.8, s.9) at c0 in
+    let ce : iv.3 ≡ s.4 + s.5 = ap (λ o. elim o [ None ↦ iv.3 | Some z ↦ z.1 ]) (sym c1) in
+    let wa : known.in-Some.field-0.now ≡ s.0 = grind (known.get.ensures.value, known.in-Some.is, s.6) in
+    elim known.match-get-2.branch [
+      inl way ↦
+        let d = way.decode-node.ensures.reads vs s.1 s.2 s.3 s.4 iv.12
+          (grind (wa, known.get-2.ensures.value, way.in-Some-get.is, known.deref.ensures.value, iv.13, s.6)) h3
+          (rw wa s.8) (iv.9 ∙ s.10) (omega (iv.11, ce)) in
+        let W = way.borrow-decode.new in
+        let nq : way.in_ok-node.field-0 ≡ d.0 = grind (d.1, way.in_ok-node.is) in
+        let ext = args-extend T E L.values W L.nodes (d.0 ∷ []) L.k 0 iv.0 iv.2 d.9 (omega (iv.8)) iv.4 in
+        let zk : L.k ≡ 0 + L.k = omega in
+        let ga = subst (λ i. get_elem? E i ≡ Some s.0) zk s.6 in
+        let gl = get-last L.nodes d.0 in
+        let gn = subst (λ i. get_elem? (L.nodes ++ (d.0 ∷ [])) i ≡ Some d.0) (iv.8 ∙ zk) gl in
+        let e2 = d.2 in
+        let sn = args-snoc T E W (L.nodes ++ (d.0 ∷ [])) L.k 0 iv.0 iv.2 s.0 d.0 s.2 s.4 ext ga gn (subst (λ t. enc 65 T t W d.0 ≡ Some (s.2, s.4)) wa e2) in
+        let kk : known.k.result ≡ suc L.k = omega (known.k.is) in
+        rw (known.push.ensures.value, way.self-is, way.values-is, way.node-is, nq, kk)
+          (iv.0 ++ s.2, s.3, iv.2 + s.4, s.5, sn, s.9,
+           append_assoc iv.0 s.2 s.3 ∙ ap (λ x. iv.0 ++ x) (sym s.10) ∙ iv.6,
+           omega (iv.7, ce), omega (length-append L.nodes (d.0 ∷ []), iv.8),
+           rw (d.3, d.4) (drop-past L.self.input s.2 s.3 L.self.at (iv.9 ∙ s.10)),
+           omega (d.3, ap length d.4, iv.10, ap length s.10, length-append s.2 s.3),
+           omega (d.7, iv.11, ce), d.5 ∙ iv.12, d.6 ∙ iv.13, grows-trans known.args.values.old L.values W iv.14 d.9)
+    | inr way ↦ absurd (grind (known.get-2.ensures.value, way.in-None-get.is, known.deref.ensures.value, iv.13, lt,
+        known.len.ensures.value))
+    ])

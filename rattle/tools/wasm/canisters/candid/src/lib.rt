@@ -167,7 +167,9 @@ enum Shape {
 }
 
 impl Types {
-    pub fn new() -> Types {
+    pub fn new() -> Types
+        ensures { (result.entries ≡ []) × (result.fields ≡ []) }
+    {
         Types { entries: Vec::new(), fields: Vec::new() }
     }
 
@@ -712,7 +714,15 @@ pub struct Decoder {
 
 impl Decoder {
     /// Reads the header and the type table of a message.
-    pub fn new(input: Vec<u8>) -> Result<Decoder, Error> {
+    pub fn new(input: Vec<u8>) -> Result<Decoder, Error>
+        ensures reads {
+            (types args : _) (hb rest : List ℕ) → specs.Readable types → specs.header_bytes types args ≡ Some hb
+              → input ≡ hb ++ rest
+              → (d : _) × (result ≡ Ok d) × (d.wire ≡ types) × (d.arguments ≡ args) × (d.at ≡ length hb)
+                × (d.input ≡ input)
+                × (length input ≤ 16777216 → d.budget ≡ length input * 4 + 1024)
+        }
+    {
         let budget = if input.len() > (usize::MAX - SPARE_VALUES) / VALUES_PER_BYTE {
             usize::MAX
         } else {
@@ -1021,7 +1031,17 @@ impl Decoder {
 
     /// Decodes the arguments as values of `expected`, a list of types of `types`, and gives their nodes. Extra
     /// arguments are skipped, and missing ones of `opt`, `null` or `reserved` types filled in. No byte may be left.
-    pub fn arguments(&mut self, types: &Types, expected: &[Type], values: &mut Values) -> Result<Vec<usize>, Error> {
+    pub fn arguments(&mut self, types: &Types, expected: &[Type], values: &mut Values) -> Result<Vec<usize>, Error>
+        ensures reads {
+            (vs : _) (nodes0 bs : List ℕ) (cost : ℕ) → self.old.wire ≡ types.now → self.old.arguments ≡ expected.now
+              → specs.WellFormed types.now
+              → specs.args_from types.now expected.now vs nodes0 0 (length expected.now) ≡ Some (bs, cost)
+              → self.old.at ≤ length self.old.input → drop self.old.at self.old.input ≡ bs → cost ≤ self.old.budget
+              → (ns : List ℕ) × (result ≡ Ok ns) × (length ns ≡ length expected.now)
+                × (specs.args_from types.now expected.now values.new ns 0 (length expected.now) ≡ Some (bs, cost))
+                × specs.Grows values.old values.new
+        }
+    {
         let mut nodes = Vec::new();
         let mut k = 0;
         while k < expected.len() {

@@ -8,13 +8,13 @@ from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use List, None, Option, Some, [], length, refl, ℕ, ◌+◌, ◌++◌, ◌≡◌, ◌∷◌, ◌≤◌, ◌-◌, ◌<◌, ◌⊎◌, inl, inr
 from Rattle.candid.crate.proofs.Sleb use bool-cases, length-sleb-last, length-sleb-more, small
 from RattleIntegers.Integer use negsuc, pos, ℤ
-from std.Path use ap, sym, ◌∙◌
+from std.Path use ap, subst, sym, ◌∙◌
 from native.List use drop, drop-drop, drop_left, get_elem?, get_or, length-append, length-drop, take
-from std.List use append_assoc
+from std.List use append-nil, append_assoc
 from Rattle.candid.specs use args_from, cat, code_bytes, codes_from, enc, entries_from, entry_bytes, fields_from, header_bytes, join, magic,
-    sleb, type_code, uleb, counts, fits64, header_tail, width
+    sleb, type_code, uleb, counts, fits64, header_tail, width, Grows
 from Rattle.candid.types use Entry, Field, Types, Values, «Type»
-from Rattle.candid.crate.proofs.Tables use join-some, uleb-nonempty
+from Rattle.candid.crate.proofs.Tables use enc-grows, get-append, join-some, uleb-nonempty
 
 pub some-inj : {A : Type 0} (a b : A) → Some a ≡ Some b → a ≡ b
 some-inj a b h = ap (λ o. elim o [ None ↦ a | Some z ↦ z ]) h
@@ -294,3 +294,59 @@ four (suc zero) h = inr (inl refl)
 four (suc (suc zero)) h = inr (inr (inl refl))
 four (suc (suc (suc zero))) h = inr (inr (inr refl))
 four (suc (suc (suc (suc i)))) h = absurd (omega (h))
+
+-- Two tables with the same entries and fields are the same.
+pub types-ext : (a b : Types) → a.entries ≡ b.entries → a.fields ≡ b.fields → a ≡ b
+types-ext a b h1 h2 =
+    subst (λ e. a ≡ record { entries = e; fields = b.fields }) h1
+      (subst (λ f. a ≡ record { entries = a.entries; fields = f }) h2 refl)
+
+-- ---- The arguments
+
+-- The arguments from `j` on, when the `j`-th is there.
+pub args-unfold : (T : Types) (A : List «Type») (V : Values) (N : List ℕ) (j m : ℕ) (t : «Type») (n : ℕ)
+  → get_elem? A j ≡ Some t → get_elem? N j ≡ Some n
+  → args_from T A V N j (suc m) ≡ join (enc 65 T t V n) (args_from T A V N (suc j) m)
+args-unfold T A V N j m t n ha hn = rw (ha, hn) refl
+
+-- One argument more, at the end.
+pub args-snoc : (T : Types) (A : List «Type») (V : Values) (N : List ℕ) (m j : ℕ) (p : List ℕ) (c : ℕ) (t : «Type»)
+    (n : ℕ) (b : List ℕ) (d : ℕ)
+  → args_from T A V N j m ≡ Some (p, c) → get_elem? A (j + m) ≡ Some t → get_elem? N (j + m) ≡ Some n
+  → enc 65 T t V n ≡ Some (b, d) → args_from T A V N j (suc m) ≡ Some (p ++ b, c + d)
+args-snoc T A V N zero j p c t n b d h ha hn he =
+    let pe : p ≡ [] = ap (λ o. elim o [ None ↦ p | Some z ↦ z.0 ]) (sym h) in
+    let ce : c ≡ 0 = ap (λ o. elim o [ None ↦ c | Some z ↦ z.1 ]) (sym h) in
+    let z0 : d + 0 ≡ 0 + d = omega in
+    let j0 : j + 0 ≡ j = omega in
+    args-unfold T A V N j zero t n (subst (λ i. get_elem? A i ≡ Some t) j0 ha) (subst (λ i. get_elem? N i ≡ Some n) j0 hn)
+      ∙ rw (he, pe, ce, append-nil b, z0) refl
+args-snoc T A V N (suc m) j p c t n b d h ha hn he =
+    let s = args-step T A V N j m p c h in
+    let h1 = sym (args-unfold T A V N j m s.0 s.1 s.6 s.7) ∙ h in
+    let h2 = rw (s.8, s.9) at h1 in
+    let pe : p ≡ s.2 ++ s.3 = ap (λ o. elim o [ None ↦ p | Some z ↦ z.0 ]) (sym h2) in
+    let ce : c ≡ s.4 + s.5 = ap (λ o. elim o [ None ↦ c | Some z ↦ z.1 ]) (sym h2) in
+    let js : j + suc m ≡ suc j + m = omega in
+    let ha' = subst (λ i. get_elem? A i ≡ Some t) js ha in
+    let hn' = subst (λ i. get_elem? N i ≡ Some n) js hn in
+    let ih = args-snoc T A V N m (suc j) s.3 s.5 t n b d s.9 ha' hn' he in
+    let e1 : join (enc 65 T s.0 V s.1) (args_from T A V N (suc j) (suc m)) ≡ Some (s.2 ++ (s.3 ++ b), s.4 + (s.5 + d)) =
+      rw (s.8, ih) refl in
+    let z : (s.4 + s.5) + d ≡ s.4 + (s.5 + d) = omega in
+    args-unfold T A V N j (suc m) s.0 s.1 s.6 s.7 ∙ e1 ∙ rw (pe, ce, append_assoc s.2 s.3 b, z) refl
+
+-- The arguments stay as they are when values and nodes are added.
+pub args-extend : (T : Types) (A : List «Type») (V W : Values) (N R : List ℕ) (m j : ℕ) (q : List ℕ) (c : ℕ)
+  → Grows V W → j + m ≤ length N → args_from T A V N j m ≡ Some (q, c) → args_from T A W (N ++ R) j m ≡ Some (q, c)
+args-extend T A V W N R zero j q c g le h = h
+args-extend T A V W N R (suc m) j q c g le h =
+    let s = args-step T A V N j m q c h in
+    let h1 = sym (args-unfold T A V N j m s.0 s.1 s.6 s.7) ∙ h in
+    let h2 = rw (s.8, s.9) at h1 in
+    let gN = get-append N R j s.1 s.7 in
+    let ge = enc-grows 65 T s.0 V W s.1 s.2 s.4 g s.8 in
+    let ih = args-extend T A V W N R m (suc j) s.3 s.5 g (omega (le)) s.9 in
+    let e : join (enc 65 T s.0 W s.1) (args_from T A W (N ++ R) (suc j) m) ≡ Some (s.2 ++ s.3, s.4 + s.5) =
+      rw (ge, ih) refl in
+    args-unfold T A W (N ++ R) j m s.0 s.1 s.6 gN ∙ e ∙ h2
