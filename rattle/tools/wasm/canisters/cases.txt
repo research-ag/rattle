@@ -446,15 +446,24 @@ update@hqgi5-iic L2 icrc1_transfer (record { to = record { owner = principal "jm
 update@hqgi5-iic L2 icrc1_transfer (record { to = record { owner = principal "jmf34-nyd" }; amount = 2 : nat; created_at_time = opt $NOW; memo = opt (vec {} : vec bool) }) reply (variant { Err = variant { Duplicate = record { duplicate_of = 16 : nat } } })
 update@hqgi5-iic L2 icrc1_transfer (record { to = record { owner = principal "jmf34-nyd" }; amount = 2 : nat; created_at_time = opt $NOW; memo = opt vec { true; false } }) reply (variant { Err = variant { Duplicate = record { duplicate_of = 15 : nat } } })
 
-# The ledger refuses every upgrade: its `canister_post_upgrade` traps, so the Internet Computer keeps the old module
-# and its state, and the ledger answers as before.
-upgrade L2 icrc1_ledger - refused post_upgrade: the ledger has no stable memory, so an upgrade would lose its state; reinstall it instead
+# The ledger has no stable memory, so both upgrade hooks trap. Its pre_upgrade, on the installed ledger, refuses an
+# upgrade of it to any module: to itself, and to upgrade_mark, whose own hooks would succeed. The Internet Computer
+# keeps the old module and its state, and the ledger answers as before.
+upgrade L2 icrc1_ledger - refused pre_upgrade: the ledger has no stable memory, so an upgrade would lose its state; reinstall it instead
+upgrade L2 upgrade_mark - refused pre_upgrade: the ledger has no stable memory, so an upgrade would lose its state; reinstall it instead
 query L2 icrc1_name () reply ("Two")
 query L2 icrc1_fee () reply (10 : nat)
 query L2 icrc1_total_supply () reply (18446744073709551525 : nat)
 query L2 icrc1_balance_of (record { owner = principal "jmf34-nyd" }) reply (5 : nat)
 update@hqgi5-iic L2 icrc1_transfer (record { to = record { owner = principal "jmf34-nyd" }; amount = 3 : nat }) reply (variant { Ok = 17 : nat })
 query L2 icrc1_balance_of (record { owner = principal "jmf34-nyd" }) reply (8 : nat)
+# Its post_upgrade, on the incoming module, refuses an upgrade of another canister to the ledger: that canister keeps
+# its module and its value.
+install lm upgrade_mark -
+update lm set 0700000000000000 reply 0700000000000000
+upgrade lm icrc1_ledger - refused post_upgrade: the ledger has no stable memory, so an upgrade to it would start from no state; install it instead
+query lm get - reply 0700000000000000
+update lm set 0800000000000000 reply 0800000000000000
 
 # sorts: the library's sorts, which reach the intrinsic Select (NOTES-select.md). Both sorts hand 20 items or
 # fewer to insertion sort, so the cases of 64 and 200 items run quicksort and the stable sort's merge.
@@ -502,13 +511,26 @@ query so nth c727a0aeb3fee9232f8af2211f9ee491c5b10becb5563bfc1e6f93427ecbc8fe295
 query so nth 0a07070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707 reply 0701
 query so nth 05403f3e3d3c3b3a393837363534333231302f2e2d2c2b2a292827262524232221201f1e1d1c1b1a191817161514131211100f0e0d0c0b0a090807060504030201 reply 0601
 
-# canister_post_upgrade runs after an upgrade. upgrade_trap's traps, so the upgrade is refused and the canister
-# keeps its module and its value; upgrade_mark's sets the value to 42 in the fresh memory.
+# An upgrade runs the installed module's canister_pre_upgrade, then the incoming module's canister_post_upgrade; a
+# trap in either refuses the upgrade, and the canister keeps its module and its state. upgrade_trap's post_upgrade
+# traps, so no upgrade to that module succeeds; an upgrade from it to upgrade_mark does, and the state is new.
 install ut upgrade_trap -
 update ut set 0700000000000000 reply 0700000000000000
-upgrade ut upgrade_trap - refused post_upgrade: this canister refuses upgrades
+upgrade ut upgrade_trap - refused post_upgrade: no upgrade to this module
 query ut get - reply 0700000000000000
 update ut set 0800000000000000 reply 0800000000000000
+upgrade ut upgrade_mark -
+query ut get - reply 2a00000000000000
+# upgrade_guard's pre_upgrade traps, so the installed canister refuses an upgrade to upgrade_mark, whose own hooks
+# would succeed, unless the upgrade skips pre_upgrade.
+install ug upgrade_guard -
+update ug set 0700000000000000 reply 0700000000000000
+upgrade ug upgrade_mark - refused pre_upgrade: no upgrade from this module
+query ug get - reply 0700000000000000
+update ug set 0900000000000000 reply 0900000000000000
+upgrade ug upgrade_mark - skip_pre_upgrade
+query ug get - reply 2a00000000000000
+# upgrade_mark's pre_upgrade returns and its post_upgrade sets the value to 42: both hooks run.
 install um upgrade_mark -
 update um set 0700000000000000 reply 0700000000000000
 upgrade um upgrade_mark -

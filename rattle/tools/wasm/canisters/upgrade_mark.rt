@@ -1,7 +1,8 @@
 // Copyright 2026 Anthropic PBC
 // SPDX-License-Identifier: Apache-2.0
 
-//! A canister whose `canister_post_upgrade` sets its value to 42, so that a query shows that it ran.
+//! A canister whose `canister_post_upgrade` sets its value to 42, so that a query shows that it ran,
+//! and whose `canister_pre_upgrade` returns.
 
 use core::sync::atomic::{AtomicU64, Ordering};
 
@@ -27,6 +28,10 @@ pub extern "C" fn set() {
 pub extern "C" fn get() {
     reply_value();
 }
+
+/// Returns, so that an upgrade of this canister runs both hooks.
+#[unsafe(export_name = "canister_pre_upgrade")]
+pub extern "C" fn pre_upgrade() {}
 
 #[unsafe(export_name = "canister_post_upgrade")]
 pub extern "C" fn post_upgrade() {

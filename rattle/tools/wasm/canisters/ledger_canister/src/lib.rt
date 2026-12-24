@@ -4,7 +4,7 @@
 //! The proved part of the ICRC-1 ledger canister: its state and one function for each method, all total. The state
 //! is in a thread local of `access`, which is the canister's state since a canister runs on one thread; nothing here
 //! relies on that. Until `open` has put a state there, every function but `open` answers `NotReady` and changes
-//! nothing; the canister runs `open` at the install and refuses upgrades, so it doesn't get there, but the functions
+//! nothing; the canister runs `open` at the install and no upgrade to it succeeds, so it doesn't get there, but the functions
 //! are total without that. The unproved file around it, `../icrc1_ledger.rt`, reads a call's Candid, calls one function
 //! here, and writes the answer.
 //!
@@ -43,7 +43,8 @@ thread_local! {
 }
 
 /// The ledger isn't set up: `open` hasn't run. Every function but `open` gives this then, and changes nothing. The
-/// canister runs `open` at the install, and refuses upgrades, which would replace the memory without running it.
+/// canister runs `open` at the install, and no upgrade to it succeeds (its `canister_post_upgrade` traps), since one
+/// would replace the memory without running it.
 #[derive(Drop)]
 pub struct NotReady;
 

@@ -903,8 +903,9 @@ The last is a limit of `put_value`'s contract, which is about values that `enc` 
 The ledger's module is 425,882 bytes, the same bytes as before, and the same over the unproved crates on both paths. On the tip: `bazel test //tools/wasm/...` 305 pass, `tests/check.sh` 392 ok, `canisters/check.sh` 1772 ok, DFINITY's suite 8/8.
 ## Every empty `vec` is a blob (pull request 13, F1)
 
-The decoder read an empty `vec` as a blob only when its element type was `empty`. Candid's subtyping says more: an
-empty `vec T` is a value of every `vec` type, so of `vec nat8`, a blob, too. Now an expected `vec nat8` takes a
+The decoder read an empty `vec` as a blob only when its element type was `empty`. Candid's coercion of values says
+more: vectors coerce pointwise, so an empty `vec T` coerces to every `vec` type, `vec nat8`, a blob, among them. It
+is a rule about the value, not subtyping of the types: `vec bool` isn't a subtype of `vec nat8`. Now an expected `vec nat8` takes a
 `vec nat8`, or an empty `vec` of any type, as a blob of length 0 (`inner == Type::Nat8 && (have == Type::Nat8 ||
 count == 0)`). A `vec T` with items is still a blob only if `T` is `nat8`; in an `opt` it is then null.
 
@@ -951,3 +952,20 @@ cases fail when any of the checks is removed (3, 1, 2 and 3 cases on each of the
 
 The values at the edge (a valid text, a principal of 29 bytes, 255 at `nat8`, -128 at `int8`) are encoded. No code
 of the Candid crate changed.
+
+## Both upgrade hooks trap (pull request 15's review)
+
+The first fix of the upgrade (F2 above) made the ledger's `canister_post_upgrade` trap. That hook runs from the
+incoming module, so it refuses every upgrade *to* the ledger, but not an upgrade of a ledger to another module, which
+succeeds and loses the state. The hook that runs on the installed ledger is `canister_pre_upgrade`, and the tool now
+exports it too (`../../NOTES-post-upgrade.md`).
+
+- The ledger exports both, and both trap. `pre_upgrade` refuses every upgrade of a ledger, to any module;
+  `post_upgrade` refuses every upgrade of any canister to the ledger.
+- What stays possible for the controllers: an upgrade with `skip_pre_upgrade` to a module whose `post_upgrade`
+  doesn't trap, which loses the state; a reinstall, which starts a new ledger; an uninstall.
+- `NotReady` is still a path that the canister doesn't take: no upgrade to the ledger's module succeeds, so the
+  module never runs without its `canister_init` having run.
+- Cases: an upgrade of `L2` to itself and to `upgrade_mark` are refused by `pre_upgrade`, and the ledger answers as
+  before; an upgrade of an `upgrade_mark` canister to the ledger is refused by `post_upgrade`, and that canister
+  keeps its value.

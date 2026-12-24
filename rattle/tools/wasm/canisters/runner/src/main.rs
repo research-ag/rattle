@@ -9,6 +9,8 @@
 //! install ID MODULE ARGUMENT
 //! upgrade ID MODULE ARGUMENT
 //! upgrade ID MODULE ARGUMENT refused TEXT
+//! upgrade ID MODULE ARGUMENT skip_pre_upgrade
+//! upgrade ID MODULE ARGUMENT skip_pre_upgrade refused TEXT
 //! query ID METHOD ARGUMENT reply BYTES
 //! update ID METHOD ARGUMENT reply BYTES
 //! query ID METHOD ARGUMENT reject CODE TEXT
@@ -19,7 +21,9 @@
 //! `upgrade` installs `MODULE` again in the canister `ID` as an upgrade: the canister keeps nothing but what it
 //! keeps across one, which for this backend is nothing, as it has no stable memory, and `canister_init` doesn't run.
 //! It passes when PocketIC accepts the upgrade; with `refused TEXT`, when PocketIC refuses it with a message that
-//! contains `TEXT`, and the canister then keeps the module and the state it had.
+//! contains `TEXT`, and the canister then keeps the module and the state it had. With `skip_pre_upgrade`, the
+//! upgrade asks the system not to run the installed module's `canister_pre_upgrade` (the `skip_pre_upgrade` flag of
+//! `install_code`).
 //!
 //! `query` or `update` may be followed by `@PRINCIPAL`, the textual principal that sends the call; it is the anonymous
 //! one otherwise. In Candid text, `$START` stands for PocketIC's time when the runner starts, in nanoseconds since
@@ -135,7 +139,15 @@ fn run(
             let argument = bytes(argument)?;
             let path = format!("{directory}/{module}.wasm");
             let wasm = std::fs::read(&path).map_err(|error| format!("can't read {path}: {error}"))?;
-            let outcome = pic.upgrade_canister(canister, wasm, argument, None);
+            let (skip, expected) = match expected {
+                ["skip_pre_upgrade", rest @ ..] => (true, rest),
+                rest => (false, rest),
+            };
+            let outcome = if skip {
+                upgrade_skipping_pre_upgrade(pic, canister, wasm, argument)
+            } else {
+                pic.upgrade_canister(canister, wasm, argument, None)
+            };
             match (expected, outcome) {
                 ([], Ok(())) => Ok(None),
                 ([], Err(reject)) => Err(format!("not upgraded: {}", reject.reject_message)),
@@ -427,6 +439,55 @@ fn plain(value: &candid::IDLValue) -> candid::IDLValue {
 fn named(text: &str) -> Result<String, String> {
     let args = candid_parser::parse_idl_args(text).map_err(|error| format!("{text} is not Candid: {error}"))?;
     Ok(candid::IDLArgs::new(&args.args.iter().map(plain).collect::<Vec<_>>()).to_string())
+}
+
+/// The argument of the management canister's `install_code`, for an upgrade: only what `upgrade_canister` doesn't
+/// offer, the flag that skips the installed module's `canister_pre_upgrade`.
+#[derive(candid::CandidType)]
+struct InstallCode {
+    mode: Mode,
+    canister_id: Principal,
+    wasm_module: Vec<u8>,
+    arg: Vec<u8>,
+    sender_canister_version: Option<u64>,
+}
+
+#[allow(non_camel_case_types)]
+#[derive(candid::CandidType)]
+enum Mode {
+    upgrade(Option<UpgradeFlags>),
+}
+
+#[derive(candid::CandidType)]
+struct UpgradeFlags {
+    skip_pre_upgrade: Option<bool>,
+}
+
+/// Upgrades the canister with `skip_pre_upgrade`, as its controller, the anonymous principal, as `upgrade_canister`
+/// does (the modules here are far below the size that it would install in chunks).
+fn upgrade_skipping_pre_upgrade(
+    pic: &PocketIc,
+    canister: Principal,
+    wasm: Vec<u8>,
+    argument: Vec<u8>,
+) -> Result<(), RejectResponse> {
+    let install = InstallCode {
+        mode: Mode::upgrade(Some(UpgradeFlags { skip_pre_upgrade: Some(true) })),
+        canister_id: canister,
+        wasm_module: wasm,
+        arg: argument,
+        sender_canister_version: None,
+    };
+    let payload = candid::encode_one(install).expect("install_code's argument encodes");
+    let effective = pocket_ic::common::rest::RawEffectivePrincipal::CanisterId(canister.as_slice().to_vec());
+    pic.update_call_with_effective_principal(
+        Principal::management_canister(),
+        effective,
+        Principal::anonymous(),
+        "install_code",
+        payload,
+    )
+    .map(|_| ())
 }
 
 fn bytes(text: &str) -> Result<Vec<u8>, String> {
