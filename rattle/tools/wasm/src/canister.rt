@@ -5,6 +5,7 @@
 //! the walk and its exports, and its imports, from the table of the system API.
 
 use crate::crossings;
+use crate::kept;
 use crate::lower::{self, Linking, Signature};
 use crate::owned;
 use crate::program::{self, Functions, Imports, Instances};
@@ -209,22 +210,40 @@ pub fn exports(plan: &Plan<'_>, linking: &Linking) -> Vec<Export> {
     out
 }
 
-/// `canister-plain`: the module of the canister's MIR as given, or every error.
-pub fn module_plain(units: &[Unit], limits: CompilationConfig) -> Result<Vec<u8>, String> {
+/// The exports of a kept module, and where its two functions are: after the instances. The guard is exported as
+/// `canister_post_upgrade`, in the place of the canister's own, which it calls, or as one more export.
+pub fn kept_exports(plan: &Plan<'_>, linking: &Linking, reached: &Instances<'_>) -> (Vec<Export>, kept::Extra) {
+    let mut exports = exports(plan, linking);
+    let extra = kept::extra(&mut exports, linking.offset() + reached.order.len() as u32);
+    (exports, extra)
+}
+
+/// `canister-plain`: the module of the canister's MIR as given, or every error. With `kept`, a kept module.
+pub fn module_plain(units: &[Unit], limits: CompilationConfig, kept: bool) -> Result<Vec<u8>, String> {
     let functions = program::index(units);
     let items = types::items(units, limits);
     let mut table = Types::new(&items);
     let plan = plan(units, &functions, &mut table)?;
-    module_from(units, &functions, &mut table, &plan)
+    module_from(units, &functions, &mut table, &plan, kept)
 }
 
 /// The module of a plan, on the plain path or the optimized one.
-fn module_from(units: &[Unit], functions: &Functions<'_>, table: &mut Types<'_>, plan: &Plan<'_>) -> Result<Vec<u8>, String> {
+fn module_from(
+    units: &[Unit],
+    functions: &Functions<'_>,
+    table: &mut Types<'_>,
+    plan: &Plan<'_>,
+    kept: bool,
+) -> Result<Vec<u8>, String> {
     let names = crate::dump::declared_names(units);
     let reached = program::walk(functions, &plan.roots, &plan.imports, table, &names);
     let linking = linking(plan, &reached);
+    if kept {
+        let (exports, extra) = kept_exports(plan, &linking, &reached);
+        return lower::module_of(units, table, &reached, &linking, &exports, Some(&extra));
+    }
     let exports = exports(plan, &linking);
-    lower::module_of(units, table, &reached, &linking, &exports)
+    lower::module_of(units, table, &reached, &linking, &exports, None)
 }
 
 /// What the optimized path keeps of the plan across the optimizer, by section 8.2 of `SPEC-step-5.md`: the entry
@@ -287,7 +306,8 @@ impl Entries {
 }
 
 /// `canister`: the canister's module from its optimized MIR, or every error. It never falls back to the plain path.
-pub fn module(units: &[Unit], limits: CompilationConfig) -> Result<Vec<u8>, String> {
+/// With `kept`, a kept module.
+pub fn module(units: &[Unit], limits: CompilationConfig, kept: bool) -> Result<Vec<u8>, String> {
     let entries = entries(units, limits)?;
     let runtime = program::runtime_roots(&program::index(units));
     let mut roots = entries.ids.clone();
@@ -298,5 +318,5 @@ pub fn module(units: &[Unit], limits: CompilationConfig) -> Result<Vec<u8>, Stri
     let items = types::items(&optimized, limits);
     let mut table = Types::new(&items);
     let plan = entries.plan(&functions)?;
-    module_from(&optimized, &functions, &mut table, &plan)
+    module_from(&optimized, &functions, &mut table, &plan, kept)
 }

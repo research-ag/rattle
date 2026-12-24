@@ -1,7 +1,10 @@
 // Copyright 2026 Anthropic PBC
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::{Code, Export, Function, Import, Memory, ValType, length, module, module_with, module_with_table, op, signed, unsigned};
+use crate::{
+    Code, Custom, Data, Export, Function, Import, Memory, Module, ValType, encode, length, module, module_with,
+    module_with_table, op, signed, unsigned,
+};
 
 fn constant32(n: i32) -> Vec<u8> {
     let mut code = Code::new();
@@ -257,4 +260,213 @@ fn table_of_functions() {
     let at_memory = find(&[0x05, 0x03, 0x01, 0x04]).unwrap();
     assert!(at_table < at_memory && at_memory < at_elements);
     assert!(bytes.len() == plain.unwrap().len() + table.len() + elements.len());
+}
+
+/// Step 1 of the upgrades: the parts that a module needs to keep its memory. `main` adds three bytes of memory: the
+/// two that the start function copies, and the one at the data's base.
+fn started_functions() -> Vec<Function> {
+    let mut main = Code::new();
+    for address in [1114120, 1114121, 1114112] {
+        main.i64_const(address);
+        main.memory(op::I32_LOAD8_U);
+    }
+    main.op(op::I32_ADD);
+    main.op(op::I32_ADD);
+    // Bytes 1 and 2 of the data segment, to 8 bytes after the data's base.
+    let mut start = Code::new();
+    start.i64_const(1114120);
+    start.i32_const(1);
+    start.i32_const(2);
+    start.memory_init();
+    vec![
+        Function { parameters: Vec::new(), results: vec![ValType::I32], locals: Vec::new(), code: main },
+        Function { parameters: Vec::new(), results: Vec::new(), locals: Vec::new(), code: start },
+    ]
+}
+
+fn started_memory() -> Memory {
+    Memory { stack_top: 1114112, data_base: 1114112, data: vec![0x07, 0x2a, 0x05, 0x09] }
+}
+
+fn main_export() -> Vec<Export> {
+    vec![Export { name: String::from("main"), function: 0 }]
+}
+
+/// The whole module, byte for byte: `wasm-tools parse` gives these 177 bytes for the same module as text, which is
+/// `tests/encoded.wat`. Function 1 is the start function; the data is a passive segment, with the data count section
+/// before the code; two custom sections come last, the first without contents. In `wasmtime`, `main` gives 47, which
+/// is 42 + 5 + 0: the byte at the data's base stays 0, because nothing places a passive segment, and without the
+/// start function all three would be 0. `tests/encoded.rt` writes the same module for `tests/check.sh`.
+#[test]
+fn golden_module_with_start() {
+    let custom = [
+        Custom { name: String::from("icp:private enhanced-orthogonal-persistence"), contents: Vec::new() },
+        Custom { name: String::from("note"), contents: vec![0x01, 0x02, 0x03] },
+    ];
+    let expected: [u8; 177] = [
+        0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, //
+        0x01, 0x08, 0x02, 0x60, 0x00, 0x01, 0x7f, 0x60, 0x00, 0x00, //
+        0x03, 0x03, 0x02, 0x00, 0x01, //
+        0x05, 0x03, 0x01, 0x04, 0x12, //
+        0x06, 0x09, 0x01, 0x7e, 0x01, 0x42, 0x80, 0x80, 0xc4, 0x00, 0x0b, //
+        0x07, 0x11, 0x02, 0x04, 0x6d, 0x61, 0x69, 0x6e, 0x00, 0x00, //
+        0x06, 0x6d, 0x65, 0x6d, 0x6f, 0x72, 0x79, 0x02, 0x00, //
+        // The start section: function 1.
+        0x08, 0x01, 0x01, //
+        // The data count section: one segment.
+        0x0c, 0x01, 0x01, //
+        0x0a, 0x2e, 0x02, //
+        0x1c, 0x00, 0x42, 0x88, 0x80, 0xc4, 0x00, 0x2d, 0x00, 0x00, 0x42, 0x89, 0x80, 0xc4, 0x00, 0x2d, 0x00, 0x00,
+        0x42, 0x80, 0x80, 0xc4, 0x00, 0x2d, 0x00, 0x00, 0x6a, 0x6a, 0x0b, //
+        // The start function, which ends with `memory.init` of segment 0 into memory 0.
+        0x0f, 0x00, 0x42, 0x88, 0x80, 0xc4, 0x00, 0x41, 0x01, 0x41, 0x02, 0xfc, 0x08, 0x00, 0x00, 0x0b, //
+        // The data section: one passive segment of four bytes.
+        0x0b, 0x07, 0x01, 0x01, 0x04, 0x07, 0x2a, 0x05, 0x09, //
+        // A custom section of 44 bytes: a name of 43 bytes and nothing else.
+        0x00, 0x2c, 0x2b, 0x69, 0x63, 0x70, 0x3a, 0x70, 0x72, 0x69, 0x76, 0x61, 0x74, 0x65, 0x20, 0x65, 0x6e, 0x68,
+        0x61, 0x6e, 0x63, 0x65, 0x64, 0x2d, 0x6f, 0x72, 0x74, 0x68, 0x6f, 0x67, 0x6f, 0x6e, 0x61, 0x6c, 0x2d, 0x70,
+        0x65, 0x72, 0x73, 0x69, 0x73, 0x74, 0x65, 0x6e, 0x63, 0x65, //
+        // A custom section of 8 bytes: the name `note` and three bytes.
+        0x00, 0x08, 0x04, 0x6e, 0x6f, 0x74, 0x65, 0x01, 0x02, 0x03,
+    ];
+    let module = Module {
+        imports: &[],
+        functions: &started_functions(),
+        table: &[],
+        exports: &main_export(),
+        memory: &started_memory(),
+        start: Some(1),
+        data: Data::Passive,
+        custom: &custom,
+        pages: None,
+    };
+    assert!(encode(&module) == Some(expected.to_vec()));
+}
+
+/// Each new part alone adds its own section and nothing else, and without any of them the bytes are those of
+/// `module_with_table`.
+#[test]
+fn parts_of_a_module() {
+    let functions = started_functions();
+    let exports = main_export();
+    let memory = started_memory();
+    let plain = Module {
+        imports: &[],
+        functions: &functions,
+        table: &[],
+        exports: &exports,
+        memory: &memory,
+        start: None,
+        data: Data::Active,
+        custom: &[],
+        pages: None,
+    };
+    let base = module_with_table(&[], &functions, &[], &exports, &memory).unwrap();
+    assert!(encode(&plain) == Some(base.clone()));
+    // The active data section is the last 15 bytes, as in `module_with_data`.
+    let active = [0x0b, 0x0d, 0x01, 0x00, 0x42, 0x80, 0x80, 0xc4, 0x00, 0x0b, 0x04, 0x07, 0x2a, 0x05, 0x09];
+    assert!(base.ends_with(&active));
+    let find = |bytes: &[u8], part: &[u8]| bytes.windows(part.len()).position(|window| window == part);
+    let at_code = find(&base, &[0x0a, 0x2e, 0x02, 0x1c]).unwrap();
+
+    // A start function: three bytes between the export section and the code section.
+    let started = encode(&Module { start: Some(1), ..plain }).unwrap();
+    assert!(started.len() == base.len() + 3);
+    assert!(started[..at_code].to_vec() == base[..at_code].to_vec());
+    assert!(started[at_code..at_code + 3].to_vec() == vec![0x08, 0x01, 0x01]);
+    assert!(started[at_code + 3..].to_vec() == base[at_code..].to_vec());
+
+    // Passive data: the data count section before the code, and a segment without an offset, 6 bytes shorter.
+    let passive = encode(&Module { data: Data::Passive, ..plain }).unwrap();
+    assert!(passive.len() == base.len() + 3 - 6);
+    assert!(passive[..at_code].to_vec() == base[..at_code].to_vec());
+    assert!(passive[at_code..at_code + 3].to_vec() == vec![0x0c, 0x01, 0x01]);
+    assert!(passive.ends_with(&[0x0b, 0x07, 0x01, 0x01, 0x04, 0x07, 0x2a, 0x05, 0x09]));
+
+    // Custom sections: after everything else, in the order given.
+    let custom = [
+        Custom { name: String::from("b"), contents: vec![0xff] },
+        Custom { name: String::from("a"), contents: Vec::new() },
+    ];
+    let named = encode(&Module { custom: &custom, ..plain }).unwrap();
+    assert!(named[..base.len()].to_vec() == base);
+    assert!(named[base.len()..].to_vec() == vec![0x00, 0x03, 0x01, 0x62, 0xff, 0x00, 0x02, 0x01, 0x61]);
+}
+
+/// With a table, the start section comes before the element section, and the data count section after it. Passive
+/// data without bytes is still one segment, which `memory.init` can name; active data without bytes is no section.
+#[test]
+fn order_with_a_table() {
+    let functions = started_functions();
+    let exports = main_export();
+    let memory = Memory { stack_top: 1114112, data_base: 1114112, data: Vec::new() };
+    let module = Module {
+        imports: &[],
+        functions: &functions,
+        table: &[0],
+        exports: &exports,
+        memory: &memory,
+        start: Some(1),
+        data: Data::Passive,
+        custom: &[],
+        pages: None,
+    };
+    let bytes = encode(&module).unwrap();
+    // Start, then one element segment at index 1 with function 0, then the data count, then the code.
+    let middle = [0x08, 0x01, 0x01, 0x09, 0x07, 0x01, 0x00, 0x41, 0x01, 0x0b, 0x01, 0x00, 0x0c, 0x01, 0x01, 0x0a, 0x2e];
+    assert!(bytes.windows(middle.len()).any(|window| window == middle));
+    assert!(bytes.ends_with(&[0x0b, 0x03, 0x01, 0x01, 0x00]));
+
+    let active = encode(&Module { data: Data::Active, ..module }).unwrap();
+    assert!(active.len() == bytes.len() - 3 - 5);
+    assert!(active.ends_with(&[0xfc, 0x08, 0x00, 0x00, 0x0b]));
+}
+
+#[test]
+fn memory_init_instruction() {
+    let mut code = Code::new();
+    code.memory_init();
+    assert!(code.bytes().to_vec() == vec![0xfc, 0x08, 0x00, 0x00]);
+}
+
+#[test]
+fn memory_size_instruction() {
+    let mut code = Code::new();
+    code.memory_size();
+    assert!(code.bytes().to_vec() == vec![0x3f, 0x00]);
+}
+
+/// A first size that is given is the memory section's, whatever the data and the stack need; without one it is
+/// theirs.
+#[test]
+fn first_size_of_the_memory() {
+    let functions = started_functions();
+    let exports = main_export();
+    let memory = started_memory();
+    let plain = Module {
+        imports: &[],
+        functions: &functions,
+        table: &[],
+        exports: &exports,
+        memory: &memory,
+        start: None,
+        data: Data::Passive,
+        custom: &[],
+        pages: None,
+    };
+    // The memory section: one memory of 64 bits without a maximum, of 18 pages, then of 64, then of 300.
+    let section = |pages: &[u8]| {
+        let mut bytes = vec![0x05, 2 + pages.len() as u8, 0x01, 0x04];
+        bytes.extend_from_slice(pages);
+        bytes
+    };
+    let has = |bytes: &[u8], wanted: &[u8]| bytes.windows(wanted.len()).any(|window| window == wanted);
+    let needed = encode(&plain).unwrap();
+    assert!(has(&needed, &section(&[18])));
+    let given = encode(&Module { pages: Some(64), ..plain }).unwrap();
+    assert!(has(&given, &section(&[64])) && !has(&given, &section(&[18])));
+    assert!(given.len() == needed.len());
+    let wide = encode(&Module { pages: Some(300), ..plain }).unwrap();
+    assert!(has(&wide, &section(&[0xac, 0x02])));
+    assert!(wide.len() == needed.len() + 1);
 }

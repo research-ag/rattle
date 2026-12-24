@@ -753,8 +753,8 @@ refuses 136 messages that Candid reads: with a float where one is expected (116)
 bits, or more bytes than those need (19); and one that reaches the depth limit before it fails to fit an `opt`. Before
 the types below were read it refused 188 more.
 
-On this branch, with each stage's wall time: the proofs pass (38 s); `bazel test //tools/wasm/...` 305 pass (21 s); then at the
-same time `tests/check.sh` 392 ok (25 s) and `canisters/check.sh` 1422 ok (67 s).
+On this branch, with `wasm-backend` at 8956df5a4 merged and each stage's wall time: `bazel test //tools/wasm/...` 311 pass
+(9 s, most of them cached); then at the same time `tests/check.sh` 397 ok (34 s) and `canisters/check.sh` 2179 ok (96 s).
 
 The demo's modules before `wasm-opt`, by the changes of the code:
 
@@ -765,3 +765,12 @@ The demo's modules before `wasm-opt`, by the changes of the code:
 | the table checked | 307,226 | 265,584 |
 | three more cases in the demo itself | 308,362 | 266,672 |
 | `func`, `service` and later types skipped, and the demo's `who` | 322,299 | 273,996 |
+
+## For `BACKEND.md`
+
+It has what this crate's first readers and `vectors-spec.sh` need. New on this branch:
+
+- The whole decoder is proved against the specification of a message, not only its first readers: values (F5, F6), and
+  `Decoder::new` and `arguments` for a whole message (F7). A caller has to show that its own type table is `Sound`; the
+  crate has the lemmas for that. When an error is one of a limit is not covered.
+- No canister's proof in `wasm-backend` uses this yet.

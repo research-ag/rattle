@@ -382,6 +382,227 @@ update um set 0700000000000000 reply 0700000000000000
 upgrade um upgrade_mark -
 query um get - reply 2a00000000000000
 
+# kept and kept_b: two modules written by hand that have the section that the system asks of a module that keeps
+# its memory across an upgrade (step 0 of the upgrades); kept_b also has a start function. `get` replies the counter,
+# `version` the module's letter, a or b, and `hooks` three counts of one byte each: the runs of canister_pre_upgrade,
+# of canister_post_upgrade and of the start function. `status` tells which module the canister runs.
+install k kept -
+status k module kept
+update k inc - reply 0b00000000000000
+query k version - reply 61
+query k hooks - reply 000000
+# The installed module has the section, so the system refuses an upgrade that doesn't say what becomes of the memory.
+upgrade k kept_b - refused Missing upgrade option
+upgrade k kept_b - refused *
+upgrade k kept_b - skip_pre_upgrade refused Missing upgrade option
+status k module kept
+query k hooks - reply 000000
+# keep: the new module finds the counter, and the count that the old module's pre_upgrade made; its start function
+# and its post_upgrade run.
+upgrade k kept_b - keep
+status k module kept_b
+query k version - reply 62
+query k get - reply 0b00000000000000
+query k hooks - reply 010101
+# Back to the module without a start function: the counts stay, and two of them go on.
+upgrade k kept - keep
+status k module kept
+query k version - reply 61
+query k get - reply 0b00000000000000
+query k hooks - reply 020201
+# keep with skip_pre_upgrade: pre_upgrade's count stays at 2.
+upgrade k kept_b - keep skip_pre_upgrade
+query k hooks - reply 020302
+# With an argument post_upgrade traps, after it has counted its run and after pre_upgrade and the start function have
+# counted theirs: the upgrade is refused, and the canister keeps its module and its memory, without those counts.
+upgrade k kept 00 keep refused post_upgrade: asked to trap
+status k module kept_b
+query k hooks - reply 020302
+# kept_b's start function traps when the counter that it finds is 13: it sees the kept memory, and can refuse it.
+update k inc - reply 0c00000000000000
+update k inc - reply 0d00000000000000
+upgrade k kept_b - keep refused start: the counter is 13
+upgrade k kept_b - keep refused *
+status k module kept_b
+query k get - reply 0d00000000000000
+query k hooks - reply 020302
+update k inc - reply 0e00000000000000
+upgrade k kept_b - keep
+query k hooks - reply 030403
+# replace: the memory is new. canister_init doesn't run, so the counter is 0; pre_upgrade's count went with the
+# old memory, and the start function and post_upgrade each counted one run in the new one.
+upgrade k kept_b - replace
+status k module kept_b
+query k get - reply 0000000000000000
+query k hooks - reply 000101
+# keep is refused when the new module doesn't have the section; replace installs it.
+upgrade k handmade - keep refused Invalid upgrade option
+upgrade k handmade - keep refused *
+status k module kept_b
+upgrade k handmade - replace
+status k module handmade
+query k greet - reply 68656c6c6f
+update k inc - reply 0100000000000000
+# The system asks the section of the new module only: with keep it hands handmade's memory to kept, which finds
+# handmade's counter where its own is. handmade has no pre_upgrade, and kept no start function.
+upgrade k kept - keep
+status k module kept
+query k get - reply 0100000000000000
+query k hooks - reply 000100
+# A canister whose module doesn't have the section: without a word, an upgrade to kept gives it a new memory; keep
+# for a module without the section is refused here too.
+install kh handmade -
+update kh inc - reply 0b00000000000000
+upgrade kh handmade - keep refused Invalid upgrade option
+status kh module handmade
+query kh get - reply 0b00000000000000
+upgrade kh kept -
+status kh module kept
+query kh get - reply 0000000000000000
+query kh hooks - reply 000100
+
+# The kept modules, which the tool builds with `--kept` (step 2 of the upgrades): counter_kept and journal_heap_kept
+# are counter and journal_heap built that way, and keeper_one to keeper_four are four versions of one crate. An
+# upgrade to a kept module with `keep` finds the memory of the module before: the statics and the heap are as they
+# were, and only the constants are the new module's.
+install kc counter_kept 0a00000000000000
+update kc inc - reply 0b00000000000000
+# The same module again. It has the section, so the system wants the word.
+upgrade kc counter_kept - refused Missing upgrade option
+upgrade kc counter_kept - keep
+status kc module counter_kept
+query kc get - reply 0b00000000000000
+update kc inc - reply 0c00000000000000
+# replace gives the module a new memory. The tool's guard, which is the module's canister_post_upgrade, refuses
+# that, and the canister stays as it was. counter has no canister_post_upgrade of its own.
+upgrade kc counter_kept - replace refused kept: an upgrade to this module has to keep the memory of a kept module
+status kc module counter_kept
+query kc get - reply 0c00000000000000
+# To a module without the section: the system refuses keep, and replace leaves the state behind, by that word.
+upgrade kc counter - keep refused Invalid upgrade option
+upgrade kc counter - replace
+query kc get - reply 0000000000000000
+# From a module without the section: without a word the memory is new, and with keep it is the old one, which has
+# no record and, grown to the new module's first size, is zeros where the record goes. The guard refuses both.
+upgrade kc counter_kept - refused kept: an upgrade to this module has to keep the memory of a kept module
+upgrade kc counter_kept - keep refused kept: an upgrade to this module has to keep the memory of a kept module
+query kc get - reply 0000000000000000
+# A canister with a heap: the log on the heap, the heap's own statics and thread locals and the page runtime's pool
+# are all kept, so the heap goes on where it was, and grows.
+install kj journal_heap_kept -
+update kj fill 0a00000000000000 reply 0a00000000000000
+query kj sum - reply 2d00000000000000
+upgrade kj journal_heap_kept - keep
+query kj sum - reply 2d00000000000000
+update kj fill a086010000000000 reply aa86010000000000
+upgrade kj journal_heap_kept - keep
+query kj len - reply aa86010000000000
+update kj clear - reply 0000000000000000
+update kj fill 0a00000000000000 reply 0a00000000000000
+query kj sum - reply 2d00000000000000
+# Another kept module's statics are not this memory's: the start function compares the stamp, and traps.
+upgrade kj counter_kept - keep refused kept: the memory's statics are not this module's
+upgrade kj keeper_one - keep refused kept: the memory's statics are not this module's
+upgrade kj journal_heap - keep refused Invalid upgrade option
+query kj sum - reply 2d00000000000000
+# keeper: a counter that canister_init sets to 10, a count of the runs of its own canister_post_upgrade, which the
+# guard calls, and a log on the heap whose byte at position p is p % 251.
+install ke keeper_one -
+query ke version - reply 6f6e65
+query ke motto - reply 6b65657073
+update ke inc - reply 0b00000000000000
+update ke fill 2003000000000000 reply 2003000000000000
+query ke first - reply 000102030405060708090a0b0c0d0e0f
+query ke upgrades - reply 0000000000000000
+upgrade ke keeper_one - keep
+query ke get - reply 0b00000000000000
+query ke len - reply 2003000000000000
+query ke upgrades - reply 0100000000000000
+# Version two has the same statics, other code and longer constants, and its code reaches the statics in another
+# order: the state is kept, the texts are the new module's, `inc` adds two, and the new method `total` reads the log
+# that version one wrote.
+upgrade ke keeper_two - keep
+status ke module keeper_two
+query ke version - reply 74776f
+query ke motto - reply 61206b6565706572206b65657073207768617420697420697320676976656e2c206163726f73732065766572792075706772616465
+query ke get - reply 0b00000000000000
+update ke inc - reply 0d00000000000000
+query ke upgrades - reply 0200000000000000
+query ke len - reply 2003000000000000
+query ke first - reply 000102030405060708090a0b0c0d0e0f
+query ke total - reply e673010000000000
+update ke fill a086010000000000 reply c089010000000000
+query ke total - reply 1125c00000000000
+# Version three has one more static, so the memory is not its own: refused, and version two goes on. Version four
+# has the statics of version two at the same places, and one of them starts with another value: refused too.
+upgrade ke keeper_three - keep refused kept: the memory's statics are not this module's
+upgrade ke keeper_four - keep refused kept: the memory's statics are not this module's
+status ke module keeper_two
+query ke get - reply 0d00000000000000
+# Back to version one, whose constants are shorter.
+upgrade ke keeper_one - keep
+query ke version - reply 6f6e65
+query ke motto - reply 6b65657073
+query ke upgrades - reply 0300000000000000
+query ke len - reply c089010000000000
+update ke inc - reply 0e00000000000000
+upgrade ke keeper_one - replace refused kept: an upgrade to this module has to keep the memory of a kept module
+upgrade ke keeper_one - refused Missing upgrade option
+query ke upgrades - reply 0300000000000000
+# kept_peek, written by hand, takes the memory over and shows it: the record starts with `ratlkept` and the format's
+# number, 1, and behind version one's module area nothing of version two's longer one is left.
+upgrade ke kept_peek - keep
+query ke record - reply 7261746c6b6570740100000000000000
+query ke tail - reply 0000000000000000
+# `flip` changes one bit of a word of the record, and the start function refuses the memory for each word: the
+# mark, the format's number, the stamp, and a length of the module area that is longer than the area.
+update ke flip 0000200000000000 reply -
+upgrade ke keeper_one - keep refused kept: the memory has no record and is not new
+update ke flip 0000200000000000 reply -
+update ke flip 0800200000000000 reply -
+upgrade ke keeper_one - keep refused kept: the memory's record has another format than this module's
+update ke flip 0800200000000000 reply -
+update ke flip 1000200000000000 reply -
+upgrade ke keeper_one - keep refused kept: the memory's statics are not this module's
+update ke flip 1000200000000000 reply -
+update ke flip 1b00200000000000 reply -
+upgrade ke keeper_one - keep refused kept: the memory's record has another format than this module's
+update ke flip 1b00200000000000 reply -
+query ke record - reply 7261746c6b6570740100000000000000
+# With every bit back, the memory is version two's again, with all that the canister had.
+upgrade ke keeper_two - keep
+query ke upgrades - reply 0400000000000000
+query ke get - reply 0e00000000000000
+query ke len - reply c089010000000000
+query ke total - reply 1125c00000000000
+update ke clear - reply 0000000000000000
+update ke fill 1000000000000000 reply 1000000000000000
+query ke total - reply 7800000000000000
+# A memory without a record. kept_peek's own is zeros and has the first size of a kept module's, so the start function
+# takes it for new, and the guard refuses the upgrade. With one bit set in any word where the record goes, or with one
+# page more, the start function refuses it.
+install kp kept_peek -
+upgrade kp keeper_one - keep refused kept: an upgrade to this module has to keep the memory of a kept module
+update kp flip 0800200000000000 reply -
+upgrade kp keeper_one - keep refused kept: the memory has no record and is not new
+update kp flip 0800200000000000 reply -
+update kp flip 1000200000000000 reply -
+upgrade kp keeper_one - keep refused kept: the memory has no record and is not new
+update kp flip 1000200000000000 reply -
+update kp flip 1800200000000000 reply -
+upgrade kp keeper_one - keep refused kept: the memory has no record and is not new
+update kp flip 1800200000000000 reply -
+update kp flip 0000200000000000 reply -
+upgrade kp keeper_one - keep refused kept: the memory has no record and is not new
+update kp flip 0000200000000000 reply -
+upgrade kp keeper_one - keep refused kept: an upgrade to this module has to keep the memory of a kept module
+update kp grow - reply -
+upgrade kp keeper_one - keep refused kept: the memory has no record and is not new
+# The hand-written kept of step 0 has the section and a memory of 18 pages, which the system makes 64 for the new
+# module: zeros where the record goes, so the guard refuses.
+install kh kept -
+upgrade kh keeper_one - keep refused kept: an upgrade to this module has to keep the memory of a kept module
+query kh get - reply 0a00000000000000
 # context stays the last section: all cases share one PocketIC, and this section moves its clock on by more than a
 # day, so a section after it that writes times relative to the runner's start would find them out of date. A new
 # section goes before it.

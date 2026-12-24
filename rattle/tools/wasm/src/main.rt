@@ -12,6 +12,7 @@ mod canister;
 mod crossings;
 mod dump;
 mod frame;
+mod kept;
 mod lower;
 mod optimize;
 mod owned;
@@ -32,10 +33,10 @@ const USAGE: &str = "usage: mir_to_wasm list MIR...
        mir_to_wasm dump-plain CRATE MIR...
        mir_to_wasm compile CRATE OUTPUT MIR...
        mir_to_wasm compile-plain CRATE OUTPUT MIR...
-       mir_to_wasm dump-canister MIR...
-       mir_to_wasm dump-canister-plain MIR...
-       mir_to_wasm canister OUTPUT MIR...
-       mir_to_wasm canister-plain OUTPUT MIR...";
+       mir_to_wasm dump-canister [--kept] MIR...
+       mir_to_wasm dump-canister-plain [--kept] MIR...
+       mir_to_wasm canister [--kept] OUTPUT MIR...
+       mir_to_wasm canister-plain [--kept] OUTPUT MIR...";
 
 fn main() -> ExitCode {
     let Ok(mut arguments) = std::env::try_args() else {
@@ -59,8 +60,28 @@ fn print(text: &str) {
     let _ = io::stderr().write_all(format!("{text}\n").as_bytes());
 }
 
-fn run(words: &[String]) -> Result<(), String> {
+/// The words after a canister command: whether the first is `--kept`, which asks for a kept module (`kept.rt`), and
+/// the words after it.
+fn kept_flag(words: &[String]) -> (bool, &[String]) {
     match words {
+        [first, rest @ ..] if first.as_str() == "--kept" => (true, rest),
+        _ => (false, words),
+    }
+}
+
+fn run(words: &[String]) -> Result<(), String> {
+    // `--kept` may follow a canister command. Any other command takes it for one of its words, as before.
+    let canister_commands = ["canister", "canister-plain", "dump-canister", "dump-canister-plain"];
+    let (kept, words) = match words {
+        [command, rest @ ..] if canister_commands.contains(&command.as_str()) => {
+            let (kept, rest) = kept_flag(rest);
+            let mut all = vec![command.clone()];
+            all.extend(rest.iter().cloned());
+            (kept, all)
+        }
+        _ => (false, words.to_vec()),
+    };
+    match words.as_slice() {
         [command, files @ ..] if command.as_str() == "list" && !files.is_empty() => list(files),
         // The default path: one run of the compiler's MIR optimizer, then the lowering (`SPEC-step-5.md`).
         [command, name, files @ ..] if command.as_str() == "dump" && !files.is_empty() => {
@@ -69,7 +90,7 @@ fn run(words: &[String]) -> Result<(), String> {
         }
         [command, files @ ..] if command.as_str() == "dump-canister" && !files.is_empty() => {
             let (units, limits) = read_all(files)?;
-            show(dump::canister(&units, limits)?)
+            show(dump::canister(&units, limits, kept)?)
         }
         [command, name, output, files @ ..] if command.as_str() == "compile" && !files.is_empty() => {
             let (units, limits) = read_all(files)?;
@@ -79,7 +100,7 @@ fn run(words: &[String]) -> Result<(), String> {
         }
         [command, output, files @ ..] if command.as_str() == "canister" && !files.is_empty() => {
             let (units, limits) = read_all(files)?;
-            let bytes = canister::module(&units, limits)?;
+            let bytes = canister::module(&units, limits, kept)?;
             fs::write(output.as_str(), &bytes)
                 .map_err(|error| format!("error: can't write {output}: {error}"))
         }
@@ -90,7 +111,7 @@ fn run(words: &[String]) -> Result<(), String> {
         }
         [command, files @ ..] if command.as_str() == "dump-canister-plain" && !files.is_empty() => {
             let (units, limits) = read_all(files)?;
-            show(dump::canister_plain(&units, limits)?)
+            show(dump::canister_plain(&units, limits, kept)?)
         }
         [command, name, output, files @ ..] if command.as_str() == "compile-plain" && !files.is_empty() => {
             let (units, limits) = read_all(files)?;
@@ -100,7 +121,7 @@ fn run(words: &[String]) -> Result<(), String> {
         }
         [command, output, files @ ..] if command.as_str() == "canister-plain" && !files.is_empty() => {
             let (units, limits) = read_all(files)?;
-            let bytes = canister::module_plain(&units, limits)?;
+            let bytes = canister::module_plain(&units, limits, kept)?;
             fs::write(output.as_str(), &bytes)
                 .map_err(|error| format!("error: can't write {output}: {error}"))
         }

@@ -1,0 +1,28 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.wasm_encoder.crate.given use signed-given, unsigned-given
+from Rattle.wasm_encoder.specs use sleb, uleb
+from RattleGenerated.Prelude use List, ℕ, ℤ, ◌++◌, ◌≡◌
+from RattleIntegers.Integer use negsuc, pos
+
+-- How far a signed number still is from 0 or -1, where its LEB128 form ends.
+abbrev pub magnitude : ℤ → ℕ
+magnitude (pos n) = n
+magnitude (negsuc n) = n
+
+-- What is written and what is still to write are together the bytes of the whole number.
+abbrev pub unsigned {𝓁} : unsigned-given {𝓁, _}
+unsigned = record {
+  loop-rest = λ now. now.out.old ++ uleb now.rest ≡ now.args.out.old ++ uleb now.args.n;
+  loop-rest-measure = λ now. now.rest;
+}
+
+abbrev pub signed {𝓁} : signed-given {𝓁, _}
+signed = record {
+  loop-is_done = λ now. now.out.old ++ sleb now.rest ≡ now.args.out.old ++ sleb now.args.n;
+  loop-is_done-measure = λ now. magnitude now.rest;
+}
