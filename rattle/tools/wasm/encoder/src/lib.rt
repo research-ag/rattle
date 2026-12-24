@@ -73,7 +73,10 @@ impl ValType {
 }
 
 /// Appends `n` as an unsigned LEB128 number.
-pub fn unsigned(out: &mut Vec<u8>, n: u64) {
+#[total]
+pub fn unsigned(out: &mut Vec<u8>, n: u64)
+    ensures { out.new ≡ out.old ++ specs.uleb n }
+{
     let mut rest = n;
     loop {
         let byte = (rest & 0x7f) as u8;
@@ -87,7 +90,10 @@ pub fn unsigned(out: &mut Vec<u8>, n: u64) {
 }
 
 /// Appends `n` as a signed LEB128 number.
-pub fn signed(out: &mut Vec<u8>, n: i64) {
+#[total]
+pub fn signed(out: &mut Vec<u8>, n: i64)
+    ensures { out.new ≡ out.old ++ specs.sleb n }
+{
     let mut rest = n;
     loop {
         let byte = (rest & 0x7f) as u8;

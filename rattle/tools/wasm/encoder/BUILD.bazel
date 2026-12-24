@@ -3,8 +3,9 @@
 
 load("//bazel:rules.bzl", "rattle_library", "rattle_test")
 
-# The WebAssembly binary format. It knows nothing about MIR. It is a proved crate without contracts: building it checks
-# that none of its functions, tests included, has undefined behaviour (../NOTES-proof-step-0.md).
+# The WebAssembly binary format. It knows nothing about MIR. It is a proved crate: building it checks that none of its
+# functions, tests included, has undefined behaviour (../NOTES-proof-step-0.md), and that the two LEB128 writers end
+# and write the bytes that `specs/` gives (../NOTES-proof-step-a1.md).
 rattle_library(
     name = "wasm_encoder",
     deps = ["//library/std"],
