@@ -1,0 +1,50 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- `lemmas/Building.antt` as a caller uses it: a record's names and the order of its trees, each computed by the checker.
+
+from RattleGenerated.Prelude use List, Ok, Result, Some, [], false, length, refl, true, ℕ, ◌<◌, ◌≡◌, ◌∷◌
+from Rattle.candid.specs use Fills, Grows
+from Rattle.candid.specs.Lemmas.Building use Made, MadeBytes, MadeNamed, Named, each, entries_of, id_of, in_places, made-grows, named-built, names, names-fill, nat-made, text-made, value_of
+from Rattle.candid.specs.Lemmas.Holding use holds-grows
+from Rattle.candid.specs.Message use Holds, Tree, Trees
+from Rattle.candid.types use Entry, Error, Field, Types, Value, Values, «Type»
+
+-- `record { name : text; age : nat8 }`: the table has `age` first, by its hash.
+abbrev person : Types
+person = record {
+    entries = [ Entry.Record 0 2 ]
+    ; fields = [ record { id = 4846783; ty = «Type».Nat8 }, record { id = 1224700491; ty = «Type».Text } ]
+  }
+
+-- What `record_named(types, ty, &[(b"name", x), (b"age", y)])` is given.
+abbrev pairs : ℕ → ℕ → List Named
+pairs x y = entries_of [ [ 110, 97, 109, 101 ], [ 97, 103, 101 ] ] [ x, y ]
+
+example-names : names person 0 2 (each id_of (pairs 0 1)) ≡ true
+example-names = refl
+
+-- A name twice, a field without a name, and a name that isn't a field's are refused.
+example-names-not : (names person 0 2 (each id_of (entries_of [ [ 97, 103, 101 ], [ 97, 103, 101 ] ] [ 0, 1 ])) ≡ false)
+    × (names person 0 2 (each id_of (entries_of [ [ 97, 103, 101 ] ] [ 0 ])) ≡ false)
+    × (names person 0 2 (each id_of (entries_of [ [ 110, 97, 109, 101 ], [ 97, 103, 101 ], [ 97 ] ] [ 0, 1, 2 ])) ≡ false)
+example-names-not = (refl, refl, refl)
+
+example-fills : (x y : ℕ) → x < 18446744073709551615 → y < 18446744073709551615 → Fills (pairs x y) id_of value_of person 0 2
+example-fills x y hx hy = names-fill (pairs x y) id_of value_of person 0 2 refl (hx, (hy, tt))
+
+-- The trees come in the order of the fields, whatever they are.
+example-places : (v w : Tree) → in_places person 0 0 2 (each id_of (pairs 0 1)) (Trees.More v (Trees.More w Trees.End))
+    ≡ Some (Trees.More w (Trees.More v Trees.End))
+example-places v w = refl
+
+-- `text`, `nat` and `record_named` one after another: the record holds the text and the number.
+example-built : (a b c d : Values) (text : List ℕ) (number x y : ℕ) (r : Result ℕ Error)
+  → MadeBytes a b x (Value.Text (length a.bytes) (length text)) text → Made b c y (Value.Nat number)
+  → (Fills (pairs x y) id_of value_of person 0 2 → MadeNamed c d r (pairs x y) id_of value_of person 0 2)
+  → (n : ℕ) × (r ≡ Ok n) × Holds d n (Tree.Record (Trees.More (Tree.Nat number) (Trees.More (Tree.Text text) Trees.End))) × Grows c d
+example-built a b c d text number x y r one two three =
+    let t = holds-grows b c x (Tree.Text text) (made-grows b c y (Value.Nat number) two) (text-made a b x text one) in
+    named-built c d r [ [ 110, 97, 109, 101 ], [ 97, 103, 101 ] ] [ x, y ] person person 0 2
+      (Trees.More (Tree.Text text) (Trees.More (Tree.Nat number) Trees.End)) (Trees.More (Tree.Nat number) (Trees.More (Tree.Text text) Trees.End))
+      three refl refl (one.4, (two.4, tt)) (t, (nat-made b c y number two, tt)) refl
