@@ -641,3 +641,6 @@ error_text Error.Unsupported =
 -- candid: no such value
 error_text Error.NoSuchValue =
     [ 99, 97, 110, 100, 105, 100, 58, 32, 110, 111, 32, 115, 117, 99, 104, 32, 118, 97, 108, 117, 101 ]
+
+abbrev pub bad_type : Error
+bad_type = Error.BadType

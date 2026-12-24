@@ -839,7 +839,9 @@ pub fn is_utf8(bytes: &[u8]) -> bool
 // ---- Decoding
 
 /// Whether `left` comes before `right`, byte by byte: the order of a service's methods.
-fn comes_before(left: &[u8], right: &[u8]) -> bool {
+fn comes_before(left: &[u8], right: &[u8]) -> bool
+    ensures { result ≡ specs.message.before left.now right.now }
+{
     let mut i = 0;
     while i < right.len() {
         match (left.get(i), right.get(i)) {
@@ -924,6 +926,11 @@ impl Decoder {
               → (d : _) × (result ≡ Ok d) × (d.wire ≡ types) × (d.arguments ≡ args) × (d.at ≡ length hb)
                 × (d.input ≡ input)
                 × (length input ≤ 16777216 → d.budget ≡ length input * 4 + 1024) × specs.WellFormed types
+        }
+        ensures means {
+            specs.message.Reads result (specs.message.read_header input)
+              (λ d a. (a.0 ≡ d.wire) × (a.1 ≡ d.arguments) × (d.input ≡ input) × (d.at ≤ length input))
+              (elim result [ Ok d ↦ drop d.at input | Err _ ↦ [] ])
         }
     {
         let budget = if input.len() > (usize::MAX - SPARE_VALUES) / VALUES_PER_BYTE {
@@ -1133,6 +1140,11 @@ impl Decoder {
             (self.new.input ≡ self.old.input) × (self.new.wire ≡ self.old.wire)
               × (self.new.arguments ≡ self.old.arguments) × (self.new.budget ≡ self.old.budget)
         }
+        ensures means {
+            specs.message.Means result (specs.message.read_type count (drop self.old.at self.old.input))
+              (drop self.new.at self.new.input)
+        }
+        ensures within { self.old.at ≤ length self.old.input → self.new.at ≤ length self.new.input }
     {
         let code = self.signed()?;
         if code >= 0 {
@@ -1155,6 +1167,17 @@ impl Decoder {
                 × (self.new.input ≡ self.old.input) × (self.new.arguments ≡ self.old.arguments)
                 × (self.new.budget ≡ self.old.budget)
         }
+        ensures keeps {
+            (self.new.input ≡ self.old.input) × (self.new.arguments ≡ self.old.arguments) × (self.new.budget ≡ self.old.budget)
+              × (self.new.wire.entries ≡ self.old.wire.entries)
+        }
+        ensures means {
+            (make : ℕ → ℕ → _) → specs.message.Reads result
+              (specs.message.read_members make count (length self.old.wire.fields) (drop self.old.at self.old.input))
+              (λ r a. (a.0 ≡ make r.0 r.1) × (self.new.wire.fields ≡ self.old.wire.fields ++ a.1) × (a.2 ≡ []))
+              (drop self.new.at self.new.input)
+        }
+        ensures within { self.old.at ≤ length self.old.input → self.new.at ≤ length self.new.input }
     {
         let fields = self.size()?;
         if fields > self.left() {
@@ -1177,7 +1200,17 @@ impl Decoder {
     }
 
     /// Reads a list of types, and gives how many.
-    fn type_refs(&mut self, count: usize) -> Result<usize, Error> {
+    fn type_refs(&mut self, count: usize) -> Result<usize, Error>
+        ensures keeps {
+            (self.new.input ≡ self.old.input) × (self.new.wire ≡ self.old.wire)
+              × (self.new.arguments ≡ self.old.arguments) × (self.new.budget ≡ self.old.budget)
+        }
+        ensures means {
+            specs.message.Reads result (specs.message.read_type_list count (drop self.old.at self.old.input))
+              (λ n types. n ≡ length types) (drop self.new.at self.new.input)
+        }
+        ensures within { self.old.at ≤ length self.old.input → self.new.at ≤ length self.new.input }
+    {
         let types = self.size()?;
         let mut k = 0;
         while k < types {
@@ -1189,7 +1222,19 @@ impl Decoder {
 
     /// Reads the rest of an entry of the table that is a function, a service or a type of a later version. Each
     /// method of a service must be a function: its index goes to `methods`, as its entry may come later.
-    fn foreign(&mut self, opcode: i64, count: usize, methods: &mut Vec<usize>) -> Result<Foreign, Error> {
+    fn foreign(&mut self, opcode: i64, count: usize, methods: &mut Vec<usize>) -> Result<Foreign, Error>
+        ensures keeps {
+            (self.new.input ≡ self.old.input) × (self.new.wire ≡ self.old.wire)
+              × (self.new.arguments ≡ self.old.arguments) × (self.new.budget ≡ self.old.budget)
+        }
+        ensures means {
+            (next : ℕ) → specs.message.own_code opcode ≡ false → specs.message.Reads result
+              (specs.message.read_code opcode count next (drop self.old.at self.old.input))
+              (λ kind a. (a.0 ≡ specs.message.foreign_entry kind) × (a.1 ≡ []) × (methods.new ≡ methods.old ++ a.2))
+              (drop self.new.at self.new.input)
+        }
+        ensures within { self.old.at ≤ length self.old.input → self.new.at ≤ length self.new.input }
+    {
         if opcode == FUNC {
             self.type_refs(count)?;
             let results = self.type_refs(count)?;
@@ -1243,6 +1288,9 @@ impl Decoder {
     /// Checks that these entries of the table are functions.
     fn functions(&self, methods: &[usize]) -> Result<(), Error>
         ensures { methods.now ≡ [] → result ≡ Ok tt }
+        ensures agrees {
+            result ≡ cond (specs.message.functions self.now.wire.entries methods.now) (Ok tt) (Err specs.bad_type)
+        }
     {
         let mut k = 0;
         while k < methods.len() {
@@ -1268,6 +1316,13 @@ impl Decoder {
                 × (self.new.arguments ≡ args) × (self.new.at ≡ self.old.at + length hb)
                 × (self.new.input ≡ self.old.input) × (self.new.budget ≡ self.old.budget)
         }
+        ensures means {
+            self.old.wire.entries ≡ [] → self.old.wire.fields ≡ [] → self.old.arguments ≡ []
+              → specs.message.Reads result (specs.message.read_header (drop self.old.at self.old.input))
+                (λ _ a. (a.0 ≡ self.new.wire) × (a.1 ≡ self.new.arguments)) (drop self.new.at self.new.input)
+        }
+        ensures fixed { (self.new.input ≡ self.old.input) × (self.new.budget ≡ self.old.budget) }
+        ensures within { self.old.at ≤ length self.old.input → self.new.at ≤ length self.new.input }
     {
         let magic = [b'D', b'I', b'D', b'L'];
         let mut i = 0;

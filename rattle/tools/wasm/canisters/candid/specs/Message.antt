@@ -11,7 +11,7 @@ from RattleGenerated.Prelude use ⊤, Bool, true, false, Err, None, Ok, Option, 
     ◌&&◌, ◌++◌, ◌≡◌, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌∷◌, [], ◌^◌, ◌⊎◌
 from RattleIntegers.Integer use negsuc, pos, ℤ
 from native.List use drop, get_elem?, length, take
-from Rattle.candid.types use Entry, Error, Field, Func as KindFunc, Service as KindService, Future as KindFuture, Shape, Types, Value, Values, «Type»
+from Rattle.candid.types use Foreign-Type, Entry, Error, Field, Func as KindFunc, Service as KindService, Future as KindFuture, Shape, Types, Value, Values, «Type»
 from Rattle.candid.specs.Basics use bytes_of, count_of, field_at, item_of, node_at, primitive_of, shape, size_of, utf8
 
 -- ---- Values as trees
@@ -264,11 +264,12 @@ read_entry_of n count next bs =
                   Some ((Entry.Foreign KindService, [], ms.0), ms.1))))
                 (provided (ltb 23 n) (and_then (read_blob bs) (λ r. Some ((Entry.Foreign KindFuture, [], []), r.1)))))))))
 
+abbrev pub read_code : ℤ → (count next : ℕ) → List ℕ → Read Added
+read_code (pos n) count next bs = None
+read_code (negsuc n) count next bs = read_entry_of n count next bs
+
 abbrev pub read_entry : (count next : ℕ) → List ℕ → Read Added
-read_entry count next bs = and_then (read_sleb bs) (λ code. elim code.0 [
-    pos n ↦ None
-  | negsuc n ↦ read_entry_of n count next code.1
-  ])
+read_entry count next bs = and_then (read_sleb bs) (λ code. read_code code.0 count next code.1)
 
 -- `left` entries: the entries, all their fields, and the types of all their methods.
 abbrev pub read_entries : (count next left : ℕ) → List ℕ → Read (List Entry × List Field × List ℕ)
@@ -288,6 +289,14 @@ functions entries (index ∷ rest) = elim (get_elem? entries index) [
       | _ ↦ false
       ]
   ]
+
+-- The codes of the four entries that `foreign` doesn't read: `opt`, `vec`, `record` and `variant`.
+abbrev pub own_code : ℤ → Bool
+own_code (pos n) = false
+own_code (negsuc n) = leb 17 n && leb n 20
+
+abbrev pub foreign_entry : Foreign-Type → Entry
+foreign_entry kind = Entry.Foreign kind
 
 -- The bytes after `DIDL`.
 abbrev pub read_magic : List ℕ → Option (List ℕ)
@@ -536,6 +545,11 @@ soft _ = false
 abbrev pub Means : {A : Type 0} → Result A Error → Read A → List ℕ → Type 0
 Means (Ok a) r rest = r ≡ Some (a, rest)
 Means (Err e) r rest = (soft e ≡ false) × ((r ≡ None) ⊎ (limit e ≡ true))
+
+-- The same for a function that gives something else than what `r` reads: `P` says how they go together.
+abbrev pub Reads : {A B : Type 0} → Result B Error → Read A → (B → A → Type 0) → List ℕ → Type 0
+Reads (Ok b) r P rest = (a : _) × (r ≡ Some (a, rest)) × P b a
+Reads (Err e) r P rest = (soft e ≡ false) × ((r ≡ None) ⊎ (limit e ≡ true))
 
 -- A function gives a node that holds what `r` reads, fitted by `fitted`, with `rest` left; or an error, where `r` reads
 -- nothing, or the decoder is at a limit, or the value doesn't fit: a `soft` error if it is a misfit, and only then.

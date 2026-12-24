@@ -582,6 +582,35 @@ Planted faults that the checker refuses, by a proof that no longer holds:
 | a skipped text isn't checked | `skip_text` |
 | a principal of 30 bytes; another first byte; text that isn't UTF-8; a sign from 63 on | the specification |
 
+## The header, read as specified (F3)
+
+For every message, `Decoder::new` reads the table and the argument types that the specification reads (`read_header`), and
+stops at the same byte. Where it gives an error, the specification reads no header, or the error is one of a limit. That
+covers `type_ref`, `fields`, `type_refs`, `foreign`, `functions`, `comes_before`, `header` and `new`: the table of `opt`,
+`vec`, `record`, `variant`, `func`, `service` and types of later versions, the order of fields and of methods, the
+annotations of a function, and that each method of a service is a function of the table.
+
+- `Reads result r P rest` (`specs/Message.antt`) is `Means` for a function that gives something else than what `r` reads:
+  `P` says how the two go together. `fields` gives a range of the table's fields, `foreign` a kind and more methods.
+- `fields` and `header` give up early where more entries are announced than bytes are left. That is no limit of its own:
+  each entry takes a byte at least (`ids-long`, `types-long`, `entries-long` in `lemmas/Reading.antt`), so the
+  specification reads nothing there either.
+- As before, the contract doesn't say when an error is one of a limit. The values after the header are not covered yet:
+  `skip`, `decode` and `arguments` have no such contract.
+
+No code changed. The proofs are in `proofs/Headers.antt`, in `proofs/Lib.antt` for the loops that already had one, and in
+`lemmas/Reading.antt`.
+
+Planted faults that the checker refuses, by a proof that no longer holds:
+
+| Change | Where |
+|---|---|
+| the length of the name before isn't kept; a method's index is another number | `foreign` |
+| annotation 4 instead of 3; the code of `principal` read as a later type | `foreign` |
+| the id before isn't kept; a wrong field gives `Mismatch` | `fields` |
+| a variant is kept as a record | `header` |
+| an empty name comes before an empty one; equal ids; `oneway` with results; a later type from another code; methods of any entry; another magic; a `vec` read as an `opt` | the specification |
+
 ## Checks
 
 No contract or proof changes a module: at each step the ledger's module over `candid.unproved` was the same bytes, on
