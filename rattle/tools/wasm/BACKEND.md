@@ -832,6 +832,7 @@ A refused upgrade leaves the canister with the module and the memory that it had
 
 **What the tool does not check.** A kept module's author has to see to these:
 
+- **Whose memory it is.** The start function takes the record's word. The system asks the section of the new module only (16.2), so with `keep` it hands over the memory of any module. A memory that holds the same 32 bytes at the record's place, with this module's stamp among them, is taken as kept, also when no kept module of the tool wrote them. The start function cannot ask the system what the old module was. Only a controller can ask for such an upgrade.
 - **Pointers into the module area.** A pointer to a constant that the code wrote into a writable static or onto the heap is the old module's address, and the new module may have another constant there. A `&'static str` kept in the state is such a pointer, and so is the pointer to the table of a `dyn` value. Only a pointer in a static's first value is caught, by the stamp.
 - **Function pointers.** A function pointer in memory is an entry of the old module's function table, and the new module's table may have another function at that entry.
 - **Types.** The stamp has each static's size and alignment and not its type. A type whose fields changed under the same size is read as the new type. The same holds for what is on the heap, and for the heap's own blocks under another version of `library/heap`.
