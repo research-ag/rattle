@@ -2,7 +2,8 @@
 
 `candid` decodes a message's argument and encodes a reply in Candid, for the canisters of this package. It is proved: no
 input makes it trap or loop, what it writes for a value is that value's Candid form, and a message it wrote is read
-back as the same values. [`../../README.md`](../../README.md) says how to use it, and [`../candid_demo.rt`](../candid_demo.rt) is a
+back as the same values, if it is at most 16 MiB long and within the decoder's budget: four values for each byte and
+1,024 more, which a list of 2,000 `null`s exceeds. [`../../README.md`](../../README.md) says how to use it, and [`../candid_demo.rt`](../candid_demo.rt) is a
 canister that does; its cases are in [`../cases.txt`](../cases.txt).
 
 | Where | What |
@@ -14,7 +15,8 @@ canister that does; its cases are in [`../cases.txt`](../cases.txt).
 
 `encode` succeeds exactly where the values have a Candid form, and refuses all others ("What the encoder refuses").
 
-**What isn't proved.** That a message's cost is within the decoder's budget is a hypothesis of `round_trip`. Which
+**What isn't proved.** That a message is at most 16 MiB long and its cost within the decoder's budget are hypotheses of
+`round_trip`, and it has no others but that the values have a Candid form. Which
 error a refusal gives is in the code, not the contracts. The crate reads and writes no floats, and takes a `nat` or an
 `int` only if it fits in 64 bits.
 
@@ -141,7 +143,7 @@ moving one is below those after it; `proofs/Sort.antt` has what a swap does). `h
 and `field` that it makes the field so named. That the names of a canister's own records hash to distinct ids is for that
 canister to show; `specs.nodup` and `Distinct` are there for it.
 
-`round_trip` in `candid/round_trip/` joins the contracts: on a `Readable` table, values written by `encode` and read
+`round_trip` in `candid/round_trip/` joins the contracts: values written by `encode` and read
 back by `Decoder::new` and `arguments` are written as the same bytes, at the same cost (for messages up to 16 MiB within
 the budget). That the getters give the same values is the section on the getters. It is a crate of its own: in `candid` it gave
 `encode`, `Decoder::new` and `arguments` a second caller, which changed what the compiler inlines in a canister that
@@ -154,7 +156,7 @@ message.
 `Build.antt`, more in `Tables.antt`, 93 answers to goals in `proofs/Lib.antt`, and 46 new contracts. No axiom.
 
 **What changed in the code:** nothing in `candid` but contracts; `round_trip` is new code in its own crate. Hypotheses
-in the contracts, each a fact of every use: the table is `Readable`, the ids a record is given are distinct, the
+in the contracts, each a fact of every use: the table is `Readable` (no longer asked: "Which tables `encode` takes"), the ids a record is given are distinct, the
 message is at most 16 MiB and its cost within the budget, and `decode` is called on equal wire and wanted types.
 
 The proofs bite. Each of these is refused:
@@ -384,9 +386,10 @@ is a type and a node for each argument, the types and the values have a Candid f
 - a text that isn't UTF-8, a principal of more than 29 bytes, a number out of its type's range;
 - a value of another shape than its type, a record with another number of fields, a case that the variant hasn't;
 - a node, an item or a type that isn't there, and values nested more than 64 deep;
-- a list at `vec nat8`.
+- a list at `vec nat8`;
+- a table of types with a record or a variant that has one id twice (the next section).
 
-**The last is a change of the code.** `put_value` wrote a list of `nat`s at `vec nat8`, and the decoder read it back as
+**The list is a change of the code.** `put_value` wrote a list of `nat`s at `vec nat8`, and the decoder read it back as
 a blob: a value that goes out as one kind and comes back as another. It now gives `Mismatch`: a `vec nat8` is built
 with `blob`. No canister here builds such a list, so no case has one; the proof holds this refusal.
 
@@ -421,13 +424,46 @@ The cases hold some of the refusals as well: the demo's `encode` method hands th
 lone `0xFF`, a surrogate, an overlong `0xC0 0xAF`; 30 bytes; 256 at `nat8`, 2^32 at `nat32`; 128 and -129 at `int8`,
 2^31 at `int32`) and values at the edge that it must encode (a valid text, 29 bytes, 255 at `nat8`, -128 at `int8`).
 
+## Which tables `encode` takes
+
+The decoder refuses a record or a variant whose ids don't rise, as Candid asks. `Types::record` and `variant` sort
+the fields they are given, but two of one id, `position(0, ...)` twice or two names of one hash (`name_save_send` and
+`name_left_tag`), stay two, and `encode` wrote a message that no decoder takes. It now gives `BadType`. It checks two
+things in its loop over the table:
+
+- each record's or variant's ids rise;
+- the layout: the fields of each start where those of the entries before it end, and none is left over. The builders
+  make no other, and `Types`' fields are private, so this refuses nothing that a caller can build. It is there for the
+  proof. It gives `BadType` too.
+
+`specs.laid` is that test in the spec, and `header_bytes` has bytes only where it holds; `header_parts` is what it was
+before. So `encode` still succeeds exactly where the spec has bytes. `proofs/Table.antt` proves that `laid` and
+`Readable`, what the decoder's proofs ask, are the same (`laid-readable`, `readable-laid`).
+
+**`Readable` is gone from the contracts a caller sees.** `round_trip` and `Decoder::new` asked for it, and now follow
+it from the header having bytes. `Decoder::new` also gives `WellFormed`, which `arguments` asks for. The builders keep
+a table `Tabled` (`laid` holds), `record` and `variant` still if the ids they are given are distinct: that is now only
+what a caller needs to show that `encode` won't refuse, not to trust what it wrote.
+
+Bites, each refused in `encode`; the unchanged code with another comment passes the same trial: equal ids pass; an id
+of 0 refused, or one next to the last; fields that start late, or early; the running count halved; fields left over;
+the test for left-over fields turned round. The demo's `encode` method has three cases: two fields 0, two names of one
+hash, both refused, and the fields 1 and 0, encoded in their order.
+
 ## Checks
 
 No contract or proof changes a module: at each step the ledger's module over `candid.unproved` was the same bytes, on
 the default path and the plain one. Proving the crate total (S4a) changed code: a transfer of the ledger then took about
 4,700 instructions fewer, and its module was 200 bytes larger.
 
-On this branch, with each stage's wall time: the proofs pass (10 s); `bazel test //tools/wasm/...` 305 pass (20 s);
-then at the same time `tests/check.sh` 392 ok (24 s) and `canisters/check.sh` 1298 ok (60 s). The demo's modules are
-306,446 bytes on the default path and 265,203 on the plain one, before `wasm-opt`. Before the refusal of a list at
-`vec nat8`, the last change of the code, they were 305,690 and 265,069.
+On this branch, with each stage's wall time: the proofs pass (20 s); `bazel test //tools/wasm/...` 305 pass; then at the
+same time `tests/check.sh` 392 ok (23 s) and `canisters/check.sh` 1310 ok (58 s).
+
+The demo's modules before `wasm-opt`, by the changes of the code:
+
+| Change | Default path | Plain path |
+|---|---|---|
+| before | 305,690 | 265,069 |
+| a list at `vec nat8` refused | 306,446 | 265,203 |
+| the table checked | 307,226 | 265,584 |
+| three more cases in the demo itself | 308,362 | 266,672 |

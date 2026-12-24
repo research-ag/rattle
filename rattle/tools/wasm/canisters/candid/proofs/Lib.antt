@@ -103,7 +103,11 @@ from Rattle.candid.crate.needs use impl-Types-id_at-returns-goal
 from Rattle.candid.crate.needs use impl-Decoder-arguments-loop-k-init-goal, impl-Decoder-arguments-returns-in_err-node-clause-reads-goal, impl-Decoder-arguments-loop-k-preserved-goal
 from Rattle.candid.crate.needs use impl-Decoder-arguments-returns-clause-same-goal, impl-Decoder-arguments-returns-in_err-node-clause-same-goal
 
+from Rattle.candid.crate.needs use encode-returns-then-first-next-clause-message-goal, encode-returns-then-id-least-clause-message-goal
 from Rattle.candid.crate.proofs.Refusals use fits-up
+from Rattle.candid.crate.proofs.Table use Part, drop-get, header-both, header-laid, laid-close, laid-open, laid-readable, readable-laid, rising-step, rising-open
+from Rattle.candid.crate.proofs.Build use readable-wf
+from Rattle.candid.specs use laid, rising
 from Rattle.candid.crate.proofs.Tables use list-enc
 from RattleIntegers.Integer use negative_part, negsuc, pos, positive_part
 from RattleGenerated.Prelude use leb, eqb, ℤ
@@ -166,6 +170,7 @@ pub mod Fixed
 pub mod Utf8
 pub mod Same
 pub mod Refusals
+pub mod Table
 from Rattle.core.specs.Numbers.Int use signed
 from RattleGenerated.Prelude use bit_and
 from Rattle.candid.crate.proofs.Fixed use le-low1, le-low2, le-low4, le-low8, sext8, sext16, sext32, sext64
@@ -2729,7 +2734,8 @@ encode-loop-k-2-preserved known =
       ])
 
 pub encode-returns-in_err-ty-2-clause-message {𝓁} : encode-returns-in_err-ty-2-clause-message-goal {𝓁}
-encode-returns-in_err-ty-2-clause-message known hb vb cost hl hh ha =
+encode-returns-in_err-ty-2-clause-message known hb vb cost hl hh0 ha =
+    let hh = (header-laid known.args.types.now known.args.arguments.now hb hh0).1 in
     let L = known.loop-k-2 in
     let T = known.args.types.now in
     let A = known.args.arguments.now in
@@ -2781,7 +2787,8 @@ encode-loop-k-3-preserved known =
         te ne e (rw kk at w))))
 
 pub encode-returns-in_err-put_value-clause-message {𝓁} : encode-returns-in_err-put_value-clause-message-goal {𝓁}
-encode-returns-in_err-put_value-clause-message known hb vb cost hl hh ha =
+encode-returns-in_err-put_value-clause-message known hb vb cost hl hh0 ha =
+    let hh = (header-laid known.args.types.now known.args.arguments.now hb hh0).1 in
     let L = known.loop-k-3 in
     let T = known.args.types.now in
     let A = known.args.arguments.now in
@@ -2882,7 +2889,35 @@ encode-loop-k-preserved known =
                   (sleb (negsuc 20) ++ uleb c0, refl) (rw (fe, ce) at fw))
             ]
       ] in
-    L.invariant.2 (rw left (entries-written T L.k (length T.entries - suc L.k) e ek own (rw kk at w))))
+    L.invariant.2 (rw left (entries-written T L.k (length T.entries - suc L.k) e ek own (rw kk at w))),
+   elim known.after-match-get.branch [
+      inl way ↦ omega (known.loop-k.invariant.3, way.next-is)
+    | inr (inl way) ↦ omega (known.loop-k.invariant.3, way.next-is)
+    | inr (inr way) ↦ omega (way.next-is, way.next.is, way.loop-f.invariant.3, way.loop-f.invariant.0, way.loop-f-test.is, way.if-first-next.is)
+    ],
+   let L = known.loop-k in
+   let T = known.args.types.now in
+   let E = T.entries in
+   let lt : L.k < length E = grind (known.loop-k-test.is, known.len-4.ensures.value) in
+   let kk : known.k.result ≡ suc L.k = omega (known.k.is) in
+   let e = known.in-Some.field-0.now in
+   let ek : get_elem? E L.k ≡ Some e = grind (known.get.ensures.value, known.deref.ensures.value, known.in-Some.is) in
+   let inv : laid T (e ∷ drop (suc L.k) E) L.next ≡ laid T E 0 = rw (drop-get E L.k e ek) at L.invariant.4 in
+   elim known.after-match-get.branch [
+      inl way ↦ rw (kk, way.next-is) (rw way.in-Opt.is at inv)
+    | inr (inl way) ↦ rw (kk, way.next-is) (rw way.in-Vec.is at inv)
+    | inr (inr way) ↦
+        let LF = way.loop-f in
+        let G = way.after-match-get-2 in
+        let z : G.count.now - LF.f ≡ 0 = omega (LF.invariant.0, way.loop-f-test.is) in
+        let up : rising T G.first.now 0 0 G.count.now ≡ true = sym (rw z at LF.invariant.4) in
+        let p : Part e G.first.now G.count.now = elim G.branch [
+            inl x ↦ inl (rw (ap (λ y. y.now) x.first-is, ap (λ y. y.now) x.count-is) x.in-Record.is)
+          | inr x ↦ inr (rw (ap (λ y. y.now) x.first-is, ap (λ y. y.now) x.count-is) x.in-Variant.is)
+          ] in
+        let c = laid-close T e (drop (suc L.k) E) L.next G.first.now G.count.now p way.if-first-next.is up in
+        rw (kk, way.next-is, way.next.is) (sym c ∙ inv)
+    ])
 
 pub encode-loop-f-init {𝓁} : encode-loop-f-init-goal {𝓁}
 encode-loop-f-init known =
@@ -2949,7 +2984,10 @@ encode-loop-f-init known =
     ],
    λ w.
     let z : known.after-match-get-2.count.now - 0 ≡ known.after-match-get-2.count.now = omega in
-    rw z at w)
+    rw z at w,
+   omega (known.loop-k.invariant.3, known.if-first-next.is),
+   let z : known.after-match-get-2.count.now - 0 ≡ known.after-match-get-2.count.now = omega in
+   rw z refl)
 
 pub encode-loop-f-preserved {𝓁} : encode-loop-f-preserved-goal {𝓁}
 encode-loop-f-preserved known =
@@ -2982,10 +3020,27 @@ encode-loop-f-preserved known =
     let z = known.in_ok-ty.field-0 in
     let fat : field_at T first LF.f ≡ Ok fd = grind (known.field_at-field.ensures.value, known.in_ok-field.is) in
     LF.invariant.2 (rw left (fields-written T first LF.f (cnt - suc LF.f) fd z fat
-      (known.type_code-ty.ensures.only z known.in_ok-ty.is) (rw ff at w))))
+      (known.type_code-ty.ensures.only z known.in_ok-ty.is) (rw ff at w))),
+   (let fat : field_at known.args.types.now known.after-match-get-2.first.now known.loop-f.f ≡ Ok known.in_ok-field.field-0 =
+      grind (known.field_at-field.ensures.value, known.in_ok-field.is) in
+    omega (field_at-in known.args.types.now known.after-match-get-2.first.now known.loop-f.f known.in_ok-field.field-0 fat, known.f.is)),
+   let LF = known.loop-f in
+   let T = known.args.types.now in
+   let first = known.after-match-get-2.first.now in
+   let cnt = known.after-match-get-2.count.now in
+   let left : cnt - LF.f ≡ suc (cnt - suc LF.f) = omega (known.loop-f-test.is) in
+   let ff : known.f.result ≡ suc LF.f = omega (known.f.is) in
+   let fd = known.in_ok-field.field-0 in
+   let fat : field_at T first LF.f ≡ Ok fd = grind (known.field_at-field.ensures.value, known.in_ok-field.is) in
+   let a : leb LF.least fd.id ≡ true = grind (known.if-id-least.is) in
+   let b : ltb fd.id 4294967296 ≡ true = grind (known.ranges-value-field-0) in
+   let least : known.least.result ≡ suc fd.id = omega (known.least.is) in
+   rw (ff, least) (sym (rising-step T first LF.least LF.f (cnt - suc LF.f) fd fat ∙ rw (a, b) refl)
+     ∙ rw left at LF.invariant.4))
 
 pub encode-returns-in_err-ty-clause-message {𝓁} : encode-returns-in_err-ty-clause-message-goal {𝓁}
-encode-returns-in_err-ty-clause-message known hb vb cost hl hh ha =
+encode-returns-in_err-ty-clause-message known hb vb cost hl hh0 ha =
+    let hh = (header-laid known.args.types.now known.args.arguments.now hb hh0).1 in
     let he0 = header-entries known.args.types.now known.args.arguments.now hb hh in
     let eb = he0.0 in
     let he = he0.1 in
@@ -3904,13 +3959,19 @@ impl-Decoder-header-returns-clause-reads known types args hb rest hR hh hd he hf
 -- ---- `Decoder::new`: a message's header read back.
 
 pub impl-Decoder-new-returns-in_err-header-clause-reads {𝓁} : impl-Decoder-new-returns-in_err-header-clause-reads-goal {𝓁}
-impl-Decoder-new-returns-in_err-header-clause-reads known types args hb rest hR hh hi =
+impl-Decoder-new-returns-in_err-header-clause-reads known types args hb rest hh0 hi =
+    let hl = header-laid types args hb hh0 in
+    let hR = laid-readable types hl.0 in
+    let hh = hl.1 in
     let tn = known.new.ensures.value in
     let hr = known.header.ensures.reads types args hb rest hR hh hi tn.0 tn.1 known.new-2.ensures.value in
     absurd (grind (hr.0, known.in_err-header.is))
 
 pub impl-Decoder-new-returns-clause-reads {𝓁} : impl-Decoder-new-returns-clause-reads-goal {𝓁}
-impl-Decoder-new-returns-clause-reads known types args hb rest hR hh hi =
+impl-Decoder-new-returns-clause-reads known types args hb rest hh0 hi =
+    let hl = header-laid types args hb hh0 in
+    let hR = laid-readable types hl.0 in
+    let hh = hl.1 in
     let tn = known.new.ensures.value in
     let hr = known.header.ensures.reads types args hb rest hR hh hi tn.0 tn.1 known.new-2.ensures.value in
     let D = known.borrow-header.new in
@@ -3919,7 +3980,7 @@ impl-Decoder-new-returns-clause-reads known types args hb rest hR hh hi =
        elim known.if-len.branch [
         inl way ↦ absurd (omega (small, way.if-len.is, known.len.ensures.value))
       | inr way ↦ hr.6 ∙ way.budget-is ∙ omega (way.budget.is, way.len-else-len.ensures.value, known.len.ensures.value)
-      ])
+      ], readable-wf types hR)
 
 -- ---- `Decoder::arguments`: the arguments' bytes read back.
 
@@ -4183,20 +4244,20 @@ impl-Types-add_fields-loop-k-preserved known =
 pub impl-Types-opt-returns {𝓁} : impl-Types-opt-returns-goal {𝓁}
 impl-Types-opt-returns known =
     let a = known.add.ensures.value in
-    (a.0, a.1, a.2, λ R. readable-plain known.args.self.old known.args.self.new (Entry.Opt known.args.inner) a.1 a.2 refl
-      (λ f c h. elim h [ inl x ↦ cc x | inr y ↦ cc y ]) R)
+    (a.0, a.1, a.2, λ R. readable-laid known.args.self.new (readable-plain known.args.self.old known.args.self.new (Entry.Opt known.args.inner) a.1 a.2 refl
+      (λ f c h. elim h [ inl x ↦ cc x | inr y ↦ cc y ]) (laid-readable known.args.self.old R)))
 
 pub impl-Types-vec-returns {𝓁} : impl-Types-vec-returns-goal {𝓁}
 impl-Types-vec-returns known =
     let a = known.add.ensures.value in
-    (a.0, a.1, a.2, λ R. readable-plain known.args.self.old known.args.self.new (Entry.Vec known.args.inner) a.1 a.2 refl
-      (λ f c h. elim h [ inl x ↦ cc x | inr y ↦ cc y ]) R)
+    (a.0, a.1, a.2, λ R. readable-laid known.args.self.new (readable-plain known.args.self.old known.args.self.new (Entry.Vec known.args.inner) a.1 a.2 refl
+      (λ f c h. elim h [ inl x ↦ cc x | inr y ↦ cc y ]) (laid-readable known.args.self.old R)))
 
 pub impl-Types-blob-returns {𝓁} : impl-Types-blob-returns-goal {𝓁}
 impl-Types-blob-returns known =
     let a = known.add.ensures.value in
-    (a.0, a.1, a.2, λ R. readable-plain known.args.self.old known.args.self.new (Entry.Vec «Type».Nat8) a.1 a.2 refl
-      (λ f c h. elim h [ inl x ↦ cc x | inr y ↦ cc y ]) R)
+    (a.0, a.1, a.2, λ R. readable-laid known.args.self.new (readable-plain known.args.self.old known.args.self.new (Entry.Vec «Type».Nat8) a.1 a.2 refl
+      (λ f c h. elim h [ inl x ↦ cc x | inr y ↦ cc y ]) (laid-readable known.args.self.old R)))
 
 pub impl-Types-record-returns {𝓁} : impl-Types-record-returns-goal {𝓁}
 impl-Types-record-returns known =
@@ -4210,9 +4271,9 @@ impl-Types-record-returns known =
     let hl : length N.fields ≡ length O.fields + n = grind (a.2, af.2) in
     let ht : take (length O.fields) N.fields ≡ O.fields = grind (a.2, af.0, af.3) in
     (grind (a.0, af.1), he, ht, hl,
-     λ D R. readable-fields O N (Entry.Record (length O.fields) n) n he (inl refl) hl ht
+     λ D R. readable-laid N (readable-fields O N (Entry.Record (length O.fields) n) n he (inl refl) hl ht
        (subst (λ l. Rises l (length O.fields) (length l)) (sym a.2) (subst (λ r. Rises B.fields r (length B.fields)) af.0 (af.4 D)))
-       (subst (λ l. Narrow l (length O.fields)) (sym a.2) (subst (λ r. Narrow B.fields r) af.0 af.5)) R)
+       (subst (λ l. Narrow l (length O.fields)) (sym a.2) (subst (λ r. Narrow B.fields r) af.0 af.5)) (laid-readable O R)))
 
 pub impl-Types-variant-returns {𝓁} : impl-Types-variant-returns-goal {𝓁}
 impl-Types-variant-returns known =
@@ -4226,9 +4287,9 @@ impl-Types-variant-returns known =
     let hl : length N.fields ≡ length O.fields + n = grind (a.2, af.2) in
     let ht : take (length O.fields) N.fields ≡ O.fields = grind (a.2, af.0, af.3) in
     (grind (a.0, af.1), he, ht, hl,
-     λ D R. readable-fields O N (Entry.Variant (length O.fields) n) n he (inr refl) hl ht
+     λ D R. readable-laid N (readable-fields O N (Entry.Variant (length O.fields) n) n he (inr refl) hl ht
        (subst (λ l. Rises l (length O.fields) (length l)) (sym a.2) (subst (λ r. Rises B.fields r (length B.fields)) af.0 (af.4 D)))
-       (subst (λ l. Narrow l (length O.fields)) (sym a.2) (subst (λ r. Narrow B.fields r) af.0 af.5)) R)
+       (subst (λ l. Narrow l (length O.fields)) (sym a.2) (subst (λ r. Narrow B.fields r) af.0 af.5)) (laid-readable O R)))
 
 -- ---- `hash`: a field's id from its name.
 
@@ -4718,6 +4779,48 @@ put_value-returns-clause-only known done =
     | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (way))))))))))))))) ↦ absurd (grind (done, way.value-is))
     ]
 
+-- ---- `encode` refuses a table that the decoder would refuse, and only such a one.
+
+pub encode-returns-then-first-next-clause-message {𝓁} : encode-returns-then-first-next-clause-message-goal {𝓁}
+encode-returns-then-first-next-clause-message known hb vb cost hl hh ha =
+    let L = known.loop-k in
+    let T = known.args.types.now in
+    let E = T.entries in
+    let G = known.after-match-get-2 in
+    let whole = (header-laid T known.args.arguments.now hb hh).0 in
+    let lt : L.k < length E = grind (known.loop-k-test.is, known.len-4.ensures.value) in
+    let e = known.in-Some.field-0.now in
+    let ek : get_elem? E L.k ≡ Some e = grind (known.get.ensures.value, known.deref.ensures.value, known.in-Some.is) in
+    let inv : laid T (e ∷ drop (suc L.k) E) L.next ≡ laid T E 0 = rw (drop-get E L.k e ek) at L.invariant.4 in
+    let p : Part e G.first.now G.count.now = elim G.branch [
+        inl x ↦ inl (rw (ap (λ y. y.now) x.first-is, ap (λ y. y.now) x.count-is) x.in-Record.is)
+      | inr x ↦ inr (rw (ap (λ y. y.now) x.first-is, ap (λ y. y.now) x.count-is) x.in-Variant.is)
+      ] in
+    let o = laid-open T e (drop (suc L.k) E) L.next G.first.now G.count.now p (inv ∙ whole) in
+    absurd (grind (o.0, known.if-first-next.is))
+
+pub encode-returns-then-id-least-clause-message {𝓁} : encode-returns-then-id-least-clause-message-goal {𝓁}
+encode-returns-then-id-least-clause-message known hb vb cost hl hh ha =
+    let L = known.loop-k in
+    let T = known.args.types.now in
+    let E = T.entries in
+    let G = known.after-match-get-2 in
+    let whole = (header-laid T known.args.arguments.now hb hh).0 in
+    let lt : L.k < length E = grind (known.loop-k-test.is, known.len-4.ensures.value) in
+    let e = known.in-Some.field-0.now in
+    let ek : get_elem? E L.k ≡ Some e = grind (known.get.ensures.value, known.deref.ensures.value, known.in-Some.is) in
+    let inv : laid T (e ∷ drop (suc L.k) E) L.next ≡ laid T E 0 = rw (drop-get E L.k e ek) at L.invariant.4 in
+    let p : Part e G.first.now G.count.now = elim G.branch [
+        inl x ↦ inl (rw (ap (λ y. y.now) x.first-is, ap (λ y. y.now) x.count-is) x.in-Record.is)
+      | inr x ↦ inr (rw (ap (λ y. y.now) x.first-is, ap (λ y. y.now) x.count-is) x.in-Variant.is)
+      ] in
+    let o = laid-open T e (drop (suc L.k) E) L.next G.first.now G.count.now p (inv ∙ whole) in
+    let LF = known.loop-f in
+    let left : G.count.now - LF.f ≡ suc (G.count.now - suc LF.f) = omega (known.loop-f-test.is) in
+    let r = rising-open T G.first.now LF.least LF.f (G.count.now - suc LF.f) (rw left at LF.invariant.4 ∙ o.1) in
+    let fe : known.in_ok-field.field-0 ≡ r.0 = grind (known.field_at-field.ensures.value, known.in_ok-field.is, r.1) in
+    absurd (omega (known.if-id-least.is, r.2, ap (λ x. x.id) fe))
+
 pub encode-returns-clause-only {𝓁} : encode-returns-clause-only-goal {𝓁}
 encode-returns-clause-only known message ok =
     let T = known.args.types.now in
@@ -4735,7 +4838,10 @@ encode-returns-clause-only known message ok =
     let a : Written (args_from T A values N 0 (length A)) = L3.invariant.2 (rw e3 (([], 0), refl)) in
     let r = L3.invariant.1 h.0 a.0.0 a.0.1 same h.1 a.1 in
     let none-left : [] ≡ r.0 = ap (λ o. elim o [ None ↦ [] | Some z ↦ z.0 ]) (rw e3 at r.2) in
-    (h.0, a.0.0, a.0.1, same, h.1, a.1, grind (ok, r.3, none-left, append-nil))
+    let whole : laid T T.entries 0 ≡ true =
+      let d0 = drop_of_length-le T.entries {i = L1.k} (omega (known.loop-k-test.is, known.len-4.ensures.value)) in
+      sym (rw d0 at L1.invariant.4) ∙ grind (known.if-next-len.is, known.len-5.ensures.value) in
+    (h.0, a.0.0, a.0.1, same, header-both T A h.0 whole h.1, a.1, grind (ok, r.3, none-left, append-nil))
 
 pub impl-Values-as_bytes-returns-clause-only {𝓁} : impl-Values-as_bytes-returns-clause-only-goal {𝓁}
 impl-Values-as_bytes-returns-clause-only known it got = elim known.after-match-get.branch [

@@ -11,7 +11,7 @@ from RattleIntegers.Integer use negsuc, pos, ℤ
 from std.Path use ap, subst, sym, ◌∙◌
 from native.List use drop, drop-drop, drop_left, get_elem?, get_or, length-append, length-drop, take
 from std.List use append-nil, append_assoc
-from Rattle.candid.specs use args_from, cat, code_bytes, codes_from, enc, entries_from, entry_bytes, fields_from, header_bytes, join, magic,
+from Rattle.candid.specs use args_from, cat, code_bytes, codes_from, enc, entries_from, entry_bytes, fields_from, header_parts, join, magic,
     sleb, type_code, uleb, counts, fits64, header_tail, width, Grows
 from Rattle.candid.types use Entry, Field, Types, Values, «Type»
 from Rattle.candid.crate.proofs.Tables use enc-grows, get-append, join-some, uleb-nonempty
@@ -123,7 +123,7 @@ pub reassoc3 : (o a b r : List ℕ) → ((o ++ a) ++ b) ++ r ≡ o ++ ((a ++ b) 
 reassoc3 o a b r = append_assoc (o ++ a) b r ∙ append_assoc o a (b ++ r) ∙ ap (λ l. o ++ l) (sym (append_assoc a b r))
 
 -- The header's table.
-pub header-entries : (types : Types) (args : List «Type») (hb : List ℕ) → header_bytes types args ≡ Some hb
+pub header-entries : (types : Types) (args : List «Type») (hb : List ℕ) → header_parts types args ≡ Some hb
   → (eb : List ℕ) × (entries_from types 0 (length types.entries) ≡ Some eb)
 header-entries types args hb h =
     let c = cat-some (Some (magic ++ uleb (length types.entries)))
@@ -259,7 +259,7 @@ codes-length types args k (suc left) q h =
     omega (r, sleb-nonempty st.1, ap length st.6, length-append (sleb st.1) st.2)
 
 -- A header: the magic bytes and the table's size, the table, then the arguments' types.
-pub header-split : (types : Types) (args : List «Type») (hb : List ℕ) → header_bytes types args ≡ Some hb
+pub header-split : (types : Types) (args : List «Type») (hb : List ℕ) → header_parts types args ≡ Some hb
   → (eb : List ℕ) × (t : List ℕ) × (entries_from types 0 (length types.entries) ≡ Some eb)
     × (header_tail types args ≡ Some t) × (hb ≡ (magic ++ uleb (length types.entries)) ++ (eb ++ t))
 header-split types args hb h =
