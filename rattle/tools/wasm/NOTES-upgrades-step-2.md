@@ -9,8 +9,10 @@ one. Its code and its constants may be any. Without `--kept` the tool writes the
 
 The steps are listed in [`NOTES-upgrades-step-1.md`](NOTES-upgrades-step-1.md). Step 1 gave the encoder the parts of
 such a module, and step 0 gave the runner the words for an upgrade that keeps the memory
-([`NOTES-upgrades-step-0.md`](NOTES-upgrades-step-0.md)). Both are in `wasm-backend`. This step is built on
-`wasm-backend` at 457cf78b0, the merge of those two steps.
+([`NOTES-upgrades-step-0.md`](NOTES-upgrades-step-0.md)). Both are in `wasm-backend`. This step was built on
+`wasm-backend` at 457cf78b0, the merge of those two steps, and then took in f49408755 by merge, which brought
+step 0 of the backend's proof ([`NOTES-proof-step-0.md`](NOTES-proof-step-0.md)). The checks were run on both;
+[After the merge](#after-the-merge-of-wasm-backend-at-f49408755) has those of the second.
 
 Step 3 matches statics by name, so that a module can add one and drop one. Step 5 checks what this step leaves to
 the author: the types of the kept values, and the pointers in them.
@@ -56,14 +58,32 @@ zeros. A new memory is zeros, so the zeros need no bytes; runs with fewer than 1
 one line for each static and each thread local, `static NAME at ADDRESS, SIZE bytes, aligned to ALIGN`, and the dump
 prints it. A module with one static more, or one of another size, has another stamp.
 
-The first bytes are in the stamp because the compiler calls a static writable unless its type is plain data: a
-static with a function pointer or a raw pointer, or an array of more than 2^20 elements, is in the kept area though
-nothing ever writes it. A kept memory has what the old module wrote there. With the bytes in the stamp, a memory is
-the new module's only if those are the bytes that the new module would write, so such a static is as if written
-again. The same closes one case of a stale pointer: a static that starts with a pointer to a constant has another
-first value when the constants move. The price is that a module cannot change the first value of a static that the
-code does write, such as a counter that started at 0 and now starts at 5. The report of the design had the stamp
-over the listing alone; the bytes were added in this step.
+The first bytes are in the stamp because the compiler calls a static writable unless its type is plain data. A
+static whose type has a function pointer or a raw pointer in it, or an array of more than 2^20 elements, is in the
+kept area though nothing ever writes it. A kept memory has what the old module wrote there. With the bytes in the
+stamp, a memory is the new module's only if those are the bytes that the new module would write, so such a static is
+as if written again. The same closes one case of a stale pointer: a static that starts with a pointer to a constant
+has another first value when the constants move. The report of the design had the stamp over the listing alone; the
+bytes were added in this step.
+
+Seen in a scratch canister that is not in the repository: a `u64`, a `&str`, a `&u64` and an array of 1,000 bytes
+are in the module area. An `AtomicU64` is in the kept area, and so are an array of 1,100,000 bytes, an
+`Option<fn() -> u64>` that starts as `None`, and a struct of one raw pointer that starts null, none of which the
+program can write. A static that starts with a function pointer itself is refused by the tool in any module,
+`unsupported MIR: a static with a function pointer`, so an entry of the old module's function table cannot come
+into a kept memory by a first value.
+
+**The price, and it is an interim rule.** A module cannot change the first value of a kept static, also of one that
+the program does write, such as a counter that started at 0 and now starts at 5: the upgrade is refused. That is
+the safe side for this step and not the end state. A program has to be able to change the starting value of state
+that it writes; the kept value then wins. Step 3, which matches the statics one by one by name, is where a rule for
+each static can replace the one stamp: keep the old value of a static that the program can write, and take the new
+module's value of one that it cannot. For that the tool has to tell the two apart, and the MIR's `writable` does
+not. What it needs is whether the static's type holds a cell by value: `UnsafeCell`, or a type with an `impl Owns`
+of its own, which may use its bytes as a cell does. The tool has the static's type and the type table; whether the
+table shows which type is `UnsafeCell` and which has its own `Owns` was not looked at in this step. Step 4 answers
+the same question from the author's side: what is declared as kept is kept, and every other static is the new
+module's.
 
 **The start function**, which the tool writes, runs first in every instance:
 
@@ -298,6 +318,8 @@ The base moved while the step was built, from 9eb6e0b89 to 457cf78b0, by a merge
 
 ## Checks at the tip
 
+These are the checks on the step as it was built, on 457cf78b0. The same on the merged result are in the next part.
+
 | Check | Result |
 |---|---|
 | `bazel test //tools/wasm/...` | 311 pass: 305 that were there and 6 new. The last run took all from Bazel's cache; in the runs of this step before it, the 32 ran that depend on the tool or the encoder |
@@ -311,6 +333,37 @@ The 512 new lines of `canisters/check.sh`: the 111 cases in each of four builds,
 each of four builds, 6 of determinism, 25 of the kept parts, and 9 of the dumps.
 
 Tools: `wasm-tools` 1.264.0, `wasmtime` 51.0.2, `wasm-opt` 133, PocketIC 15.0.0, Cargo 1.97.0.
+
+## After the merge of `wasm-backend` at f49408755
+
+That commit makes the encoder, its tests and the tool's sources proved crates: building them checks that no
+function has undefined behaviour and that every call meets its `requires`. The merge had no conflict.
+
+**The prover takes this step's changes as they are.** No goal is left open, and nothing was changed for it:
+neither the new `kept.rt` nor the changed `statics.rt`, `lower.rt`, `canister.rt`, `dump.rt` and `main.rt`, nor
+the encoder.
+
+The checks themselves ran in a build of the encoder and of `mir_to_wasm_proved` on a local merge of this step with
+the proof's branch at 6ab0c7960, which differs from f49408755 in `BACKEND.md` alone. That build was the first
+proved one on this machine: status 0 after 1,014 seconds with `--jobs=3`. Its log names the typing, the contracts
+and the theorem of `mir_to_wasm_proved`, the theorem of `wasm_encoder`, and the contracts and the theorem of the
+encoder's tests. The build of the merged result took all of them from Bazel's cache, in 31 seconds.
+
+| Check on the merged result | Result |
+|---|---|
+| `bazel build //tools/wasm/...` | passes, and proves the three crates |
+| Every file that the build writes | 243 of 243 as before the merge: 240 modules and three text files |
+| The 231 files of the base of this step | 231 of 231 the same |
+| The 226 dumps | the same, 440,942 lines |
+| `bazel test //tools/wasm/...` | 311 pass; 32 ran, those that depend on the tool or the encoder |
+| `tests/check.sh` | 397 ok, 0 failed |
+| `canisters/check.sh` | 2179 ok, 0 failed |
+| `canisters/measure.sh` | `ok measure`, status 0 |
+| `canisters/vectors.sh` | not run |
+
+After these checks one comment in `kept.rt` was made more exact. The build passes with it: it checked the
+contracts and the theorem of `mir_to_wasm_proved` again, in 83 seconds. The 243 files are the same again. `bazel
+test` was run again and took all 311 from Bazel's cache; the other checks were not run again.
 
 ## For `BACKEND.md`
 
@@ -333,6 +386,11 @@ Tools: `wasm-tools` 1.264.0, `wasmtime` 51.0.2, `wasm-opt` 133, PocketIC 15.0.0,
 - **Section 16.5,** the counts: 311, 397 and 2179.
 - **A correction:** the 231 that the document may have from the notes of steps 0 and 1 as modules are 228 modules
   and three text files.
-- **Open for step 3:** the stamp over the first bytes makes a changed first value a refusal. Matching by name can
-  keep that for the statics that nothing writes and drop it for the others only if the tool can tell them apart,
-  and the MIR's `writable` cannot.
+- **A limit of step 2, for section 9:** a new version that changes the first value of a kept static is refused,
+  also when the program writes that static. It is an interim rule. Step 3 lifts it with a rule for each static:
+  the old value of one that the program can write is kept, and the new value of one that it cannot is taken. The
+  tool then has to know whether a static's type holds a cell by value, which the MIR's `writable` does not say
+  ([The design](#the-design), under the stamp).
+- **Rule R3** as the proof's step 0 wrote it holds for this step: the prover takes the changes to `src/` and
+  `encoder/src/` as they are, with no `proved = False`, no `unproved` and no axiom. The new test canisters are
+  built with `proved = False`, as the rule says of test canisters.

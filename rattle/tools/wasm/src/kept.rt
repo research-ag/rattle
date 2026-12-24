@@ -65,12 +65,12 @@ const GAP: usize = 16;
 ///
 /// The listing has each static's name, address, size and alignment, so a module with another static, or one of
 /// another size or at another place, has another stamp. The bytes are in it for the statics that are in the kept
-/// area and are never written. The compiler calls a static writable unless its type is plain data, so one with a
-/// function pointer, or an array of more than 2^20 elements, is kept though nothing writes it: the memory holds
-/// what the module before wrote there. With the bytes in the stamp, a kept memory is this module's only if those are
-/// the bytes that this module would write. The same holds for a pointer to a constant in a static's first value: a
-/// module whose constants are at other addresses has another stamp. The price is that a module can't change the
-/// first value of a static that is written either.
+/// area and are never written. The compiler calls a static writable unless its type is plain data, so one whose
+/// type has a function pointer or a raw pointer in it, or an array of more than 2^20 elements, is kept though
+/// nothing writes it: the memory holds what the module before wrote there. With the bytes in the stamp, a kept
+/// memory is this module's only if those are the bytes that this module would write. The same holds for a pointer
+/// to a constant in a static's first value: a module whose constants are at other addresses has another stamp. The
+/// price is that a module can't change the first value of a static that is written either.
 pub fn stamp(listing: &str, image: &[u8]) -> u64 {
     let mut hash: u64 = 0xcbf29ce484222325;
     for byte in listing.as_bytes().iter().chain(image.iter()) {
