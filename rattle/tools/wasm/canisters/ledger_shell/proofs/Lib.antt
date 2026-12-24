@@ -7,15 +7,15 @@ mod proofs ⦃this_target : ThisTarget⦄ where
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_end
 from Rattle.candid.specs use nat_value, node_at, piece, text_of
+from Rattle.candid.specs.Lemmas.Tables use piece-end
 from Rattle.ledger_shell.crate.needs use
     number_reply-returns-goal, text_reply-returns-goal, token_of-loop-holding-preserved-goal,
     token_of-returns-clause-made-goal
 from Rattle.ledger_shell.specs use Minted, MintedAll
 from Rattle.ledger_shell.types use Holding, Token
-from RattleGenerated.Prelude use List, Some, [], leb, length, refl, true, ℕ, ◌++◌, ◌+◌, ◌∷◌, ◌≡◌
-from native.List use drop, drop_left, length-append, take, take-length
+from RattleGenerated.Prelude use List, Some, [], length, refl, ◌++◌, ◌∷◌, ◌≡◌
 from std.List use append-nil, append_assoc
-from std.Path use ap, subst, ◌∙◌
+from std.Path use subst
 
 pub ruleset default_tactic = (auto)
 
@@ -57,16 +57,6 @@ token_of-returns-clause-made known token same =
       (subst (λ d. MintedAll inv.2.0 known.loop-holding.token d) all inv.2.2) )
 
 -- ---- A query's reply
-
--- Bytes added at the end are the piece there. This is `piece-end` of Candid's proofs, which no other crate can
--- import yet.
-pub piece-end : (front added : List ℕ) → piece (front ++ added) (length front) (length added) ≡ Some added
-piece-end front added =
-  let fits : leb (length front + length added) (length (front ++ added)) ≡ true =
-    grind (length-append front added) in
-  let got : take (length added) (drop (length front) (front ++ added)) ≡ added =
-    ap (take (length added)) (drop_left front added) ∙ take-length added in
-  rw (fits, got) refl
 
 -- The node that `nat` adds is the number, and the message is the encoder's for it.
 pub number_reply-returns {𝓁} : number_reply-returns-goal {𝓁}

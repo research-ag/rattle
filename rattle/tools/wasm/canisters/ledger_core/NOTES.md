@@ -1010,9 +1010,9 @@ writers have theirs (H5). `TextReply` is the same with a text node and the bytes
 The default tactic takes every goal but four, which `../ledger_shell/proofs/Lib.antt` answers by hand: the step
 and the end of `token_of`'s loop over the initial balances, with the lemma `minted-snoc` (one more minted, after
 those that are), and the two writers `number_reply` and `text_reply`, which name the table of values and the node.
-`piece-end` there is a copy of Candid's lemma of that name, which no other crate can import yet (C5). The loop's
-invariant is that some list of initial balances, which with those left is the argument's, is installed.
-`proofs/` is 133 lines (29 at H1) and `specs/` 137 (15).
+The writers use Candid's lemma `piece-end`: a copy of it at first, and the lemma itself since Candid's merge (see
+"After Candid's merge"). The loop's invariant is that some list of initial balances, which with those left is the
+argument's, is installed. `proofs/` is 123 lines (29 at H1; 133 with the copy) and `specs/` 137 (15).
 
 Twelve mistakes were planted, one at a time. The prover refuses each, at the goal named:
 
@@ -1044,3 +1044,45 @@ number of "Numbers (H1)" moves.
 On the tip of H2: `bazel build //tools/wasm/canisters/...` passes, `bazel test //tools/wasm/...` 305 pass,
 `tests/check.sh` 392 ok, `canisters/check.sh` 1983 ok, DFINITY's suite 8/8 on the release module. No
 line of `../cases.txt` changed.
+
+## After Candid's merge
+
+The ledger branch took `wasm-backend` in, and this branch took the ledger branch. No file of the ledger differs
+between the two sides of either merge, and no line of the ledger's cases changed.
+
+The merge brings the contracts of `../candid` that the next steps wait for: the order of the fields that
+`Types::record` and `variant` give, the nodes that the builders of `Values` and `record_named` add, and contracts
+on `position`, `Values::new` and `Error::text`. Candid's lemmas are now in `../candid/lemmas/`, which the proofs of
+another crate can import, so `../ledger_shell/proofs/Lib.antt` takes `piece-end` from there and its copy is gone.
+
+The ledger's modules contain the Candid crate, whose decoder now reads and skips the types it has no value for, so
+their bytes change with it:
+
+| | H1 and H2 | After the merge |
+|---|---|---|
+| Default path, before `wasm-opt` | 426,951 | 439,713 |
+| Plain path, before `wasm-opt` | 440,531 | 447,278 |
+| Release | 169,112 | 176,664 |
+
+`icrc1_ledger.unproved_core`'s modules are the same files. So are those built from the ledger branch's own
+`../ledger_shell` and `../icrc1_ledger.rt`, which are H1's, without H2's contracts. All are compared with `cmp`.
+
+Instructions per transfer, measured as in "Numbers (H1)":
+
+| | 5 accounts | 10,000 accounts |
+|---|---|---|
+| H1 and H2 | 254,538 / 256,101 / 256,612 / 256,612 / 256,101 | 262,177 / 260,848 / 261,533 / 261,533 / 260,848 |
+| After the merge | 255,649 / 257,212 / 257,724 / 257,724 / 257,212 | 263,288 / 261,959 / 262,645 / 262,645 / 261,959 |
+
+| created_at_time, 5 accounts | 3 recorded: new / duplicate |
+|---|---|
+| H1 and H2 | 296,715 / 284,552 |
+| After the merge | 298,662 / 286,528 |
+
+1,111 or 1,112 more for a transfer that names only the receiver and the amount, 0.4 percent. With a
+`created_at_time` and a memo it is 1,945 to 1,947 more, 0.7 percent, and 1,976 more for a duplicate. Not taken
+apart.
+
+On this tip: `bazel build //tools/wasm/canisters/...` passes, `bazel test //tools/wasm/...` 305 pass,
+`tests/check.sh` 397 ok, `canisters/check.sh` 2340 ok, DFINITY's suite 8/8 on the release module. The five more
+lines of `tests/check.sh` and the 357 more of `canisters/check.sh` are the backend's, the upgrades' and Candid's.
