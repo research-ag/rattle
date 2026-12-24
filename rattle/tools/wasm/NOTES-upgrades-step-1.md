@@ -20,7 +20,8 @@ persistent statics matched by name. The steps, in order:
 | 6 | The ledger keeps its memory |
 | 7 | The four `ic0.stable64_*` imports, a writer and a reader |
 
-Step 0 is the work of the session that owns the runner. Step 1 does not need it.
+Step 0 was built after this step, on the same branch: [`NOTES-upgrades-step-0.md`](NOTES-upgrades-step-0.md). Step 1
+does not need it.
 
 ## What changed
 
