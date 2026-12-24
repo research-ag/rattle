@@ -2122,5 +2122,47 @@ What is left for the shell once `enc-sent` is on the ledger branch:
   (`take (min … 29) …`), so the minting account's reply is for every key.
 - A refusal's numbers are `u64`s of the program. That Rattle's ranges give their bounds at `transfer_reply` is
   expected and not tried yet.
-- The metadata's two texts wait for T3, as the name's and the symbol's replies do. Until then its clauses can name
-  the cause, as `TextRejected` does.
+- The metadata's two texts are UTF-8 only by what `install` read, as the name's and the symbol's replies are. Its
+  clauses can name the cause, as `TextRejected` does; the next trial is about what `install` read.
+
+### A trial with Candid's `taken-typed` (after H7)
+
+T3 is proved as well, as `taken-typed` in `candid/lemmas/Received.antt` on `wasm-backend-candid-typed` at
+`be147fc57`, which holds the branch of `enc-sent` too:
+
+```
+taken-typed : (fuel : ℕ) (sent types : Types) (ts us : List «Type») (bs : List ℕ) (ws : Trees) → Bytes bs
+  → taken fuel sent types ts us bs ≡ Some ws → TypedArgs (suc fuel) types us ws
+```
+
+`Bytes bs` is that every item of `bs` is below 256, and `TypedArgs` is `Typed` for each tree at the type expected
+in its place. With it come lemmas for a tree that is a variable (`record-tree`, `tree-typed` for one field by its
+place, `text-tree`, `nat8-tree`) and `bytes-drop` for what follows the header. It was tried the same way: merged
+into a local copy of this branch, with a file of trial lemmas, 84 lines, and none of it kept here.
+
+It fits as it is, for what `install` needs:
+
+- **From the tree's type to the three facts.** For a tree `w` with `Typed 67 interface init_type w` that the specs
+  read as the install argument `arg` (`init_arg_in w ≡ Some arg`): `utf8 arg.name ≡ true`, `utf8 arg.symbol ≡ true`
+  and `ltb arg.decimals (2 ^ 8) ≡ true`. That is `record-tree` once and `tree-typed` three times, for the places 5,
+  1 and 0 of the record's six fields, which start at 27 in the table; the other three fields aren't touched. The
+  place, the count and the field have to be written out: they aren't inferred. Nine steps of `and-some` take
+  `init_arg_in` apart.
+- **From the bytes to the tree's type.** From `Bytes argument`, the header's fact as `Decoder::new` gives it
+  (`read_header argument ≡ Some ((W, args), drop at argument)`) and H6's `Received fuel argument init_type w`:
+  `Typed (suc fuel) interface init_type w`, by `received-taken`, `bytes-drop` and `taken-typed`, in six lines. The
+  depth `suc fuel` is no trouble: the clause is taken at the fuel 66.
+- That the argument's bytes are bytes is proved by the default tactic at `install`: the probe of "The Candid
+  session's reading" above.
+
+Checked on the trial's tree: the prover's trial passes, and `bazel build` of the shell and of the Candid crate.
+The trial lemmas of the four replies pass against this tip unchanged. Four false steps were planted and each is
+refused: the decimals below `2 ^ 7`, the name at the place before its own, the bound of the whole argument for
+the bytes after the header, and the tree's type at the depth `fuel`.
+
+What it leaves for the shell, once it is on the ledger branch: the decoding step has to hand on the tree's type
+with the tree, so `read` gets a clause for it; `install` can then say of the token it makes that its name and its
+symbol are UTF-8 and its decimals below 256. A query has only the token, not the install: that a token an install
+made never meets `TextRejected` or `DecimalsRejected` then follows from these three facts and from `Kept`, which
+every transfer has. None of that is written yet. A message of which only `received` is known, without the
+header's fact, isn't covered by a lemma; the shell doesn't need that.
