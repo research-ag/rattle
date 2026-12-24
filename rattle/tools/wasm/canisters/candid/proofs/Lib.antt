@@ -102,7 +102,9 @@ from Rattle.candid.types use Field
 from Rattle.candid.crate.needs use impl-Types-id_at-returns-goal
 from Rattle.candid.crate.needs use impl-Decoder-arguments-loop-k-init-goal, impl-Decoder-arguments-returns-in_err-node-clause-reads-goal, impl-Decoder-arguments-loop-k-preserved-goal
 from Rattle.candid.crate.needs use impl-Decoder-arguments-returns-clause-same-goal, impl-Decoder-arguments-returns-in_err-node-clause-same-goal
-from Rattle.candid.crate.proofs.Same use args-same
+from Rattle.candid.crate.proofs.Same use args-same, filled-all, filled-set
+from Rattle.candid.crate.needs use impl-Values-record_named-loop-k-2-preserved-goal, impl-Values-record_named-returns-then-eq-clause-fills-goal
+from Rattle.candid.specs use Fills, Filled, hash_of
 from Rattle.candid.crate.proofs.Header use args-extend, args-snoc, args-unfold
 from Rattle.candid.crate.needs use impl-Decoder-new-returns-in_err-header-clause-reads-goal, impl-Decoder-new-returns-clause-reads-goal
 from Rattle.candid.crate.proofs.Header use types-ext
@@ -4368,3 +4370,59 @@ put_value-loop-k-preserved known =
             let z = enc_items-zero E values inner known.args.node (suc k) (count - known.k.result) st.2 st.3 (omega (last))
               st.5 in
             grind (out, z, append-nil) ) )
+
+-- ---- `record_named`: every name's node ends in its field's slot, and no slot stays empty.
+
+pub impl-Values-record_named-loop-k-2-preserved {𝓁} : impl-Values-record_named-loop-k-2-preserved-goal {𝓁}
+impl-Values-record_named-loop-k-2-preserved known =
+    let L = known.loop-k-2 in
+    let N = known.args.named.now in
+    let T = known.args.types.now in
+    let kk : known.k.result ≡ suc L.k = omega (known.k.is) in
+    let lt : L.k < length N = omega (known.loop-k-2-test.is, known.len.ensures.value) in
+    elim known.after-match-get.branch [
+      inl way ↦
+        let p = way.in-Some.field-0.now in
+        let pe : get_elem? N L.k ≡ Some p = grind (known.get.ensures.value, way.in-Some.is) in
+        let slots : (known.after-match-get.slots ≡ set L.slots way.in_ok-index.field-0 p.1)
+            ⊎ ((known.after-match-get.slots ≡ L.slots) × (length L.slots ≤ way.in_ok-index.field-0)) =
+          elim way.after-match-get_mut.branch [
+            inl w ↦ inl (grind (way.slots-is, way.deref_mut.ensures.before, way.deref_mut.ensures.after,
+              way.get_mut.ensures.value, w.in-Some-get_mut.is, w.end-slot))
+          | inr w ↦ inr (grind (way.slots-is, way.deref_mut.ensures.before, way.deref_mut.ensures.after,
+              way.get_mut.ensures.value, w.in-None-get_mut.is))
+          ] in
+        (omega (kk, lt),
+         elim slots [
+           inl e ↦ rw e (length-set L.slots way.in_ok-index.field-0 p.1 ∙ L.invariant.1)
+         | inr e ↦ rw e.0 L.invariant.1
+         ],
+         λ fills.
+           let at = fills.1 L.k p pe in
+           let found = way.find.ensures.finds at.1 at.2 at.3 fills.0 at.4 (way.hash.ensures.value ∙ at.5) in
+           let idx : way.in_ok-index.field-0 ≡ at.1 = grind (found, way.ok_or-index.ensures.value, way.in_ok-index.is) in
+           let e2 : known.after-match-get.slots ≡ set L.slots at.1 p.1 = elim slots [
+               inl e ↦ e ∙ ap (λ z. set L.slots z p.1) idx
+             | inr e ↦ absurd (omega (e.1, idx, at.3, L.invariant.1))
+             ] in
+           rw (kk, e2) (filled-set N (λ p. hash_of p.0.now) (λ p. p.1) T known.in-Record.field-0 known.in-Record.field-1
+             L.k p at.1 at.2 L.slots fills pe at.3 at.4 at.5 L.invariant.1 (L.invariant.2 fills)))
+    | inr way ↦ absurd (grind (known.get.ensures.value, way.in-None.is, lt))
+    ]
+
+pub impl-Values-record_named-returns-then-eq-clause-fills {𝓁} : impl-Values-record_named-returns-then-eq-clause-fills-goal {𝓁}
+impl-Values-record_named-returns-then-eq-clause-fills known first count sh fills =
+    let L = known.loop-k-2 in
+    let N = known.args.named.now in
+    let T = known.args.types.now in
+    let both : Shape.Record known.in-Record.field-0 known.in-Record.field-1 ≡ Shape.Record first count =
+      grind (known.shape.ensures.value, known.in_ok-shape.is, known.in-Record.is, sh) in
+    let fe : known.in-Record.field-0 ≡ first = cc both in
+    let ce : known.in-Record.field-1 ≡ count = cc both in
+    let fills2 : Fills N (λ p. hash_of p.0.now) (λ p. p.1) T known.in-Record.field-0 known.in-Record.field-1 =
+      rw (fe, ce) fills in
+    let ke : L.k ≡ length N = omega (known.loop-k-2-test.is, known.len.ensures.value, L.invariant.0) in
+    let full = rw ke at (L.invariant.2 fills2) in
+    let v = filled-all N (λ p. hash_of p.0.now) (λ p. p.1) T known.in-Record.field-0 known.in-Record.field-1 L.slots fills2
+      full known.loop-k-3.k known.loop-k-3-test.is in
+    absurd (grind (known.eq.ensures.value, known.if-eq.is, known.get-2.ensures.value, known.deref.ensures.value, v.1, v.2))

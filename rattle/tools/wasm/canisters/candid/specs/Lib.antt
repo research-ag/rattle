@@ -349,6 +349,25 @@ blob_of first count = Value.Blob first count
 abbrev pub absent : Value
 absent = Value.Absent
 
+-- `entries` names the `count` fields from `first` on, each once, in any order: `id` is the hash of an entry's name, and
+-- `value` its node, which isn't the greatest `usize`, the mark of a field without one.
+abbrev pub Fills : {A : Type 0} → List A → (A → ℕ) → (A → ℕ) → Types → ℕ → ℕ → Type 0
+Fills entries id value types first count =
+    Increasing types first count
+    × ((j : ℕ) (p : _) → get_elem? entries j ≡ Some p
+        → (value p < 18446744073709551615) × (k : ℕ) × (f : Field) × (k < count) × (field_at types first k ≡ Ok f)
+          × (id p ≡ f.id))
+    × ((i j : ℕ) (p q : _) → get_elem? entries i ≡ Some p → get_elem? entries j ≡ Some q → id p ≡ id q → i ≡ j)
+    × ((k : ℕ) → k < count
+        → (j : ℕ) × (p : _) × (f : Field) × (get_elem? entries j ≡ Some p) × (field_at types first k ≡ Ok f)
+          × (id p ≡ f.id))
+
+-- The items from `start` on hold each entry's node in its field's place.
+abbrev pub Filled : {A : Type 0} → List A → (A → ℕ) → (A → ℕ) → Types → ℕ → ℕ → ℕ → List ℕ → Type 0
+Filled entries id value types first count upto slots =
+    (j k : ℕ) (p : _) (f : Field) → j < upto → k < count → get_elem? entries j ≡ Some p
+      → field_at types first k ≡ Ok f → id p ≡ f.id → get_elem? slots k ≡ Some (value p)
+
 abbrev pub text_type : «Type»
 text_type = «Type».Text
 

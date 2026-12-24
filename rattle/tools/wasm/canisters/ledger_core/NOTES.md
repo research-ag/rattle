@@ -1015,8 +1015,7 @@ values, as far as the getters can tell.
 - `Decoder::arguments` has a new contract `same`: under the hypotheses of `reads`, each argument read back is `Same` as
   the one written. `round_trip` has it too. It is `arguments`' contract because one crate can't use another's proofs.
 
-**Not covered:** `record_named`, which builds a record from named fields, has no contract; the shell uses it for its
-replies. Nor has the encoder's converse: that `encode` refuses what `enc` has no bytes for is held by tests (below).
+**Not covered:** the encoder's converse: that `encode` refuses what `enc` has no bytes for is held by tests (below).
 The shell is still not proved, so that it uses the getters rightly is read and tested, not checked.
 
 Bites, one in each of seven functions, all refused: `as_bool` negating, `as_nat` giving 0, `as_opt` giving nothing for
@@ -1027,6 +1026,27 @@ No code changes, so no module changes: the ledger's is 425,472 bytes, the same b
 paths. On the tip, with each stage's wall time: the proofs pass (20 s); `bazel test //tools/wasm/...` 305 pass (2 s,
 cached); then at the same time `tests/check.sh` 392 ok (26 s), `canisters/check.sh` 1971 ok (76 s) and DFINITY's suite
 8/8 (2 s).
+
+## Candid: `record_named` (S4b3)
+
+`record_named` builds a record from fields given by name, in any order, and the ledger builds its accounts, blocks and
+metadata with it. It has a contract now, `fills`: where the names given are the record's fields, each once (`Fills`),
+it gives a new record, and the item in each field's place is the node given under that field's name (`Filled`).
+
+Names are compared by their hash, as Candid does, so two names with one hash count as one. A node can't be the greatest
+`usize`, the mark of an empty slot; no node is, as memory can't hold that many, but the contract asks it, since a node
+is only a number here. The shell's `unwrap_or(usize::MAX)` gives such a number where a build failed, and the record
+around it is then refused.
+
+`fills` says nothing of names that don't fit: that a missing or unknown one is refused is in the code, not the contract.
+
+Bites, all refused: storing the entry's place instead of its node, storing it at the entry's place instead of the
+field's, taking 0 for the mark of an empty slot, reading the first entry each time, and two slots for each field. The
+unchanged code passes the same trial.
+
+No code changes: the ledger's module is the same 425,472 bytes. With each stage's wall time: the proofs pass (6 s,
+partly cached); `bazel test //tools/wasm/...` 305 pass (1 s, cached); then at the same time `tests/check.sh` 392 ok
+(26 s), `canisters/check.sh` 1971 ok (82 s) and DFINITY's suite 8/8 (3 s).
 
 ## Every empty `vec` is a blob (pull request 13, F1)
 

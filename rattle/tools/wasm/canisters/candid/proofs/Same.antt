@@ -10,16 +10,16 @@ from RattleGenerated.Prelude use ⊤, Bool, Err, List, None, Ok, Option, Result,
 from std.Path use ap, sym, ◌∙◌
 from std.List use append_assoc
 from native.Decide use dec_lt
-from native.List use get_elem?
+from native.List use get_elem?, set
 from native.Nat use add-mul-mod_self_left, mod-add-div, mod-eq_of_lt, mod-lt, pow-add
 from native.Bits use two-pow-pos
 from RattleIntegers.Integer use floor_div, modulo, negsuc, pos, ℤ
 from Rattle.candid.crate.proofs.Leb use sleb-neg-large, sleb-neg-small, sleb-pos-large, sleb-pos-small, uleb-large, uleb-small
 from Rattle.candid.crate.proofs.Tables use Matches, enc-absent, enc-blob, enc-list, enc-present, enc-principal,
-    enc-record, enc-text, enc-variant, enc_items-step, enc_items-zero, enc_rest-step, enc_rest-zero, join-some, ltb-lt, matches, matches-opt, prim-Int16-inv,
+    enc-record, enc-text, enc-variant, enc_items-step, enc_items-zero, enc_rest-step, enc_rest-zero, get-lt, get-set-other, get-set-same, join-some, ltb-lt, matches, matches-opt, prim-Int16-inv,
     prim-Int32-inv, prim-Int64-inv, prim-Int8-inv, prim-Nat16-inv, prim-Nat32-inv, prim-Nat64-inv, prim-Nat8-inv,
     prim-back, prim-bool-inv, prim-int-inv, prim-nat-inv, prim-null-inv
-from Rattle.candid.specs use Same, SameParts, args_from, bool_of, bytes_of, case_of, count_of, enc, enc_items, enc_rest, enc_value, field_at,
+from Rattle.candid.specs use Filled, Fills, Increasing, Same, SameParts, args_from, bool_of, bytes_of, case_of, count_of, enc, enc_items, enc_rest, enc_value, field_at,
     fits, int_of, item_of, le, nat_of, node_at, opt_of, prim_bytes, shape, sleb, uleb
 from Rattle.candid.types use Error, Field, Shape, Types, Value, Values, «Type»
 
@@ -716,3 +716,53 @@ args-same types args a b ns ms k (suc left) x y r s c d hx hy h q p1 p2 =
           yes l ↦ rec u.2 v.2 u.3 v.3 u.5 v.5 one.0 (omega (l))
         | no l ↦ let qk : q ≡ k = omega (p1, l) in (t, n, m, rw qk fe, rw qk oe, rw qk pe, one.1)
         ]
+
+-- ---- `record_named`: slots filled by name
+
+same-or : (a b : ℕ) → (a ≡ b) ⊎ (a ≡ b → ⊥)
+same-or a b = elim (dec_lt a b) [
+    yes l ↦ inr (λ e. omega (l, e))
+  | no l ↦ elim (dec_lt b a) [ yes m ↦ inr (λ e. omega (m, e)) | no m ↦ inl (omega (l, m)) ]
+  ]
+
+-- A rising list of ids has each once.
+place-same : (types : Types) (first count i j : ℕ) (f g : Field) → Increasing types first count → i < count → j < count
+  → field_at types first i ≡ Ok f → field_at types first j ≡ Ok g → f.id ≡ g.id → i ≡ j
+place-same types first count i j f g inc li lj fi gj e = elim (dec_lt i j) [
+    yes a ↦ absurd (omega (inc i j f g a lj fi gj, e))
+  | no a ↦ elim (dec_lt j i) [
+        yes b ↦ absurd (omega (inc j i g f b li gj fi, e))
+      | no b ↦ omega (a, b)
+      ]
+  ]
+
+-- One more entry's node, in its field's slot.
+pub filled-set : {A : Type 0} (entries : List A) (id value : A → ℕ) (types : Types) (first count j : ℕ) (p : A) (at : ℕ)
+    (f : Field) (slots : List ℕ)
+  → Fills entries id value types first count → get_elem? entries j ≡ Some p → at < count
+  → field_at types first at ≡ Ok f → id p ≡ f.id → length slots ≡ count
+  → Filled entries id value types first count j slots
+  → Filled entries id value types first count (suc j) (set slots at (value p))
+filled-set entries id value types first count j p at f slots fills pe la fe ie len old i k q g li lk qe ge je =
+    elim (dec_lt i j) [
+      yes a ↦ elim (same-or k at) [
+          inl b ↦
+            let gf : g ≡ f = cc (sym ge ∙ ap (λ z. field_at types first z) b ∙ fe) in
+            let same = fills.2 i j q p qe pe (je ∙ ap (λ z. z.id) gf ∙ sym ie) in
+            absurd (omega (same, a))
+        | inr b ↦ get-set-other slots at k (value p) (λ e. b (sym e)) ∙ old i k q g a lk qe ge je
+        ]
+    | no a ↦
+        let ij : i ≡ j = omega (li, a) in
+        let qp : q ≡ p = cc (sym qe ∙ ap (λ z. get_elem? entries z) ij ∙ pe) in
+        let ka = place-same types first count k at g f fills.0 lk la ge fe (sym je ∙ ap id qp ∙ ie) in
+        rw (ka, qp) (get-set-same slots at (value p) (omega (la, len)))
+    ]
+
+-- Once every entry is in, each slot holds a node, not the mark of an empty one.
+pub filled-all : {A : Type 0} (entries : List A) (id value : A → ℕ) (types : Types) (first count : ℕ) (slots : List ℕ)
+  → Fills entries id value types first count → Filled entries id value types first count (length entries) slots
+  → (k : ℕ) → k < count → (v : ℕ) × (get_elem? slots k ≡ Some v) × (v < 18446744073709551615)
+filled-all entries id value types first count slots fills full k lt =
+    let e = fills.3 k lt in
+    (value e.1, full e.0 k e.1 e.2 (get-lt entries e.0 e.1 e.3) lt e.3 e.4 e.5, (fills.1 e.0 e.1 e.3).0)

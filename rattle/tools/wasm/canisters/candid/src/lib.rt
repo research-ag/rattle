@@ -559,7 +559,18 @@ impl Values {
     }
 
     /// A record of the type `ty` of `types`, from its fields' names and values, in any order.
-    pub fn record_named(&mut self, types: &Types, ty: Type, named: &[(&[u8], usize)]) -> Result<usize, Error> {
+    pub fn record_named(&mut self, types: &Types, ty: Type, named: &[(&[u8], usize)]) -> Result<usize, Error>
+        ensures fills {
+            (first count : ℕ) → specs.shape types.now ty ≡ specs.record_shape first count
+              → specs.Fills named.now (λ p. specs.hash_of p.0.now) (λ p. p.1) types.now first count
+              → (slots : List ℕ) × (result ≡ Ok (length self.old.nodes))
+                × (self.new.nodes ≡ self.old.nodes ++ [ specs.record_of (length self.old.items) count ])
+                × (self.new.items ≡ self.old.items ++ slots) × (self.new.bytes ≡ self.old.bytes)
+                × (length slots ≡ count)
+                × specs.Filled named.now (λ p. specs.hash_of p.0.now) (λ p. p.1) types.now first count
+                    (length named.now) slots
+        }
+    {
         let (first, count) = match types.shape(ty)? {
             Shape::Record(first, count) => (first, count),
             _ => return Err(Error::Mismatch),
