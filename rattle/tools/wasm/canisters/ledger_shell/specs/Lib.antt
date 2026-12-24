@@ -7,14 +7,14 @@
 -- under that table.
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
-    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, eqb, length, ltb, true, ℕ, ◌&&◌, ◌++◌, ◌-◌, ◌<◌, ◌∷◌,
-    ◌≡◌, ◌≤◌, ◌⊎◌
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, eqb, length, ltb, true, ℕ, ⊤, ◌&&◌, ◌++◌, ◌-◌, ◌<◌,
+    ◌∷◌, ◌≡◌, ◌≤◌, ◌⊎◌
 from Rattle.candid.specs use
-    Grows, Increasing, args_from, at_type, blob_entry, bytes_of, count_of, field_at, hash_of, header_bytes, item_of, named,
-    nat_of, nat_value, node_at, opt_entry, opt_of, piece, record_entry, record_shape, shape, sorted, text_of,
-    variant_entry, variant_shape, vec_entry
-from Rattle.candid.specs.Message use Holds, Tree, Trees
-from Rattle.candid.types use Entry, Field, Types, Values, «Type»
+    Grows, Increasing, KnownTypes, Sound, args_from, at_type, blob_entry, bytes_of, count_of, error_text, field_at,
+    hash_of, header_bytes, item_of, named, nat_of, nat_value, node_at, opt_entry, opt_of, piece, record_entry,
+    record_shape, shape, sorted, text_of, variant_entry, variant_shape, vec_entry
+from Rattle.candid.specs.Message use Holds, Takes, Tree, Trees, limit, received, tree_at
+from Rattle.candid.types use Entry, Error, Field, Types, Values, «Type»
 from Rattle.ledger_core.specs use
     Ledger, Request, Transferred, account_of as account_of_key, balance_of, key_of, request_of
 from Rattle.ledger_core.types use Refused
@@ -367,6 +367,29 @@ built = record {
   generic = generic_type;
 }
 
+-- ---- Decoding an argument
+
+-- The table is one that Candid's decoder has a contract for, and it has each expected type.
+abbrev pub CanRead : Types → List «Type» → Type 0
+CanRead types expected = Sound types × KnownTypes types expected
+
+-- The decoding step: the nodes hold the trees that a receiver of the types `expected`, under the table `types`, gets
+-- from the bytes by Candid's rules (`received` of `candid/specs/Message.antt`, with `fuel` levels); or an error, where
+-- a receiver gets nothing or the decoder is at one of its limits.
+abbrev pub ReadAs : Result (List ℕ) Error → ℕ → List ℕ → Types → List «Type» → Values → Type 0
+ReadAs result fuel bytes types expected values = Takes result (received fuel bytes types expected) values
+
+-- The same for one expected type: there is one tree, and the node holds it.
+abbrev pub ReadOne : Result ℕ Error → ℕ → List ℕ → Types → «Type» → Values → Type 0
+ReadOne (Ok n) fuel bytes types ty values =
+    (w : Tree) × (received fuel bytes types (ty ∷ []) ≡ Some (Trees.More w Trees.End)) × Holds values n w
+ReadOne (Err e) fuel bytes types ty values = (received fuel bytes types (ty ∷ []) ≡ None) ⊎ (limit e ≡ true)
+
+-- And for none: the bytes are a message, whatever arguments it has.
+abbrev pub ReadNone : Result ⊤ Error → ℕ → List ℕ → Types → Type 0
+ReadNone (Ok _) fuel bytes types = received fuel bytes types [] ≡ Some Trees.End
+ReadNone (Err e) fuel bytes types = (received fuel bytes types [] ≡ None) ⊎ (limit e ≡ true)
+
 -- ---- Reading an argument
 
 -- The next step of a reading that can fail.
@@ -501,6 +524,116 @@ init_arg_of values node =
     and_then (field_of init_fields name_initial_balances values node) (λ list.
     and_then (count_of (node_at values list)) (λ count.
     and_then (holdings_from values list 0 count) (λ holdings.
+    Some (record {
+      name = name;
+      symbol = symbol;
+      decimals = decimals;
+      fee = fee;
+      minter_owner = minter.0;
+      minter_subaccount = minter.1;
+      holdings = holdings;
+    }))))))))))
+
+-- ---- An argument as a tree
+--
+-- The same readings, of the tree that a receiver gets from the bytes (`candid/specs/Message.antt`) where the ones
+-- above are of the values that the decoder made. They take what the getters take: the bytes of a text, a blob or a
+-- principal alike, and an item of a record or of a list.
+
+abbrev pub tree_bytes : Tree → Option (List ℕ)
+tree_bytes (Tree.Text p) = Some p
+tree_bytes (Tree.Blob p) = Some p
+tree_bytes (Tree.Principal p) = Some p
+tree_bytes _ = None
+
+abbrev pub tree_nat : Tree → Option ℕ
+tree_nat (Tree.Nat n) = Some n
+tree_nat _ = None
+
+abbrev pub tree_items : Tree → Option Trees
+tree_items (Tree.Record vs) = Some vs
+tree_items (Tree.Vec vs) = Some vs
+tree_items _ = None
+
+abbrev pub tree_item : Tree → ℕ → Option Tree
+tree_item w k = and_then (tree_items w) (λ vs. tree_at vs k)
+
+-- The bytes of an `opt blob`: `Some None` for `null`, and none if the tree isn't an option of bytes.
+abbrev pub opt_bytes_in : Tree → Option (Option (List ℕ))
+opt_bytes_in Tree.Absent = Some None
+opt_bytes_in (Tree.Present v) = and_then (tree_bytes v) (λ bytes. Some (Some bytes))
+opt_bytes_in _ = None
+
+-- The number of an `opt nat` or `opt nat64`, in the same way.
+abbrev pub opt_nat_in : Tree → Option (Option ℕ)
+opt_nat_in Tree.Absent = Some None
+opt_nat_in (Tree.Present v) = and_then (tree_nat v) (λ n. Some (Some n))
+opt_nat_in _ = None
+
+-- The field `name` of a record's tree, for a record type of the fields `fs`: a tree's fields go by their places in
+-- the type, which are in the order of their ids.
+abbrev pub field_in : List Field → List ℕ → Tree → Option Tree
+field_in fs name w = and_then (place_from (hash_of name) (sorted fs) 0) (tree_item w)
+
+-- The owner and the subaccount of an `Account`'s tree.
+abbrev pub account_in : Tree → Option (List ℕ × Option (List ℕ))
+account_in w =
+    and_then (field_in account_fields name_owner w) (λ owner.
+    and_then (field_in account_fields name_subaccount w) (λ sub.
+    and_then (opt_bytes_in sub) (λ subaccount.
+    and_then (tree_bytes owner) (λ bytes. Some (bytes, subaccount)))))
+
+-- The fields of a `TransferArg`'s tree, or none if one can't be read.
+abbrev pub transfer_arg_in : Tree → Option TransferArg
+transfer_arg_in w =
+    and_then (field_in transfer_arg_fields name_from_subaccount w) (λ from.
+    and_then (opt_bytes_in from) (λ from_subaccount.
+    and_then (field_in transfer_arg_fields name_to w) (λ to.
+    and_then (account_in to) (λ account.
+    and_then (and_then (field_in transfer_arg_fields name_amount w) tree_nat) (λ amount.
+    and_then (field_in transfer_arg_fields name_fee w) (λ fee_tree.
+    and_then (opt_nat_in fee_tree) (λ fee.
+    and_then (field_in transfer_arg_fields name_memo w) (λ memo_tree.
+    and_then (opt_bytes_in memo_tree) (λ memo.
+    and_then (field_in transfer_arg_fields name_created_at_time w) (λ time_tree.
+    and_then (opt_nat_in time_tree) (λ created_at_time.
+    Some (record {
+      from_subaccount = from_subaccount;
+      to_owner = account.0;
+      to_subaccount = account.1;
+      amount = amount;
+      fee = fee;
+      memo = memo;
+      created_at_time = created_at_time;
+    }))))))))))))
+
+-- An initial balance: a record of an account and an amount at 0 and 1.
+abbrev pub holding_in : Tree → Option Holding
+holding_in pair =
+    and_then (tree_item pair 0) (λ account.
+    and_then (and_then (tree_item pair 1) tree_nat) (λ amount.
+    and_then (account_in account) (λ parts.
+    Some (record { owner = parts.0; subaccount = parts.1; amount = amount }))))
+
+-- The initial balances of these trees, in their order.
+abbrev pub holdings_in : Trees → Option (List Holding)
+holdings_in Trees.End = Some []
+holdings_in (Trees.More pair pairs) =
+    and_then (holding_in pair) (λ first.
+    and_then (holdings_in pairs) (λ rest. Some (first ∷ rest)))
+
+-- The fields of an `InitArgs`' tree, or none if one can't be read.
+abbrev pub init_arg_in : Tree → Option InitArg
+init_arg_in w =
+    and_then (and_then (field_in init_fields name_token_name w) tree_bytes) (λ name.
+    and_then (and_then (field_in init_fields name_token_symbol w) tree_bytes) (λ symbol.
+    and_then (and_then (field_in init_fields name_decimals w) tree_nat) (λ decimals.
+    and_then (and_then (field_in init_fields name_transfer_fee w) tree_nat) (λ fee.
+    and_then (field_in init_fields name_minting_account w) (λ minting.
+    and_then (account_in minting) (λ minter.
+    and_then (field_in init_fields name_initial_balances w) (λ list.
+    and_then (tree_items list) (λ pairs.
+    and_then (holdings_in pairs) (λ holdings.
     Some (record {
       name = name;
       symbol = symbol;
@@ -713,22 +846,88 @@ Reply types ty tree bytes =
 
 -- ---- What a method does with its argument
 
--- A transfer that got a reply: its argument is the `TransferArg` that some decoded values hold at a node, the core
--- answered the request of this caller with it, at this time, nothing else of the token changed, and the reply is
--- that answer as the interface's result: `Ok` with the index, or `Err` with the error of the refusal.
-abbrev pub Answered : Token → Token → List ℕ → ℕ → List ℕ → Type 0
-Answered old new caller now bytes =
-    (values : Values) × (node : ℕ) × (arg : TransferArg) × (outcome : Result ℕ Refused)
-    × (transfer_arg_of values node ≡ Some arg)
+-- The argument's bytes are a Candid message that a receiver of the one type `ty` of the interface gets as the tree
+-- `w`: Candid's `received`, which reads the message under its own table and fits each value to the expected type,
+-- `fuel` levels deep.
+abbrev pub Received : ℕ → List ℕ → «Type» → Tree → Type 0
+Received fuel argument ty w = received fuel argument interface (ty ∷ []) ≡ Some (Trees.More w Trees.End)
+
+-- The same of a method without arguments: the bytes are a Candid message, whatever arguments it has.
+abbrev pub Accepted : ℕ → List ℕ → Type 0
+Accepted fuel argument = received fuel argument interface [] ≡ Some Trees.End
+
+-- The text of one of Candid's errors.
+abbrev pub OfError : List ℕ → Type 0
+OfError text = (e : Error) × (text ≡ error_text e)
+
+-- The decoder refused the bytes with an error of this text: a receiver of the type `ty` gets nothing from them, or
+-- the error is one of the decoder's limits (`limit` of `candid/specs/Message.antt`), which says nothing of them.
+abbrev pub Undecoded : ℕ → List ℕ → «Type» → List ℕ → Type 0
+Undecoded fuel argument ty text =
+    (e : Error) × (text ≡ error_text e)
+    × ((received fuel argument interface (ty ∷ []) ≡ None) ⊎ (limit e ≡ true))
+
+-- "icrc1_transfer: a malformed argument"
+abbrev pub text_transfer_malformed : List ℕ
+text_transfer_malformed =
+    105 ∷ 99 ∷ 114 ∷ 99 ∷ 49 ∷ 95 ∷ 116 ∷ 114 ∷ 97 ∷ 110 ∷ 115 ∷ 102 ∷ 101 ∷ 114 ∷ 58 ∷ 32 ∷ 97 ∷ 32 ∷ 109 ∷ 97 ∷
+    108 ∷ 102 ∷ 111 ∷ 114 ∷ 109 ∷ 101 ∷ 100 ∷ 32 ∷ 97 ∷ 114 ∷ 103 ∷ 117 ∷ 109 ∷ 101 ∷ 110 ∷ 116 ∷ []
+
+-- "icrc1_transfer: a subaccount has to be 32 bytes"
+abbrev pub text_transfer_subaccount : List ℕ
+text_transfer_subaccount =
+    105 ∷ 99 ∷ 114 ∷ 99 ∷ 49 ∷ 95 ∷ 116 ∷ 114 ∷ 97 ∷ 110 ∷ 115 ∷ 102 ∷ 101 ∷ 114 ∷ 58 ∷ 32 ∷ 97 ∷ 32 ∷ 115 ∷ 117 ∷
+    98 ∷ 97 ∷ 99 ∷ 99 ∷ 111 ∷ 117 ∷ 110 ∷ 116 ∷ 32 ∷ 104 ∷ 97 ∷ 115 ∷ 32 ∷ 116 ∷ 111 ∷ 32 ∷ 98 ∷ 101 ∷ 32 ∷ 51 ∷ 50 ∷
+    32 ∷ 98 ∷ 121 ∷ 116 ∷ 101 ∷ 115 ∷ []
+
+-- "icrc1_balance_of: a malformed argument"
+abbrev pub text_balance_malformed : List ℕ
+text_balance_malformed =
+    105 ∷ 99 ∷ 114 ∷ 99 ∷ 49 ∷ 95 ∷ 98 ∷ 97 ∷ 108 ∷ 97 ∷ 110 ∷ 99 ∷ 101 ∷ 95 ∷ 111 ∷ 102 ∷ 58 ∷ 32 ∷ 97 ∷ 32 ∷ 109 ∷
+    97 ∷ 108 ∷ 102 ∷ 111 ∷ 114 ∷ 109 ∷ 101 ∷ 100 ∷ 32 ∷ 97 ∷ 114 ∷ 103 ∷ 117 ∷ 109 ∷ 101 ∷ 110 ∷ 116 ∷ []
+
+-- "icrc1_balance_of: a subaccount has to be 32 bytes"
+abbrev pub text_balance_subaccount : List ℕ
+text_balance_subaccount =
+    105 ∷ 99 ∷ 114 ∷ 99 ∷ 49 ∷ 95 ∷ 98 ∷ 97 ∷ 108 ∷ 97 ∷ 110 ∷ 99 ∷ 101 ∷ 95 ∷ 111 ∷ 102 ∷ 58 ∷ 32 ∷ 97 ∷ 32 ∷ 115 ∷
+    117 ∷ 98 ∷ 97 ∷ 99 ∷ 99 ∷ 111 ∷ 117 ∷ 110 ∷ 116 ∷ 32 ∷ 104 ∷ 97 ∷ 115 ∷ 32 ∷ 116 ∷ 111 ∷ 32 ∷ 98 ∷ 101 ∷ 32 ∷ 51 ∷
+    50 ∷ 32 ∷ 98 ∷ 121 ∷ 116 ∷ 101 ∷ 115 ∷ []
+
+-- Why a transfer is rejected, with this text: the decoder refused the bytes; or they are received as a tree whose
+-- fields are no `TransferArg`; or one of the two accounts of the argument has no key, which is a subaccount that
+-- isn't 32 bytes or an owner that is too long.
+abbrev pub TransferRejected : List ℕ → ℕ → List ℕ → List ℕ → Type 0
+TransferRejected caller fuel argument text =
+    Undecoded fuel argument transfer_arg_type text
+    ⊎ ((w : Tree) × Received fuel argument transfer_arg_type w
+        × (((transfer_arg_in w ≡ None) × (text ≡ text_transfer_malformed))
+            ⊎ ((arg : TransferArg) × (transfer_arg_in w ≡ Some arg) × (request caller arg ≡ None)
+                × (text ≡ text_transfer_subaccount))))
+
+-- A transfer that got a reply: its argument's bytes are received as a tree, whose fields are a `TransferArg`; the
+-- core answered the request of this caller with it, at this time; nothing else of the token changed; and the reply
+-- is that answer as the interface's result: `Ok` with the index, or `Err` with the error of the refusal.
+abbrev pub Answered : Token → Token → List ℕ → ℕ → ℕ → List ℕ → List ℕ → Type 0
+Answered old new caller now fuel argument bytes =
+    (w : Tree) × (arg : TransferArg) × (outcome : Result ℕ Refused)
+    × Received fuel argument transfer_arg_type w × (transfer_arg_in w ≡ Some arg)
     × Handled old.core new.core (request caller arg) now (Some outcome) × Kept old new
     × Reply interface result_type (outcome_tree outcome) bytes
 
--- What an install makes: the token of the `InitArgs` that some decoded values hold at a node, with all its initial
--- balances minted.
-abbrev pub Made : Token → Type 0
-Made token =
-    (values : Values) × (node : ℕ) × (arg : InitArg) × (init_arg_of values node ≡ Some arg)
+-- What an install makes: the token of the `InitArgs` that the argument's bytes are received as, with all its
+-- initial balances minted.
+abbrev pub Made : ℕ → List ℕ → Token → Type 0
+Made fuel argument token =
+    (w : Tree) × (arg : InitArg) × Received fuel argument init_type w × (init_arg_in w ≡ Some arg)
     × Installed arg arg.holdings token
+
+-- Why an install makes no token: the decoder refused the bytes; or they are received as a tree whose fields are no
+-- `InitArgs`; or the argument makes no token (`Unmade`).
+abbrev pub NotMade : ℕ → List ℕ → List ℕ → Type 0
+NotMade fuel argument text =
+    Undecoded fuel argument init_type text
+    ⊎ ((w : Tree) × Received fuel argument init_type w
+        × ((init_arg_in w ≡ None) ⊎ ((arg : InitArg) × (init_arg_in w ≡ Some arg) × Unmade arg)))
 
 -- ---- A query's reply
 
@@ -750,10 +949,34 @@ nat_type = «Type».Nat
 abbrev pub nat8_type : «Type»
 nat8_type = «Type».Nat8
 
--- The balance that `icrc1_balance_of` replies with: that of the key of the `Account` that some decoded values hold at
--- a node, under the interface's table.
-abbrev pub BalanceReply : Token → List ℕ → Type 0
-BalanceReply token bytes =
-    (values : Values) × (node : ℕ) × (owner : List ℕ) × (subaccount : Option (List ℕ)) × (key : List ℕ)
-    × (account_of values node ≡ Some (owner, subaccount)) × (key_of owner subaccount ≡ Some key)
+-- The balance that `icrc1_balance_of` replies with: that of the key of the `Account` that the argument's bytes are
+-- received as, under the interface's table.
+abbrev pub BalanceReply : Token → ℕ → List ℕ → List ℕ → Type 0
+BalanceReply token fuel argument bytes =
+    (w : Tree) × (owner : List ℕ) × (subaccount : Option (List ℕ)) × (key : List ℕ)
+    × Received fuel argument account_type w × (account_in w ≡ Some (owner, subaccount))
+    × (key_of owner subaccount ≡ Some key)
     × NumberReply interface nat_type (balance_of key token.core.book.balances) bytes
+
+-- The decoder refused the bytes of a method without arguments, with an error of this text: they are no Candid
+-- message, or the error is one of the decoder's limits.
+abbrev pub Unaccepted : ℕ → List ℕ → List ℕ → Type 0
+Unaccepted fuel argument text =
+    (e : Error) × (text ≡ error_text e) × ((received fuel argument interface [] ≡ None) ⊎ (limit e ≡ true))
+
+-- Why a query without arguments is rejected, with this text: the decoder refused the bytes; or they are a Candid
+-- message, and the reply couldn't be encoded, with an error of Candid's.
+abbrev pub QueryRejected : ℕ → List ℕ → List ℕ → Type 0
+QueryRejected fuel argument text = Unaccepted fuel argument text ⊎ (Accepted fuel argument × OfError text)
+
+-- Why `icrc1_balance_of` is rejected, with this text: the decoder refused the bytes; or they are received as a tree
+-- whose fields are no `Account`; or the account has no key; or the reply couldn't be encoded, with an error of
+-- Candid's.
+abbrev pub BalanceRejected : ℕ → List ℕ → List ℕ → Type 0
+BalanceRejected fuel argument text =
+    Undecoded fuel argument account_type text
+    ⊎ ((w : Tree) × Received fuel argument account_type w
+        × (((account_in w ≡ None) × (text ≡ text_balance_malformed))
+            ⊎ (((owner : List ℕ) × (subaccount : Option (List ℕ)) × (account_in w ≡ Some (owner, subaccount))
+                × (key_of owner subaccount ≡ None) × (text ≡ text_balance_subaccount))
+            ⊎ OfError text)))

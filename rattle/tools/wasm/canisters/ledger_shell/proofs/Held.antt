@@ -1,0 +1,277 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- What the decoded values hold is what the tree says: for a node that holds a tree (Candid's `Holds`), each reading
+-- of the values at that node is the same reading of the tree.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use List, None, Option, Some, refl, ℕ, ⊤, ◌+◌, ◌≡◌
+from Rattle.candid.specs use bytes_of, count_of, hash_of, item_of, nat_of, node_at, sorted
+from Rattle.candid.specs.Lemmas.Holding use size
+from Rattle.candid.specs.Message use Holds, HoldsItems, Tree, Trees, tree_at
+from Rattle.candid.types use Field, Value, Values
+from Rattle.ledger_shell.specs use
+    account_fields, account_in, account_of, and_then, bytes_at, field_in, field_of, holding_in, holding_of,
+    holdings_from, holdings_in, init_arg_in, init_arg_of, init_fields, item_at, name_amount, name_created_at_time,
+    name_decimals, nat_at,
+    name_fee, name_from_subaccount, name_initial_balances, name_memo, name_minting_account, name_owner,
+    name_subaccount, name_to, name_token_name, name_token_symbol, name_transfer_fee, opt_bytes_in, opt_bytes_of,
+    opt_nat_in, opt_nat_of, place_from, transfer_arg_fields, transfer_arg_in, transfer_arg_of, tree_bytes, tree_item,
+    tree_items, tree_nat
+from Rattle.ledger_shell.types use Holding
+
+-- ---- One getter
+
+pub nat-held : (V : Values) (n : ℕ) (w : Tree) → Holds V n w → nat_of (node_at V n) ≡ tree_nat w
+nat-held V n Tree.Null h = rw h refl
+nat-held V n Tree.Reserved h = rw h refl
+nat-held V n (Tree.Boolean b) h = rw h refl
+nat-held V n (Tree.Nat x) h = rw h refl
+nat-held V n (Tree.Int z) h = rw h refl
+nat-held V n (Tree.Float p) h = absurd h
+nat-held V n (Tree.Text p) h = rw h.2 refl
+nat-held V n (Tree.Principal p) h = rw h.2 refl
+nat-held V n Tree.Absent h = rw h refl
+nat-held V n (Tree.Present v) h = rw h.1 refl
+nat-held V n (Tree.Vec vs) h = rw h.2 refl
+nat-held V n (Tree.Blob p) h = rw h.2 refl
+nat-held V n (Tree.Record vs) h = rw h.2 refl
+nat-held V n (Tree.Variant case v) h = rw h.1 refl
+nat-held V n (Tree.Service p) h = absurd h
+nat-held V n Tree.Func h = absurd h
+nat-held V n Tree.Future h = absurd h
+
+pub bytes-held : (V : Values) (n : ℕ) (w : Tree) → Holds V n w → bytes_of V (node_at V n) ≡ tree_bytes w
+bytes-held V n Tree.Null h = rw h refl
+bytes-held V n Tree.Reserved h = rw h refl
+bytes-held V n (Tree.Boolean b) h = rw h refl
+bytes-held V n (Tree.Nat x) h = rw h refl
+bytes-held V n (Tree.Int z) h = rw h refl
+bytes-held V n (Tree.Float p) h = absurd h
+bytes-held V n (Tree.Text p) h = h.3
+bytes-held V n (Tree.Principal p) h = h.3
+bytes-held V n Tree.Absent h = rw h refl
+bytes-held V n (Tree.Present v) h = rw h.1 refl
+bytes-held V n (Tree.Vec vs) h = rw h.2 refl
+bytes-held V n (Tree.Blob p) h = h.3
+bytes-held V n (Tree.Record vs) h = rw h.2 refl
+bytes-held V n (Tree.Variant case v) h = rw h.1 refl
+bytes-held V n (Tree.Service p) h = absurd h
+bytes-held V n Tree.Func h = absurd h
+bytes-held V n Tree.Future h = absurd h
+
+pub opt-bytes-held : (V : Values) (n : ℕ) (w : Tree) → Holds V n w → opt_bytes_of V n ≡ opt_bytes_in w
+opt-bytes-held V n Tree.Null h = rw h refl
+opt-bytes-held V n Tree.Reserved h = rw h refl
+opt-bytes-held V n (Tree.Boolean b) h = rw h refl
+opt-bytes-held V n (Tree.Nat x) h = rw h refl
+opt-bytes-held V n (Tree.Int z) h = rw h refl
+opt-bytes-held V n (Tree.Float p) h = absurd h
+opt-bytes-held V n (Tree.Text p) h = rw h.2 refl
+opt-bytes-held V n (Tree.Principal p) h = rw h.2 refl
+opt-bytes-held V n Tree.Absent h = rw h refl
+opt-bytes-held V n (Tree.Present v) h = rw (h.1, bytes-held V h.0 v h.2) refl
+opt-bytes-held V n (Tree.Vec vs) h = rw h.2 refl
+opt-bytes-held V n (Tree.Blob p) h = rw h.2 refl
+opt-bytes-held V n (Tree.Record vs) h = rw h.2 refl
+opt-bytes-held V n (Tree.Variant case v) h = rw h.1 refl
+opt-bytes-held V n (Tree.Service p) h = absurd h
+opt-bytes-held V n Tree.Func h = absurd h
+opt-bytes-held V n Tree.Future h = absurd h
+
+pub opt-nat-held : (V : Values) (n : ℕ) (w : Tree) → Holds V n w → opt_nat_of V n ≡ opt_nat_in w
+opt-nat-held V n Tree.Null h = rw h refl
+opt-nat-held V n Tree.Reserved h = rw h refl
+opt-nat-held V n (Tree.Boolean b) h = rw h refl
+opt-nat-held V n (Tree.Nat x) h = rw h refl
+opt-nat-held V n (Tree.Int z) h = rw h refl
+opt-nat-held V n (Tree.Float p) h = absurd h
+opt-nat-held V n (Tree.Text p) h = rw h.2 refl
+opt-nat-held V n (Tree.Principal p) h = rw h.2 refl
+opt-nat-held V n Tree.Absent h = rw h refl
+opt-nat-held V n (Tree.Present v) h = rw (h.1, nat-held V h.0 v h.2) refl
+opt-nat-held V n (Tree.Vec vs) h = rw h.2 refl
+opt-nat-held V n (Tree.Blob p) h = rw h.2 refl
+opt-nat-held V n (Tree.Record vs) h = rw h.2 refl
+opt-nat-held V n (Tree.Variant case v) h = rw h.1 refl
+opt-nat-held V n (Tree.Service p) h = absurd h
+opt-nat-held V n Tree.Func h = absurd h
+opt-nat-held V n Tree.Future h = absurd h
+
+-- ---- An item of a record or of a list
+
+-- A place of a record or a list: the item there holds the tree there, or neither has one.
+abbrev pub Paired : Values → Option ℕ → Option Tree → Type 0
+Paired V (Some item) (Some v) = Holds V item v
+Paired V None None = ⊤
+Paired V (Some item) None = ⊥
+Paired V None (Some v) = ⊥
+
+-- No item past the count.
+past-count : (V : Values) (o : Option Value) (k j : ℕ) → count_of o ≡ Some k → item_of V o (k + j) ≡ None
+past-count V None k j h = refl
+past-count V (Some Value.Null) k j h = refl
+past-count V (Some (Value.Bool b)) k j h = refl
+past-count V (Some (Value.Nat x)) k j h = refl
+past-count V (Some (Value.Int z)) k j h = refl
+past-count V (Some (Value.Text first count)) k j h = refl
+past-count V (Some (Value.Blob first count)) k j h = refl
+past-count V (Some (Value.Principal first count)) k j h = refl
+past-count V (Some Value.Absent) k j h = refl
+past-count V (Some (Value.Present inner)) k j h = refl
+past-count V (Some (Value.List first count)) k j h = let e : count ≡ k = cc h in grind (e)
+past-count V (Some (Value.Record first count)) k j h = let e : count ≡ k = cc h in grind (e)
+past-count V (Some (Value.Variant case item)) k j h = refl
+past-count V (Some Value.Reserved) k j h = refl
+
+items-held : (V : Values) (node k j : ℕ) (vs : Trees) → HoldsItems V node k vs
+  → Paired V (item_at V node (k + j)) (tree_at vs j)
+items-held V node k j Trees.End h = rw (past-count V (node_at V node) k j h) tt
+items-held V node k zero (Trees.More v vs) h = let e : k + 0 ≡ k = omega in rw (e, h.1) h.2
+items-held V node k (suc j) (Trees.More v vs) h =
+    let e : k + suc j ≡ suc k + j = omega in rw e (items-held V node (suc k) j vs h.3)
+
+pub item-held : (V : Values) (n k : ℕ) (w : Tree) → Holds V n w → Paired V (item_at V n k) (tree_item w k)
+item-held V n k Tree.Null h = rw h tt
+item-held V n k Tree.Reserved h = rw h tt
+item-held V n k (Tree.Boolean b) h = rw h tt
+item-held V n k (Tree.Nat x) h = rw h tt
+item-held V n k (Tree.Int z) h = rw h tt
+item-held V n k (Tree.Float p) h = absurd h
+item-held V n k (Tree.Text p) h = rw h.2 tt
+item-held V n k (Tree.Principal p) h = rw h.2 tt
+item-held V n k Tree.Absent h = rw h tt
+item-held V n k (Tree.Present v) h = rw h.1 tt
+item-held V n k (Tree.Vec vs) h = let e : 0 + k ≡ k = omega in rw e at (items-held V n 0 k vs h.3)
+item-held V n k (Tree.Blob p) h = rw h.2 tt
+item-held V n k (Tree.Record vs) h = let e : 0 + k ≡ k = omega in rw e at (items-held V n 0 k vs h.3)
+item-held V n k (Tree.Variant case v) h = rw h.1 tt
+item-held V n k (Tree.Service p) h = absurd h
+item-held V n k Tree.Func h = absurd h
+item-held V n k Tree.Future h = absurd h
+
+-- A field by its name, for a record type of the fields `fs`.
+pub field-held : (V : Values) (n : ℕ) (w : Tree) (fs : List Field) (name : List ℕ) → Holds V n w
+  → Paired V (field_of fs name V n) (field_in fs name w)
+field-held V n w fs name h = go (place_from (hash_of name) (sorted fs) 0)
+  where
+    go : (o : Option ℕ) → Paired V (and_then o (item_at V n)) (and_then o (tree_item w))
+    go None = tt
+    go (Some k) = item-held V n k w h
+
+-- ---- A reading, step by step
+
+-- The next step of both readings, from an item and its tree.
+pub then-paired : {B : Type 0} (V : Values) (o : Option ℕ) (p : Option Tree) (f : ℕ → Option B) (g : Tree → Option B)
+  → Paired V o p → ((item : ℕ) (v : Tree) → Holds V item v → f item ≡ g v) → and_then o f ≡ and_then p g
+then-paired V (Some item) (Some v) f g h next = next item v h
+then-paired V None None f g h next = refl
+then-paired V (Some item) None f g h next = absurd h
+then-paired V None (Some v) f g h next = absurd h
+
+-- The next step of both, from what both read alike.
+pub then-same : {A B : Type 0} (o : Option A) (f g : A → Option B) → ((a : A) → f a ≡ g a)
+  → and_then o f ≡ and_then o g
+then-same None f g next = refl
+then-same (Some a) f g next = next a
+
+-- The next step of both, from readings that are the same.
+pub then-eq : {A B : Type 0} (o p : Option A) (f g : A → Option B) → o ≡ p → ((a : A) → f a ≡ g a)
+  → and_then o f ≡ and_then p g
+then-eq o p f g e next = rw e (then-same p f g next)
+
+pub nat-at-held : (V : Values) (o : Option ℕ) (p : Option Tree) → Paired V o p → nat_at V o ≡ and_then p tree_nat
+nat-at-held V o p h = then-paired V o p _ _ h (λ item v held. nat-held V item v held)
+
+pub bytes-at-held : (V : Values) (o : Option ℕ) (p : Option Tree) → Paired V o p
+  → bytes_at V o ≡ and_then p tree_bytes
+bytes-at-held V o p h = then-paired V o p _ _ h (λ item v held. bytes-held V item v held)
+
+-- ---- The arguments
+
+pub account-held : (V : Values) (n : ℕ) (w : Tree) → Holds V n w → account_of V n ≡ account_in w
+account-held V n w h =
+    then-paired V _ _ _ _ (field-held V n w account_fields name_owner h) (λ owner wo ho.
+    then-paired V _ _ _ _ (field-held V n w account_fields name_subaccount h) (λ sub ws hs.
+    then-eq _ _ _ _ (opt-bytes-held V sub ws hs) (λ subaccount.
+    then-eq _ _ _ _ (bytes-held V owner wo ho) (λ bytes. refl))))
+
+pub transfer-arg-held : (V : Values) (n : ℕ) (w : Tree) → Holds V n w → transfer_arg_of V n ≡ transfer_arg_in w
+transfer-arg-held V n w h =
+    then-paired V _ _ _ _ (field-held V n w transfer_arg_fields name_from_subaccount h) (λ from wf hf.
+    then-eq _ _ _ _ (opt-bytes-held V from wf hf) (λ from_subaccount.
+    then-paired V _ _ _ _ (field-held V n w transfer_arg_fields name_to h) (λ to wt ht.
+    then-eq _ _ _ _ (account-held V to wt ht) (λ account.
+    then-eq _ _ _ _ (nat-at-held V _ _ (field-held V n w transfer_arg_fields name_amount h)) (λ amount.
+    then-paired V _ _ _ _ (field-held V n w transfer_arg_fields name_fee h) (λ fee_node wfee hfee.
+    then-eq _ _ _ _ (opt-nat-held V fee_node wfee hfee) (λ fee.
+    then-paired V _ _ _ _ (field-held V n w transfer_arg_fields name_memo h) (λ memo_node wm hm.
+    then-eq _ _ _ _ (opt-bytes-held V memo_node wm hm) (λ memo.
+    then-paired V _ _ _ _ (field-held V n w transfer_arg_fields name_created_at_time h) (λ time_node wc hc.
+    then-eq _ _ _ _ (opt-nat-held V time_node wc hc) (λ created_at_time. refl)))))))))))
+
+-- An initial balance, from the item of the list and its tree.
+holding-held : (V : Values) (list k : ℕ) (o : Option Tree) → Paired V (item_at V list k) o
+  → holding_of V list k ≡ and_then o holding_in
+holding-held V list k o h =
+    then-paired V _ o _ _ h (λ pair wp hp.
+    then-paired V _ _ _ _ (item-held V pair 0 wp hp) (λ account wa ha.
+    then-eq _ _ _ _ (nat-at-held V _ _ (item-held V pair 1 wp hp)) (λ amount.
+    then-eq _ _ _ _ (account-held V account wa ha) (λ parts. refl))))
+
+-- All of them, from the `k`-th on.
+holdings-held : (V : Values) (list k : ℕ) (vs : Trees) → HoldsItems V list k vs
+  → holdings_from V list k (size vs) ≡ holdings_in vs
+holdings-held V list k Trees.End h = refl
+holdings-held V list k (Trees.More v vs) h =
+    let first : Paired V (item_at V list k) (Some v) = rw h.1 h.2 in
+    then-eq _ _ _ _ (holding-held V list k (Some v) first) (λ one.
+    then-eq _ _ _ _ (holdings-held V list (suc k) vs h.3) (λ rest. refl))
+
+-- A list has as many items as trees.
+items-count : (V : Values) (node k : ℕ) (vs : Trees) → HoldsItems V node k vs
+  → count_of (node_at V node) ≡ Some (k + size vs)
+items-count V node k Trees.End h = let e : k + 0 ≡ k = omega in rw e h
+items-count V node k (Trees.More v vs) h =
+    let e : k + suc (size vs) ≡ suc k + size vs = omega in rw e (items-count V node (suc k) vs h.3)
+
+-- The list of the initial balances: its count and its items, and the trees of its tree.
+all-held : {B : Type 0} (V : Values) (list : ℕ) (vs : Trees) (next : List Holding → Option B)
+  → HoldsItems V list 0 vs
+  → and_then (count_of (node_at V list)) (λ count. and_then (holdings_from V list 0 count) next)
+    ≡ and_then (holdings_in vs) next
+all-held V list vs next h =
+    let e : 0 + size vs ≡ size vs = omega in
+    rw (items-count V list 0 vs h, e, holdings-held V list 0 vs h) refl
+
+list-held : {B : Type 0} (V : Values) (list : ℕ) (w : Tree) (next : List Holding → Option B) → Holds V list w
+  → and_then (count_of (node_at V list)) (λ count. and_then (holdings_from V list 0 count) next)
+    ≡ and_then (tree_items w) (λ pairs. and_then (holdings_in pairs) next)
+list-held V list Tree.Null next h = rw h refl
+list-held V list Tree.Reserved next h = rw h refl
+list-held V list (Tree.Boolean b) next h = rw h refl
+list-held V list (Tree.Nat x) next h = rw h refl
+list-held V list (Tree.Int z) next h = rw h refl
+list-held V list (Tree.Float p) next h = absurd h
+list-held V list (Tree.Text p) next h = rw h.2 refl
+list-held V list (Tree.Principal p) next h = rw h.2 refl
+list-held V list Tree.Absent next h = rw h refl
+list-held V list (Tree.Present v) next h = rw h.1 refl
+list-held V list (Tree.Vec vs) next h = all-held V list vs next h.3
+list-held V list (Tree.Blob p) next h = rw h.2 refl
+list-held V list (Tree.Record vs) next h = all-held V list vs next h.3
+list-held V list (Tree.Variant case v) next h = rw h.1 refl
+list-held V list (Tree.Service p) next h = absurd h
+list-held V list Tree.Func next h = absurd h
+list-held V list Tree.Future next h = absurd h
+
+pub init-arg-held : (V : Values) (n : ℕ) (w : Tree) → Holds V n w → init_arg_of V n ≡ init_arg_in w
+init-arg-held V n w h =
+    then-eq _ _ _ _ (bytes-at-held V _ _ (field-held V n w init_fields name_token_name h)) (λ name.
+    then-eq _ _ _ _ (bytes-at-held V _ _ (field-held V n w init_fields name_token_symbol h)) (λ symbol.
+    then-eq _ _ _ _ (nat-at-held V _ _ (field-held V n w init_fields name_decimals h)) (λ decimals.
+    then-eq _ _ _ _ (nat-at-held V _ _ (field-held V n w init_fields name_transfer_fee h)) (λ fee.
+    then-paired V _ _ _ _ (field-held V n w init_fields name_minting_account h) (λ minting wm hm.
+    then-eq _ _ _ _ (account-held V minting wm hm) (λ minter.
+    then-paired V _ _ _ _ (field-held V n w init_fields name_initial_balances h) (λ list wl hl.
+    list-held V list wl _ hl)))))))
