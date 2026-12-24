@@ -182,3 +182,10 @@ no, naming the method, when the standard's file has an extra method (`icrc2_allo
 ```bash
 "$CARGO_TARGET_DIR"/release/didcheck icrc1_ledger.did PATH/TO/ICRC-1/standards/ICRC-1/ICRC-1.did
 ```
+
+## Upgrades
+
+The ledger refuses every upgrade: its `canister_post_upgrade` traps with "the ledger has no stable memory, so an
+upgrade would lose its state; reinstall it instead", and the Internet Computer then keeps the old module and its
+state. To deploy a new module, reinstall the canister (`dfx canister install --mode reinstall`), which starts a new
+ledger from the install argument; its balances and transfers are gone.
