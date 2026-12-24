@@ -56,6 +56,8 @@ def _canister_module_impl(ctx):
     out = ctx.actions.declare_file(ctx.label.name + ".wasm")
     arguments = ctx.actions.args()
     arguments.add("canister" if ctx.attr.optimized else "canister-plain")
+    if ctx.attr.kept:
+        arguments.add("--kept")
     arguments.add(out)
     arguments.add_all(mir)
     ctx.actions.run(
@@ -73,6 +75,10 @@ canister_module = rule(
     implementation = _canister_module_impl,
     attrs = {
         "canister": attr.label(providers = [CrateInfo], mandatory = True),
+        "kept": attr.bool(
+            default = False,
+            doc = "Whether the module keeps its memory across an upgrade, `--kept`.",
+        ),
         "optimized": attr.bool(
             default = True,
             doc = "Whether the tool runs the compiler's MIR optimizer first, `canister`, or not, `canister-plain`.",
@@ -120,13 +126,15 @@ def wasm_refusal_test(name, program, error, **kwargs):
 def _canister_refusal_test_impl(ctx):
     mir = _with_runtime(ctx, ctx.attr.canister)
     command = "canister" if ctx.attr.optimized else "canister-plain"
-    return _refusal_script(ctx, mir, [command, "$TEST_TMPDIR/out.wasm"])
+    words = [command] + (["--kept"] if ctx.attr.kept else []) + ["$TEST_TMPDIR/out.wasm"]
+    return _refusal_script(ctx, mir, words)
 
 _canister_refusal_test = rule(
     implementation = _canister_refusal_test_impl,
     attrs = {
         "canister": attr.label(providers = [CrateInfo], mandatory = True),
         "error": attr.string(doc = "Text that the tool's errors have to contain.", mandatory = True),
+        "kept": attr.bool(default = False, doc = "Whether the command has `--kept`."),
         "optimized": attr.bool(default = True, doc = "Whether the command is `canister` or `canister-plain`."),
         "with_runtime": attr.bool(
             default = True,
@@ -140,7 +148,7 @@ _canister_refusal_test = rule(
 
 def canister_refusal_test(name, canister, error, **kwargs):
     """Checks that `mir_to_wasm canister`, or `canister-plain` with `optimized = False`, refuses the crate, writes
-    nothing, and says `error` as one whole line."""
+    nothing, and says `error` as one whole line. With `kept = True` the command has `--kept`."""
     _canister_refusal_test(name = name, canister = canister, error = error, **dict({"size": "small"}, **kwargs))
 
 def _crate_mir_impl(ctx):

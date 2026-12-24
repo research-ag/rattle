@@ -119,5 +119,8 @@ pub const MEMORY_INIT: u8 = 0x08;
 pub const MEMORY_COPY: u8 = 0x0a;
 pub const MEMORY_FILL: u8 = 0x0b;
 
+/// `memory.size`, followed by the memory's index.
+pub const MEMORY_SIZE: u8 = 0x3f;
+
 /// `memory.grow`, followed by the memory's index.
 pub const MEMORY_GROW: u8 = 0x40;

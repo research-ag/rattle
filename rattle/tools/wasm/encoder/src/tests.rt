@@ -338,6 +338,7 @@ fn golden_module_with_start() {
         start: Some(1),
         data: Data::Passive,
         custom: &custom,
+        pages: None,
     };
     assert!(encode(&module) == Some(expected.to_vec()));
 }
@@ -358,6 +359,7 @@ fn parts_of_a_module() {
         start: None,
         data: Data::Active,
         custom: &[],
+        pages: None,
     };
     let base = module_with_table(&[], &functions, &[], &exports, &memory).unwrap();
     assert!(encode(&plain) == Some(base.clone()));
@@ -407,6 +409,7 @@ fn order_with_a_table() {
         start: Some(1),
         data: Data::Passive,
         custom: &[],
+        pages: None,
     };
     let bytes = encode(&module).unwrap();
     // Start, then one element segment at index 1 with function 0, then the data count, then the code.
@@ -424,4 +427,46 @@ fn memory_init_instruction() {
     let mut code = Code::new();
     code.memory_init();
     assert!(code.bytes().to_vec() == vec![0xfc, 0x08, 0x00, 0x00]);
+}
+
+#[test]
+fn memory_size_instruction() {
+    let mut code = Code::new();
+    code.memory_size();
+    assert!(code.bytes().to_vec() == vec![0x3f, 0x00]);
+}
+
+/// A first size that is given is the memory section's, whatever the data and the stack need; without one it is
+/// theirs.
+#[test]
+fn first_size_of_the_memory() {
+    let functions = started_functions();
+    let exports = main_export();
+    let memory = started_memory();
+    let plain = Module {
+        imports: &[],
+        functions: &functions,
+        table: &[],
+        exports: &exports,
+        memory: &memory,
+        start: None,
+        data: Data::Passive,
+        custom: &[],
+        pages: None,
+    };
+    // The memory section: one memory of 64 bits without a maximum, of 18 pages, then of 64, then of 300.
+    let section = |pages: &[u8]| {
+        let mut bytes = vec![0x05, 2 + pages.len() as u8, 0x01, 0x04];
+        bytes.extend_from_slice(pages);
+        bytes
+    };
+    let has = |bytes: &[u8], wanted: &[u8]| bytes.windows(wanted.len()).any(|window| window == wanted);
+    let needed = encode(&plain).unwrap();
+    assert!(has(&needed, &section(&[18])));
+    let given = encode(&Module { pages: Some(64), ..plain }).unwrap();
+    assert!(has(&given, &section(&[64])) && !has(&given, &section(&[18])));
+    assert!(given.len() == needed.len());
+    let wide = encode(&Module { pages: Some(300), ..plain }).unwrap();
+    assert!(has(&wide, &section(&[0xac, 0x02])));
+    assert!(wide.len() == needed.len() + 1);
 }
