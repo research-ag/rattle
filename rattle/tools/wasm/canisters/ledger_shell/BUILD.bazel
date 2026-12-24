@@ -1,8 +1,8 @@
 # Copyright 2026 Anthropic PBC
 # SPDX-License-Identifier: Apache-2.0
 
-# The part of the ICRC-1 ledger's shell that touches neither the host nor the state (../ledger_core/NOTES.md, H0):
-# the interface's table and the values of a reply, proved total.
+# The ICRC-1 ledger's shell without the host (../ledger_core/NOTES.md, H0 and H1): each method as a function from the
+# state, the message and the argument's bytes to an answer, proved total.
 
 load("//bazel:rules.bzl", "rattle_library")
 
@@ -12,11 +12,12 @@ rattle_library(
     deps = [
         "//library/std",
         "//tools/wasm/canisters/candid",
+        "//tools/wasm/canisters/host",
         "//tools/wasm/canisters/ledger_core",
     ],
 )
 
-# The same source without proofs, over Candid and the core without theirs, to compare the modules.
+# The same source without proofs, over Candid, the host and the core without theirs, to compare the modules.
 rattle_library(
     name = "ledger_shell.unproved",
     proofs = [],
@@ -25,6 +26,7 @@ rattle_library(
     deps = [
         "//library/std",
         "//tools/wasm/canisters/candid:candid.unproved",
+        "//tools/wasm/canisters/host:host.unproved",
         "//tools/wasm/canisters/ledger_core:ledger_core.unproved",
     ],
 )

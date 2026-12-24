@@ -4,9 +4,10 @@
 transfers. It is proved to keep the ledger's rules: the supply is the sum of the balances, a transfer moves exactly
 the amount and the fee, every other balance stays as it was, and a refused transfer changes nothing. Since S1 (see
 "A whole transfer") one function, `transfer`, decides a transfer whole, in the order of the shell before it: the
-memo, the time, the rules, a duplicate, then the balances; and it gives the index and records the transfer. The
-canister around it reads Candid, keeps the state in a static, gives the core the caller and the time, and answers,
-and isn't proved.
+memo, the time, the rules, a duplicate, then the balances; and it gives the index and records the transfer. Around
+it, since H1 (see "The shell's shape"), `../ledger_shell` decodes the argument, hands the fields to the core and
+encodes the answer, and `../ledger_canister` keeps the state and reads the caller and the time from the host. Both
+are proved total, and of their functions only `transfer_at` has a contract yet. The entry file isn't proved.
 
 The crate is proved (the default), `#![total]`, with `//library/std` as its only dep. It has no `unsafe`, no axiom
 and no unproved module. It keeps the balances in `std::collections::BTreeMap<[u8; 62], u64>`, as the probe of
@@ -772,3 +773,153 @@ The contracts they speak of read the same at the tip, with `Tabled` where the bu
 On the tip of H0: `bazel build //tools/wasm/canisters/...` passes (it proves `ledger_shell`), `bazel test
 //tools/wasm/...` 305 pass, `tests/check.sh` 392 ok, `canisters/check.sh` 1983 ok, DFINITY's suite 8/8 on the
 release module. No line of `../cases.txt` changed.
+
+## The shell's shape (H1)
+
+The shell's logic moves out of the unproved file. Each method is now a function of `../ledger_shell`, from the
+state, what the host says of the message, and the bytes of the argument, to an `Answer`:
+
+```rust
+pub enum Answer { Reply(Vec<u8>), Reject(&'static [u8]), Trap(&'static [u8]) }
+
+pub fn install(argument: Vec<u8>) -> Result<Token, &'static [u8]>
+pub fn icrc1_name(token: &Token, argument: Vec<u8>) -> Answer
+pub fn icrc1_balance_of(token: &Token, argument: Vec<u8>) -> Answer
+pub fn icrc1_transfer(token: &mut Token, message: Message, argument: Vec<u8>) -> Answer
+```
+
+and the same for `icrc1_symbol`, `icrc1_decimals`, `icrc1_fee`, `icrc1_total_supply`, `icrc1_minting_account` and
+`icrc1_metadata`; `icrc1_supported_standards` takes only the argument. This is the one step that changes the
+module's bytes: H0 changed none, and the steps after it are to add contracts and proofs only.
+
+| Where | What it holds now |
+|---|---|
+| `../ledger_shell` | `Token`, the state's type, which only `install` makes; `Answer`; the interface's table; the ten methods and `install`; `transfer_at` with its contract, and its spec `Handled`, both moved from `../ledger_canister` as they stood. |
+| `../ledger_canister` | The thread local, and one function for each method: it takes the state out, calls the shell's function, puts the state back and gives the answer. With no state it rejects with `the ledger is not initialized`. `icrc1_transfer` reads the `Message` from `host` first, and traps with `caller too long` if there is none. `install` stores the token only if the shell made one. |
+| `../icrc1_ledger.rt` | The allocator, `collected`, which reads the argument's bytes from the host, `respond`, which answers the call with an `Answer`, and the thirteen exports: ten of one line, `canister_init`, which traps with `install`'s text, and the two upgrade hooks, unchanged. 185 lines with its comment, 443 after H0 and 677 before. |
+
+A method in the shell is three parts, so that each can get its own contract:
+
+- **A reader** decodes the argument with the interface's table and takes the fields out of the values, as they
+  came: `read`, `read_one`, `read_none`, `account_parts`, `transfer_arg`, which gives a `TransferArg` of the seven
+  fields, and `init_arg`, which gives an `InitArg` with the initial balances in a `Vec`.
+- **An action** hands the fields to the core: `transfer_at`, `open` and `mint_initial`, and `token_of`, which
+  opens the token and mints each initial balance in order. The queries call the core's reads.
+- **A writer** makes the reply's value in a table of values of its own and encodes it: `text_reply`,
+  `number_reply`, `account_reply`, `metadata_reply`, `standards_reply` and `transfer_reply`. Each gives the bytes or
+  Candid's error.
+
+Both crates are proved (the default) and `#![total]`, with no `unsafe`, no axiom of their own and no unproved
+module. `transfer_at` keeps its contract. No other function has one yet: what the proof says of them is that each
+ends and that none panics. The default tactic left one function open, `init_arg`, whose loop over the initial
+balances is a `while`: its measure is `count - k` and its invariant `⊤`. `token_of`'s loop is a `for` over the
+`Vec`, and took nothing. `proofs/` is 29 lines in the shell and 7 in `ledger_canister`.
+
+`ledger_shell` now depends on `host`, for the `Message`, and `ledger_canister` on `ledger_shell` in place of the
+core. `icrc1_ledger` names neither Candid nor the core any more. The twins follow: `ledger_canister.unproved` takes
+`ledger_shell.unproved`, which takes `candid.unproved`, `host.unproved` and `ledger_core.unproved`.
+
+### What a call can't reach answers otherwise (H1)
+
+No answer changed that a call can get: the cases and the comparison below. These changed, and no call gets to any
+of them if the decoder gives values of the types it was asked for, which its contracts don't say yet for a message
+with its own table:
+
+| Where | Before | Now |
+|---|---|---|
+| The decoder gives no node for the argument | the node `usize::MAX`, which no read finds: the two rejects of a subaccount below, and at the install a trap, `init: no token_name` | a reject, or a trap at the install, with `candid: a missing field or argument` |
+| `icrc1_transfer`, `amount` can't be read | an amount of 0 | a reject, `icrc1_transfer: a malformed argument` |
+| `icrc1_transfer`, `fee`, `memo` or `created_at_time` can't be read | as if left out | the same reject |
+| `icrc1_transfer`, `from_subaccount` or `to` can't be read | a reject, `icrc1_transfer: a subaccount has to be 32 bytes` | the same reject as above |
+| `icrc1_balance_of`, the account can't be read | a reject, `icrc1_balance_of: a subaccount has to be 32 bytes` | a reject, `icrc1_balance_of: a malformed argument` |
+| The install, `decimals` or `transfer_fee` can't be read | 0 | a trap, `init: no decimals` or `init: no transfer_fee` |
+| The install, `initial_balances` isn't a list | no balances | a trap, `init: no initial_balances` |
+| A case's name isn't in the table | case 0 | Candid's error, `candid: a value of the wrong type`: a reject from a query, a trap from a transfer |
+| `record_named` fails | the node `usize::MAX`, which the encoder then refuses | `record_named`'s own error, the same way |
+| The reply to a transfer can't be made | a reject, though the transfer was carried out | a trap, which undoes it |
+
+A subaccount that isn't 32 bytes still gives `a subaccount has to be 32 bytes`: that reject comes from the core,
+which makes no key, and a call does get there. So a reject now comes before the state changes, always: the reads
+and the two keys come first, and after the core has answered the shell replies or traps.
+
+Three orders changed, and again no call sees it:
+
+- A transfer reads the caller and the time, takes the state, and then decodes. Before, it decoded first. So with no
+  state, or a caller of more than 29 bytes, that answer now comes before a decoder's error.
+- `icrc1_balance_of` takes the state before it decodes, like the other queries did already.
+- The install reads all the initial balances, then opens the token and mints them. Before, it read and minted each
+  in turn. What a call can get comes from the opening and the mints, in the same order as before. The initial
+  balances are all in memory at once for that time.
+
+The install keeps nothing if it fails. Before, `open` stored the token and a failing mint left it there for the
+trap to undo; now the token is a local until the last mint is done, and `InitError::NotReady` is gone.
+
+### The tests bite (H1)
+
+No new contract, so the cases are the check of what the functions compute. Five mistakes were planted in the new
+code, one at a time, and the ledger's 167 lines of `../cases.txt` played on the ledger built without proofs, after
+`wasm-opt`. With no mistake planted that module is the release module, and all 167 pass.
+
+| Planted | Lines that fail |
+|---|---|
+| `transfer_arg` gives the two subaccounts swapped | 55 |
+| `ledger_canister::icrc1_transfer` doesn't put the state back | 144 |
+| `token_of` skips the first initial balance | 92 |
+| `init_arg` reads `decimals` from `transfer_fee` | 2 |
+| `icrc1_transfer` rejects where the core refused | 29 |
+
+And two that total code must refuse: `init_arg`'s loop without `k += 1` (`loop-k-smaller`), and `count + 1` for
+its bound (`overflow_add-count`).
+
+The cases have no form for an install that is meant to fail, and take few malformed arguments to the ledger. So
+204 more lines were played on the release module before H1 and on the one after it, and every answer compared:
+eleven installs that fail (an initial balance for the minting account, a supply past 64 bits, subaccounts of 5 and
+31 bytes, a field left out, a field of the wrong type, no bytes), five in odd forms that work, each query with ten
+arguments from no bytes to extra arguments, 20 accounts to `icrc1_balance_of`, and 52 transfers: 21 carried out, 16
+refused by the core, with every refusal but `NoIndexLeft`, and 15 rejected, among them numbers past 64 bits, memos
+that aren't blobs, extra fields and arguments, the anonymous caller and a query. All 204 answers are the same, the
+traps' texts too. The lines aren't in the tree.
+
+### Same bytes (H1)
+
+The ledger's modules are 426,951 bytes on the default path (427,008 before) and 440,531 on the plain path
+(433,777), before `wasm-opt`; `icrc1_ledger.unproved_core`'s are the same files, compared with `cmp`. The release
+module is 169,112 bytes (167,718).
+
+### Numbers (H1)
+
+Release, PocketIC 15.0.0, instructions per transfer: `ic0.performance_counter(0)` once the transfer has answered
+and its values are dropped, kept by a scratch copy of each ledger and read by a query. The ledger has alice and 4
+or 9,999 other accounts, whose owners are principals of two bytes; the middle one is the second or the 5,000th.
+These aren't the accounts of the tables above, so the rows don't compare with those.
+
+| | 5 accounts | 10,000 accounts |
+|---|---|---|
+| Before H1 | 253,516 / 255,079 / 255,590 / 255,590 / 255,079 | 261,123 / 259,794 / 260,479 / 260,479 / 259,794 |
+| H1 | 254,538 / 256,101 / 256,612 / 256,612 / 256,101 | 262,177 / 260,848 / 261,533 / 261,533 / 260,848 |
+
+| created_at_time, 5 accounts | 3 recorded: new / duplicate |
+|---|---|
+| Before H1 | 295,654 / 283,933 |
+| H1 | 296,715 / 284,552 |
+
+1,022 to 1,061 more per transfer, 0.4 percent, and 619 more for a duplicate. Not taken apart; what a transfer does
+more is a second table of values for the reply, the seven fields in a struct, and an `Answer` handed up through
+two functions.
+
+The tables above this section read the counter at the end of `icrc1_transfer`, before its values were dropped.
+Read that way, the ledger before H1 gives 251,627 / 253,190 / 253,701 / 253,701 / 253,190 at 5 accounts: 1,889
+fewer than the whole transfer, which is what the drops cost. Since H1 the values are dropped inside the shell's
+function, so the count can't leave them out.
+
+On the tip of H1: `bazel build //tools/wasm/canisters/...` passes (it proves `ledger_shell` and `ledger_canister`),
+`bazel test //tools/wasm/...` 305 pass, `tests/check.sh` 392 ok, `canisters/check.sh` 1983 ok, DFINITY's suite 8/8
+on the release module. No line of `../cases.txt` changed.
+
+### What stays outside (H1)
+
+- `../icrc1_ledger.rt`, 115 lines under its comment: that `collected` gives the argument's bytes, that `respond`
+  answers with what it was given, and that each export calls its method's function.
+- `../ic0.rt`: the imports, and the five helpers that the file calls.
+- The thread local: no contract says that the state put back is the state taken next time.
+- What the shell's functions compute, but for `transfer_at`: no contract yet, so it is read and tested.

@@ -204,20 +204,18 @@ rattle_library(
     proved = False,
     root = "icrc1_ledger.rt",
     deps = [
-        ":candid",
         ":ic0",
         "//library/alloc",
         "//library/heap",
         "//library/std",
         "//tools/wasm/canisters/ledger_canister",
-        "//tools/wasm/canisters/ledger_core",
         "//tools/wasm/canisters/ledger_shell",
     ],
 )
 
-# The same ledger over the core, the canister's proved part, the host's imports, Candid and the shell's helpers built
-# without their proofs (`ledger_core/NOTES.md`, T3, S3, S4 and H0): its modules are compared with the ledger's, which
-# are to be the same bytes.
+# The same ledger over the canister's state and the shell built without their proofs, which take the core, the host's
+# imports and Candid built without theirs (`ledger_core/NOTES.md`, T3, S3, S4, H0 and H1): its modules are compared
+# with the ledger's, which are to be the same bytes.
 rattle_library(
     name = "icrc1_ledger.unproved_core",
     srcs = ["icrc1_ledger.rt"],
@@ -225,13 +223,11 @@ rattle_library(
     proved = False,
     root = "icrc1_ledger.rt",
     deps = [
-        "//tools/wasm/canisters/candid:candid.unproved",
         ":ic0",
         "//library/alloc",
         "//library/heap",
         "//library/std",
         "//tools/wasm/canisters/ledger_canister:ledger_canister.unproved",
-        "//tools/wasm/canisters/ledger_core:ledger_core.unproved",
         "//tools/wasm/canisters/ledger_shell:ledger_shell.unproved",
     ],
 )

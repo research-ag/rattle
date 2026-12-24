@@ -1,8 +1,8 @@
 -- Copyright 2026 Anthropic PBC
 -- SPDX-License-Identifier: Apache-2.0
 
--- What the canister's proved part promises of a transfer: the request that it hands the core, if the two accounts
--- have keys, and the core's answer to it.
+-- What the shell promises of a transfer: the request that it hands the core, if the two accounts have keys, and the
+-- core's answer to it.
 from RattleGenerated.Prelude use None, Option, Result, Some, ℕ, ◌≡◌
 from Rattle.ledger_core.specs use Ledger, Request, Transferred
 from Rattle.ledger_core.types use Refused

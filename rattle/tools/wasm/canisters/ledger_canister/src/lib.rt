@@ -1,59 +1,42 @@
 // Copyright 2026 Anthropic PBC
 // SPDX-License-Identifier: Apache-2.0
 
-//! The proved part of the ICRC-1 ledger canister: its state and one function for each method, all total. The state
-//! is in a thread local of `access`, which is the canister's state since a canister runs on one thread; nothing here
-//! relies on that. Until `open` has put a state there, every function but `open` answers `NotReady` and changes
-//! nothing; the canister runs `open` at the install and no upgrade to it succeeds, so it doesn't get there, but the functions
-//! are total without that. The unproved file around it, `../icrc1_ledger.rt`, reads a call's Candid, calls one function
-//! here, and writes the answer.
+//! The ICRC-1 ledger canister's state, and one function for each method, all total. The state is in a thread local
+//! of `access`, which is the canister's state since a canister runs on one thread; nothing here relies on that. Each
+//! function takes the state out, calls the method's function of `ledger_shell` on it with the argument's bytes, puts
+//! the state back, and gives the shell's answer. A transfer also reads the caller and the time from the host,
+//! through the proved imports of `host`, as a `Message` that no code outside `host` can make or change. The unproved
+//! file around it, `../icrc1_ledger.rt`, reads the argument's bytes, calls one function here, and answers the call.
 //!
-//! A transfer takes a `Message` from `host`, the caller and the time as the host gave them, which no code outside
-//! `host` can make or change, and hands it to `transfer_at` with the transfer's fields as they came. `transfer_at`'s
-//! contract says that the request it gives the core is `request_of message.caller from_subaccount ...`, so its `from`
-//! is the key of the caller and `from_subaccount` and every other field is as handed in, and that the core decides it
-//! at `message.time`. The only axioms are the contracts of `host`'s three imports.
+//! Until `install` has put a state there, every other function rejects the call with one text and changes nothing;
+//! the canister runs `install` at the install and no upgrade to it succeeds, so it doesn't get there, but the
+//! functions are total without that. `install` puts a state there only if the shell made one.
+//!
+//! No contract here says that the state put is the state taken next time: the thread local has no model that a
+//! contract can name. The only axioms are the contracts of `host`'s three imports.
 
 #![total]
 
 use access::thread_local;
 use std::boxed::Box;
 use std::vec::Vec;
-use host::Message;
-use ledger_core::{Ledger, Refused, Request, Rules};
-
-ghost { from Rattle.ledger_core.specs use request_of };
-
-/// The ledger's state: the token's name, symbol and decimals, the minting account as it came, and the core. The
-/// thread local holds it in a box, so that taking it out and putting it back moves a pointer, not the whole state.
-#[derive(Drop)]
-struct Token {
-    name: Vec<u8>,
-    symbol: Vec<u8>,
-    decimals: u64,
-    minter_owner: Vec<u8>,
-    minter_subaccount: Option<Vec<u8>>,
-    core: Ledger,
-}
+use ledger_shell::{Answer, Token};
 
 thread_local! {
+    /// The ledger's state, in a box, so that taking it out and putting it back moves a pointer, not the whole state.
     /// Its destructor frees the token's memory, so it uses the allocator.
     #[uses(std::alloc::Global)]
     static STATE: Option<Box<Token>> = None;
 }
 
-/// The ledger isn't set up: `open` hasn't run. Every function but `open` gives this then, and changes nothing. The
-/// canister runs `open` at the install, and no upgrade to it succeeds (its `canister_post_upgrade` traps), since one
-/// would replace the memory without running it.
-#[derive(Drop)]
-pub struct NotReady;
+/// What every method answers if `install` hasn't set the ledger up. The canister doesn't get there: `canister_init`
+/// runs at the install, and no upgrade to this module succeeds, as its `canister_post_upgrade` traps, so it never
+/// runs without `canister_init` having run.
+const NOT_READY: &[u8] = b"the ledger is not initialized";
 
-/// Takes the state out of the thread local, or `NotReady` if it holds none.
-fn take() -> Result<Box<Token>, NotReady> {
-    match STATE.replace(None) {
-        Some(token) => Ok(token),
-        None => Err(NotReady),
-    }
+/// Takes the state out of the thread local, or gives `None` if it holds none.
+fn take() -> Option<Box<Token>> {
+    STATE.replace(None)
 }
 
 /// Puts the state back.
@@ -61,227 +44,113 @@ fn put(token: Box<Token>) {
     let _ = STATE.replace(Some(token));
 }
 
-/// A copy of some bytes.
-fn copied(bytes: &[u8]) -> Vec<u8> {
-    let mut out = Vec::new();
-    out.extend_from_bytes(bytes);
-    out
-}
-
-/// A copy of an optional list of bytes.
-fn copied_opt(bytes: &Option<Vec<u8>>) -> Option<Vec<u8>> {
-    match bytes {
-        Some(bytes) => Some(copied(bytes.as_slice())),
-        None => None,
-    }
-}
-
-// ---- Install
-
-/// Why the ledger can't be installed.
-#[derive(Drop)]
-pub enum InitError {
-    /// The minting account or an account of a balance has no key.
-    NoKey,
-    /// The minting account has an initial balance.
-    MinterToItself,
-    /// The initial balances overflow the supply.
-    SupplyOverflow,
-    /// The core refuses an initial balance otherwise.
-    Refused,
-    /// `open` hasn't run.
-    NotReady,
-}
-
-/// Sets the token up, with no balances, or gives `NoKey` if the minting account has none.
-pub fn open(
-    name: Vec<u8>,
-    symbol: Vec<u8>,
-    decimals: u64,
-    fee: u64,
-    minter_owner: Vec<u8>,
-    minter_subaccount: Option<Vec<u8>>,
-) -> Result<(), InitError> {
-    let minter = match ledger_core::key_of(minter_owner.as_slice(), &minter_subaccount) {
-        Some(key) => key,
-        None => return Err(InitError::NoKey),
-    };
-    let token = Box::new(Token { name, symbol, decimals, minter_owner, minter_subaccount, core: Ledger::open(Rules { fee, minter }) });
-    put(token);
+/// `canister_init`: sets the ledger up from the install argument, or gives the text of why it can't, and then
+/// stores nothing.
+pub fn install(argument: Vec<u8>) -> Result<(), &'static [u8]> {
+    let token = ledger_shell::install(argument)?;
+    put(Box::new(token));
     Ok(())
 }
 
-/// Mints an initial balance: a transfer from the minting account without a time, at time 0, which the core judges
-/// like any other.
-pub fn mint_initial(owner: Vec<u8>, subaccount: Option<Vec<u8>>, amount: u64) -> Result<(), InitError> {
-    let Ok(mut token) = take() else {
-        return Err(InitError::NotReady);
+/// `icrc1_name`.
+pub fn icrc1_name(argument: Vec<u8>) -> Answer {
+    let Some(token) = take() else {
+        return Answer::Reject(NOT_READY);
     };
-    let request = Request::new(
-        copied(token.minter_owner.as_slice()),
-        copied_opt(&token.minter_subaccount),
-        owner,
-        subaccount,
-        amount,
-        None,
-        None,
-        None,
-    );
-    let outcome = match request {
-        Some(request) => match ledger_core::transfer(&mut token.core, &request, 0) {
-            Ok(_) => Ok(()),
-            Err(Refused::MinterToItself) => Err(InitError::MinterToItself),
-            Err(Refused::SupplyOverflow) => Err(InitError::SupplyOverflow),
-            Err(_) => Err(InitError::Refused),
-        },
-        None => Err(InitError::NoKey),
+    let answer = ledger_shell::icrc1_name(&token, argument);
+    put(token);
+    answer
+}
+
+/// `icrc1_symbol`.
+pub fn icrc1_symbol(argument: Vec<u8>) -> Answer {
+    let Some(token) = take() else {
+        return Answer::Reject(NOT_READY);
     };
+    let answer = ledger_shell::icrc1_symbol(&token, argument);
     put(token);
-    outcome
+    answer
 }
 
-// ---- Queries
-
-/// Whether the ledger is set up.
-pub fn ready() -> bool {
-    match take() {
-        Ok(token) => {
-            put(token);
-            true
-        }
-        Err(NotReady) => false,
-    }
-}
-
-/// The token's name.
-pub fn name() -> Result<Vec<u8>, NotReady> {
-    let token = take()?;
-    let name = copied(token.name.as_slice());
+/// `icrc1_decimals`.
+pub fn icrc1_decimals(argument: Vec<u8>) -> Answer {
+    let Some(token) = take() else {
+        return Answer::Reject(NOT_READY);
+    };
+    let answer = ledger_shell::icrc1_decimals(&token, argument);
     put(token);
-    Ok(name)
+    answer
 }
 
-/// The token's symbol.
-pub fn symbol() -> Result<Vec<u8>, NotReady> {
-    let token = take()?;
-    let symbol = copied(token.symbol.as_slice());
+/// `icrc1_fee`.
+pub fn icrc1_fee(argument: Vec<u8>) -> Answer {
+    let Some(token) = take() else {
+        return Answer::Reject(NOT_READY);
+    };
+    let answer = ledger_shell::icrc1_fee(&token, argument);
     put(token);
-    Ok(symbol)
+    answer
 }
 
-/// The token's decimals.
-pub fn decimals() -> Result<u64, NotReady> {
-    let token = take()?;
-    let decimals = token.decimals;
+/// `icrc1_total_supply`.
+pub fn icrc1_total_supply(argument: Vec<u8>) -> Answer {
+    let Some(token) = take() else {
+        return Answer::Reject(NOT_READY);
+    };
+    let answer = ledger_shell::icrc1_total_supply(&token, argument);
     put(token);
-    Ok(decimals)
+    answer
 }
 
-/// The fee of a transfer.
-pub fn fee() -> Result<u64, NotReady> {
-    let token = take()?;
-    let fee = ledger_core::fee_in(&token.core);
+/// `icrc1_minting_account`.
+pub fn icrc1_minting_account(argument: Vec<u8>) -> Answer {
+    let Some(token) = take() else {
+        return Answer::Reject(NOT_READY);
+    };
+    let answer = ledger_shell::icrc1_minting_account(&token, argument);
     put(token);
-    Ok(fee)
+    answer
 }
 
-/// The supply.
-pub fn supply() -> Result<u64, NotReady> {
-    let token = take()?;
-    let supply = ledger_core::supply_in(&token.core);
+/// `icrc1_metadata`.
+pub fn icrc1_metadata(argument: Vec<u8>) -> Answer {
+    let Some(token) = take() else {
+        return Answer::Reject(NOT_READY);
+    };
+    let answer = ledger_shell::icrc1_metadata(&token, argument);
     put(token);
-    Ok(supply)
+    answer
 }
 
-/// The minting account's owner and subaccount, as the core gives them back from its key.
-pub fn minter() -> Result<(Vec<u8>, Vec<u8>), NotReady> {
-    let token = take()?;
-    let minter = ledger_core::minter_in(&token.core);
-    put(token);
-    Ok(ledger_core::account_of(&minter))
-}
-
-/// The balance of an account, or `None` if it has no key.
-pub fn balance(owner: &[u8], subaccount: &Option<Vec<u8>>) -> Result<Option<u64>, NotReady> {
-    let token = take()?;
-    let balance = match ledger_core::key_of(owner, subaccount) {
-        Some(key) => Some(ledger_core::balance_in(&token.core, &key)),
-        None => None,
+/// `icrc1_supported_standards`, which reads nothing of the state but answers only if there is one.
+pub fn icrc1_supported_standards(argument: Vec<u8>) -> Answer {
+    let Some(token) = take() else {
+        return Answer::Reject(NOT_READY);
     };
     put(token);
-    Ok(balance)
+    ledger_shell::icrc1_supported_standards(argument)
 }
 
-// ---- Transfers
-
-/// What became of a transfer.
-#[derive(Drop)]
-pub enum Transfer {
-    /// The core's answer: the transaction's index, or why it refused.
-    Done(Result<u64, Refused>),
-    /// An account has no key: an owner longer than 29 bytes, or a subaccount that isn't 32.
-    NoKey,
-    /// The host gave a caller longer than 29 bytes, which no principal is.
-    NoCaller,
-    /// `open` hasn't run.
-    NotReady,
-}
-
-/// Hands the core the request of the message's caller with these fields, at the message's time: none, and the
-/// ledger unchanged, if an account has no key.
-pub fn transfer_at(
-    ledger: &mut Ledger,
-    message: Message,
-    from_subaccount: Option<Vec<u8>>,
-    to_owner: Vec<u8>,
-    to_subaccount: Option<Vec<u8>>,
-    amount: u64,
-    fee: Option<u64>,
-    memo: Option<Vec<u8>>,
-    created_at_time: Option<u64>,
-) -> Option<Result<u64, Refused>>
-    ensures {
-        specs.Handled ledger.old ledger.new
-            (request_of message.caller from_subaccount to_owner to_subaccount amount fee memo created_at_time)
-            message.time result
-    }
-{
-    let (caller, now) = host::parts(message);
-    let request = Request::new(caller, from_subaccount, to_owner, to_subaccount, amount, fee, memo, created_at_time)?;
-    Some(ledger_core::transfer(ledger, &request, now))
-}
-
-/// `icrc1_transfer`: the transfer of these fields from the caller, at the host's time.
-pub fn transfer(
-    from_subaccount: Option<Vec<u8>>,
-    to_owner: Vec<u8>,
-    to_subaccount: Option<Vec<u8>>,
-    amount: u64,
-    fee: Option<u64>,
-    memo: Option<Vec<u8>>,
-    created_at_time: Option<u64>,
-) -> Transfer {
-    let message = match host::message() {
-        Some(message) => message,
-        None => return Transfer::NoCaller,
+/// `icrc1_balance_of`.
+pub fn icrc1_balance_of(argument: Vec<u8>) -> Answer {
+    let Some(token) = take() else {
+        return Answer::Reject(NOT_READY);
     };
-    let Ok(mut token) = take() else {
-        return Transfer::NotReady;
-    };
-    let outcome = transfer_at(
-        &mut token.core,
-        message,
-        from_subaccount,
-        to_owner,
-        to_subaccount,
-        amount,
-        fee,
-        memo,
-        created_at_time,
-    );
+    let answer = ledger_shell::icrc1_balance_of(&token, argument);
     put(token);
-    match outcome {
-        Some(outcome) => Transfer::Done(outcome),
-        None => Transfer::NoKey,
-    }
+    answer
+}
+
+/// `icrc1_transfer`: the transfer of the argument's fields from the host's caller, at the host's time. A caller
+/// longer than 29 bytes, which no principal is, is a trap.
+pub fn icrc1_transfer(argument: Vec<u8>) -> Answer {
+    let Some(message) = host::message() else {
+        return Answer::Trap(b"caller too long");
+    };
+    let Some(mut token) = take() else {
+        return Answer::Reject(NOT_READY);
+    };
+    let answer = ledger_shell::icrc1_transfer(&mut token, message, argument);
+    put(token);
+    answer
 }
