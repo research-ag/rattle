@@ -19,7 +19,7 @@ from Rattle.candid.crate.needs use comes_before-returns-then-a-b-goal, comes_bef
     impl-Decoder-foreign-known-50, impl-Decoder-header-returns-then-count-left-clause-means-goal,
     impl-Decoder-header-returns-then-arguments-left-clause-means-goal, impl-Decoder-header-returns-in_err-first-clause-means-goal,
     impl-Decoder-header-returns-in_err-first-2-clause-means-goal, impl-Decoder-header-returns-in_err-foreign-clause-means-goal
-from Rattle.candid.crate.proofs.Table use drop-get
+from Rattle.candid.specs.Lemmas.Table use drop-get
 from Rattle.candid.specs.Lemmas.Leb use none-or-some
 from Rattle.candid.specs.Lemmas.Numbers use means-err, means-ok
 from Rattle.candid.specs.Lemmas.Reading use carried, entries-done, entries-long, entry-code, header-count-none, header-entry-none, header-none, ids-long,

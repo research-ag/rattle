@@ -17,7 +17,7 @@ from RattleIntegers.Integer use floor_div, modulo, negsuc, pos, ℤ
 from Rattle.candid.specs use follows, lead, utf8, utf8_from
 from native.List use get_or
 from Rattle.candid.specs.Lemmas.Fitting use Filling, Items, Parts
-from Rattle.candid.specs use Known, Sound
+from Rattle.candid.specs use Known, KnownTypes, Sound
 from Rattle.candid.specs use Increasing, enc, enc_rest, field_at, fits64, le, sleb, uleb
 from Rattle.candid.specs use enc_items, ItemsRead, node_at, Fills, Filled, Written
 from Rattle.candid.types use Value
@@ -30,6 +30,8 @@ from Rattle.candid.specs.Message use and_then, before, functions, of_le, read_en
 from RattleGenerated.Prelude use None
 from Rattle.candid.specs.Lemmas.Reading use didl, last_name, low_id, starts
 from Rattle.candid.specs.Lemmas.Numbers use joined, rest_of
+from Rattle.candid.specs.Lemmas.Taking use Left
+from Rattle.candid.specs.Message use HoldsAll, taken
 from Rattle.candid.types use Field, Types, Values, «Type»
 from native.List use get_elem?
 from native.List use drop, take
@@ -308,17 +310,38 @@ impl-Decoder-arguments = record {
         × (p ++ q ≡ bs) × (cp + c ≡ cost) × (length now.nodes ≡ now.k)
         × (drop now.self.old.at now.self.old.input ≡ q) × (now.self.old.at + length q ≡ length now.self.old.input)
         × (c ≤ now.self.old.budget) × (now.self.old.wire ≡ now.types.now) × (now.self.old.arguments ≡ now.expected.now)
-        × Grows now.args.values.old now.values.old);
+        × Grows now.args.values.old now.values.old)
+    × ((now.self.old.input ≡ now.args.self.old.input) × (now.self.old.wire ≡ now.args.self.old.wire)
+      × (now.self.old.arguments ≡ now.args.self.old.arguments))
+    × (now.args.self.old.at ≤ length now.args.self.old.input → now.self.old.at ≤ length now.self.old.input)
+    -- For any message: the nodes hold the first `k` trees, and what the rest gives is the rest of the whole.
+    × ((fuel : ℕ) → 65 < fuel → WellFormed now.args.self.old.wire → Sound now.types.now
+      → KnownTypes now.types.now now.expected.now
+      → now.args.self.old.at ≤ length now.args.self.old.input
+      → (pre : Trees) × Left (taken fuel now.args.self.old.wire now.types.now now.args.self.old.arguments now.expected.now
+            (drop now.args.self.old.at now.args.self.old.input))
+          fuel now.args.self.old.wire now.types.now (drop now.k now.args.self.old.arguments) (drop now.k now.expected.now) (drop now.self.old.at now.self.old.input) pre
+        × HoldsAll now.values.old now.nodes pre);
   loop-k-measure = λ now. length now.expected - now.k;
   -- Under them every argument is read: there is none to skip, and no byte is left.
-  loop-k-2 = λ now. (vs : Values) (nodes0 bs : List ℕ) (cost : ℕ) → now.args.self.old.wire ≡ now.types.now
+  loop-k-2 = λ now. ((vs : Values) (nodes0 bs : List ℕ) (cost : ℕ) → now.args.self.old.wire ≡ now.types.now
       → now.args.self.old.arguments ≡ now.expected.now → WellFormed now.types.now
       → args_from now.types.now now.expected.now vs nodes0 0 (length now.expected.now) ≡ Some (bs, cost)
       → now.args.self.old.at ≤ length now.args.self.old.input → drop now.args.self.old.at now.args.self.old.input ≡ bs
       → cost ≤ now.args.self.old.budget
       → (now.k ≡ now.total) × (args_from now.types.now now.expected.now now.values.old now.nodes 0 (length now.expected.now) ≡ Some (bs, cost))
         × (length now.nodes ≡ length now.expected.now) × (now.self.old.at ≡ length now.self.old.input)
-        × Grows now.args.values.old now.values.old;
+        × Grows now.args.values.old now.values.old)
+    × ((now.self.old.input ≡ now.args.self.old.input) × (now.self.old.wire ≡ now.args.self.old.wire)
+      × (now.self.old.arguments ≡ now.args.self.old.arguments))
+    × (now.args.self.old.at ≤ length now.args.self.old.input → now.self.old.at ≤ length now.self.old.input)
+    × ((fuel : ℕ) → 65 < fuel → WellFormed now.args.self.old.wire → Sound now.types.now
+      → KnownTypes now.types.now now.expected.now
+      → now.args.self.old.at ≤ length now.args.self.old.input
+      → (pre : Trees) × Left (taken fuel now.args.self.old.wire now.types.now now.args.self.old.arguments now.expected.now
+            (drop now.args.self.old.at now.args.self.old.input))
+          fuel now.args.self.old.wire now.types.now (drop now.k now.args.self.old.arguments) [] (drop now.self.old.at now.self.old.input) pre
+        × HoldsAll now.values.old now.nodes pre);
   loop-k-2-measure = λ now. now.total - now.k;
 }
 

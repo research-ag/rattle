@@ -442,7 +442,7 @@ things in its loop over the table:
   proof. It gives `BadType` too.
 
 `specs.laid` is that test in the spec, and `header_bytes` has bytes only where it holds; `header_parts` is what it was
-before. So `encode` still succeeds exactly where the spec has bytes. `proofs/Table.antt` proves that `laid` and
+before. So `encode` still succeeds exactly where the spec has bytes. `lemmas/Table.antt` proves that `laid` and
 `Readable`, what the decoder's proofs ask, are the same (`laid-readable`, `readable-laid`).
 
 **`Readable` is gone from the contracts a caller sees.** `round_trip` and `Decoder::new` asked for it, and now follow
@@ -649,7 +649,7 @@ limit. `decode_opt`, `attempt` and `default` have the same contract at their par
 - `Gives` (`specs/Message.antt`) says this. `Stands` does for `default`, where a field is missing.
 - The contract is about a receiver's table that is `Sound` (`specs/Lib.antt`): each type in it names types that the table
   has, and the ids of a record's or variant's fields rise. The table of the message is `WellFormed`. Both are
-  hypotheses here. The caller has to show them, and nothing shows them yet.
+  hypotheses here. The next section shows the second, and gives a caller what it needs for the first.
 - `attempt` turns only `Mismatch` and `Missing` into `null`. With either, the specification may also read no value; then
   `skip`, which comes next, fails too, and `attempt` gives its error.
 - The decoder allows 65 levels, and after an `opt` that doesn't fit it skips the value one level deeper than it read it. So
@@ -659,9 +659,8 @@ limit. `decode_opt`, `attempt` and `default` have the same contract at their par
 - A blob is read in one piece where the specification reads as many `nat8` (`blob-read` in `lemmas/Shapes.antt`).
 - `find` ensures exactly the place that the specification finds.
 
-Not covered:
+Not covered (`arguments` is in the next section):
 
-- `arguments`: the values one after another, more or fewer than expected, and the bytes after the last.
 - When an error is one of a limit: a decoder that gave `TooMany` for every message would keep this contract. The
   contracts for messages that `encode` writes, and the vectors, exclude that.
 - That `attempt` gives back the nodes and the budget of a value that didn't fit. The contract holds without either.
@@ -684,6 +683,43 @@ These are refused too, but at a name or a case in the proofs that moved, so they
 `null`; `Missing` doesn't; the values aren't cut back; a service at a principal is a mismatch; a list of one item of any type is
 a blob; an unexpected field isn't skipped. A change of a comment passes, in the code and in the specification.
 
+## A whole message read as specified (F7)
+
+For every message, the nodes that `arguments` gives hold the trees that the specification has for the receiver
+(`received`: the header, each argument read and fitted, defaults for missing ones, extra ones skipped, and no byte left
+over). Where it gives an error, the specification has no trees, or the error is one of a limit.
+
+- `Decoder::new` ensures that it gives the header that the specification reads, or an error where there is none or at a
+  limit. `Decoder::arguments` ensures `Takes` of `taken`, which is `received` from the arguments on (`specs/Message.antt`).
+  `takes-received` in `lemmas/Taking.antt` joins the two for a caller.
+- `new` now ensures too that the message's table is `WellFormed`: no caller has to show anything about a table that comes
+  in a message.
+- The receiver's table still has to be `Sound`, and the expected types ones that it has. That is a hypothesis because it
+  isn't so for every table that `Types` can build: a caller can name an entry that isn't there, use an id twice, or name
+  an entry that it adds later, as a recursive type does.
+
+What a caller has to show it (`lemmas/Sound.antt`):
+
+- `tabled-sound`: a table that is `Tabled` and `Closed` is `Sound`. The builders keep it `Tabled`, a record or variant
+  if its ids differ.
+- Each builder also keeps the table `Closed`, if the types that it is given are ones that the table has after it.
+- A table whose entries name one another is `Closed` only once it is whole. For one that is written out, `closes` tests
+  that by computing, and `closes-closed` takes `refl`. `list-sound` there does this for `opt record { nat; list }`.
+
+The two loops of `arguments` keep `Left`: the trees so far, and what the rest of the message gives after them, are the
+whole.
+
+Not covered: when an error is one of a limit, as above. No canister's proof uses these contracts yet.
+
+No code changed. `proofs/Table.antt` is now `lemmas/Table.antt`, as callers need its lemmas. The answers are in
+`proofs/Arguments.antt`, and in `proofs/Lib.antt` for the first loop.
+
+Refused, by a proof that no longer holds: bytes left over accepted; the last extra argument not skipped; an argument read
+as the expected type; the first argument read each time. In the specification: bytes left over accepted; no error of a
+limit; trees for a refused message; the expected types taken for the sent ones; a `closes` that passes an unknown type, or
+doesn't look at a `vec`'s. Refused too, but at a name that moved, so they say less: an error for a missing argument, and one
+for an extra argument. A change of a comment passes, in the code and in the specification.
+
 ## Checks
 
 No contract or proof changes a module: at each step the ledger's module over `candid.unproved` was the same bytes, on
@@ -697,8 +733,8 @@ refuses 136 messages that Candid reads: with a float where one is expected (116)
 bits, or more bytes than those need (19); and one that reaches the depth limit before it fails to fit an `opt`. Before
 the types below were read it refused 188 more.
 
-On this branch, with each stage's wall time: the proofs pass (30 s); `bazel test //tools/wasm/...` 305 pass (19 s); then at the
-same time `tests/check.sh` 392 ok (21 s) and `canisters/check.sh` 1422 ok (59 s).
+On this branch, with each stage's wall time: the proofs pass (33 s); `bazel test //tools/wasm/...` 305 pass (21 s); then at the
+same time `tests/check.sh` 392 ok (23 s) and `canisters/check.sh` 1422 ok (75 s).
 
 The demo's modules before `wasm-opt`, by the changes of the code:
 

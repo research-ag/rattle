@@ -70,7 +70,9 @@ from Rattle.candid.crate.needs use impl-Decoder-attempt-returns-clause-reads-goa
 from Rattle.candid.specs.Lemmas.Fitting use Filling, Items, Parts, fill-pass, fill-set, fill-start, find-sound, gives-ok, items-next, parts-pass, parts-set, parts-start, stands-ok
 from Rattle.candid.specs.Lemmas.Skipping use agreed, skips-ok
 from Rattle.candid.specs.Lemmas.Numbers use means-ok
-from Rattle.candid.specs.Message use Trees, find_id, fit, read_value
+from Rattle.candid.specs.Message use Trees, find_id, fit, read_value, taken
+from Rattle.candid.specs.Lemmas.Holding use all-grow, all-one, joined, one
+from Rattle.candid.specs.Lemmas.Taking use left-missing, left-next, left-start
 from Rattle.candid.specs.Lemmas.Tables use enc-grows, grows-node, grows-trans, node-last
 from Rattle.candid.specs use le, present
 from Rattle.candid.crate.needs use impl-Decoder-decode_opt-returns-clause-reads-goal
@@ -113,7 +115,7 @@ from Rattle.candid.crate.needs use impl-Decoder-arguments-returns-clause-same-go
 
 from Rattle.candid.crate.needs use encode-returns-then-first-next-clause-message-goal, encode-returns-then-id-least-clause-message-goal
 from Rattle.candid.crate.proofs.Refusals use fits-up
-from Rattle.candid.crate.proofs.Table use Part, drop-get, header-both, header-laid, laid-close, laid-open, laid-readable, readable-laid, rising-step, rising-open
+from Rattle.candid.specs.Lemmas.Table use Part, drop-get, header-both, header-laid, laid-close, laid-open, laid-readable, readable-laid, rising-step, rising-open
 from Rattle.candid.specs.Lemmas.Build use readable-wf
 from Rattle.candid.specs use laid, rising
 from Rattle.candid.specs.Lemmas.Tables use list-enc
@@ -175,7 +177,6 @@ from Rattle.candid.specs use item_of
 pub mod Fixed
 pub mod Utf8
 pub mod Refusals
-pub mod Table
 from Rattle.core.specs.Numbers.Int use signed
 from RattleGenerated.Prelude use bit_and
 from Rattle.candid.crate.proofs.Fixed use le-low1, le-low2, le-low4, le-low8, sext8, sext16, sext32, sext64
@@ -190,6 +191,7 @@ from Rattle.candid.crate.needs use impl-Decoder-header-known-50
 from Rattle.candid.specs.Lemmas.Reading use code-opt, code-vec, entries-done, entries-more, entries-start, header-list, header-step, ids-step, low-first, low-next, low_id, not-own, reads-ok, reads-start
 from Rattle.candid.specs.Lemmas.Numbers use flag-more, le-more, means-ok, put-bits, sleb-more', uleb-more, unsigned-bits
 pub mod Message
+pub mod Arguments
 
 pub ruleset default_tactic = (auto, append-nil, append_assoc)
 
@@ -4338,7 +4340,11 @@ impl-Decoder-arguments-loop-k-init known =
     let z0 : length known.args.expected.now - 0 ≡ length known.args.expected.now = omega in
     ([], bs, 0, cost, refl, rw z0 h4, refl, omega, rw known.new-nodes.ensures.value refl, h6,
      omega (h5, ap length h6, length-drop known.args.self.old.at known.args.self.old.input), h7, h1, h2,
-     grows-refl known.args.values.old))
+     grows-refl known.args.values.old),
+   (refl, refl, refl), (λ h. h),
+   λ fuel hf wf sound kn h.
+     (Trees.End, left-start fuel known.args.self.old.wire known.args.types.now known.args.self.old.arguments known.args.expected.now
+        (drop known.args.self.old.at known.args.self.old.input), rw known.new-nodes.ensures.value tt))
 
 pub impl-Decoder-arguments-returns-in_err-node-clause-reads {𝓁} : impl-Decoder-arguments-returns-in_err-node-clause-reads-goal {𝓁}
 impl-Decoder-arguments-returns-in_err-node-clause-reads known vs nodes0 bs cost h1 h2 h3 h4 h5 h6 h7 =
@@ -4363,7 +4369,7 @@ impl-Decoder-arguments-returns-in_err-node-clause-reads known vs nodes0 bs cost 
 -- What the arguments read back give through the getters: the same as those written, as their bytes are the same.
 pub impl-Decoder-arguments-returns-clause-same {𝓁} : impl-Decoder-arguments-returns-clause-same-goal {𝓁}
 impl-Decoder-arguments-returns-clause-same known vs nodes0 bs cost h1 h2 h3 h4 h5 h6 h7 =
-    let iv = known.loop-k-2.invariant vs nodes0 bs cost h1 h2 h3 h4 h5 h6 h7 in
+    let iv = known.loop-k-2.invariant.0 vs nodes0 bs cost h1 h2 h3 h4 h5 h6 h7 in
     (known.loop-k.nodes, refl, λ k lt.
       rw known.end-values (args-same known.args.types.now known.args.expected.now vs known.loop-k.values nodes0 known.loop-k.nodes 0
         (length known.args.expected.now) bs bs [] [] cost cost h4 iv.1 refl k (omega) (omega (lt))))
@@ -4428,6 +4434,52 @@ impl-Decoder-arguments-loop-k-preserved known =
            omega (d.7, iv.11, ce), d.5 ∙ iv.12, d.6 ∙ iv.13, grows-trans known.args.values.old L.values W iv.14 d.9)
     | inr way ↦ absurd (grind (known.get-2.ensures.value, way.in-None-get.is, known.deref.ensures.value, iv.13, lt,
         known.len.ensures.value))
+    ],
+   elim known.match-get-2.branch [
+      inl way ↦
+        let sk = way.decode-node.ensures.keeps in
+        let iv = known.loop-k.invariant in
+        rw way.self-is (sk.0 ∙ iv.2.0, sk.1 ∙ iv.2.1, sk.2 ∙ iv.2.2)
+    | inr way ↦ rw way.self-is known.loop-k.invariant.2
+    ],
+   (λ h. elim known.match-get-2.branch [
+      inl way ↦ rw way.self-is (way.decode-node.ensures.within (known.loop-k.invariant.3 h))
+    | inr way ↦ rw way.self-is (known.loop-k.invariant.3 h)
+    ]),
+   λ fuel hf wf sound kn h.
+    let L = known.loop-k in
+    let W = known.args.self.old.wire in
+    let A = known.args.self.old.arguments in
+    let T = known.args.types.now in
+    let E = known.args.expected.now in
+    let whole = taken fuel W T A E (drop known.args.self.old.at known.args.self.old.input) in
+    let run = L.invariant.4 fuel hf wf sound kn h in
+    let u = known.in-Some.field-0.now in
+    let hu : get_elem? E L.k ≡ Some u = grind (known.get.ensures.value, known.in-Some.is) in
+    let bs = drop L.self.at L.self.input in
+    let kk : known.k.result ≡ suc L.k = omega (known.k.is) in
+    elim known.match-get-2.branch [
+      inl way ↦
+        let t = way.in-Some-get.field-0.now in
+        let ht : get_elem? A L.k ≡ Some t =
+          grind (known.get-2.ensures.value, way.in-Some-get.is, known.deref.ensures.value, L.invariant.2.2) in
+        let g = rw (L.invariant.2.1) at (way.decode-node.ensures.gives fuel fuel (omega (hf)) (omega (hf)) (rw (L.invariant.2.1) wf) sound
+          (kn L.k u hu) (L.invariant.3 h)) in
+        let ok = gives-ok _ way.in_ok-node.field-0 _ _ _ _ g way.in_ok-node.is in
+        rw (known.push.ensures.value, way.self-is, way.values-is, way.node-is, kk)
+          (joined run.0 (one ok.1),
+           left-next whole fuel W T A E L.k t u bs (drop way.borrow-decode-in-Some.new.at way.borrow-decode-in-Some.new.input) run.0 ok.0 ok.1
+             run.1 ht hu ok.2 ok.3,
+           all-one way.borrow-decode.new L.nodes run.0 way.in_ok-node.field-0 ok.1
+             (all-grow L.values way.borrow-decode.new L.nodes run.0 way.decode-node.ensures.grew run.2) ok.4)
+    | inr way ↦
+        let past : length A ≤ L.k = grind (known.get-2.ensures.value, way.in-None-get.is, known.deref.ensures.value, L.invariant.2.2) in
+        let ok = stands-ok _ way.in_ok-node-2.field-0 _ _ way.default-node.ensures.gives way.in_ok-node-2.is in
+        rw (known.push.ensures.value, way.self-is, way.values-is, way.node-is, kk)
+          (joined run.0 (one ok.0),
+           left-missing whole fuel W T A E L.k u bs run.0 ok.0 run.1 past hu ok.1,
+           all-one way.borrow-default.new L.nodes run.0 way.in_ok-node-2.field-0 ok.0
+             (all-grow L.values way.borrow-default.new L.nodes run.0 way.default-node.ensures.grew run.2) ok.2)
     ])
 
 -- ---- `Types::id_at`

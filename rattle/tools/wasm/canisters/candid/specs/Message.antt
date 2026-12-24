@@ -474,6 +474,16 @@ abbrev pub received : ℕ → List ℕ → Types → List «Type» → Option Tr
 received fuel bs types expected = and_then (read_message fuel bs) (λ m.
     elim (fit_args fuel m.0 types m.1 m.2 expected) [ Fit.Fits ws ↦ Some ws | _ ↦ None ])
 
+abbrev pub kept : Fit Trees → Option Trees
+kept (Fit.Fits ws) = Some ws
+kept _ = None
+
+-- The same from the arguments on, for `Decoder::arguments`: `ts` are the types that they were sent as. With the header
+-- before them this is `received` (`received-taken` in `lemmas/Taking.antt`).
+abbrev pub taken : ℕ → (sent types : Types) → List «Type» → List «Type» → List ℕ → Option Trees
+taken fuel sent types ts us bs = and_then (read_args fuel sent ts bs) (λ vs.
+    provided (eqb (length vs.1) 0) (kept (fit_args fuel sent types ts vs.0 us)))
+
 -- ---- What the decoder gives
 
 -- The bytes that a list of `nat8` holds.
@@ -564,6 +574,11 @@ Gives (Err e) r fitted values rest =
 abbrev pub Stands : Result ℕ Error → Fit Tree → Values → Type 0
 Stands (Ok n) o values = (w : Tree) × (o ≡ Fit.Fits w) × Holds values n w
 Stands (Err e) o values = ((soft e ≡ true) × (o ≡ Fit.Misfit)) ⊎ (o ≡ Fit.Undefined)
+
+-- The nodes hold the trees of `o`; or an error, where `o` has none or the decoder is at a limit.
+abbrev pub Takes : Result (List ℕ) Error → Option Trees → Values → Type 0
+Takes (Ok ns) o values = (ws : Trees) × (o ≡ Some ws) × HoldsAll values ns ws
+Takes (Err e) o values = (o ≡ None) ⊎ (limit e ≡ true)
 
 -- A function skips what `r` reads, with `rest` left; or gives an error, where `r` reads nothing or the decoder is at a
 -- limit. The error may be `soft` where `r` reads nothing, as for a value of type `empty`.

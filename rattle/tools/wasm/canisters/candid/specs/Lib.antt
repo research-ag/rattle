@@ -351,6 +351,38 @@ Sound types = WellFormed types
         → (shape types ty ≡ Ok (Shape.Record first count)) ⊎ (shape types ty ≡ Ok (Shape.Variant first count)) → k < count
         → (f : Field) × (field_at types first k ≡ Ok f) × Known types f.ty)
 
+-- The table has each of these types; each of these fields' types.
+abbrev pub KnownTypes : Types → List «Type» → Type 0
+KnownTypes types ts = (i : ℕ) (t : «Type») → get_elem? ts i ≡ Some t → Known types t
+
+abbrev pub KnownFields : Types → List Field → Type 0
+KnownFields types fields = (i : ℕ) (f : Field) → get_elem? fields i ≡ Some f → Known types f.ty
+
+-- Each type that an entry or a field names is one that the table has. `Tabled` and `Closed` tables are `Sound`
+-- (`tabled-sound` in `lemmas/Sound.antt`).
+abbrev pub Closed : Types → Type 0
+Closed types =
+    ((i : ℕ) (inner : «Type») → (get_elem? types.entries i ≡ Some (Entry.Opt inner)) ⊎ (get_elem? types.entries i ≡ Some (Entry.Vec inner))
+        → Known types inner)
+    × KnownFields types types.fields
+
+-- The same as a test, for a table that is written out: one whose types name one another holds it only once it is whole.
+abbrev pub known : Types → «Type» → Bool
+known types ty = elim (shape types ty) [ Ok _ ↦ true | Err _ ↦ false ]
+
+abbrev pub entries_known : Types → List Entry → Bool
+entries_known types [] = true
+entries_known types (Entry.Opt inner ∷ entries) = known types inner && entries_known types entries
+entries_known types (Entry.Vec inner ∷ entries) = known types inner && entries_known types entries
+entries_known types (_ ∷ entries) = entries_known types entries
+
+abbrev pub fields_known : Types → List Field → Bool
+fields_known types [] = true
+fields_known types (f ∷ fields) = known types f.ty && fields_known types fields
+
+abbrev pub closes : Types → Bool
+closes types = entries_known types types.entries && fields_known types types.fields
+
 -- An option of `inner` at `node`, one level down from `depth`.
 abbrev pub enc_opt : ℕ → Types → «Type» → Values → ℕ → Option (List ℕ × ℕ)
 enc_opt depth types inner values node =

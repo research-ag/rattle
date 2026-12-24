@@ -211,6 +211,7 @@ impl Types {
               × (self.new.entries ≡ self.old.entries ++ [ specs.opt_entry inner ]) × (self.new.fields ≡ self.old.fields)
               × (specs.Tabled self.old → specs.Tabled self.new)
         }
+        ensures closed { specs.Closed self.old → specs.Known self.new inner → specs.Closed self.new }
     {
         self.add(Entry::Opt(inner))
     }
@@ -221,6 +222,7 @@ impl Types {
               × (self.new.entries ≡ self.old.entries ++ [ specs.vec_entry inner ]) × (self.new.fields ≡ self.old.fields)
               × (specs.Tabled self.old → specs.Tabled self.new)
         }
+        ensures closed { specs.Closed self.old → specs.Known self.new inner → specs.Closed self.new }
     {
         self.add(Entry::Vec(inner))
     }
@@ -232,6 +234,7 @@ impl Types {
               × (self.new.entries ≡ self.old.entries ++ [ specs.blob_entry ]) × (self.new.fields ≡ self.old.fields)
               × (specs.Tabled self.old → specs.Tabled self.new)
         }
+        ensures closed { specs.Closed self.old → specs.Closed self.new }
     {
         self.add(Entry::Vec(Type::Nat8))
     }
@@ -287,6 +290,9 @@ impl Types {
               × (specs.Distinct fields.now 0 → specs.Tabled self.old → specs.Tabled self.new)
               × (drop (length self.old.fields) self.new.fields ≡ specs.sorted fields.now)
         }
+        ensures closed {
+            specs.Closed self.old → specs.KnownFields self.new fields.now → specs.Closed self.new
+        }
     {
         let first = self.add_fields(fields);
         self.add(Entry::Record(first, fields.len()))
@@ -301,6 +307,9 @@ impl Types {
               × (length self.new.fields ≡ length self.old.fields + length fields.now)
               × (specs.Distinct fields.now 0 → specs.Tabled self.old → specs.Tabled self.new)
               × (drop (length self.old.fields) self.new.fields ≡ specs.sorted fields.now)
+        }
+        ensures closed {
+            specs.Closed self.old → specs.KnownFields self.new fields.now → specs.Closed self.new
         }
     {
         let first = self.add_fields(fields);
@@ -942,6 +951,7 @@ impl Decoder {
               (λ d a. (a.0 ≡ d.wire) × (a.1 ≡ d.arguments) × (d.input ≡ input) × (d.at ≤ length input))
               (elim result [ Ok d ↦ drop d.at input | Err _ ↦ [] ])
         }
+        ensures formed { (d : _) → result ≡ Ok d → specs.WellFormed d.wire }
     {
         let budget = if input.len() > (usize::MAX - SPARE_VALUES) / VALUES_PER_BYTE {
             usize::MAX
@@ -1447,6 +1457,14 @@ impl Decoder {
               → specs.args_from types.now expected.now vs nodes0 0 (length expected.now) ≡ Some (bs, cost)
               → self.old.at ≤ length self.old.input → drop self.old.at self.old.input ≡ bs → cost ≤ self.old.budget
               → (ns : List ℕ) × (result ≡ Ok ns) × specs.ArgsSame types.now expected.now vs nodes0 values.new ns
+        }
+        ensures gives {
+            (fuel : ℕ) → 65 < fuel → specs.WellFormed self.old.wire → specs.Sound types.now
+              → specs.KnownTypes types.now expected.now
+              → self.old.at ≤ length self.old.input
+              → specs.message.Takes result
+                  (specs.message.taken fuel self.old.wire types.now self.old.arguments expected.now (drop self.old.at self.old.input))
+                  values.new
         }
     {
         let mut nodes = Vec::new();
