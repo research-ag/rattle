@@ -229,6 +229,12 @@ impl Code {
         self.bytes.push(0);
     }
 
+    /// `memory.size` of memory 0: it gives the size in pages.
+    pub fn memory_size(&mut self) {
+        self.bytes.push(op::MEMORY_SIZE);
+        self.bytes.push(0);
+    }
+
     /// `memory.grow` of memory 0: it takes a number of pages and gives the old size in pages, or -1.
     pub fn memory_grow(&mut self) {
         self.bytes.push(op::MEMORY_GROW);
@@ -334,7 +340,8 @@ pub fn module_with_table(
     exports: &[Export],
     memory: &Memory,
 ) -> Option<Vec<u8>> {
-    encode(&Module { imports, functions, table, exports, memory, start: None, data: Data::Active, custom: &[] })
+    let (start, data, pages) = (None, Data::Active, None);
+    encode(&Module { imports, functions, table, exports, memory, start, data, custom: &[], pages })
 }
 
 /// How the data of a module's [`Memory`] reaches the memory.
@@ -372,6 +379,9 @@ pub struct Module<'m> {
     pub data: Data,
     /// These come last, in this order.
     pub custom: &'m [Custom],
+    /// The memory's first size in pages. `None` is what [`Memory::pages`] gives, enough for the data and the stack.
+    /// A size that is given is written as it is: the encoder doesn't check that the data and the stack fit.
+    pub pages: Option<u64>,
 }
 
 /// The bytes of a [`Module`]. `None` as for [`module`], or when a custom section is longer than Wasm's 32-bit lengths
@@ -428,7 +438,11 @@ pub fn encode(module: &Module) -> Option<Vec<u8>> {
     let mut memories = Vec::new();
     count(&mut memories, 1);
     memories.push(MEMORY64_NO_MAXIMUM);
-    unsigned(&mut memories, memory.pages()?);
+    let pages = match module.pages {
+        Some(pages) => pages,
+        None => memory.pages()?,
+    };
+    unsigned(&mut memories, pages);
     section(&mut out, MEMORY_SECTION, &memories)?;
 
     let mut globals = Vec::new();
