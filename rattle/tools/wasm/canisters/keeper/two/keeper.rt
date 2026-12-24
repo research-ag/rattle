@@ -4,7 +4,8 @@
 //! `keeper`, version two: version one (`../one`) with other code and other constants, and the same statics. An
 //! upgrade from one to the other keeps the state. `version` and `motto` reply other texts, of other lengths, so
 //! every constant after them has another address; `inc` adds two; `total` is new; `canister_init` writes the statics
-//! in another order.
+//! in another order. Its second module, `keeper_drops`, is built with `--drop keeper::EXTRA`: it takes the memory
+//! of version three, which this version's first module refuses.
 //!
 //! Arguments and replies are raw bytes, and a number is a `u64`, low byte first.
 

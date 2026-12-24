@@ -1,11 +1,11 @@
 // Copyright 2026 Anthropic PBC
 // SPDX-License-Identifier: Apache-2.0
 
-//! `keeper`, version one: a canister that keeps its memory across an upgrade (step 2 of the upgrades that keep
-//! state, `NOTES-upgrades-step-2.md`). Its module is built with `--kept`. Its state is a counter, a count of the
-//! upgrades that it went through, and a log of bytes on the heap. The folders `../two`, `../three` and `../four`
-//! hold three more versions of this crate, modules that a canister with this one is upgraded to: version two fits
-//! its memory, and versions three and four do not.
+//! `keeper`, version one: a canister that keeps its memory across an upgrade (steps 2 and 3 of the upgrades that
+//! keep state, `NOTES-upgrades-step-3.md`). Its module is built with `--kept`. Its state is a counter, a count of the
+//! upgrades that it went through, and a log of bytes on the heap. The folders beside this one hold more versions of
+//! this crate, modules that a canister with this one is upgraded to. A kept static is found by its name, so a
+//! version may have other statics than the one before it.
 //!
 //! Arguments and replies are raw bytes, and a number is a `u64`, low byte first.
 

@@ -241,3 +241,48 @@ pub fn constant(types: &Types<'_>, concrete: Concrete) -> Option<u64> {
         _ => None,
     }
 }
+
+/// Whether a value of the type holds a cell: a part, reached through fields, elements and `MaybeUninit` and not
+/// through a pointer, whose type hides its niche. The compiler marks `UnsafeCell` so, and the state of a coroutine.
+/// A static of such a type is one that the program can write (`kept.rt`).
+pub fn holds_cell(types: &mut Types<'_>, concrete: Concrete) -> Result<bool, String> {
+    let mut work = vec![concrete];
+    let mut seen: Vec<Concrete> = Vec::new();
+    while let Some(it) = work.pop() {
+        if seen.contains(&it) {
+            continue;
+        }
+        seen.push(it);
+        if !types.owns(it) {
+            return Err(String::from("a type that the table doesn't know"));
+        }
+        match types.try_view(it) {
+            Some(View::Scalar(_)) | Some(View::Const(_)) | Some(View::Witness(_)) => {}
+            Some(View::Array(inner, _)) | Some(View::Simd(inner, _)) | Some(View::MaybeUninit(inner)) => {
+                work.push(inner);
+            }
+            Some(View::Instance(id)) => {
+                let Some(Declaration::Type(definition)) = types.declaration(id) else {
+                    return Err(String::from("a type without a definition"));
+                };
+                if definition.hides_niche {
+                    return Ok(true);
+                }
+                // An empty type has no value, and so no part.
+                if definition.variants.len() == 0 {
+                    continue;
+                }
+                let Class::Memory(whole) = aggregate(types, it)? else {
+                    continue;
+                };
+                for variant in 0..variant_count(types, whole)? {
+                    for index in 0..field_count(types, whole, variant)? {
+                        work.push(field(types, whole, variant, index)?.1);
+                    }
+                }
+            }
+            None => return Err(String::from("a type that the table can't show")),
+        }
+    }
+    Ok(false)
+}

@@ -31,28 +31,34 @@ pub fn program_plain(units: &[Unit], limits: CompilationConfig, name: &str) -> R
 }
 
 /// `dump-canister-plain`: the dump of a canister's MIR as given, by section 8.9 of `SPEC-step-4.md`, or the errors
-/// found before the walk. With `kept`, of its kept module.
-pub fn canister_plain(units: &[Unit], limits: CompilationConfig, kept: bool) -> Result<(String, Vec<String>), String> {
+/// found before the walk. With `kept`, of its kept module, which drops those names.
+pub fn canister_plain(
+    units: &[Unit],
+    limits: CompilationConfig,
+    kept: Option<&[String]>,
+) -> Result<(String, Vec<String>), String> {
     let functions = program::index(units);
     let items = types::items(units, limits);
     let mut table = Types::new(&items);
     let plan = canister::plan(units, &functions, &mut table)?;
-    Ok(canister_from(units, &functions, &mut table, &plan, kept))
+    canister_from(units, &functions, &mut table, &plan, kept, false)
 }
 
 /// `dump-canister`: the same for the optimized units, by section 8.4 of `SPEC-step-5.md`.
-pub fn canister(units: &[Unit], limits: CompilationConfig, kept: bool) -> Result<(String, Vec<String>), String> {
+pub fn canister(
+    units: &[Unit],
+    limits: CompilationConfig,
+    kept: Option<&[String]>,
+) -> Result<(String, Vec<String>), String> {
     let entries = canister::entries(units, limits)?;
-    let runtime = program::runtime_roots(&program::index(units));
-    let mut roots = entries.ids.clone();
-    roots.extend(runtime.iter().cloned());
+    let (roots, runtime) = canister::optimizer_roots(units, &entries, kept.is_some())?;
     let optimized = crate::optimize::units(units, roots, limits)?;
     let functions = program::index(&optimized);
     program::check_runtime(&functions, &runtime)?;
     let items = types::items(&optimized, limits);
     let mut table = Types::new(&items);
     let plan = entries.plan(&functions)?;
-    Ok(canister_from(&optimized, &functions, &mut table, &plan, kept))
+    canister_from(&optimized, &functions, &mut table, &plan, kept, true)
 }
 
 fn canister_from(
@@ -60,20 +66,27 @@ fn canister_from(
     functions: &program::Functions<'_>,
     table: &mut Types<'_>,
     plan: &canister::Plan<'_>,
-    kept: bool,
-) -> (String, Vec<String>) {
+    kept: Option<&[String]>,
+    optimized: bool,
+) -> Result<(String, Vec<String>), String> {
     let type_names = declared_names(units);
-    let reached = program::walk(functions, &plan.roots, &plan.imports, table, &type_names);
-    let linking = canister::linking(plan, &reached);
-    let mut lines = Vec::new();
-    lines.push(format!("imports: {}", linking.imports.len()));
-    for (index, it) in linking.imports.iter().enumerate() {
-        lines.push(format!("  import {index} {}.{}", it.module, it.name));
-    }
-    if kept {
+    let header = |linking: &Linking| {
+        let mut lines = Vec::new();
+        lines.push(format!("imports: {}", linking.imports.len()));
+        for (index, it) in linking.imports.iter().enumerate() {
+            lines.push(format!("  import {index} {}.{}", it.module, it.name));
+        }
+        lines
+    };
+    if let Some(drops) = kept {
+        let drops = kept::drops(drops)?;
+        let roots = canister::kept_roots(plan, functions, optimized)?;
+        let reached = program::walk(functions, &roots, &plan.imports, table, &type_names);
+        let linking = canister::linking(plan, &reached);
+        let mut lines = header(&linking);
         // A kept module's export `canister_post_upgrade` is the guard, which is no instance. The numbers here are
         // instance numbers, as everywhere in a dump: the guard and the start function have the two after the last.
-        let (exports, extra) = canister::kept_exports(plan, &linking, &reached);
+        let (exports, extra) = canister::kept_exports(plan, &linking, &reached, &drops);
         lines.push(format!("exports: {}", exports.len()));
         for it in &exports {
             let number = it.function - linking.offset();
@@ -89,14 +102,17 @@ fn canister_from(
                 lines.push(format!("  export {} = fn {number} {}", it.name, root.name().as_str()));
             }
         }
-        return render(units, table, functions, &type_names, &reached, &linking, &lines, Some(&extra));
+        return Ok(render(units, table, functions, &type_names, &reached, &linking, &lines, Some(&extra)));
     }
+    let reached = program::walk(functions, &plan.roots, &plan.imports, table, &type_names);
+    let linking = canister::linking(plan, &reached);
+    let mut lines = header(&linking);
     let exports = canister::exports(plan, &linking);
     lines.push(format!("exports: {}", exports.len()));
     for (number, (it, root)) in exports.iter().zip(plan.roots.iter()).enumerate() {
         lines.push(format!("  export {} = fn {number} {}", it.name, root.name().as_str()));
     }
-    render(units, table, functions, &type_names, &reached, &linking, &lines, None)
+    Ok(render(units, table, functions, &type_names, &reached, &linking, &lines, None))
 }
 
 /// `dump`: the dump of a program from its optimized MIR, by section 8.5 of `SPEC-step-5.md`. `main` is found on the
@@ -187,7 +203,7 @@ fn render(
         errors.push(line.clone());
     }
     // The reached statics, in address order.
-    match statics::lay_out(units, &distinct, table, extra.is_some()) {
+    match statics::lay_out(units, &distinct, table, extra.map(|it| it.drops.as_slice())) {
         Ok(laid_out) => {
             for (name, id) in &laid_out.order {
                 let Some(&(address, size)) = laid_out.addresses.get(id) else {
@@ -221,8 +237,9 @@ fn render(
                     out.push_str(&format!("page runtime: fn {number} {}\n", it.name));
                 }
             }
-            // A kept module (`kept.rt`): its two functions, by the numbers after the last instance's, the record,
-            // and the listing that the stamp is taken over.
+            // A kept module (`kept.rt`): its two functions, by the numbers after the last instance's, the kept
+            // runtime's four, the data segment, each kept static in the order of the slots, and the names that it
+            // drops.
             if let Some(extra) = extra {
                 match kept::parts(&laid_out, extra) {
                     Ok(parts) => {
@@ -232,17 +249,39 @@ fn render(
                             extra.guard - first,
                             extra.start - first
                         ));
-                        out.push_str(&format!(
-                            "kept: the record at {}, {} bytes, with the stamp {:016x}\n",
-                            kept::KEPT_BASE,
-                            kept::RECORD_SIZE,
-                            parts.stamp
-                        ));
-                        out.push_str(&format!("kept: a data segment of {} bytes\n", parts.segment.len()));
-                        if let Some(area) = &laid_out.kept {
-                            for line in area.listing.lines() {
-                                out.push_str(&format!("kept: {line}\n"));
+                        for (index, (name, _)) in program::KEPT_FUNCTIONS.iter().enumerate() {
+                            if let Some(number) = extra.runtime.get(index) {
+                                out.push_str(&format!("kept: fn {} is the kept runtime's {name}\n", number - first));
                             }
+                        }
+                        out.push_str(&format!("kept: a data segment of {} bytes\n", parts.segment.len()));
+                        let items = laid_out.kept.iter().flat_map(|it| it.items.iter());
+                        for (number, item) in items.enumerate() {
+                            let kind = if item.thread { "thread local" } else { "static" };
+                            let mut line = format!(
+                                "kept: {kind} {}, {} bytes, aligned to {}, slot {number} at {}",
+                                item.name,
+                                item.size,
+                                item.align,
+                                kept::slot(number)
+                            );
+                            if kept::of_library(&item.name) {
+                                line.push_str(", of the library");
+                            }
+                            if item.checked {
+                                line.push_str(&format!(", has to start as {:016x}", kept::start_hash(&item.image)));
+                            }
+                            if !item.thread {
+                                let mut hex = Vec::new();
+                                for byte in &item.image {
+                                    hex.push(format!("{byte:02x}"));
+                                }
+                                line.push_str(&format!(": {}", hex.join(" ")));
+                            }
+                            out.push_str(&format!("{line}\n"));
+                        }
+                        for name in &extra.drops {
+                            out.push_str(&format!("kept: drops {name}\n"));
                         }
                     }
                     Err(line) => {

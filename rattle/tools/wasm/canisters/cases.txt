@@ -461,10 +461,11 @@ status kh module kept
 query kh get - reply 0000000000000000
 query kh hooks - reply 000100
 
-# The kept modules, which the tool builds with `--kept` (step 2 of the upgrades): counter_kept and journal_heap_kept
-# are counter and journal_heap built that way, and keeper_one to keeper_four are four versions of one crate. An
-# upgrade to a kept module with `keep` finds the memory of the module before: the statics and the heap are as they
-# were, and only the constants are the new module's.
+# The kept modules, which the tool builds with `--kept` (steps 2 and 3 of the upgrades): counter_kept, hello_kept and
+# journal_heap_kept are counter, hello and journal_heap built that way, and keeper_one to keeper_seven, keeper_idle and
+# keeper_drops are versions of one crate, as rooms_one to rooms_three, rooms_half and rooms_strict are of another. An
+# upgrade to a kept module with `keep` finds the memory of the module before: each kept static is found by its name,
+# the heap is as it was, and only the constants are the new module's.
 install kc counter_kept 0a00000000000000
 update kc inc - reply 0b00000000000000
 # The same module again. It has the section, so the system wants the word.
@@ -500,9 +501,10 @@ query kj len - reply aa86010000000000
 update kj clear - reply 0000000000000000
 update kj fill 0a00000000000000 reply 0a00000000000000
 query kj sum - reply 2d00000000000000
-# Another kept module's statics are not this memory's: the start function compares the stamp, and traps.
-upgrade kj counter_kept - keep refused kept: the memory's statics are not this module's
-upgrade kj keeper_one - keep refused kept: the memory's statics are not this module's
+# Another canister's kept module doesn't have this memory's statics: the start function names the first that the
+# module neither has nor drops, and traps. The library's statics are not named: they stay for a module that has them.
+upgrade kj counter_kept - keep refused kept: the memory has a static that this module neither has nor drops: journal_heap::LOG
+upgrade kj keeper_one - keep refused kept: the memory has a static that this module neither has nor drops: journal_heap::LOG
 upgrade kj journal_heap - keep refused Invalid upgrade option
 query kj sum - reply 2d00000000000000
 # keeper: a counter that canister_init sets to 10, a count of the runs of its own canister_post_upgrade, which the
@@ -533,54 +535,249 @@ query ke first - reply 000102030405060708090a0b0c0d0e0f
 query ke total - reply e673010000000000
 update ke fill a086010000000000 reply c089010000000000
 query ke total - reply 1125c00000000000
-# Version three has one more static, so the memory is not its own: refused, and version two goes on. Version four
-# has the statics of version two at the same places, and one of them starts with another value: refused too.
-upgrade ke keeper_three - keep refused kept: the memory's statics are not this module's
-upgrade ke keeper_four - keep refused kept: the memory's statics are not this module's
-status ke module keeper_two
+# Version three has one more static, `EXTRA`: it gets room in the kept area and its first value, and the others stay.
+upgrade ke keeper_three - keep
+status ke module keeper_three
+query ke version - reply 7468726565
 query ke get - reply 0d00000000000000
-# Back to version one, whose constants are shorter.
-upgrade ke keeper_one - keep
-query ke version - reply 6f6e65
-query ke motto - reply 6b65657073
 query ke upgrades - reply 0300000000000000
-query ke len - reply c089010000000000
-update ke inc - reply 0e00000000000000
-upgrade ke keeper_one - replace refused kept: an upgrade to this module has to keep the memory of a kept module
-upgrade ke keeper_one - refused Missing upgrade option
-query ke upgrades - reply 0300000000000000
-# kept_peek, written by hand, takes the memory over and shows it: the record starts with `ratlkept` and the format's
-# number, 1, and behind version one's module area nothing of version two's longer one is left.
-upgrade ke kept_peek - keep
-query ke record - reply 7261746c6b6570740100000000000000
-query ke tail - reply 0000000000000000
-# `flip` changes one bit of a word of the record, and the start function refuses the memory for each word: the
-# mark, the format's number, the stamp, and a length of the module area that is longer than the area.
-update ke flip 0000200000000000 reply -
-upgrade ke keeper_one - keep refused kept: the memory has no record and is not new
-update ke flip 0000200000000000 reply -
-update ke flip 0800200000000000 reply -
-upgrade ke keeper_one - keep refused kept: the memory's record has another format than this module's
-update ke flip 0800200000000000 reply -
-update ke flip 1000200000000000 reply -
-upgrade ke keeper_one - keep refused kept: the memory's statics are not this module's
-update ke flip 1000200000000000 reply -
-update ke flip 1b00200000000000 reply -
-upgrade ke keeper_one - keep refused kept: the memory's record has another format than this module's
-update ke flip 1b00200000000000 reply -
-query ke record - reply 7261746c6b6570740100000000000000
-# With every bit back, the memory is version two's again, with all that the canister had.
-upgrade ke keeper_two - keep
-query ke upgrades - reply 0400000000000000
-query ke get - reply 0e00000000000000
-query ke len - reply c089010000000000
 query ke total - reply 1125c00000000000
+update ke extra - reply 0100000000000000
+update ke extra - reply 0200000000000000
+# Version two doesn't have `EXTRA`. A static of the memory that the module doesn't name is state that would be lost
+# without a word: refused, with the static's name. keeper_drops is version two with that word, `--drop keeper::EXTRA`.
+upgrade ke keeper_two - keep refused kept: the memory has a static that this module neither has nor drops: keeper::EXTRA
+status ke module keeper_three
+update ke extra - reply 0300000000000000
+upgrade ke keeper_drops - keep
+status ke module keeper_drops
+query ke version - reply 74776f
+query ke get - reply 0d00000000000000
+query ke upgrades - reply 0400000000000000
+# A name to drop that the memory doesn't have is nothing to do: the same module again.
+upgrade ke keeper_drops - keep
+# Version three again: `EXTRA` was dropped, so it is new, and starts with its first value.
+upgrade ke keeper_three - keep
+update ke extra - reply 0100000000000000
+# In version five `EXTRA` has 4 bytes, not 8. The memory's `EXTRA` is not that static: refused, with its name. After
+# a module that drops it, version five gets its own, and then version three is the one that doesn't fit.
+upgrade ke keeper_five - keep refused kept: a static of the memory has another size or alignment in this module: keeper::EXTRA
+upgrade ke keeper_drops - keep
+upgrade ke keeper_five - keep
+query ke version - reply 66697665
+update ke extra - reply 0100000000000000
+upgrade ke keeper_three - keep refused kept: a static of the memory has another size or alignment in this module: keeper::EXTRA
+upgrade ke keeper_drops - keep
+# In version four `UPGRADES` starts at 100. Its type holds a cell: the memory's value stays, and counts on.
+upgrade ke keeper_four - keep
+query ke version - reply 666f7572
+query ke upgrades - reply 0a00000000000000
+# The idle version names the canister's three statics and reaches no function of the heap, so none of the heap's
+# statics, thread locals or the page runtime's pool. Those are the library's, and stay: after two idle modules,
+# version two finds the heap and the log as they were, and the heap goes on.
+upgrade ke keeper_idle - keep
+query ke version - reply 69646c65
+query ke len - reply c089010000000000
+query ke first - reply 000102030405060708090a0b0c0d0e0f
+upgrade ke keeper_idle - keep
+update ke inc - reply 0e00000000000000
+upgrade ke keeper_two - keep
+query ke upgrades - reply 0d00000000000000
+query ke total - reply 1125c00000000000
+update ke fill a086010000000000 reply 6010030000000000
+update ke clear - reply 0000000000000000
+update ke fill 2003000000000000 reply 2003000000000000
+query ke total - reply e673010000000000
+# Version six adds `MARK`, whose type holds a raw pointer and no cell: `mark` replies its number, 7, twice, plus 1 for
+# the null pointer. The tool can't tell whether the program writes such a static, so its bytes are kept, and a
+# module in which it starts with other bytes is refused: version seven, where the number is 8.
+upgrade ke keeper_six - keep
+query ke mark - reply 0f00000000000000
+upgrade ke keeper_seven - keep refused kept: a static of the memory starts with another value in this module: keeper::MARK
+status ke module keeper_six
+upgrade ke keeper_six - keep
+query ke mark - reply 0f00000000000000
+query ke upgrades - reply 0f00000000000000
+upgrade ke keeper_six - replace refused kept: an upgrade to this module has to keep the memory of a kept module
+upgrade ke keeper_six - refused Missing upgrade option
+query ke upgrades - reply 0f00000000000000
+# kept_peek, written by hand, takes the memory over and shows it: the record starts with `ratlkept` and the format's
+# number, 2, and behind the module area of the module before nothing of a longer one is left.
+upgrade ke kept_peek - keep
+query ke record - reply 7261746c6b6570740200000000000000
+query ke tail - reply 0000000000000000
+# `flip` changes one bit of a word of the record's head, and `poke` writes a word. The start function refuses the
+# memory for the mark, for the format's number, which was 1 in step 2, and for a length of the module area that is
+# longer than the area.
+update ke flip 0000200000000000 reply -
+upgrade ke keeper_six - keep refused kept: the memory has no record and is not new
+update ke flip 0000200000000000 reply -
+update ke flip 0800200000000000 reply -
+upgrade ke keeper_six - keep refused kept: the memory's record has another format than this module's
+update ke flip 0800200000000000 reply -
+update ke poke 08002000000000000100000000000000 reply -
+upgrade ke keeper_six - keep refused kept: the memory's record has another format than this module's
+update ke poke 08002000000000000200000000000000 reply -
+update ke flip 1b00200000000000 reply -
+upgrade ke keeper_six - keep refused kept: the memory's record has another format than this module's
+update ke flip 1b00200000000000 reply -
+# The head's third word is the address of the first entry, which follows the head. With one bit changed it is no
+# multiple of 8, and the kept runtime refuses the record.
+query ke peek 1000200000000000 reply 2000200000000000
+update ke flip 1000200000000000 reply -
+upgrade ke keeper_six - keep refused kept: the memory's record is damaged
+update ke flip 1000200000000000 reply -
+query ke record - reply 7261746c6b6570740200000000000000
+# With every word back, the memory is version six's again, with all that the canister had.
+upgrade ke keeper_six - keep
+query ke upgrades - reply 1000000000000000
+query ke get - reply 0e00000000000000
+query ke mark - reply 0f00000000000000
+query ke len - reply 2003000000000000
+query ke total - reply e673010000000000
 update ke clear - reply 0000000000000000
 update ke fill 1000000000000000 reply 1000000000000000
 query ke total - reply 7800000000000000
+# From version one to version three without version two between them, and version seven on a new memory, where
+# `MARK` starts with its own number: then version six is the one that is refused.
+install k3 keeper_one -
+update k3 inc - reply 0b00000000000000
+update k3 fill 2003000000000000 reply 2003000000000000
+upgrade k3 keeper_three - keep
+query k3 get - reply 0b00000000000000
+query k3 total - reply e673010000000000
+update k3 extra - reply 0100000000000000
+install k7 keeper_seven -
+query k7 mark - reply 1100000000000000
+upgrade k7 keeper_six - keep refused kept: a static of the memory starts with another value in this module: keeper::MARK
+upgrade k7 keeper_seven - keep
+query k7 mark - reply 1100000000000000
+# rooms: three statics that take most of the kept area. `fill` writes each, and `ends` replies bytes of the two
+# large ones: 255, 255, 0 of `A_BIG` and 204 of `C_BIG`.
+install kr rooms_one -
+update kr fill - reply -
+query kr b - reply 0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f40
+query kr ends - reply ffff00cc
+# Version two drops the two large statics and adds `D_WIDE`, which fits neither the room before `B_MID` nor the
+# room after it: the kept runtime moves no static, and refuses. The trap takes the drops back with it.
+upgrade kr rooms_two - keep refused kept: the kept area has no room for the static rooms::D_WIDE
+status kr module rooms_one
+query kr ends - reply ffff00cc
+# Version three has `D_FIT` in their place. Its module that drops neither is refused with the first of the two, by
+# its address, and the one that drops only `A_BIG` with the other.
+upgrade kr rooms_strict - keep refused kept: the memory has a static that this module neither has nor drops: rooms::A_BIG
+upgrade kr rooms_half - keep refused kept: the memory has a static that this module neither has nor drops: rooms::C_BIG
+query kr ends - reply ffff00cc
+# The one that drops both gives `D_FIT` the room that `A_BIG` had. `d` replies its first number, the sum of the 1000
+# bytes after it, which are zeros in no data segment and were 255 in `A_BIG`, and its last number.
+upgrade kr rooms_three - keep
+query kr version - reply 7468726565
+query kr b - reply 0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f40
+query kr d - reply 110000000000000000000000000000002200000000000000
+upgrade kr rooms_one - keep refused kept: the memory has a static that this module neither has nor drops: rooms::D_FIT
+# kept_peek shows where `D_FIT` is: the first entry is its own, with the name `rooms::D_FIT`, 1024 bytes at the place
+# that `A_BIG` had, and the next entry is still that of `B_MID`. The first room that fits is taken, though the room
+# after `B_MID` is larger.
+upgrade kr kept_peek - keep
+query kr peek 1000200000000000 reply 2000200000000000
+query kr peek 2000200000000000 reply 10bc2d0000000000
+query kr peek 3000200000000000 reply 7000200000000000
+query kr peek 3800200000000000 reply 0004000000000000
+query kr peek 5800200000000000 reply 0c00000000000000
+query kr peek 6000200000000000 reply 726f6f6d733a3a44
+query kr peek 50bc2d0000000000 reply 726f6f6d733a3a42
+query kr peek 10bc2d0000000000 reply 0000000000000000
+upgrade kr rooms_three - keep
+# The memory has nothing left that the other two modules of version three would have to drop.
+upgrade kr rooms_strict - keep
+upgrade kr rooms_half - keep
+query kr d - reply 110000000000000000000000000000002200000000000000
+query kr b - reply 0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f40
+# In a new memory `D_WIDE` has room.
+install kw rooms_two -
+update kw wide - reply 01
+query kw b - reply 00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+upgrade kw rooms_two - keep
+update kw wide - reply 01
+upgrade kw rooms_three - keep refused kept: the memory has a static that this module neither has nor drops: rooms::D_WIDE
+# The record's entries, in the memory of rooms_one, which is the same on both paths: kept_peek shows the first, that
+# of `A_BIG`, and changes one word of it at a time. Its words are the next entry's address, a mark, the static's
+# address, its size, its alignment, its flags, the hash of its first bytes, and the length of its name, which
+# follows. The kept runtime checks the entries before it uses them.
+install kd rooms_one -
+update kd fill - reply -
+upgrade kd kept_peek - keep
+query kd record - reply 7261746c6b6570740200000000000000
+query kd peek 1000200000000000 reply 2000200000000000
+query kd peek 2000200000000000 reply 10bc2d0000000000
+query kd peek 3000200000000000 reply 6c00200000000000
+query kd peek 3800200000000000 reply a4bb0d0000000000
+query kd peek 4000200000000000 reply 0400000000000000
+query kd peek 4800200000000000 reply 0000000000000000
+query kd peek 5800200000000000 reply 0c00000000000000
+query kd peek 6000200000000000 reply 726f6f6d733a3a41
+# A first entry before the end of the head, one without the room of an entry before the end of the kept area, and
+# one beyond the area.
+update kd poke 10002000000000001800200000000000 reply -
+upgrade kd rooms_one - keep refused kept: the memory's record is damaged
+update kd poke 1000200000000000c8ff3f0000000000 reply -
+upgrade kd rooms_one - keep refused kept: the memory's record is damaged
+update kd poke 10002000000000000800400000000000 reply -
+upgrade kd rooms_one - keep refused kept: the memory's record is damaged
+update kd poke 10002000000000002000200000000000 reply -
+# A next entry that is not after this entry's block: the entry itself.
+update kd poke 20002000000000002000200000000000 reply -
+upgrade kd rooms_one - keep refused kept: the memory's record is damaged
+update kd poke 200020000000000010bc2d0000000000 reply -
+# A name that is longer than the area, and one after which the static's address is not the next place.
+update kd poke 58002000000000000000200000000000 reply -
+upgrade kd rooms_one - keep refused kept: the memory's record is damaged
+update kd poke 58002000000000000d00000000000000 reply -
+upgrade kd rooms_one - keep refused kept: the memory's record is damaged
+update kd poke 58002000000000000c00000000000000 reply -
+# An alignment that is 0, and one that is no power of two. With 2 the entry is sound, and not this module's static.
+update kd poke 40002000000000000000000000000000 reply -
+upgrade kd rooms_one - keep refused kept: the memory's record is damaged
+update kd poke 40002000000000000300000000000000 reply -
+upgrade kd rooms_one - keep refused kept: the memory's record is damaged
+update kd poke 40002000000000000200000000000000 reply -
+upgrade kd rooms_one - keep refused kept: a static of the memory has another size or alignment in this module: rooms::A_BIG
+update kd poke 40002000000000000400000000000000 reply -
+# Another address of the static.
+update kd poke 30002000000000007000200000000000 reply -
+upgrade kd rooms_one - keep refused kept: the memory's record is damaged
+update kd poke 30002000000000006c00200000000000 reply -
+# A size beyond the kept area, and one that reaches the next entry. With 4 bytes fewer the entry is sound, and not
+# this module's static.
+update kd poke 38002000000000000000400000000000 reply -
+upgrade kd rooms_one - keep refused kept: the memory's record is damaged
+update kd poke 3800200000000000b4bb0d0000000000 reply -
+upgrade kd rooms_one - keep refused kept: the memory's record is damaged
+update kd poke 3800200000000000a0bb0d0000000000 reply -
+upgrade kd rooms_one - keep refused kept: a static of the memory has another size or alignment in this module: rooms::A_BIG
+update kd poke 3800200000000000a4bb0d0000000000 reply -
+# With every word back, the memory is that of rooms_one again.
+upgrade kd rooms_one - keep
+query kd ends - reply ffff00cc
+query kd b - reply 0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f40
+# A kept module without a kept static: its record has no entry, and the head's third word is 0. counter_kept after
+# it adds the first entry, and then hello_kept is a module that doesn't name a static of the memory.
+install kn hello_kept -
+query kn greet - reply 68656c6c6f
+upgrade kn hello_kept - keep
+query kn greet - reply 68656c6c6f
+upgrade kn kept_peek - keep
+query kn record - reply 7261746c6b6570740200000000000000
+query kn peek 1000200000000000 reply 0000000000000000
+upgrade kn counter_kept - keep
+query kn get - reply 0000000000000000
+update kn inc - reply 0100000000000000
+upgrade kn hello_kept - keep refused kept: the memory has a static that this module neither has nor drops: counter::COUNT
+status kn module counter_kept
+query kn get - reply 0100000000000000
 # A memory without a record. kept_peek's own is zeros and has the first size of a kept module's, so the start function
-# takes it for new, and the guard refuses the upgrade. With one bit set in any word where the record goes, or with one
-# page more, the start function refuses it.
+# takes it for new, and the guard refuses the upgrade. With one bit set in any word where the record's head goes, or
+# with one page more, the start function refuses it.
 install kp kept_peek -
 upgrade kp keeper_one - keep refused kept: an upgrade to this module has to keep the memory of a kept module
 update kp flip 0800200000000000 reply -

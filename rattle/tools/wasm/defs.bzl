@@ -10,14 +10,33 @@ def _crate_name(program):
     return program.label.name.partition(".")[0]
 
 def _with_runtime(ctx, crate):
-    """The crate's MIR files, then those of the page runtime that are not among them (`BRIEF-step-7.md` 4.5)."""
+    """The crate's MIR files, then those of the page runtime that are not among them (`BRIEF-step-7.md` 4.5), and
+    for a kept module those of the kept runtime."""
     mir = crate[CrateInfo].mir.to_list()
     if not getattr(ctx.attr, "with_runtime", True):
         return mir
-    there = {file.path: True for file in mir}
-    return mir + [file for file in ctx.attr._runtime[CrateInfo].mir.to_list() if file.path not in there]
+    runtimes = [ctx.attr._runtime]
+    if getattr(ctx.attr, "kept", False):
+        runtimes.append(ctx.attr._kept_runtime)
+    for runtime in runtimes:
+        there = {file.path: True for file in mir}
+        mir = mir + [file for file in runtime[CrateInfo].mir.to_list() if file.path not in there]
+    return mir
+
+def _kept_words(ctx):
+    """The words that ask for a kept module, with the names that it drops, or none."""
+    if not ctx.attr.kept:
+        if ctx.attr.drops:
+            fail("drops needs kept = True")
+        return []
+    words = ["--kept"]
+    for name in ctx.attr.drops:
+        words.extend(["--drop", name])
+    return words
 
 _RUNTIME = attr.label(default = "//tools/wasm/runtime:wasm_runtime", providers = [CrateInfo])
+_KEPT_RUNTIME = attr.label(default = "//tools/wasm/runtime:wasm_kept", providers = [CrateInfo])
+_DROPS = attr.string_list(doc = "The statics that a kept module drops, each by its name: `--drop NAME`.")
 
 def _wasm_module_impl(ctx):
     mir = _with_runtime(ctx, ctx.attr.program)
@@ -56,8 +75,7 @@ def _canister_module_impl(ctx):
     out = ctx.actions.declare_file(ctx.label.name + ".wasm")
     arguments = ctx.actions.args()
     arguments.add("canister" if ctx.attr.optimized else "canister-plain")
-    if ctx.attr.kept:
-        arguments.add("--kept")
+    arguments.add_all(_kept_words(ctx))
     arguments.add(out)
     arguments.add_all(mir)
     ctx.actions.run(
@@ -75,6 +93,7 @@ canister_module = rule(
     implementation = _canister_module_impl,
     attrs = {
         "canister": attr.label(providers = [CrateInfo], mandatory = True),
+        "drops": _DROPS,
         "kept": attr.bool(
             default = False,
             doc = "Whether the module keeps its memory across an upgrade, `--kept`.",
@@ -83,6 +102,7 @@ canister_module = rule(
             default = True,
             doc = "Whether the tool runs the compiler's MIR optimizer first, `canister`, or not, `canister-plain`.",
         ),
+        "_kept_runtime": _KEPT_RUNTIME,
         "_runtime": _RUNTIME,
         "_tool": attr.label(default = "//tools/wasm:mir_to_wasm", executable = True, cfg = "exec"),
     },
@@ -126,20 +146,22 @@ def wasm_refusal_test(name, program, error, **kwargs):
 def _canister_refusal_test_impl(ctx):
     mir = _with_runtime(ctx, ctx.attr.canister)
     command = "canister" if ctx.attr.optimized else "canister-plain"
-    words = [command] + (["--kept"] if ctx.attr.kept else []) + ["$TEST_TMPDIR/out.wasm"]
+    words = [command] + _kept_words(ctx) + ["$TEST_TMPDIR/out.wasm"]
     return _refusal_script(ctx, mir, words)
 
 _canister_refusal_test = rule(
     implementation = _canister_refusal_test_impl,
     attrs = {
         "canister": attr.label(providers = [CrateInfo], mandatory = True),
+        "drops": _DROPS,
         "error": attr.string(doc = "Text that the tool's errors have to contain.", mandatory = True),
         "kept": attr.bool(default = False, doc = "Whether the command has `--kept`."),
         "optimized": attr.bool(default = True, doc = "Whether the command is `canister` or `canister-plain`."),
         "with_runtime": attr.bool(
             default = True,
-            doc = "Whether the page runtime's MIR files follow the crate's. Only the tests of a canister without it leave them out.",
+            doc = "Whether the MIR files of the page runtime, and with `kept` of the kept runtime, follow the crate's. Only the tests of a canister without them leave them out.",
         ),
+        "_kept_runtime": _KEPT_RUNTIME,
         "_runtime": _RUNTIME,
         "_tool": attr.label(default = "//tools/wasm:mir_to_wasm", executable = True, cfg = "target"),
     },
@@ -148,7 +170,8 @@ _canister_refusal_test = rule(
 
 def canister_refusal_test(name, canister, error, **kwargs):
     """Checks that `mir_to_wasm canister`, or `canister-plain` with `optimized = False`, refuses the crate, writes
-    nothing, and says `error` as one whole line. With `kept = True` the command has `--kept`."""
+    nothing, and says `error` as one whole line. With `kept = True` the command has `--kept`, and `--drop` for each
+    name in `drops`."""
     _canister_refusal_test(name = name, canister = canister, error = error, **dict({"size": "small"}, **kwargs))
 
 def _crate_mir_impl(ctx):

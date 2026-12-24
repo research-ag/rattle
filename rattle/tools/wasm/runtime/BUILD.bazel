@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 # The page runtime of step 7: what `MapPages` and `UnmapPages` are in a Wasm module (`BRIEF-step-7.md` section 3).
+# And the kept runtime, which a kept module's start function calls (`NOTES-upgrades-step-3.md`).
 
 load("//bazel:rules.bzl", "rattle_library")
 
@@ -13,5 +14,14 @@ rattle_library(
     const_eval = True,
     proved = False,
     root = "pages.rt",
+    rust_deps = [],
+)
+
+rattle_library(
+    name = "wasm_kept",
+    srcs = ["kept.rt"],
+    const_eval = True,
+    proved = False,
+    root = "kept.rt",
     rust_deps = [],
 )
