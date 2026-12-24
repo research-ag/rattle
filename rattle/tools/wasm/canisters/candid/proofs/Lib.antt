@@ -122,7 +122,7 @@ from Rattle.candid.specs use Fills, Filled, hash_of
 from Rattle.candid.crate.proofs.Header use args-extend, args-snoc, args-unfold
 from Rattle.candid.crate.needs use impl-Decoder-new-returns-in_err-header-clause-reads-goal, impl-Decoder-new-returns-clause-reads-goal
 from Rattle.candid.crate.proofs.Header use types-ext
-from Rattle.candid.crate.needs use impl-Decoder-header-returns-then-not-eq-clause-reads-goal, impl-Decoder-header-returns-in_err-count-clause-reads-goal, impl-Decoder-header-returns-then-count-left-clause-reads-goal, impl-Decoder-header-loop-k-init-goal, impl-Decoder-header-returns-in_err-opcode-clause-reads-goal, impl-Decoder-header-returns-in_err-type_ref-clause-reads-goal, impl-Decoder-header-returns-in_err-type_ref-2-clause-reads-goal, impl-Decoder-header-returns-in_err-first-clause-reads-goal, impl-Decoder-header-returns-in_err-first-2-clause-reads-goal, impl-Decoder-header-returns-then-opcode-eq-clause-reads-goal, impl-Decoder-header-returns-else-opcode-eq-clause-reads-goal, impl-Decoder-header-loop-k-preserved-goal, impl-Decoder-header-returns-in_err-arguments-clause-reads-goal, impl-Decoder-header-returns-then-arguments-left-clause-reads-goal, impl-Decoder-header-loop-k-2-init-goal, impl-Decoder-header-returns-in_err-ty-clause-reads-goal, impl-Decoder-header-loop-k-2-preserved-goal, impl-Decoder-header-returns-clause-reads-goal
+from Rattle.candid.crate.needs use impl-Decoder-header-returns-then-not-eq-clause-reads-goal, impl-Decoder-header-returns-in_err-count-clause-reads-goal, impl-Decoder-header-returns-then-count-left-clause-reads-goal, impl-Decoder-header-loop-k-init-goal, impl-Decoder-header-returns-in_err-opcode-clause-reads-goal, impl-Decoder-header-returns-in_err-type_ref-clause-reads-goal, impl-Decoder-header-returns-in_err-type_ref-2-clause-reads-goal, impl-Decoder-header-returns-in_err-first-clause-reads-goal, impl-Decoder-header-returns-in_err-first-2-clause-reads-goal, impl-Decoder-header-returns-in_err-foreign-clause-reads-goal, impl-Decoder-header-returns-in_err-functions-clause-reads-goal, impl-Decoder-header-loop-k-preserved-goal, impl-Decoder-header-returns-in_err-arguments-clause-reads-goal, impl-Decoder-header-returns-then-arguments-left-clause-reads-goal, impl-Decoder-header-loop-k-2-init-goal, impl-Decoder-header-returns-in_err-ty-clause-reads-goal, impl-Decoder-header-loop-k-2-preserved-goal, impl-Decoder-header-returns-clause-reads-goal
 from Rattle.candid.crate.proofs.Header use codes-length, counts-take-le, counts-take-suc, entries-length, four, get_or-drop,
     header-split, opcode-cases, opcode-fits, opcode-opt, opcode-record, opcode-variant, opcode-vec, opcode_of, reassoc5,
     tail-split, entry-opcode
@@ -524,7 +524,8 @@ impl-Types-shape-returns known =
               inl c ↦ grind (way.in-At.is, way.get.ensures.value, way.deref.ensures.value, way.value-is, w.in-Some.is, w.value-is, c.in-Opt.is, c.value-is)
             | inr (inl c) ↦ grind (way.in-At.is, way.get.ensures.value, way.deref.ensures.value, way.value-is, w.in-Some.is, w.value-is, c.in-Vec.is, c.value-is)
             | inr (inr (inl c)) ↦ grind (way.in-At.is, way.get.ensures.value, way.deref.ensures.value, way.value-is, w.in-Some.is, w.value-is, c.in-Record.is, c.value-is)
-            | inr (inr (inr c)) ↦ grind (way.in-At.is, way.get.ensures.value, way.deref.ensures.value, way.value-is, w.in-Some.is, w.value-is, c.in-Variant.is, c.value-is)
+            | inr (inr (inr (inl c))) ↦ grind (way.in-At.is, way.get.ensures.value, way.deref.ensures.value, way.value-is, w.in-Some.is, w.value-is, c.in-Variant.is, c.value-is)
+            | inr (inr (inr (inr c))) ↦ grind (way.in-At.is, way.get.ensures.value, way.deref.ensures.value, way.value-is, w.in-Some.is, w.value-is, c.in-Foreign.is, c.value-is)
             ]
         | inr w ↦
             let past : length known.args.self.now.entries ≤ way.in-At.field-0 =
@@ -842,7 +843,8 @@ put_value-returns-clause-writes known bs cost h =
             ]
         | inr (inr (inl x)) ↦ absurd (grind (m, x.in-Opt.is, x.in_default-25.is))
         | inr (inr (inr (inl x))) ↦ absurd (grind (m, x.in-Record.is, x.in_default-26.is))
-        | inr (inr (inr (inr x))) ↦ absurd (grind (m, x.in-Variant.is))
+        | inr (inr (inr (inr (inl x)))) ↦ absurd (grind (m, x.in-Variant.is))
+        | inr (inr (inr (inr (inr x)))) ↦ absurd (grind (m, x.in-Foreign.is))
         ]
     ]
 
@@ -2194,8 +2196,12 @@ impl-Decoder-decode-returns-clause-reads known vs n bs rest cost hw hi wf he hd 
                omega (sk.5, sp.1, c2), omega (sk.5, sp.1),
                grows-node vals.old vals.new Value.Reserved ad.1 ad.2 ad.3)
           ]
-        | inr w ↦ elim w.match-wire_shape.branch [
-              inr u ↦ absurd (grind (wsw, way.in-Primitive.is, u.in_default-wire_shape.is))
+        | inr w ↦ elim w.after-match-wire_shape.branch [
+              inr (inl u) ↦ absurd (grind (wsw, way.in-Primitive.is, u.in-Foreign.is))
+            | inr (inr u) ↦ elim u.match-wire_shape.branch [
+                  inl f ↦ absurd (grind (wsw, way.in-Primitive.is, f.in-Foreign.is))
+                | inr f ↦ absurd (grind (wsw, way.in-Primitive.is, f.in_default-wire_shape-2.is))
+                ]
             | inl u ↦ elim ec.4 [
                   inr (inl p) ↦ absurd (grind (p.2, wsh, way.in-Primitive.is))
                 | inr (inr (inl p)) ↦ absurd (grind (p.1, wsh, way.in-Primitive.is))
@@ -2275,7 +2281,7 @@ impl-Decoder-decode-returns-clause-reads known vs n bs rest cost hw hi wf he hd 
          omega (dopt.7, sp.1), omega (dopt.8, sp.1),
          dopt.9)
     | inr (inr (inl way)) ↦ elim way.match-wire_shape-in-Vec.branch [
-          inr w ↦ absurd (grind (wsw, way.in-Vec.is, w.in_default-wire_shape-2.is))
+          inr w ↦ absurd (grind (wsw, way.in-Vec.is, w.in_default-wire_shape-3.is))
         | inl w ↦ elim ec.4 [
               inl p ↦ absurd (grind (p.2, wsh, way.in-Vec.is))
             | inr (inr (inl p)) ↦ absurd (grind (p.1, wsh, way.in-Vec.is))
@@ -2341,7 +2347,7 @@ impl-Decoder-decode-returns-clause-reads known vs n bs rest cost hw hi wf he hd 
             ]
         ]
     | inr (inr (inr (inl way))) ↦ elim way.match-wire_shape-in-Record.branch [
-          inr w ↦ absurd (grind (wsw, way.in-Record.is, w.in_default-wire_shape-3.is))
+          inr w ↦ absurd (grind (wsw, way.in-Record.is, w.in_default-wire_shape-4.is))
         | inl w ↦
             let f0 = way.in-Record.field-0 in
             let c0 = way.in-Record.field-1 in
@@ -2384,7 +2390,7 @@ impl-Decoder-decode-returns-clause-reads known vs n bs rest cost hw hi wf he hd 
              omega (ap (λ x. x.budget) self, iv2.6, ck0), omega (ap (λ x. x.budget) self, iv2.7),
              grows-trans known.args.values.old V3 Vn iv3.1 g3)
         ]
-    | inr (inr (inr (inr way))) ↦ elim ec.4 [
+    | inr (inr (inr (inr (inl way)))) ↦ elim ec.4 [
         inl p ↦ absurd (grind (p.2, wsh, way.in-Variant.is))
       | inr (inl p) ↦ absurd (grind (p.2, wsh, way.in-Variant.is))
       | inr (inr (inl p)) ↦ absurd (grind (p.1, wsh, way.in-Variant.is))
@@ -2453,17 +2459,30 @@ impl-Decoder-decode-returns-clause-reads known vs n bs rest cost hw hi wf he hd 
                  grows-trans known.args.values.old V3 Vn dr.9 g3)
             | inr x ↦ absurd (grind (fd, x.in-None-find-2.is))
             ]
-        | inr w ↦ elim w.in_default-wire_shape-4.is [
+        | inr w ↦ elim w.in_default-wire_shape-5.is [
             inl q ↦ absurd (grind (q.is, wsw, way.in-Variant.is))
           | inr (inl q) ↦ absurd (grind (q.is, wsw, way.in-Variant.is))
           | inr (inr (inl q)) ↦ absurd (grind (q.is, wsw, way.in-Variant.is))
-          | inr (inr (inr q)) ↦ absurd (grind (q.is, wsw, way.in-Variant.is))
+          | inr (inr (inr (inl q))) ↦ absurd (grind (q.is, wsw, way.in-Variant.is))
+          | inr (inr (inr (inr q))) ↦ absurd (grind (q.is, wsw, way.in-Variant.is))
           ]
         ]
       | inr (inr (inr (inr (inr (inr (inr (inl p))))))) ↦ absurd (grind (p.2, wsh, way.in-Variant.is))
       | inr (inr (inr (inr (inr (inr (inr (inr (inl p)))))))) ↦ absurd (grind (p.3, wsh, way.in-Variant.is))
       | inr (inr (inr (inr (inr (inr (inr (inr (inr p)))))))) ↦ absurd (grind (p.1, wsh, way.in-Variant.is))
       ]
+    | inr (inr (inr (inr (inr way)))) ↦ absurd (elim ec.4 [
+          inl p ↦ grind (p.2, wsh, way.in-Foreign-want_shape.is)
+        | inr (inl p) ↦ grind (p.2, wsh, way.in-Foreign-want_shape.is)
+        | inr (inr (inl p)) ↦ grind (p.1, wsh, way.in-Foreign-want_shape.is)
+        | inr (inr (inr (inl p))) ↦ grind (p.2, wsh, way.in-Foreign-want_shape.is)
+        | inr (inr (inr (inr (inl p)))) ↦ grind (p.4, wsh, way.in-Foreign-want_shape.is)
+        | inr (inr (inr (inr (inr (inl p))))) ↦ grind (p.2, wsh, way.in-Foreign-want_shape.is)
+        | inr (inr (inr (inr (inr (inr (inl p)))))) ↦ grind (p.4, wsh, way.in-Foreign-want_shape.is)
+        | inr (inr (inr (inr (inr (inr (inr (inl p))))))) ↦ grind (p.2, wsh, way.in-Foreign-want_shape.is)
+        | inr (inr (inr (inr (inr (inr (inr (inr (inl p)))))))) ↦ grind (p.3, wsh, way.in-Foreign-want_shape.is)
+        | inr (inr (inr (inr (inr (inr (inr (inr (inr p)))))))) ↦ grind (p.1, wsh, way.in-Foreign-want_shape.is)
+        ])
     ]
 
 -- `decode`, a variant: the case's field is there, and its value is read.
@@ -2951,7 +2970,8 @@ encode-loop-f-init known =
                     elim y.in_default.is [
                       inl a ↦ absurd (cc (sym a.is ∙ e2 ∙ er))
                     | inr (inl a) ↦ absurd (cc (sym a.is ∙ e2 ∙ er))
-                    | inr (inr a) ↦ absurd (cc (sym a.is ∙ e2 ∙ er))
+                    | inr (inr (inl a)) ↦ absurd (cc (sym a.is ∙ e2 ∙ er))
+                    | inr (inr (inr a)) ↦ absurd (cc (sym a.is ∙ e2 ∙ er))
                     ]
                 ])
             ] in
@@ -3340,7 +3360,7 @@ impl-Decoder-header-loop-k-init known =
      omega (sz.1, ivi.1, i4, ap length hs.4, length-append (magic ++ uleb n) (hs.0 ++ hs.1), length-append magic (uleb n), lm,
        length-append hs.0 hs.1),
      ap (λ w. w.entries) (sk.1 ∙ ivi.3) ∙ he, ap (λ w. w.fields) (sk.1 ∙ ivi.3) ∙ hf,
-     sk.2 ∙ ivi.4 ∙ ha, sk.0 ∙ ivi.2, sk.3 ∙ ivi.5, rw (cq, sz.2) nl))
+     sk.2 ∙ ivi.4 ∙ ha, sk.0 ∙ ivi.2, sk.3 ∙ ivi.5, rw (cq, sz.2) nl, known.new-methods.ensures.value))
 
 pub impl-Decoder-header-returns-in_err-opcode-clause-reads {𝓁} : impl-Decoder-header-returns-in_err-opcode-clause-reads-goal {𝓁}
 impl-Decoder-header-returns-in_err-opcode-clause-reads known types args hb rest hR hh hd he hf ha =
@@ -3550,8 +3570,8 @@ impl-Decoder-header-returns-in_err-first-2-clause-reads known types args hb rest
     let fr = known.fields-first-then-opcode-eq.ensures.reads types ee.0 ee.1 ef.0 (es.2 ++ (iv.1 ++ rest)) iv.2 (rw so'.2 iv.12) rd.1 fle wfe ef.1 d1 in
     absurd (grind (fr.0, known.in_err-first-2.is))
 
-pub impl-Decoder-header-returns-then-opcode-eq-clause-reads {𝓁} : impl-Decoder-header-returns-then-opcode-eq-clause-reads-goal {𝓁}
-impl-Decoder-header-returns-then-opcode-eq-clause-reads known types args hb rest hR hh hd he hf ha =
+pub impl-Decoder-header-returns-in_err-foreign-clause-reads {𝓁} : impl-Decoder-header-returns-in_err-foreign-clause-reads-goal {𝓁}
+impl-Decoder-header-returns-in_err-foreign-clause-reads known types args hb rest hR hh hd he hf ha =
     let s0 = known.args.self.old in
     let hs = header-split types args hb hh in
     let n = length types.entries in
@@ -3579,43 +3599,7 @@ impl-Decoder-header-returns-then-opcode-eq-clause-reads known types args hb rest
     let S1 = known.borrow-signed.new in
     let sk = known.signed-opcode.ensures.keeps in
     let cts = counts-take-suc types.entries L.k es.0 es.3 in
-    elim (opcode-cases es.0) [
-      inl c ↦ absurd (known.if-opcode-eq.is (oe ∙ c))
-    | inr (inl c) ↦ absurd (known.if-opcode-eq-else-opcode-eq.is (oe ∙ c))
-    | inr (inr (inl c)) ↦ absurd (known.if-opcode-eq-else-opcode-eq-2.is (oe ∙ c))
-    | inr (inr (inr c)) ↦ absurd (known.if-opcode-eq-else-opcode-eq-3.is (oe ∙ c))
-    ]
-
-pub impl-Decoder-header-returns-else-opcode-eq-clause-reads {𝓁} : impl-Decoder-header-returns-else-opcode-eq-clause-reads-goal {𝓁}
-impl-Decoder-header-returns-else-opcode-eq-clause-reads known types args hb rest hR hh hd he hf ha =
-    let s0 = known.args.self.old in
-    let hs = header-split types args hb hh in
-    let n = length types.entries in
-    let lm : length magic ≡ 4 = refl in
-    let hd2 : drop s0.at s0.input ≡ magic ++ (uleb n ++ ((hs.0 ++ hs.1) ++ rest)) =
-      hd ∙ ap (λ l. l ++ rest) hs.4 ∙ append_assoc (magic ++ uleb n) (hs.0 ++ hs.1) rest
-        ∙ append_assoc magic (uleb n) ((hs.0 ++ hs.1) ++ rest) in
-    let big : 2 * length s0.input < 2 ^ 64 = elim usize_bits_cases [
-        inl w ↦ let tw = known.target-width in omega (known.ranges.self-input-facts.0, rw w at tw)
-      | inr w ↦ let tw = known.target-width in omega (known.ranges.self-input-facts.0, rw w at tw)
-      ] in
-    let L = known.loop-k in
-    let iv = L.invariant.1 types args hb rest hR hh hd he hf ha in
-    let cnt = known.in_ok-count.field-0 in
-    let lt : L.k < cnt = known.loop-k-test.is in
-    let left : cnt - L.k ≡ suc (cnt - suc L.k) = omega (lt) in
-    let i3 = iv.3 in
-    let es = entries-step types L.k (cnt - suc L.k) iv.0 (rw left at i3) in
-    let eo = entry-opcode types es.0 es.1 es.4 in
-    let d0 : drop L.self.at L.self.input ≡ sleb (opcode_of es.0) ++ ((eo.0 ++ es.2) ++ (iv.1 ++ rest)) =
-      iv.5 ∙ ap (λ l. (l ++ iv.1) ++ rest) (es.6 ∙ ap (λ p. p ++ es.2) eo.1)
-        ∙ reassoc5 (sleb (opcode_of es.0)) eo.0 es.2 iv.1 rest in
-    let so = known.signed-opcode.ensures.value (opcode_of es.0) ((eo.0 ++ es.2) ++ (iv.1 ++ rest)) (opcode-fits es.0) d0 in
-    let oe : known.in_ok-opcode.field-0 ≡ opcode_of es.0 = grind (so.0, known.in_ok-opcode.is) in
-    let S1 = known.borrow-signed.new in
-    let sk = known.signed-opcode.ensures.keeps in
-    let cts = counts-take-suc types.entries L.k es.0 es.3 in
-    elim (opcode-cases es.0) [
+    elim (opcode-cases types es.0 es.1 es.4) [
       inl c ↦ absurd (known.if-opcode-eq.is (oe ∙ c))
     | inr (inl c) ↦ absurd (known.if-opcode-eq-else-opcode-eq.is (oe ∙ c))
     | inr (inr (inl c)) ↦ absurd (known.if-opcode-eq-else-opcode-eq-2.is (oe ∙ c))
@@ -3678,7 +3662,7 @@ impl-Decoder-header-loop-k-preserved known =
              length-append (sleb (negsuc 17)) (sleb ei.0)),
            ap (λ l. l ++ (es.0 ∷ [])) (ap (λ w. w.entries) (tk.1 ∙ sk.1) ∙ iv.7) ∙ sym (take-get types.entries L.k es.0 es.3),
            ap (λ w. w.fields) (tk.1 ∙ sk.1) ∙ iv.8 ∙ ap (λ m. take m types.fields) (sym cz),
-           tk.2 ∙ sk.2 ∙ iv.9, tk.0 ∙ sk.0 ∙ iv.10, tk.3 ∙ sk.3 ∙ iv.11, rw (tk.0, sk.0) iv.12)
+           tk.2 ∙ sk.2 ∙ iv.9, tk.0 ∙ sk.0 ∙ iv.10, tk.3 ∙ sk.3 ∙ iv.11, rw (tk.0, sk.0) iv.12, way.methods-is ∙ iv.13)
     | inr way ↦ elim way.if-opcode-eq-else-opcode-eq.branch [
         inl w ↦
             let ee = opcode-vec es.0 (sym oe ∙ w.if-opcode-eq-else-opcode-eq.is) in
@@ -3704,7 +3688,7 @@ impl-Decoder-header-loop-k-preserved known =
                  length-append (sleb (negsuc 18)) (sleb ei.0)),
                ap (λ l. l ++ (es.0 ∷ [])) (ap (λ w. w.entries) (tk.1 ∙ sk.1) ∙ iv.7) ∙ sym (take-get types.entries L.k es.0 es.3),
                ap (λ w. w.fields) (tk.1 ∙ sk.1) ∙ iv.8 ∙ ap (λ m. take m types.fields) (sym cz),
-               tk.2 ∙ sk.2 ∙ iv.9, tk.0 ∙ sk.0 ∙ iv.10, tk.3 ∙ sk.3 ∙ iv.11, rw (tk.0, sk.0) iv.12)
+               tk.2 ∙ sk.2 ∙ iv.9, tk.0 ∙ sk.0 ∙ iv.10, tk.3 ∙ sk.3 ∙ iv.11, rw (tk.0, sk.0) iv.12, way.methods-is ∙ w.methods-is ∙ iv.13)
       | inr w ↦ elim w.if-opcode-eq-else-opcode-eq-2.branch [
           inl x ↦
               let ee = opcode-record es.0 (sym oe ∙ x.if-opcode-eq-else-opcode-eq-2.is) in
@@ -3735,40 +3719,54 @@ impl-Decoder-header-loop-k-preserved known =
                    length-append (uleb ee.1) ef.0),
                  ap (λ l. l ++ (es.0 ∷ [])) (fr.2 ∙ ap (λ w. w.entries) sk.1 ∙ iv.7) ∙ sym (take-get types.entries L.k es.0 es.3),
                  fr.1 ∙ ap (λ m. take m types.fields) (sym cf),
-                 fr.5 ∙ sk.2 ∙ iv.9, fr.4 ∙ sk.0 ∙ iv.10, fr.6 ∙ sk.3 ∙ iv.11, rw (fr.4, sk.0) iv.12)
-        | inr x ↦
-              let ee = opcode-variant es.0 (sym oe ∙ x.if-opcode-eq-else-opcode-eq-3.is) in
-              let e4 = es.4 in
-              let ef = entry-fields types (negsuc 20) ee.0 ee.1 es.1 (rw ee.2 at e4) in
-              let d0' : drop L.self.at L.self.input ≡ sleb (negsuc 20) ++ ((uleb ee.1 ++ ef.0) ++ (es.2 ++ (iv.1 ++ rest))) =
-                iv.5 ∙ ap (λ l. (l ++ iv.1) ++ rest) (es.6 ∙ ap (λ p. p ++ es.2) (ef.2 ∙ append_assoc (sleb (negsuc 20)) (uleb ee.1) ef.0))
-                  ∙ reassoc5 (sleb (negsuc 20)) (uleb ee.1 ++ ef.0) es.2 iv.1 rest
-      ∙ ap (λ l. sleb (negsuc 20) ++ l) (append_assoc (uleb ee.1 ++ ef.0) es.2 (iv.1 ++ rest)) in
-              let so' = known.signed-opcode.ensures.value (negsuc 20) ((uleb ee.1 ++ ef.0) ++ (es.2 ++ (iv.1 ++ rest))) (omega) d0' in
-              let d1 : drop S1.at S1.input ≡ (uleb ee.1 ++ ef.0) ++ (es.2 ++ (iv.1 ++ rest)) =
-                rw (so'.1, so'.2) (drop-past L.self.input (sleb (negsuc 20)) ((uleb ee.1 ++ ef.0) ++ (es.2 ++ (iv.1 ++ rest))) L.self.at d0') in
-              let rd = hR.0 L.k ee.0 ee.1 (inr (es.3 ∙ ap (λ x. Some x) ee.2)) in
-              let wd : width es.0 ≡ ee.1 = rw ee.2 refl in
-              let ctl = counts-take-le (suc L.k) types.entries in
-              let fle : ee.0 + ee.1 ≤ length types.fields = omega (rd.0, cts, wd, ctl, hR.1) in
-              let wfe : S1.wire.fields ≡ take ee.0 types.fields = ap (λ w. w.fields) sk.1 ∙ iv.8 ∙ ap (λ m. take m types.fields) (sym rd.0) in
-              let fr = x.fields-first-then-opcode-eq.ensures.reads types ee.0 ee.1 ef.0 (es.2 ++ (iv.1 ++ rest)) iv.2 (rw so'.2 iv.12) rd.1 fle wfe ef.1 d1 in
-              let fp : x.in_ok-first-2.field-0 ≡ (ee.0, ee.1) = grind (fr.0, x.in_ok-first-2.is) in
-              let rr : Entry.Variant x.in_ok-first-2.field-0.0 x.in_ok-first-2.field-0.1 ≡ es.0 = rw fp (sym ee.2) in
-              let ent : known.if-opcode-eq.entry ≡ es.0 = way.entry-is ∙ w.entry-is ∙ x.entry-is ∙ rr in
-              let cf : counts (take (suc L.k) types.entries) ≡ ee.0 + ee.1 = omega (cts, wd, rd.0) in
-              rw (known.push.ensures.value, way.self-is ∙ w.self-is ∙ x.self-is, ent, kk)
-                (es.2, iv.1, iv.2, es.5, iv.4,
-                 rw (fr.3, fr.4) (drop-past S1.input (uleb ee.1 ++ ef.0) (es.2 ++ (iv.1 ++ rest)) S1.at d1) ∙ sym (append_assoc es.2 iv.1 rest),
-                 omega (fr.3, so'.1, iv.6, ap length es.6, length-append es.1 es.2, ap length ef.2,
-                   length-append (sleb (negsuc 20) ++ uleb ee.1) ef.0, length-append (sleb (negsuc 20)) (uleb ee.1),
-                   length-append (uleb ee.1) ef.0),
-                 ap (λ l. l ++ (es.0 ∷ [])) (fr.2 ∙ ap (λ w. w.entries) sk.1 ∙ iv.7) ∙ sym (take-get types.entries L.k es.0 es.3),
-                 fr.1 ∙ ap (λ m. take m types.fields) (sym cf),
-                 fr.5 ∙ sk.2 ∙ iv.9, fr.4 ∙ sk.0 ∙ iv.10, fr.6 ∙ sk.3 ∙ iv.11, rw (fr.4, sk.0) iv.12)
+                 fr.5 ∙ sk.2 ∙ iv.9, fr.4 ∙ sk.0 ∙ iv.10, fr.6 ∙ sk.3 ∙ iv.11, rw (fr.4, sk.0) iv.12, way.methods-is ∙ w.methods-is ∙ x.methods-is ∙ iv.13)
+        | inr xx ↦ elim xx.if-opcode-eq-else-opcode-eq-3.branch [
+            inl x ↦
+                let ee = opcode-variant es.0 (sym oe ∙ x.if-opcode-eq-else-opcode-eq-3.is) in
+                let e4 = es.4 in
+                let ef = entry-fields types (negsuc 20) ee.0 ee.1 es.1 (rw ee.2 at e4) in
+                let d0' : drop L.self.at L.self.input ≡ sleb (negsuc 20) ++ ((uleb ee.1 ++ ef.0) ++ (es.2 ++ (iv.1 ++ rest))) =
+                  iv.5 ∙ ap (λ l. (l ++ iv.1) ++ rest) (es.6 ∙ ap (λ p. p ++ es.2) (ef.2 ∙ append_assoc (sleb (negsuc 20)) (uleb ee.1) ef.0))
+                    ∙ reassoc5 (sleb (negsuc 20)) (uleb ee.1 ++ ef.0) es.2 iv.1 rest
+        ∙ ap (λ l. sleb (negsuc 20) ++ l) (append_assoc (uleb ee.1 ++ ef.0) es.2 (iv.1 ++ rest)) in
+                let so' = known.signed-opcode.ensures.value (negsuc 20) ((uleb ee.1 ++ ef.0) ++ (es.2 ++ (iv.1 ++ rest))) (omega) d0' in
+                let d1 : drop S1.at S1.input ≡ (uleb ee.1 ++ ef.0) ++ (es.2 ++ (iv.1 ++ rest)) =
+                  rw (so'.1, so'.2) (drop-past L.self.input (sleb (negsuc 20)) ((uleb ee.1 ++ ef.0) ++ (es.2 ++ (iv.1 ++ rest))) L.self.at d0') in
+                let rd = hR.0 L.k ee.0 ee.1 (inr (es.3 ∙ ap (λ x. Some x) ee.2)) in
+                let wd : width es.0 ≡ ee.1 = rw ee.2 refl in
+                let ctl = counts-take-le (suc L.k) types.entries in
+                let fle : ee.0 + ee.1 ≤ length types.fields = omega (rd.0, cts, wd, ctl, hR.1) in
+                let wfe : S1.wire.fields ≡ take ee.0 types.fields = ap (λ w. w.fields) sk.1 ∙ iv.8 ∙ ap (λ m. take m types.fields) (sym rd.0) in
+                let fr = x.fields-first-then-opcode-eq.ensures.reads types ee.0 ee.1 ef.0 (es.2 ++ (iv.1 ++ rest)) iv.2 (rw so'.2 iv.12) rd.1 fle wfe ef.1 d1 in
+                let fp : x.in_ok-first-2.field-0 ≡ (ee.0, ee.1) = grind (fr.0, x.in_ok-first-2.is) in
+                let rr : Entry.Variant x.in_ok-first-2.field-0.0 x.in_ok-first-2.field-0.1 ≡ es.0 = rw fp (sym ee.2) in
+                let ent : known.if-opcode-eq.entry ≡ es.0 = way.entry-is ∙ w.entry-is ∙ xx.entry-is ∙ x.entry-is ∙ rr in
+                let cf : counts (take (suc L.k) types.entries) ≡ ee.0 + ee.1 = omega (cts, wd, rd.0) in
+                rw (known.push.ensures.value, way.self-is ∙ w.self-is ∙ xx.self-is ∙ x.self-is, ent, kk)
+                  (es.2, iv.1, iv.2, es.5, iv.4,
+                   rw (fr.3, fr.4) (drop-past S1.input (uleb ee.1 ++ ef.0) (es.2 ++ (iv.1 ++ rest)) S1.at d1) ∙ sym (append_assoc es.2 iv.1 rest),
+                   omega (fr.3, so'.1, iv.6, ap length es.6, length-append es.1 es.2, ap length ef.2,
+                     length-append (sleb (negsuc 20) ++ uleb ee.1) ef.0, length-append (sleb (negsuc 20)) (uleb ee.1),
+                     length-append (uleb ee.1) ef.0),
+                   ap (λ l. l ++ (es.0 ∷ [])) (fr.2 ∙ ap (λ w. w.entries) sk.1 ∙ iv.7) ∙ sym (take-get types.entries L.k es.0 es.3),
+                   fr.1 ∙ ap (λ m. take m types.fields) (sym cf),
+                   fr.5 ∙ sk.2 ∙ iv.9, fr.4 ∙ sk.0 ∙ iv.10, fr.6 ∙ sk.3 ∙ iv.11, rw (fr.4, sk.0) iv.12, way.methods-is ∙ w.methods-is ∙ xx.methods-is ∙ x.methods-is ∙ iv.13)
+          | inr x ↦ elim (opcode-cases types es.0 es.1 es.4) [
+                inl c ↦ absurd (way.if-opcode-eq.is (oe ∙ c))
+              | inr (inl c) ↦ absurd (w.if-opcode-eq-else-opcode-eq.is (oe ∙ c))
+              | inr (inr (inl c)) ↦ absurd (xx.if-opcode-eq-else-opcode-eq-2.is (oe ∙ c))
+              | inr (inr (inr c)) ↦ absurd (x.if-opcode-eq-else-opcode-eq-3.is (oe ∙ c))
+              ]
+          ]
         ]
       ]
     ])
+
+pub impl-Decoder-header-returns-in_err-functions-clause-reads {𝓁} : impl-Decoder-header-returns-in_err-functions-clause-reads-goal {𝓁}
+impl-Decoder-header-returns-in_err-functions-clause-reads known types args hb rest hR hh hd he hf ha =
+    let iv = known.loop-k.invariant.1 types args hb rest hR hh hd he hf ha in
+    let ok = known.functions.ensures.value (known.as_slice.ensures.value ∙ iv.13) in
+    absurd (grind (ok, known.in_err-functions.is))
 
 pub impl-Decoder-header-returns-in_err-arguments-clause-reads {𝓁} : impl-Decoder-header-returns-in_err-arguments-clause-reads-goal {𝓁}
 impl-Decoder-header-returns-in_err-arguments-clause-reads known types args hb rest hR hh hd he hf ha =

@@ -530,6 +530,7 @@ parts-same : (ea eb : «Type» → ℕ → Option (List ℕ × ℕ)) (rel : «Ty
   → enc_value ea types a n sh (Some v) ≡ Some (x, c) → enc_value eb types b m sh (Some w) ≡ Some (y, d)
   → x ++ r ≡ y ++ s → (r ≡ s) × SameParts rel types a (Some v) b (Some w) sh
 parts-same ea eb rel ih types a b n m (Err e) v w x y r s c d nv nw hx hy h = absurd (cc hx)
+parts-same ea eb rel ih types a b n m (Ok (Shape.Foreign kind)) v w x y r s c d nv nw hx hy h = absurd (cc hx)
 parts-same ea eb rel ih types a b n m (Ok (Shape.Primitive «Type».Principal)) v w x y r s c d nv nw hx hy h =
     let u = principal-inv ea types a n v x c hx in
     let z = principal-inv eb types b m w y d hy in
