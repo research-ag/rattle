@@ -1260,6 +1260,8 @@ The branch `wasm-backend-icrc1` holds the Candid crate and the ledger. It is not
 
 Each step's spec holds the reasons, the alternatives that were not taken, the task list and the stop conditions. From step 7 on a step has a short brief in place of a spec, and this document is changed with it. Each step's notes hold what was built differently, the real dumps and every measured number. `SPEC-step-3.md` sections 8.6 to 8.10 hold designs that are not built yet; rule R21 points there. So do sections 6.5, 6.9, 6.11 and 6.13 of `BRIEF-step-9.md`, for the forms that no program reached.
 
+`FEASIBILITY.md` is the study that came before step 1, of 19 and 20 December 2026: the verdict, the choice of MIR and of wasm64, the Internet Computer as host, and the first work plan. It is history too. Where it and this document disagree, this document is right.
+
 What the code's citations mean:
 
 | Cited in the code | Meaning | Here |
