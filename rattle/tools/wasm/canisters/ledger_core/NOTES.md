@@ -694,3 +694,81 @@ exports it too (`../../NOTES-post-upgrade.md`).
 - Cases: an upgrade of `L2` to itself and to `upgrade_mark` are refused by `pre_upgrade`, and the ledger answers as
   before; an upgrade of an `upgrade_mark` canister to the ledger is refused by `post_upgrade`, and that canister
   keeps its value.
+
+## The shell's helpers, proved total (H0)
+
+The shell is to be proved in steps named H0, H1 and so on, since S1 to S4 are taken. H0 moves the part of
+`../icrc1_ledger.rt` that touches neither the host nor the state into a crate of its own, `../ledger_shell`, word
+for word:
+
+| Moved | What |
+|---|---|
+| `Built`, `interface` | The interface's types in one table of 23 entries, and the handle of each. |
+| `first` | The first node of the decoder's answer. |
+| `account_parts`, `owned`, `owned_opt` | The owner and the subaccount of an `Account` value as they came, and copies of bytes. |
+| `account_value` | An `Account` value for a reply, without a subaccount of zeros. |
+| `entry` | One entry of the metadata. |
+| `Refusal`, `refusal`, `one_field`, `error_value` | The core's refusal as a case of `TransferError`, and its value. |
+
+That is 235 of the shell's 677 lines. Each function is now `pub`, but `one_field`, and so are `Built`'s fields; no
+other character changed. What stays in the shell calls the host or `ledger_canister`: the allocator, the reading of
+the argument, `read` and `send`, `set_up`, and the thirteen entry points.
+
+**`../ledger_shell`** is proved (the default), `#![total]`, with `std`, `candid` and the core as its deps. It has no
+`unsafe`, no axiom and no unproved module, and no contract yet: what the proof says of these functions is that each
+ends and that none panics, with no index out of bounds and no overflow. What they compute is still read and tested.
+The default tactic left one function open, `account_value`: its scan of the subaccount is a `while`, which total
+code gives a measure, `length sub - i` (`proofs/Invariants.antt`); its invariant is `⊤`. The closures took
+nothing: `error_value`'s `case` and the `unwrap_or`s pass as they are.
+
+`ledger_shell.unproved` is the same source without proofs, over `candid.unproved` and `ledger_core.unproved`, and
+`icrc1_ledger.unproved_core` takes it. `ledger_shell` is a package of its own, so it is visible to
+`//tools/wasm/canisters:__subpackages__`, as the core is.
+
+### Same bytes (H0)
+
+The move changed no byte. The ledger's four modules are the files they were before H0, compared with `cmp`: 427,008
+bytes on the default path and 433,777 on the plain path, before `wasm-opt`, for the ledger and for
+`icrc1_ledger.unproved_core` alike. The release module is 167,718 bytes, with the sha256 it had. H0 was first made
+one merge of Candid's earlier, and changed no byte there either (425,472 and 433,262; 166,839 for the release
+module). So H0 moves no number, and no cycle count was taken again.
+
+That a move between crates changes nothing was measured before H0 on `interface` and `Built` alone, in a scratch
+crate under two names: the module was the same file each time.
+
+### The proofs bite (H0)
+
+With no contract, the proof can only refuse code that may not end or may panic. One mistake was planted: the scan
+of `account_value` steps on only when it finds a byte that isn't zero. The prover refuses it at `loop-i-smaller`,
+the measure doesn't go down.
+
+### What the scoping found
+
+Measured in scratch crates one merge of Candid's before the tip that H0 stands on; none of them is in the tree.
+The contracts they speak of read the same at the tip, with `Tabled` where the builders said `Readable`.
+
+- **A proved crate can't call `ic0`.** The build refuses a proved crate that depends on one built with
+  `proved = False`. So what calls the host can't move as it stands: it has to give back an answer for the shell to
+  send.
+- **A proved, total crate can hold an entry point.** One with an `extern "C" fn` under `export_name`, and `safe`,
+  `#[total]` imports that take `*const u8` and `&mut [u8; 64]`, builds with its proofs, and `canister_module` makes a
+  valid module of it with the export and the imports. It was validated, not run.
+- **A crate's `lemmas/` reach another crate**, as `Rattle.CRATE.specs.Lemmas.NAME`; its `proofs/` don't.
+- **With the table as a closed term, a read by name needs no proof.** Over a table of three entries given as a term,
+  the default tactic proves that `values.field(.., b"owner")` is the record's item 0, and `refl` proves a header's
+  bytes. The bytes of a `nat` reply over that table took ten lines.
+- **The table can't be a closed term yet.** `Types::record` and `Types::variant` ensure how many fields they add,
+  not which: after `types.record(&[field(b"balance", Type::Nat)])` no caller can show where `balance` is.
+  `position` has no contract (the prover's counter-example to `position(7, Type::Nat).id ≡ 7` is 8), and nothing is
+  known of `Values::new()`.
+- **`record_named`'s `fills` can't be met for the last node built.** It asks that each node be below the greatest
+  `usize`. A builder's contract gives its node as the number of nodes before it, so a caller can show that only
+  once another node follows. `one_field`, `account_value`, the standards' record and `GenericError` each pass the
+  last node built. No crate but `candid` has called `fills` so far.
+- **The decoder's contracts speak of the ledger's own table.** `Decoder::new` and `Decoder::arguments` promise a
+  result for a message whose header is `header_bytes` of the whole table that the reader expects. A client's
+  message carries its own table, so for those the link from bytes to values stays tested.
+
+On the tip of H0: `bazel build //tools/wasm/canisters/...` passes (it proves `ledger_shell`), `bazel test
+//tools/wasm/...` 305 pass, `tests/check.sh` 392 ok, `canisters/check.sh` 1983 ok, DFINITY's suite 8/8 on the
+release module. No line of `../cases.txt` changed.

@@ -1,0 +1,30 @@
+# Copyright 2026 Anthropic PBC
+# SPDX-License-Identifier: Apache-2.0
+
+# The part of the ICRC-1 ledger's shell that touches neither the host nor the state (../ledger_core/NOTES.md, H0):
+# the interface's table and the values of a reply, proved total.
+
+load("//bazel:rules.bzl", "rattle_library")
+
+rattle_library(
+    name = "ledger_shell",
+    visibility = ["//tools/wasm/canisters:__subpackages__"],
+    deps = [
+        "//library/std",
+        "//tools/wasm/canisters/candid",
+        "//tools/wasm/canisters/ledger_core",
+    ],
+)
+
+# The same source without proofs, over Candid and the core without theirs, to compare the modules.
+rattle_library(
+    name = "ledger_shell.unproved",
+    proofs = [],
+    proved = False,
+    visibility = ["//tools/wasm/canisters:__subpackages__"],
+    deps = [
+        "//library/std",
+        "//tools/wasm/canisters/candid:candid.unproved",
+        "//tools/wasm/canisters/ledger_core:ledger_core.unproved",
+    ],
+)

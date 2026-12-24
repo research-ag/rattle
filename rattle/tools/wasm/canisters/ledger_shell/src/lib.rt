@@ -1,0 +1,248 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! The part of the ICRC-1 ledger's shell that touches neither the host nor the state (`../icrc1_ledger.rt`): the
+//! interface's types in one table, the reading of an `Account` value, and the values that a reply is made of. Each
+//! function is as it stood in the shell, moved here so that it is proved total, and has no contract yet
+//! (`../ledger_core/NOTES.md`, H0).
+
+#![total]
+
+use std::vec::Vec;
+use candid::{Type, Types, Values, field, position};
+use ledger_core::Refused;
+
+/// The types of the interface, in one table.
+#[derive(Drop)]
+pub struct Built {
+    pub types: Types,
+    pub blob: Type,
+    pub subaccount: Type,
+    pub account: Type,
+    pub transfer_arg: Type,
+    pub error: Type,
+    pub result: Type,
+    pub init: Type,
+    pub metadata: Type,
+    pub value: Type,
+    pub standard: Type,
+    pub standards: Type,
+    pub maybe_account: Type,
+    pub bad_fee: Type,
+    pub bad_burn: Type,
+    pub insufficient: Type,
+    pub in_future: Type,
+    pub duplicate: Type,
+    pub generic: Type,
+}
+
+pub fn interface() -> Built {
+    let mut types = Types::new();
+    let blob = types.blob();
+    let subaccount = types.opt(blob);
+    let account = types.record(&[field(b"owner", Type::Principal), field(b"subaccount", subaccount)]);
+    let maybe_nat = types.opt(Type::Nat);
+    let maybe_nat64 = types.opt(Type::Nat64);
+    let transfer_arg = types.record(&[
+        field(b"from_subaccount", subaccount),
+        field(b"to", account),
+        field(b"amount", Type::Nat),
+        field(b"fee", maybe_nat),
+        field(b"memo", subaccount),
+        field(b"created_at_time", maybe_nat64),
+    ]);
+    let bad_fee = types.record(&[field(b"expected_fee", Type::Nat)]);
+    let bad_burn = types.record(&[field(b"min_burn_amount", Type::Nat)]);
+    let insufficient = types.record(&[field(b"balance", Type::Nat)]);
+    let in_future = types.record(&[field(b"ledger_time", Type::Nat64)]);
+    let duplicate = types.record(&[field(b"duplicate_of", Type::Nat)]);
+    let generic = types.record(&[field(b"error_code", Type::Nat), field(b"message", Type::Text)]);
+    let error = types.variant(&[
+        field(b"BadFee", bad_fee),
+        field(b"BadBurn", bad_burn),
+        field(b"InsufficientFunds", insufficient),
+        field(b"TooOld", Type::Null),
+        field(b"CreatedInFuture", in_future),
+        field(b"TemporarilyUnavailable", Type::Null),
+        field(b"Duplicate", duplicate),
+        field(b"GenericError", generic),
+    ]);
+    let result = types.variant(&[field(b"Ok", Type::Nat), field(b"Err", error)]);
+    let holding = types.record(&[position(0, account), position(1, Type::Nat)]);
+    let holdings = types.vec(holding);
+    let init = types.record(&[
+        field(b"token_name", Type::Text),
+        field(b"token_symbol", Type::Text),
+        field(b"decimals", Type::Nat8),
+        field(b"transfer_fee", Type::Nat),
+        field(b"minting_account", account),
+        field(b"initial_balances", holdings),
+    ]);
+    let value = types.variant(&[
+        field(b"Nat", Type::Nat),
+        field(b"Int", Type::Int),
+        field(b"Text", Type::Text),
+        field(b"Blob", blob),
+    ]);
+    let entry = types.record(&[position(0, Type::Text), position(1, value)]);
+    let metadata = types.vec(entry);
+    let standard = types.record(&[field(b"name", Type::Text), field(b"url", Type::Text)]);
+    let standards = types.vec(standard);
+    let maybe_account = types.opt(account);
+    Built {
+        types,
+        blob,
+        subaccount,
+        account,
+        transfer_arg,
+        error,
+        result,
+        init,
+        metadata,
+        value,
+        standard,
+        standards,
+        maybe_account,
+        bad_fee,
+        bad_burn,
+        insufficient,
+        in_future,
+        duplicate,
+        generic,
+    }
+}
+
+pub fn first(nodes: &[usize]) -> usize {
+    match nodes.first() {
+        Some(node) => *node,
+        None => usize::MAX,
+    }
+}
+
+/// The owner and the subaccount of an `Account` value, as they came.
+pub fn account_parts<'v>(types: &Types, account_type: Type, values: &'v Values, node: usize) -> Option<(&'v [u8], Option<&'v [u8]>)> {
+    let owner = values.field(types, account_type, node, b"owner")?;
+    let subaccount = values.field(types, account_type, node, b"subaccount")?;
+    let subaccount = match values.as_opt(subaccount)? {
+        Some(blob) => Some(values.as_bytes(blob)?),
+        None => None,
+    };
+    Some((values.as_bytes(owner)?, subaccount))
+}
+
+/// A copy of some bytes.
+pub fn owned(bytes: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    out.extend_from_bytes(bytes);
+    out
+}
+
+/// A copy of bytes that may be missing.
+pub fn owned_opt(bytes: Option<&[u8]>) -> Option<Vec<u8>> {
+    match bytes {
+        Some(bytes) => Some(owned(bytes)),
+        None => None,
+    }
+}
+
+/// An `Account` value of an owner and a subaccount, as the core gives them back, without a subaccount of zeros.
+pub fn account_value(built: &Built, values: &mut Values, owner: Vec<u8>, sub: Vec<u8>) -> usize {
+    let owner = values.principal(owner.as_slice());
+    let mut zero = true;
+    let mut i = 0;
+    while i < sub.len() {
+        if sub.get(i) != Some(&0) {
+            zero = false;
+        }
+        i += 1;
+    }
+    let subaccount = if zero {
+        values.none()
+    } else {
+        let blob = values.blob(sub.as_slice());
+        values.some(blob)
+    };
+    let named: [(&[u8], usize); 2] = [(b"owner", owner), (b"subaccount", subaccount)];
+    values.record_named(&built.types, built.account, &named).unwrap_or(usize::MAX)
+}
+
+/// One entry of the metadata: a name and a value of one case of `Value`.
+pub fn entry(built: &Built, values: &mut Values, name: &[u8], case: &[u8], value: usize) -> usize {
+    let name = values.text(name);
+    let case = built.types.case(built.value, case).unwrap_or(0);
+    let value = values.variant(case, value);
+    values.record(&[name, value])
+}
+
+/// Why a transfer failed: the case of `TransferError` and its numbers.
+#[derive(Drop)]
+pub enum Refusal {
+    BadFee(u64),
+    BadBurn(u64),
+    InsufficientFunds(u64),
+    TooOld,
+    CreatedInFuture(u64),
+    Duplicate(u64),
+    Generic(u64, &'static [u8]),
+}
+
+/// The refusal that the core's answer is in the interface.
+pub fn refusal(refused: Refused) -> Refusal {
+    match refused {
+        Refused::MemoTooLong => Refusal::Generic(1, b"a memo has at most 32 bytes"),
+        Refused::MinterToItself => Refusal::Generic(2, b"the minting account can't send to itself"),
+        Refused::SupplyOverflow => Refusal::Generic(3, b"the supply would not fit in 64 bits"),
+        Refused::NoIndexLeft => Refusal::Generic(4, b"the ledger has no index left for a transaction"),
+        Refused::BadFee(expected) => Refusal::BadFee(expected),
+        Refused::BadBurn(least) => Refusal::BadBurn(least),
+        Refused::InsufficientFunds(balance) => Refusal::InsufficientFunds(balance),
+        Refused::TooOld => Refusal::TooOld,
+        Refused::CreatedInFuture(now) => Refusal::CreatedInFuture(now),
+        Refused::Duplicate(index) => Refusal::Duplicate(index),
+    }
+}
+
+/// A record of one `nat` field, of the type `ty`.
+fn one_field(built: &Built, values: &mut Values, ty: Type, name: &[u8], number: u64) -> usize {
+    let number = values.nat(number);
+    let named: [(&[u8], usize); 1] = [(name, number)];
+    values.record_named(&built.types, ty, &named).unwrap_or(usize::MAX)
+}
+
+/// The `TransferError` of a refusal.
+pub fn error_value(built: &Built, values: &mut Values, refusal: &Refusal) -> usize {
+    let case = |name: &[u8]| built.types.case(built.error, name).unwrap_or(0);
+    match refusal {
+        Refusal::BadFee(fee) => {
+            let record = one_field(built, values, built.bad_fee, b"expected_fee", *fee);
+            values.variant(case(b"BadFee"), record)
+        }
+        Refusal::BadBurn(least) => {
+            let record = one_field(built, values, built.bad_burn, b"min_burn_amount", *least);
+            values.variant(case(b"BadBurn"), record)
+        }
+        Refusal::InsufficientFunds(balance) => {
+            let record = one_field(built, values, built.insufficient, b"balance", *balance);
+            values.variant(case(b"InsufficientFunds"), record)
+        }
+        Refusal::TooOld => {
+            let null = values.null();
+            values.variant(case(b"TooOld"), null)
+        }
+        Refusal::CreatedInFuture(now) => {
+            let record = one_field(built, values, built.in_future, b"ledger_time", *now);
+            values.variant(case(b"CreatedInFuture"), record)
+        }
+        Refusal::Duplicate(index) => {
+            let record = one_field(built, values, built.duplicate, b"duplicate_of", *index);
+            values.variant(case(b"Duplicate"), record)
+        }
+        Refusal::Generic(code, text) => {
+            let code = values.nat(*code);
+            let message = values.text(text);
+            let named: [(&[u8], usize); 2] = [(b"error_code", code), (b"message", message)];
+            let record = values.record_named(&built.types, built.generic, &named).unwrap_or(usize::MAX);
+            values.variant(case(b"GenericError"), record)
+        }
+    }
+}
