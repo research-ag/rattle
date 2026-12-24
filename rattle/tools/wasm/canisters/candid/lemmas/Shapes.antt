@@ -6,15 +6,17 @@
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use Err, List, None, Ok, Result, Some, [], cond, eqb, false, inl, inr, leb, ltb, refl, true, ℕ, ◌+◌, ◌*◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌⊎◌
 from native.Bool use eqb-eq-true_iff, leb-eq-true_iff
-from native.List use drop, length, take
+from native.List use drop, get_elem?, length, take
 from std.Path use ap, subst, sym, ◌∙◌
 from Rattle.candid.specs use node_at, piece
-from Rattle.candid.specs.Lemmas.Fitting use Fails
+from Rattle.candid.specs.Lemmas.Fitting use Fails, fits-inj, then-fits
+from Rattle.candid.specs.Lemmas.Holding use size
 from Rattle.candid.specs.Lemmas.Header use some-inj
 from Rattle.candid.specs.Lemmas.Leb use none-or-some
 from Rattle.candid.specs.Lemmas.Sleb use bool-cases
-from Rattle.candid.specs.Message use Fit, Gives, Holds, Read, Tree, Trees, and_then, byte_items, fit, fit_items, fit_primitive, fit_shape, fit_then, limit, of_le, read_bytes, read_items, read_primitive, read_principal, read_service, read_value, soft
-from Rattle.candid.types use Error, Func as KindFunc, Future as KindFuture, Service as KindService, Shape, Types, Values, «Type»
+from Rattle.candid.specs.Lemmas.Sound use at-shape, shaped
+from Rattle.candid.specs.Message use Fit, Gives, Holds, as_list, rank, Read, Tree, Trees, and_then, byte_items, fit, fit_items, fit_primitive, fit_shape, fit_then, limit, of_le, read_bytes, read_items, read_primitive, read_principal, read_service, read_value, soft
+from Rattle.candid.types use Entry, Error, Func as KindFunc, Future as KindFuture, Service as KindService, Shape, Types, Values, «Type»
 
 -- At a primitive type, other than `reserved`.
 pub at-primitive : (c : «Type» → «Type» → Tree → Fit Tree) (W T : Types) (have t want : «Type») (v : Tree)
@@ -140,3 +142,75 @@ pub blob-fit : (f : ℕ) (W T : Types) (have : «Type») (p : List ℕ) → (hav
 blob-fit f W T have [] h = refl
 blob-fit f W T have (b ∷ bs) (inl e) = rw (e, blob-fit f W T «Type».Nat8 bs (inl refl)) refl
 blob-fit f W T have (b ∷ bs) (inr e) = absurd (omega (e))
+
+-- ---- Only bytes fit a `nat8`
+
+rank-nat8 : (t : «Type») → eqb (rank t) 4 ≡ true → t ≡ «Type».Nat8
+rank-nat8 «Type».Nat8 h = refl
+rank-nat8 «Type».Null h = absurd (cc h)
+rank-nat8 «Type».Bool h = absurd (cc h)
+rank-nat8 «Type».Nat h = absurd (cc h)
+rank-nat8 «Type».Int h = absurd (cc h)
+rank-nat8 «Type».Nat16 h = absurd (cc h)
+rank-nat8 «Type».Nat32 h = absurd (cc h)
+rank-nat8 «Type».Nat64 h = absurd (cc h)
+rank-nat8 «Type».Int8 h = absurd (cc h)
+rank-nat8 «Type».Int16 h = absurd (cc h)
+rank-nat8 «Type».Int32 h = absurd (cc h)
+rank-nat8 «Type».Int64 h = absurd (cc h)
+rank-nat8 «Type».Float32 h = absurd (cc h)
+rank-nat8 «Type».Float64 h = absurd (cc h)
+rank-nat8 «Type».Text h = absurd (cc h)
+rank-nat8 «Type».Reserved h = absurd (cc h)
+rank-nat8 «Type».Empty h = absurd (cc h)
+rank-nat8 «Type».Principal h = absurd (cc h)
+rank-nat8 («Type».At i) h = absurd (omega ((eqb-eq-true_iff (18 + i) 4).0 h))
+
+pub nat8-only : (f : ℕ) (W T : Types) (have : «Type») (v w : Tree) → fit f W T have «Type».Nat8 v ≡ Fit.Fits w → have ≡ «Type».Nat8
+nat8-only zero W T have v w h = absurd (cc h)
+nat8-only (suc f) W T «Type».Nat8 v w h = refl
+nat8-only (suc f) W T «Type».Null v w h = absurd (cc h)
+nat8-only (suc f) W T «Type».Bool v w h = absurd (cc h)
+nat8-only (suc f) W T «Type».Nat v w h = absurd (cc h)
+nat8-only (suc f) W T «Type».Int v w h = absurd (cc h)
+nat8-only (suc f) W T «Type».Nat16 v w h = absurd (cc h)
+nat8-only (suc f) W T «Type».Nat32 v w h = absurd (cc h)
+nat8-only (suc f) W T «Type».Nat64 v w h = absurd (cc h)
+nat8-only (suc f) W T «Type».Int8 v w h = absurd (cc h)
+nat8-only (suc f) W T «Type».Int16 v w h = absurd (cc h)
+nat8-only (suc f) W T «Type».Int32 v w h = absurd (cc h)
+nat8-only (suc f) W T «Type».Int64 v w h = absurd (cc h)
+nat8-only (suc f) W T «Type».Float32 v w h = absurd (cc h)
+nat8-only (suc f) W T «Type».Float64 v w h = absurd (cc h)
+nat8-only (suc f) W T «Type».Text v w h = absurd (cc h)
+nat8-only (suc f) W T «Type».Reserved v w h = absurd (cc h)
+nat8-only (suc f) W T «Type».Empty v w h = absurd (cc h)
+nat8-only (suc f) W T «Type».Principal v w h = absurd (cc h)
+nat8-only (suc f) W T («Type».At i) v w h = elim (none-or-some (get_elem? W.entries i)) [
+    inl none ↦ absurd (cc (rw none at h))
+  | inr some ↦ absurd (entry some.0 (rw (at-shape W i some.0 some.1) at h))
+  ]
+  where
+    entry : (e : Entry) → fit_shape (λ a b w. fit f W T a b w) W T (Ok (shaped e)) («Type».At i) (Ok (Shape.Primitive «Type».Nat8)) v ≡ Fit.Fits w → ⊥
+    entry (Entry.Opt a) h = cc h
+    entry (Entry.Vec a) h = cc h
+    entry (Entry.Record a n) h = cc h
+    entry (Entry.Variant a n) h = cc h
+    entry (Entry.Foreign KindFunc) h = cc h
+    entry (Entry.Foreign KindService) h = cc h
+    entry (Entry.Foreign KindFuture) h = cc h
+
+-- So where `decode` reads a list item by item, the list stays one: `want` isn't `nat8`, or an item is of another type.
+pub stays-list : (f : ℕ) (W T : Types) (have want : «Type») (n : ℕ) → (want ≡ «Type».Nat8 → (have ≡ «Type».Nat8 → ⊥) × (n ≡ 0 → ⊥))
+  → (pre ws : Trees) → fit_items (fit f W T have want) pre ≡ Fit.Fits ws → size ws ≡ n → as_list want ws ≡ Fit.Fits (Tree.Vec ws)
+stays-list f W T have want n other pre ws h s = elim (bool-cases (eqb (rank want) 4)) [
+    inr other-type ↦ rw other-type refl
+  | inl same ↦
+      let e = rank-nat8 want same in
+      let o = other e in
+      absurd (first pre ws (rw e at h) (λ z. o.1 (sym s ∙ z)) o.0)
+  ]
+  where
+    first : (pre ws : Trees) → fit_items (fit f W T have «Type».Nat8) pre ≡ Fit.Fits ws → (size ws ≡ 0 → ⊥) → (have ≡ «Type».Nat8 → ⊥) → ⊥
+    first Trees.End ws h some o = some (ap size (sym (fits-inj Trees.End ws h)))
+    first (Trees.More v vs) ws h some o = let a = then-fits (fit f W T have «Type».Nat8 v) _ ws h in o (nat8-only f W T have v a.0 a.1)

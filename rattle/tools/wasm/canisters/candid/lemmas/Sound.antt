@@ -30,7 +30,7 @@ from Rattle.candid.types use Entry, Error, Field, Func as KindFunc, Future as Ki
 ok-shape : (a b : Shape) → ◌≡◌ {A = Result Shape Error} (Ok a) (Ok b) → a ≡ b
 ok-shape a b h = ap (λ o. elim o [ Ok s ↦ s | Err _ ↦ a ]) h
 
-abbrev shaped : Entry → Shape
+abbrev pub shaped : Entry → Shape
 shaped (Entry.Opt inner) = Shape.Opt inner
 shaped (Entry.Vec inner) = Shape.Vec inner
 shaped (Entry.Record first count) = Shape.Record first count
@@ -52,7 +52,7 @@ shaped-back (Entry.Record first count) = refl
 shaped-back (Entry.Variant first count) = refl
 shaped-back (Entry.Foreign kind) = refl
 
-at-shape : (T : Types) (i : ℕ) (e : Entry) → get_elem? T.entries i ≡ Some e → shape T («Type».At i) ≡ Ok (shaped e)
+pub at-shape : (T : Types) (i : ℕ) (e : Entry) → get_elem? T.entries i ≡ Some e → shape T («Type».At i) ≡ Ok (shaped e)
 at-shape T i (Entry.Opt inner) h = rw h refl
 at-shape T i (Entry.Vec inner) h = rw h refl
 at-shape T i (Entry.Record first count) h = rw h refl

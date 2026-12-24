@@ -12,7 +12,7 @@ from native.List use get_elem?, length, length-append, length-set, set
 from std.Path use ap, subst, sym, ◌∙◌
 from Rattle.candid.specs use Grows, Increasing, Known, field_at, node_at, shape
 from Rattle.candid.specs.Lemmas.Header use some-inj
-from Rattle.candid.specs.Lemmas.Holding use all-grow, all-one, holds-grows, joined, joined-end, joined-one, list-holds, one, record-holds, size, size-one
+from Rattle.candid.specs.Lemmas.Holding use all-grow, all-one, held-size, holds-grows, joined, joined-end, joined-one, list-holds, one, record-holds, size, size-one
 from Rattle.candid.specs.Lemmas.Leb use none-or-some
 from Rattle.candid.specs.Lemmas.Sleb use bool-cases
 from Rattle.candid.specs.Lemmas.Tables use get-lt, get-set-other, get-set-same, grows-refl
@@ -148,11 +148,11 @@ vec-step : (r : List ℕ → Read Tree) (left : ℕ) (now next : List ℕ) (pre 
   → whole_of Tree.Vec pre (read_items r (suc left) now) ≡ whole_of Tree.Vec (joined pre (one v)) (read_items r left next)
 vec-step r left now next pre v h = rw h (whole-step Tree.Vec pre v (read_items r left next))
 
-fits-inj : {A : Type 0} (a b : A) → Fit.Fits a ≡ Fit.Fits b → a ≡ b
+pub fits-inj : {A : Type 0} (a b : A) → Fit.Fits a ≡ Fit.Fits b → a ≡ b
 fits-inj a b h = some-inj a b (ap (λ o. elim o [ Fit.Fits x ↦ Some x | Fit.Misfit ↦ None | Fit.Undefined ↦ None ]) h)
 
 -- Where both parts fit, each does.
-then-fits : {A B : Type 0} (o : Fit A) (f : A → Fit B) (b : B) → fit_then o f ≡ Fit.Fits b → (a : A) × (o ≡ Fit.Fits a) × (f a ≡ Fit.Fits b)
+pub then-fits : {A B : Type 0} (o : Fit A) (f : A → Fit B) (b : B) → fit_then o f ≡ Fit.Fits b → (a : A) × (o ≡ Fit.Fits a) × (f a ≡ Fit.Fits b)
 then-fits (Fit.Fits a) f b h = (a, refl, h)
 then-fits Fit.Misfit f b h = absurd (cc h)
 then-fits Fit.Undefined f b h = absurd (cc h)
@@ -182,16 +182,16 @@ items-next whole r c left now next a b items n i g m =
     (joined i.0 (one m.0), joined i.1 (one m.1), i.2 ∙ vec-step r left now next i.0 m.0 m.2, fit-one c i.0 i.1 m.0 m.1 i.3 m.3,
      all-one b items i.1 n m.1 (all-grow a b items i.1 g i.4) m.4)
 
--- What a list is as the receiver gets it.
-abbrev pub ListFit : (Tree → Fit Tree) → (Tree → Fit Tree) → Type 0
-ListFit fitted c = (vs : Trees) → fitted (Tree.Vec vs) ≡ fit_then (fit_items c vs) (λ ws. Fit.Fits (Tree.Vec ws))
+-- What a list is as the receiver gets it: `g` of its items, once each fits.
+abbrev pub ListFit : (Tree → Fit Tree) → (Tree → Fit Tree) → (Trees → Fit Tree) → Type 0
+ListFit fitted c g = (vs : Trees) → fitted (Tree.Vec vs) ≡ fit_then (fit_items c vs) g
 
-pub items-fail : (whole : Read Tree) (r : List ℕ → Read Tree) (c fitted : Tree → Fit Tree) (left : ℕ) (now : List ℕ)
-  (values : Values) (items : List ℕ) (e : Error) → Items whole r c (suc left) now values items → ListFit fitted c → Fails e (r now) c
+pub items-fail : (whole : Read Tree) (r : List ℕ → Read Tree) (c fitted : Tree → Fit Tree) (g : Trees → Fit Tree) (left : ℕ) (now : List ℕ)
+  (values : Values) (items : List ℕ) (e : Error) → Items whole r c (suc left) now values items → ListFit fitted c g → Fails e (r now) c
   → Fails e whole fitted
-items-fail whole r c fitted left now values items e i lf (inl none) = inl (i.2 ∙ rw none refl)
-items-fail whole r c fitted left now values items e i lf (inr (inl far)) = inr (inl far)
-items-fail whole r c fitted left now values items e i lf (inr (inr m)) =
+items-fail whole r c fitted g left now values items e i lf (inl none) = inl (i.2 ∙ rw none refl)
+items-fail whole r c fitted g left now values items e i lf (inr (inl far)) = inr (inl far)
+items-fail whole r c fitted g left now values items e i lf (inr (inr m)) =
     let s = i.2 ∙ vec-step r left now m.2 i.0 m.1 m.3 in
     elim (none-or-some (read_items r left m.2)) [
       inl none ↦ inl (s ∙ rw none refl)
@@ -200,12 +200,14 @@ items-fail whole r c fitted left now values items e i lf (inr (inr m)) =
         ∙ rw (joined-one i.0 m.1 some.0.0, fit-stops c i.0 i.1 m.1 some.0.0 i.3 m.4) refl))
     ]
 
-pub items-end : (whole : Read Tree) (r : List ℕ → Read Tree) (c fitted : Tree → Fit Tree) (now : List ℕ) (a b : Values)
-  (items : List ℕ) (node : ℕ) → Items whole r c 0 now a items → ListFit fitted c → Grows a b
+-- `g` keeps these items as a list.
+pub items-end : (whole : Read Tree) (r : List ℕ → Read Tree) (c fitted : Tree → Fit Tree) (g : Trees → Fit Tree) (now : List ℕ) (a b : Values)
+  (items : List ℕ) (node : ℕ) → Items whole r c 0 now a items → ListFit fitted c g
+  → ((pre ws : Trees) → fit_items c pre ≡ Fit.Fits ws → size ws ≡ length items → g ws ≡ Fit.Fits (Tree.Vec ws)) → Grows a b
   → node_at b node ≡ Some (Value.List (length a.items) (length items)) → b.items ≡ a.items ++ items
   → Gives (Ok node) whole fitted b now
-items-end whole r c fitted now a b items node i lf g n e =
-    (Tree.Vec i.0, Tree.Vec i.1, i.2 ∙ rw (joined-end i.0) refl, lf i.0 ∙ rw i.3 refl,
+items-end whole r c fitted kept now a b items node i lf l g n e =
+    (Tree.Vec i.0, Tree.Vec i.1, i.2 ∙ rw (joined-end i.0) refl, lf i.0 ∙ rw i.3 (l i.0 i.1 i.3 (held-size a items i.1 i.4)),
      list-holds b node a.items items i.1 n e (all-grow a b items i.1 g i.4))
 
 -- ---- The place of an id among the fields

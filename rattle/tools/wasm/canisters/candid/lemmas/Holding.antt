@@ -52,10 +52,10 @@ mutual
       (h.0, h.1, node_at-append a b node (Value.Principal h.0 h.1) g h.2, bytes-stay a b node (Value.Principal h.0 h.1) p g h.2 h.3)
   holds-grows a b node Tree.Absent g h = node_at-append a b node Value.Absent g h
   holds-grows a b node (Tree.Present v) g h = (h.0, node_at-append a b node (Value.Present h.0) g h.1, holds-grows a b h.0 v g h.2)
-  holds-grows a b node (Tree.Vec vs) g (inl h) =
-      inl (h.0, h.1, h.2, node_at-append a b node (Value.Blob h.0 h.1) g h.3, bytes-stay a b node (Value.Blob h.0 h.1) h.2 g h.3 h.4, h.5)
-  holds-grows a b node (Tree.Vec vs) g (inr h) =
-      inr (h.0, h.1, node_at-append a b node (Value.List h.0 h.1) g h.2, items-grow a b node (Value.List h.0 h.1) 0 vs g h.2 h.3)
+  holds-grows a b node (Tree.Blob p) g h =
+      (h.0, h.1, node_at-append a b node (Value.Blob h.0 h.1) g h.2, bytes-stay a b node (Value.Blob h.0 h.1) p g h.2 h.3)
+  holds-grows a b node (Tree.Vec vs) g h =
+      (h.0, h.1, node_at-append a b node (Value.List h.0 h.1) g h.2, items-grow a b node (Value.List h.0 h.1) 0 vs g h.2 h.3)
   holds-grows a b node (Tree.Record vs) g h =
       (h.0, h.1, node_at-append a b node (Value.Record h.0 h.1) g h.2, items-grow a b node (Value.Record h.0 h.1) 0 vs g h.2 h.3)
   holds-grows a b node (Tree.Variant c v) g h = (h.0, node_at-append a b node (Value.Variant c h.0) g h.1, holds-grows a b h.0 v g h.2)
@@ -109,6 +109,12 @@ all-one values [] (Trees.More x ts) n t h m = absurd h
 all-one values (y ∷ ns) Trees.End n t h m = absurd h
 all-one values (y ∷ ns) (Trees.More x ts) n t h m = (h.0, all-one values ns ts n t h.1 m)
 
+pub held-size : (values : Values) (ns : List ℕ) (ts : Trees) → HoldsAll values ns ts → size ts ≡ length ns
+held-size values [] Trees.End h = refl
+held-size values [] (Trees.More t ts) h = absurd h
+held-size values (n ∷ ns) Trees.End h = absurd h
+held-size values (n ∷ ns) (Trees.More t ts) h = ap suc (held-size values ns ts h.1)
+
 -- ---- The items of a node
 
 -- The items of `node` from `k` on are `ns`.
@@ -136,7 +142,7 @@ pub list-holds : (values : Values) (node : ℕ) (before ns : List ℕ) (ts : Tre
   → node_at values node ≡ Some (Value.List (length before) (length ns)) → values.items ≡ before ++ ns → HoldsAll values ns ts
   → Holds values node (Tree.Vec ts)
 list-holds values node before ns ts n e h =
-    inr (length before, length ns, n,
+    (length before, length ns, n,
       items-of values node 0 ns ts (let z : 0 + length ns ≡ length ns = omega in rw (n, z) refl)
         (λ j x g. let z : 0 + j ≡ j = omega in rw (n, z, in-range ns j x g) (item-in values before ns j x e g)) h)
 

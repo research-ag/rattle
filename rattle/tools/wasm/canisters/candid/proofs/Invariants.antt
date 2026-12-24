@@ -375,7 +375,8 @@ impl-Decoder-decode = record {
       → Known now.args.types.now now.args.want → now.args.self.old.at ≤ length now.args.self.old.input
       → Items (read_value (suc r) now.args.self.old.wire now.args.wire (drop now.args.self.old.at now.args.self.old.input))
           (read_value r now.args.self.old.wire now.have) (fit f now.args.self.old.wire now.args.types.now now.have now.inner)
-          (now.count - now.k) (drop now.self.old.at now.self.old.input) now.values.old now.items);
+          (now.count - now.k) (drop now.self.old.at now.self.old.input) now.values.old now.items)
+    × (length now.items ≡ now.k);
   loop-k-measure = λ now. now.count - now.k;
   -- Every slot so far waits for its field.
   loop-k-in-Record = λ now. (now.k ≤ now.count) × (length now.slots ≡ now.k)

@@ -657,6 +657,7 @@ limit. `decode_opt`, `attempt` and `default` have the same contract at their par
 - A record's fields come in the message's order, and stand in the slots of the expected ones. The loop over them keeps
   what each slot holds (`Slots` in `lemmas/Fitting.antt`), and the loop after it what is still missing (`Filling`).
 - A blob is read in one piece where the specification reads as many `nat8` (`blob-read` in `lemmas/Shapes.antt`).
+  Where the receiver expects one, `fit` gives a `Tree.Blob`: see "An expected blob is a blob".
 - `find` ensures exactly the place that the specification finds.
 
 Not covered (`arguments` is in the next section):
@@ -720,6 +721,25 @@ limit; trees for a refused message; the expected types taken for the sent ones; 
 doesn't look at a `vec`'s. Refused too, but at a name that moved, so they say less: an error for a missing argument, and one
 for an extra argument. A change of a comment passes, in the code and in the specification.
 
+## An expected blob is a blob
+
+Where a receiver expects a `vec nat8`, the node that it gets is a `Blob`, at any depth: also in an `opt` or a record.
+Before, the contracts allowed a `List` node there too, so a caller that reads only a blob's bytes couldn't show that it reads
+every blob that was sent.
+
+- `fit` gives `Tree.Blob p` at an expected `vec nat8`, and `Tree.Vec` at every other `vec` (`as_list` in
+  `specs/Message.antt`). Only a `Blob` node with the bytes `p` holds the first, and only a `List` node the second. A blob as
+  it was sent is still a `Tree.Vec` of numbers: `read_value` doesn't know what is expected.
+- The type decides, not the items: an empty list, of any type, is an empty blob at `vec nat8` and a list at `vec nat`.
+- `decode` reads item by item only where the expected type isn't `nat8`, or where it is and a list with items has another
+  type. In the second case no item fits, so the loop never ends with a value (`stays-list` in `lemmas/Shapes.antt`).
+- `../vectors-spec.sh` expects `Tree.Blob` at every `vec nat8` of the vectors.
+
+No code changed. Refused, by a proof that no longer holds: a text node for a blob; a blob that starts at another byte.
+Refused too, but at a name or a case that moved, so they say less: an empty list of another type that stays a list; an
+empty blob as a list; an empty list as a blob at any type. In the specification: an expected blob that stays a list; a blob at `vec nat16`; a blob without its bytes; a
+blob held by a text. A change of a comment passes, in both.
+
 ## Checks
 
 No contract or proof changes a module: at each step the ledger's module over `candid.unproved` was the same bytes, on
@@ -733,8 +753,8 @@ refuses 136 messages that Candid reads: with a float where one is expected (116)
 bits, or more bytes than those need (19); and one that reaches the depth limit before it fails to fit an `opt`. Before
 the types below were read it refused 188 more.
 
-On this branch, with each stage's wall time: the proofs pass (33 s); `bazel test //tools/wasm/...` 305 pass (21 s); then at the
-same time `tests/check.sh` 392 ok (23 s) and `canisters/check.sh` 1422 ok (75 s).
+On this branch, with each stage's wall time: the proofs pass (38 s); `bazel test //tools/wasm/...` 305 pass (21 s); then at the
+same time `tests/check.sh` 392 ok (25 s) and `canisters/check.sh` 1422 ok (67 s).
 
 The demo's modules before `wasm-opt`, by the changes of the code:
 

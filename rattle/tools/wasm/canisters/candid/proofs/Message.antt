@@ -206,6 +206,7 @@ opt-settles c c' h (Ok (Shape.Opt have)) t inner (Tree.Principal p) = inr refl
 opt-settles c c' h (Ok (Shape.Opt have)) t inner (Tree.Variant k w) = inr refl
 opt-settles c c' h (Ok (Shape.Opt have)) t inner (Tree.Service p) = inr refl
 opt-settles c c' h (Ok (Shape.Opt have)) t inner (Tree.Vec vs) = inr refl
+opt-settles c c' h (Ok (Shape.Opt have)) t inner (Tree.Blob p) = inr refl
 opt-settles c c' h (Ok (Shape.Opt have)) t inner (Tree.Record vs) = inr refl
 opt-settles c c' h (Ok (Shape.Opt have)) t inner (Tree.Present w) =
     optional-settles (c have inner w) (c' have inner w) (h have inner w)
@@ -324,12 +325,12 @@ sample = record {
 }
 
 abbrev sample-tree : Tree
-sample-tree = Tree.Record (Trees.More (Tree.Vec (Trees.More (Tree.Nat 7) (Trees.More (Tree.Nat 8) Trees.End)))
+sample-tree = Tree.Record (Trees.More (Tree.Blob [ 7, 8 ])
   (Trees.More (Tree.Present (Tree.Text [ 97 ])) (Trees.More (Tree.Int (negsuc 4)) Trees.End)))
 
 example-holds : Holds sample 4 sample-tree
 example-holds =
-    (0, 3, refl, (0, refl, inl (0, 2, [ 7, 8 ], refl, refl, refl), (2, refl, (1, refl, (2, 1, refl, refl)), (3, refl, refl, refl))))
+    (0, 3, refl, (0, refl, (0, 2, refl, refl), (2, refl, (1, refl, (2, 1, refl, refl)), (3, refl, refl, refl))))
 
 example-holds-not : Holds sample 3 (Tree.Int (negsuc 5)) → ⊥
 example-holds-not h = absurd (cc h)
@@ -344,6 +345,22 @@ example-extra-argument = refl
 example-other-table : received 8 [ 68, 73, 68, 76, 3, 108, 2, 0, 126, 1, 125, 105, 1, 1, 97, 2, 106, 0, 0, 0, 1, 0, 1, 5 ]
     (record { entries = [ Entry.Opt «Type».Text, Entry.Record 0 2 ]; fields = [ record { id = 1; ty = «Type».Int }, record { id = 7; ty = «Type».At 0 } ] }) [ «Type».At 1 ] ≡ Some (Trees.More (Tree.Record (Trees.More (Tree.Int (pos 5)) (Trees.More Tree.Absent Trees.End))) Trees.End)
 example-other-table = refl
+
+-- An empty list of `nat` is a blob where one is expected, and a list where `vec nat` is; one of a single `nat` is no blob.
+example-empty-blob : received 8 [ 68, 73, 68, 76, 1, 109, 125, 2, 0, 0, 0, 0 ]
+    (record { entries = [ Entry.Vec «Type».Nat8, Entry.Vec «Type».Nat ]; fields = [] }) [ «Type».At 0, «Type».At 1 ]
+      ≡ Some (Trees.More (Tree.Blob []) (Trees.More (Tree.Vec Trees.End) Trees.End))
+example-empty-blob = refl
+
+example-no-blob : received 8 [ 68, 73, 68, 76, 1, 109, 125, 1, 0, 1, 5 ]
+    (record { entries = [ Entry.Vec «Type».Nat8 ]; fields = [] }) [ «Type».At 0 ] ≡ None
+example-no-blob = refl
+
+-- A blob where an `opt blob` is expected.
+example-opt-blob : received 8 [ 68, 73, 68, 76, 1, 109, 123, 1, 0, 2, 7, 8 ]
+    (record { entries = [ Entry.Vec «Type».Nat8, Entry.Opt («Type».At 0) ]; fields = [] }) [ «Type».At 1 ]
+      ≡ Some (Trees.More (Tree.Present (Tree.Blob [ 7, 8 ])) Trees.End)
+example-opt-blob = refl
 
 -- A text where an `opt text` is expected.
 example-plain-as-opt : received 8 [ 68, 73, 68, 76, 0, 1, 113, 1, 97 ]

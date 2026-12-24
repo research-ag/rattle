@@ -4861,7 +4861,8 @@ impl-Decoder-decode-loop-k-init known =
            rw (sk.1) at (agreed _ known.in_ok-wire_shape.field-0 (sym known.in_ok-wire_shape.is ∙ known.wire_shape-wire_shape.ensures.agrees)) in
          let u = rw start at (means-ok known.size-count.result known.in_ok-count.field-0 _ _ known.size-count.ensures.means known.in_ok-count.is) in
          let z : known.in_ok-count.field-0 - 0 ≡ known.in_ok-count.field-0 = omega in
-         rw (z, known.new-items.ensures.value) (Trees.End, Trees.End, rw (sh, known.in-Vec-wire_shape.is, u) refl, refl, tt))
+         rw (z, known.new-items.ensures.value) (Trees.End, Trees.End, rw (sh, known.in-Vec-wire_shape.is, u) refl, refl, tt),
+       ap length known.new-items.ensures.value)
 
 pub impl-Decoder-decode-loop-k-preserved {𝓁} : impl-Decoder-decode-loop-k-preserved-goal {𝓁}
 impl-Decoder-decode-loop-k-preserved known =
@@ -4949,7 +4950,8 @@ impl-Decoder-decode-loop-k-preserved known =
          rw (known.push.ensures.value, kk)
            (items-next _ r1 c1 (count - suc L.k) now _ L.values known.borrow-decode-in-Vec.new L.items known.in_ok-decode.field-0
              (rw left at (i.5 r f hr hf wfw sound kn h)) known.decode.ensures.grew
-             (gives-ok known.decode.result known.in_ok-decode.field-0 (r1 now) c1 _ _ D known.in_ok-decode.is)))
+             (gives-ok known.decode.result known.in_ok-decode.field-0 (r1 now) c1 _ _ D known.in_ok-decode.is)),
+   omega (known.loop-k.invariant.6, known.k.is, ap length known.push.ensures.value, length-append known.loop-k.items (known.in_ok-decode.field-0 ∷ [])))
 
 pub impl-Decoder-decode-returns-in_err-decode-clause-reads {𝓁} : impl-Decoder-decode-returns-in_err-decode-clause-reads-goal {𝓁}
 impl-Decoder-decode-returns-in_err-decode-clause-reads known vs n bs rest cost hw hi wf he hd hb =
