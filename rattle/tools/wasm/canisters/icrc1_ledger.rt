@@ -1,7 +1,7 @@
 // Copyright 2026 Anthropic PBC
 // SPDX-License-Identifier: Apache-2.0
 
-//! A ledger of the ICRC-1 standard, with Candid from `candid.rt`. Its interface:
+//! A ledger of the ICRC-1 standard, with Candid from the crate `candid`. Its interface:
 //!
 //! ```candid
 //! type Account = record { owner : principal; subaccount : opt blob };
@@ -52,10 +52,13 @@
 //! out and one of 32 zeros are the same account but not the same transfer. The initial balances are mints that it
 //! judges like any other, so the minting account can't have one.
 //!
-//! The state, the caller and the time are in the proved crate `ledger_canister`, which keeps the state in a thread
-//! local and has one total function for each method; it reads the caller and the time from the host itself, through
-//! the proved imports of `host`. This file only reads a call's Candid, calls that one function, and writes the
-//! answer.
+//! Each method is a function of the proved crate `ledger_shell`, from the state, the caller and the time, and the
+//! bytes of the argument, to an answer: the bytes of a reply, or the text of a reject or of a trap. It decodes the
+//! argument, hands the fields to the core, and encodes the reply. The proved crate `ledger_canister` keeps the state
+//! in a thread local and has one total function for each method, which takes the state out, calls the shell's
+//! function, and puts the state back; for a transfer it reads the caller and the time from the host itself, through
+//! the proved imports of `host`. This file only reads the argument's bytes from the host, calls that one function, and
+//! answers the call with what it gave. Both crates are proved total; the shell's functions have no contracts yet.
 //!
 //! The ledger keeps all of it in its heap, as this backend has no stable memory yet, so an upgrade would lose it. Both
 //! upgrade hooks trap, and a trap in either makes the Internet Computer refuse the upgrade and keep the old module
@@ -66,115 +69,11 @@
 //! recent transfers are in a map in the order of their times, and dropped from the front once out of the window.
 
 use std::vec::Vec;
-use candid::{Decoder, Type, Types, Values, field, position};
 use heap::Heap;
-use ledger_canister::{InitError, NotReady, Transfer};
-use ledger_core::Refused;
+use ledger_shell::Answer;
 
 #[global_allocator]
 static HEAP: Heap = Heap;
-
-// ---- Candid
-
-/// The types of the interface, in one table.
-#[derive(Drop)]
-struct Built {
-    types: Types,
-    blob: Type,
-    subaccount: Type,
-    account: Type,
-    transfer_arg: Type,
-    error: Type,
-    result: Type,
-    init: Type,
-    metadata: Type,
-    value: Type,
-    standard: Type,
-    standards: Type,
-    maybe_account: Type,
-    bad_fee: Type,
-    bad_burn: Type,
-    insufficient: Type,
-    in_future: Type,
-    duplicate: Type,
-    generic: Type,
-}
-
-fn interface() -> Built {
-    let mut types = Types::new();
-    let blob = types.blob();
-    let subaccount = types.opt(blob);
-    let account = types.record(&[field(b"owner", Type::Principal), field(b"subaccount", subaccount)]);
-    let maybe_nat = types.opt(Type::Nat);
-    let maybe_nat64 = types.opt(Type::Nat64);
-    let transfer_arg = types.record(&[
-        field(b"from_subaccount", subaccount),
-        field(b"to", account),
-        field(b"amount", Type::Nat),
-        field(b"fee", maybe_nat),
-        field(b"memo", subaccount),
-        field(b"created_at_time", maybe_nat64),
-    ]);
-    let bad_fee = types.record(&[field(b"expected_fee", Type::Nat)]);
-    let bad_burn = types.record(&[field(b"min_burn_amount", Type::Nat)]);
-    let insufficient = types.record(&[field(b"balance", Type::Nat)]);
-    let in_future = types.record(&[field(b"ledger_time", Type::Nat64)]);
-    let duplicate = types.record(&[field(b"duplicate_of", Type::Nat)]);
-    let generic = types.record(&[field(b"error_code", Type::Nat), field(b"message", Type::Text)]);
-    let error = types.variant(&[
-        field(b"BadFee", bad_fee),
-        field(b"BadBurn", bad_burn),
-        field(b"InsufficientFunds", insufficient),
-        field(b"TooOld", Type::Null),
-        field(b"CreatedInFuture", in_future),
-        field(b"TemporarilyUnavailable", Type::Null),
-        field(b"Duplicate", duplicate),
-        field(b"GenericError", generic),
-    ]);
-    let result = types.variant(&[field(b"Ok", Type::Nat), field(b"Err", error)]);
-    let holding = types.record(&[position(0, account), position(1, Type::Nat)]);
-    let holdings = types.vec(holding);
-    let init = types.record(&[
-        field(b"token_name", Type::Text),
-        field(b"token_symbol", Type::Text),
-        field(b"decimals", Type::Nat8),
-        field(b"transfer_fee", Type::Nat),
-        field(b"minting_account", account),
-        field(b"initial_balances", holdings),
-    ]);
-    let value = types.variant(&[
-        field(b"Nat", Type::Nat),
-        field(b"Int", Type::Int),
-        field(b"Text", Type::Text),
-        field(b"Blob", blob),
-    ]);
-    let entry = types.record(&[position(0, Type::Text), position(1, value)]);
-    let metadata = types.vec(entry);
-    let standard = types.record(&[field(b"name", Type::Text), field(b"url", Type::Text)]);
-    let standards = types.vec(standard);
-    let maybe_account = types.opt(account);
-    Built {
-        types,
-        blob,
-        subaccount,
-        account,
-        transfer_arg,
-        error,
-        result,
-        init,
-        metadata,
-        value,
-        standard,
-        standards,
-        maybe_account,
-        bad_fee,
-        bad_burn,
-        insufficient,
-        in_future,
-        duplicate,
-        generic,
-    }
-}
 
 /// The argument's bytes.
 fn collected() -> Vec<u8> {
@@ -196,96 +95,20 @@ fn collected() -> Vec<u8> {
     bytes
 }
 
-/// Decodes the argument as values of `expected`, or gives the decoder's error.
-fn read(types: &Types, expected: &[Type], values: &mut Values) -> Result<Vec<usize>, candid::Error> {
-    let mut decoder = Decoder::new(collected())?;
-    decoder.arguments(types, expected, values)
-}
-
-/// Decodes the argument, or rejects the call and gives `None`.
-fn read_or_reject(types: &Types, expected: &[Type], values: &mut Values) -> Option<Vec<usize>> {
-    match read(types, expected, values) {
-        Ok(nodes) => Some(nodes),
-        Err(error) => {
-            ic0::reject(error.text());
-            None
-        }
+/// Answers the call with what the proved part gave: a reply, a reject or a trap.
+fn respond(answer: Answer) {
+    match answer {
+        Answer::Reply(bytes) => ic0::reply(bytes.as_slice()),
+        Answer::Reject(text) => ic0::reject(text),
+        Answer::Trap(text) => ic0::trap(text),
     }
-}
-
-/// Replies with one value, or rejects the call if it can't be encoded.
-fn send(types: &Types, ty: Type, values: &Values, node: usize) {
-    match candid::encode(types, &[ty], values, &[node]) {
-        Ok(bytes) => ic0::reply(bytes.as_slice()),
-        Err(error) => ic0::reject(error.text()),
-    }
-}
-
-fn first(nodes: &[usize]) -> usize {
-    match nodes.first() {
-        Some(node) => *node,
-        None => usize::MAX,
-    }
-}
-
-/// The owner and the subaccount of an `Account` value, as they came.
-fn account_parts<'v>(types: &Types, account_type: Type, values: &'v Values, node: usize) -> Option<(&'v [u8], Option<&'v [u8]>)> {
-    let owner = values.field(types, account_type, node, b"owner")?;
-    let subaccount = values.field(types, account_type, node, b"subaccount")?;
-    let subaccount = match values.as_opt(subaccount)? {
-        Some(blob) => Some(values.as_bytes(blob)?),
-        None => None,
-    };
-    Some((values.as_bytes(owner)?, subaccount))
-}
-
-/// A copy of some bytes.
-fn owned(bytes: &[u8]) -> Vec<u8> {
-    let mut out = Vec::new();
-    out.extend_from_bytes(bytes);
-    out
-}
-
-/// A copy of bytes that may be missing.
-fn owned_opt(bytes: Option<&[u8]>) -> Option<Vec<u8>> {
-    match bytes {
-        Some(bytes) => Some(owned(bytes)),
-        None => None,
-    }
-}
-
-/// An `Account` value of an owner and a subaccount, as the core gives them back, without a subaccount of zeros.
-fn account_value(built: &Built, values: &mut Values, owner: Vec<u8>, sub: Vec<u8>) -> usize {
-    let owner = values.principal(owner.as_slice());
-    let mut zero = true;
-    let mut i = 0;
-    while i < sub.len() {
-        if sub.get(i) != Some(&0) {
-            zero = false;
-        }
-        i += 1;
-    }
-    let subaccount = if zero {
-        values.none()
-    } else {
-        let blob = values.blob(sub.as_slice());
-        values.some(blob)
-    };
-    let named: [(&[u8], usize); 2] = [(b"owner", owner), (b"subaccount", subaccount)];
-    values.record_named(&built.types, built.account, &named).unwrap_or(usize::MAX)
 }
 
 // ---- Install
 
 #[unsafe(export_name = "canister_init")]
 pub extern "C" fn init() {
-    let built = interface();
-    let mut values = Values::new();
-    let nodes = match read(&built.types, &[built.init], &mut values) {
-        Ok(nodes) => nodes,
-        Err(error) => ic0::trap(error.text()),
-    };
-    if let Err(text) = set_up(&built, &values, first(nodes.as_slice())) {
+    if let Err(text) = ledger_canister::install(collected()) {
         ic0::trap(text);
     }
 }
@@ -307,371 +130,56 @@ pub extern "C" fn post_upgrade() {
     ic0::trap(b"post_upgrade: the ledger has no stable memory, so an upgrade to it would start from no state; install it instead");
 }
 
-fn set_up(built: &Built, values: &Values, init: usize) -> Result<(), &'static [u8]> {
-    let types = &built.types;
-    let text = |name: &[u8]| -> Option<&[u8]> {
-        values.field(types, built.init, init, name).and_then(|node| values.as_bytes(node))
-    };
-    let name = text(b"token_name").ok_or(b"init: no token_name".as_slice())?;
-    let symbol = text(b"token_symbol").ok_or(b"init: no token_symbol".as_slice())?;
-    let decimals = values.field(types, built.init, init, b"decimals").and_then(|node| values.as_nat(node));
-    let fee = values.field(types, built.init, init, b"transfer_fee").and_then(|node| values.as_nat(node));
-    let minting = values.field(types, built.init, init, b"minting_account").ok_or(b"init: a malformed minting_account".as_slice())?;
-    let (minter_owner, minter_subaccount) =
-        account_parts(types, built.account, values, minting).ok_or(b"init: a malformed minting_account".as_slice())?;
-    let holdings = values.field(types, built.init, init, b"initial_balances").ok_or(b"init: no initial_balances".as_slice())?;
-    if ledger_canister::open(
-        owned(name),
-        owned(symbol),
-        decimals.unwrap_or(0),
-        fee.unwrap_or(0),
-        owned(minter_owner),
-        owned_opt(minter_subaccount),
-    )
-    .is_err()
-    {
-        return Err(b"init: a malformed minting_account");
-    }
-    let count = values.count(holdings).unwrap_or(0);
-    let mut k = 0;
-    while k < count {
-        let holding = values.item(holdings, k).ok_or(b"init: a malformed balance".as_slice())?;
-        let account = values.item(holding, 0).ok_or(b"init: a malformed balance".as_slice())?;
-        let amount = values.item(holding, 1).and_then(|node| values.as_nat(node)).ok_or(b"init: a malformed balance".as_slice())?;
-        let (owner, subaccount) = account_parts(types, built.account, values, account).ok_or(b"init: a malformed account".as_slice())?;
-        match ledger_canister::mint_initial(owned(owner), owned_opt(subaccount), amount) {
-            Ok(()) => {}
-            Err(InitError::NoKey) => return Err(b"init: a malformed account"),
-            Err(InitError::MinterToItself) => return Err(b"init: the minting account can't have an initial balance"),
-            Err(InitError::SupplyOverflow) => return Err(b"init: the supply doesn't fit in 64 bits"),
-            Err(InitError::Refused) => return Err(b"init: an initial balance that the ledger refuses"),
-            Err(InitError::NotReady) => return Err(NOT_READY),
-        }
-        k += 1;
-    }
-    Ok(())
-}
-
-/// What every method answers if `canister_init` hasn't set the ledger up, when the proved part has no state and
-/// answers `NotReady`. The canister doesn't get there: `canister_init` runs at the install, and no upgrade to this
-/// module succeeds, as its `canister_post_upgrade` traps, so it never runs without `canister_init` having run. The
-/// proved part's functions are total all the same.
-const NOT_READY: &[u8] = b"the ledger is not initialized";
-
-/// Whether the ledger is set up; if not, rejects the call with `NOT_READY`.
-fn ready_or_reject() -> bool {
-    let ready = ledger_canister::ready();
-    if !ready {
-        ic0::reject(NOT_READY);
-    }
-    ready
-}
-
-/// The value of a query of the proved part, or `None` after rejecting the call with `NOT_READY`.
-fn or_reject<T>(answer: Result<T, NotReady>) -> Option<T> {
-    match answer {
-        Ok(value) => Some(value),
-        Err(NotReady) => {
-            ic0::reject(NOT_READY);
-            None
-        }
-    }
-}
-
 // ---- Queries
-
-/// Checks that the call has no arguments that matter, and gives the interface and an empty table of values.
-fn no_arguments() -> Option<(Built, Values)> {
-    if !ready_or_reject() {
-        return None;
-    }
-    let built = interface();
-    let mut values = Values::new();
-    read_or_reject(&built.types, &[], &mut values)?;
-    Some((built, values))
-}
 
 #[unsafe(export_name = "canister_query_icrc1_name")]
 pub extern "C" fn name() {
-    let Some((built, mut values)) = no_arguments() else {
-        return;
-    };
-    let Some(name) = or_reject(ledger_canister::name()) else {
-        return;
-    };
-    let node = values.text(name.as_slice());
-    send(&built.types, Type::Text, &values, node);
+    respond(ledger_canister::icrc1_name(collected()));
 }
 
 #[unsafe(export_name = "canister_query_icrc1_symbol")]
 pub extern "C" fn symbol() {
-    let Some((built, mut values)) = no_arguments() else {
-        return;
-    };
-    let Some(symbol) = or_reject(ledger_canister::symbol()) else {
-        return;
-    };
-    let node = values.text(symbol.as_slice());
-    send(&built.types, Type::Text, &values, node);
+    respond(ledger_canister::icrc1_symbol(collected()));
 }
 
 #[unsafe(export_name = "canister_query_icrc1_decimals")]
 pub extern "C" fn decimals() {
-    let Some((built, mut values)) = no_arguments() else {
-        return;
-    };
-    let Some(decimals) = or_reject(ledger_canister::decimals()) else {
-        return;
-    };
-    let node = values.nat(decimals);
-    send(&built.types, Type::Nat8, &values, node);
+    respond(ledger_canister::icrc1_decimals(collected()));
 }
 
 #[unsafe(export_name = "canister_query_icrc1_fee")]
 pub extern "C" fn fee() {
-    let Some((built, mut values)) = no_arguments() else {
-        return;
-    };
-    let Some(fee) = or_reject(ledger_canister::fee()) else {
-        return;
-    };
-    let node = values.nat(fee);
-    send(&built.types, Type::Nat, &values, node);
+    respond(ledger_canister::icrc1_fee(collected()));
 }
 
 #[unsafe(export_name = "canister_query_icrc1_total_supply")]
 pub extern "C" fn total_supply() {
-    let Some((built, mut values)) = no_arguments() else {
-        return;
-    };
-    let Some(supply) = or_reject(ledger_canister::supply()) else {
-        return;
-    };
-    let node = values.nat(supply);
-    send(&built.types, Type::Nat, &values, node);
+    respond(ledger_canister::icrc1_total_supply(collected()));
 }
 
 #[unsafe(export_name = "canister_query_icrc1_minting_account")]
 pub extern "C" fn minting_account() {
-    let Some((built, mut values)) = no_arguments() else {
-        return;
-    };
-    let Some((owner, subaccount)) = or_reject(ledger_canister::minter()) else {
-        return;
-    };
-    let account = account_value(&built, &mut values, owner, subaccount);
-    let node = values.some(account);
-    send(&built.types, built.maybe_account, &values, node);
-}
-
-/// One entry of the metadata: a name and a value of one case of `Value`.
-fn entry(built: &Built, values: &mut Values, name: &[u8], case: &[u8], value: usize) -> usize {
-    let name = values.text(name);
-    let case = built.types.case(built.value, case).unwrap_or(0);
-    let value = values.variant(case, value);
-    values.record(&[name, value])
+    respond(ledger_canister::icrc1_minting_account(collected()));
 }
 
 #[unsafe(export_name = "canister_query_icrc1_metadata")]
 pub extern "C" fn metadata() {
-    let Some((built, mut values)) = no_arguments() else {
-        return;
-    };
-    let (Some(name), Some(symbol), Some(decimals), Some(fee)) = (
-        or_reject(ledger_canister::name()),
-        or_reject(ledger_canister::symbol()),
-        or_reject(ledger_canister::decimals()),
-        or_reject(ledger_canister::fee()),
-    ) else {
-        return;
-    };
-    let name = values.text(name.as_slice());
-    let symbol = values.text(symbol.as_slice());
-    let decimals = values.nat(decimals);
-    let fee = values.nat(fee);
-    let entries = [
-        entry(&built, &mut values, b"icrc1:name", b"Text", name),
-        entry(&built, &mut values, b"icrc1:symbol", b"Text", symbol),
-        entry(&built, &mut values, b"icrc1:decimals", b"Nat", decimals),
-        entry(&built, &mut values, b"icrc1:fee", b"Nat", fee),
-    ];
-    let node = values.list(&entries);
-    send(&built.types, built.metadata, &values, node);
+    respond(ledger_canister::icrc1_metadata(collected()));
 }
 
 #[unsafe(export_name = "canister_query_icrc1_supported_standards")]
 pub extern "C" fn supported_standards() {
-    let Some((built, mut values)) = no_arguments() else {
-        return;
-    };
-    let name = values.text(b"ICRC-1");
-    let url = values.text(b"https://github.com/dfinity/ICRC-1/tree/main/standards/ICRC-1");
-    let named: [(&[u8], usize); 2] = [(b"name", name), (b"url", url)];
-    let standard = match values.record_named(&built.types, built.standard, &named) {
-        Ok(standard) => standard,
-        Err(error) => return ic0::reject(error.text()),
-    };
-    let node = values.list(&[standard]);
-    send(&built.types, built.standards, &values, node);
+    respond(ledger_canister::icrc1_supported_standards(collected()));
 }
 
 #[unsafe(export_name = "canister_query_icrc1_balance_of")]
 pub extern "C" fn balance_of() {
-    let built = interface();
-    let mut values = Values::new();
-    let Some(nodes) = read_or_reject(&built.types, &[built.account], &mut values) else {
-        return;
-    };
-    let Some((owner, subaccount)) = account_parts(&built.types, built.account, &values, first(nodes.as_slice())) else {
-        return ic0::reject(b"icrc1_balance_of: a subaccount has to be 32 bytes");
-    };
-    let Some(balance) = or_reject(ledger_canister::balance(owner, &owned_opt(subaccount))) else {
-        return;
-    };
-    let Some(balance) = balance else {
-        return ic0::reject(b"icrc1_balance_of: a subaccount has to be 32 bytes");
-    };
-    let node = values.nat(balance);
-    send(&built.types, Type::Nat, &values, node);
+    respond(ledger_canister::icrc1_balance_of(collected()));
 }
 
 // ---- Transfers
 
-/// Why a transfer failed: the case of `TransferError` and its numbers.
-#[derive(Drop)]
-enum Refusal {
-    BadFee(u64),
-    BadBurn(u64),
-    InsufficientFunds(u64),
-    TooOld,
-    CreatedInFuture(u64),
-    Duplicate(u64),
-    Generic(u64, &'static [u8]),
-}
-
-/// The refusal that the core's answer is in the interface.
-fn refusal(refused: Refused) -> Refusal {
-    match refused {
-        Refused::MemoTooLong => Refusal::Generic(1, b"a memo has at most 32 bytes"),
-        Refused::MinterToItself => Refusal::Generic(2, b"the minting account can't send to itself"),
-        Refused::SupplyOverflow => Refusal::Generic(3, b"the supply would not fit in 64 bits"),
-        Refused::NoIndexLeft => Refusal::Generic(4, b"the ledger has no index left for a transaction"),
-        Refused::BadFee(expected) => Refusal::BadFee(expected),
-        Refused::BadBurn(least) => Refusal::BadBurn(least),
-        Refused::InsufficientFunds(balance) => Refusal::InsufficientFunds(balance),
-        Refused::TooOld => Refusal::TooOld,
-        Refused::CreatedInFuture(now) => Refusal::CreatedInFuture(now),
-        Refused::Duplicate(index) => Refusal::Duplicate(index),
-    }
-}
-
-/// A record of one `nat` field, of the type `ty`.
-fn one_field(built: &Built, values: &mut Values, ty: Type, name: &[u8], number: u64) -> usize {
-    let number = values.nat(number);
-    let named: [(&[u8], usize); 1] = [(name, number)];
-    values.record_named(&built.types, ty, &named).unwrap_or(usize::MAX)
-}
-
-/// The `TransferError` of a refusal.
-fn error_value(built: &Built, values: &mut Values, refusal: &Refusal) -> usize {
-    let case = |name: &[u8]| built.types.case(built.error, name).unwrap_or(0);
-    match refusal {
-        Refusal::BadFee(fee) => {
-            let record = one_field(built, values, built.bad_fee, b"expected_fee", *fee);
-            values.variant(case(b"BadFee"), record)
-        }
-        Refusal::BadBurn(least) => {
-            let record = one_field(built, values, built.bad_burn, b"min_burn_amount", *least);
-            values.variant(case(b"BadBurn"), record)
-        }
-        Refusal::InsufficientFunds(balance) => {
-            let record = one_field(built, values, built.insufficient, b"balance", *balance);
-            values.variant(case(b"InsufficientFunds"), record)
-        }
-        Refusal::TooOld => {
-            let null = values.null();
-            values.variant(case(b"TooOld"), null)
-        }
-        Refusal::CreatedInFuture(now) => {
-            let record = one_field(built, values, built.in_future, b"ledger_time", *now);
-            values.variant(case(b"CreatedInFuture"), record)
-        }
-        Refusal::Duplicate(index) => {
-            let record = one_field(built, values, built.duplicate, b"duplicate_of", *index);
-            values.variant(case(b"Duplicate"), record)
-        }
-        Refusal::Generic(code, text) => {
-            let code = values.nat(*code);
-            let message = values.text(text);
-            let named: [(&[u8], usize); 2] = [(b"error_code", code), (b"message", message)];
-            let record = values.record_named(&built.types, built.generic, &named).unwrap_or(usize::MAX);
-            values.variant(case(b"GenericError"), record)
-        }
-    }
-}
-
 #[unsafe(export_name = "canister_update_icrc1_transfer")]
 pub extern "C" fn icrc1_transfer() {
-    let built = interface();
-    let mut values = Values::new();
-    let Some(nodes) = read_or_reject(&built.types, &[built.transfer_arg], &mut values) else {
-        return;
-    };
-    let arg = first(nodes.as_slice());
-    let types = &built.types;
-    let ty = built.transfer_arg;
-    let from_node = values.field(types, ty, arg, b"from_subaccount");
-    let to_node = values.field(types, ty, arg, b"to");
-    let from_subaccount = match from_node.and_then(|node| values.as_opt(node)) {
-        Some(Some(blob)) => match values.as_bytes(blob) {
-            Some(bytes) => Some(bytes),
-            None => return ic0::reject(b"icrc1_transfer: a subaccount has to be 32 bytes"),
-        },
-        Some(None) => None,
-        None => return ic0::reject(b"icrc1_transfer: a subaccount has to be 32 bytes"),
-    };
-    let Some((to_owner, to_subaccount)) = to_node.and_then(|node| account_parts(types, built.account, &values, node)) else {
-        return ic0::reject(b"icrc1_transfer: a subaccount has to be 32 bytes");
-    };
-    let amount = values.field(types, ty, arg, b"amount").and_then(|node| values.as_nat(node)).unwrap_or(0);
-    let fee = match values.field(types, ty, arg, b"fee").and_then(|node| values.as_opt(node)) {
-        Some(Some(fee)) => values.as_nat(fee),
-        _ => None,
-    };
-    let memo = match values.field(types, ty, arg, b"memo").and_then(|node| values.as_opt(node)) {
-        Some(Some(memo)) => owned_opt(values.as_bytes(memo)),
-        _ => None,
-    };
-    let created_at_time = match values.field(types, ty, arg, b"created_at_time").and_then(|node| values.as_opt(node)) {
-        Some(Some(time)) => values.as_nat(time),
-        _ => None,
-    };
-    // The proved part takes the caller and the time from the host, and the core makes both keys from the fields.
-    let outcome = match ledger_canister::transfer(
-        owned_opt(from_subaccount),
-        owned(to_owner),
-        owned_opt(to_subaccount),
-        amount,
-        fee,
-        memo,
-        created_at_time,
-    ) {
-        Transfer::Done(outcome) => outcome,
-        Transfer::NoKey => return ic0::reject(b"icrc1_transfer: a subaccount has to be 32 bytes"),
-        Transfer::NoCaller => ic0::trap(b"caller too long"),
-        Transfer::NotReady => return ic0::reject(NOT_READY),
-    };
-    let reply = match outcome {
-        Ok(index) => {
-            let index = values.nat(index);
-            let case = types.case(built.result, b"Ok").unwrap_or(0);
-            values.variant(case, index)
-        }
-        Err(refused) => {
-            let error = error_value(&built, &mut values, &refusal(refused));
-            let case = types.case(built.result, b"Err").unwrap_or(0);
-            values.variant(case, error)
-        }
-    };
-    send(types, built.result, &values, reply);
+    respond(ledger_canister::icrc1_transfer(collected()));
 }

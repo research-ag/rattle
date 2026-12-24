@@ -1,0 +1,22 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.ledger_shell.crate.given use account_value-given, init_arg-given
+from RattleGenerated.Prelude use length, ⊤, ◌-◌
+
+-- The scan of a subaccount for a byte that isn't zero goes on by one byte, up to the subaccount's length.
+abbrev pub account_value {𝓁} : account_value-given {𝓁, _}
+account_value = record {
+  loop-i = λ now. ⊤;
+  loop-i-measure = λ now. length now.sub - now.i;
+}
+
+-- The reading of the initial balances goes on by one, up to their number.
+abbrev pub init_arg {𝓁} : init_arg-given {𝓁, _}
+init_arg = record {
+  loop-k = λ now. ⊤;
+  loop-k-measure = λ now. now.count - now.k;
+}
