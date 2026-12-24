@@ -813,8 +813,9 @@ DFINITY's suite 8/8.
 
 ## Every empty `vec` is a blob (pull request 13, F1)
 
-The decoder read an empty `vec` as a blob only when its element type was `empty`. Candid's subtyping says more: an
-empty `vec T` is a value of every `vec` type, so of `vec nat8`, a blob, too. Now an expected `vec nat8` takes a
+The decoder read an empty `vec` as a blob only when its element type was `empty`. Candid's coercion of values says
+more: vectors coerce pointwise, so an empty `vec T` coerces to every `vec` type, `vec nat8`, a blob, among them. It
+is a rule about the value, not subtyping of the types: `vec bool` isn't a subtype of `vec nat8`. Now an expected `vec nat8` takes a
 `vec nat8`, or an empty `vec` of any type, as a blob of length 0 (`inner == Type::Nat8 && (have == Type::Nat8 ||
 count == 0)`). A `vec T` with items is still a blob only if `T` is `nat8`; in an `opt` it is then null.
 
