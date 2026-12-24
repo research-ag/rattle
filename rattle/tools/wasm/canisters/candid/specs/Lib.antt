@@ -4,7 +4,7 @@
 -- What the contracts of `candid` speak of: the bytes of Candid's numbers.
 
 from Prim.Native.Nat use suc, zero
-from RattleGenerated.Prelude use Err, None, Ok, Option, Result, Some, List, cond, eqb, leb, ltb, ◌≤◌, ◌&&◌, ◌++◌, ◌≡◌, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌∷◌, [], ◌<◌, ◌^◌
+from RattleGenerated.Prelude use ◌⊎◌, Err, None, Ok, Option, Result, Some, List, cond, eqb, leb, ltb, ◌≤◌, ◌&&◌, ◌++◌, ◌≡◌, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌∷◌, [], ◌<◌, ◌^◌
 from RattleIntegers.Integer use negsuc, pos, ℤ
 from native.List use drop, get_elem?, get_or, length, take
 from Rattle.candid.types use Entry, Error, Field, Shape, Types, Value, Values, «Type»
@@ -188,3 +188,136 @@ SlotsRead d types vs node first k slots values =
     (j : ℕ) → j < k → (f : Field) → field_at types first j ≡ Ok f → (a : ℕ) → item_of vs (node_at vs node) j ≡ Some a
       → (r : List ℕ) (c : ℕ) → enc (64 - d) types f.ty vs a ≡ Some (r, c)
       → (s : ℕ) × (get_elem? slots j ≡ Some s) × (s < 18446744073709551615) × (enc (64 - d) types f.ty values s ≡ Some (r, c))
+
+-- ---- A message's header: the table and the arguments' types
+
+-- Bytes, one after the other, where both are there.
+abbrev pub cat : Option (List ℕ) → Option (List ℕ) → Option (List ℕ)
+cat (Some a) (Some b) = Some (a ++ b)
+cat _ _ = None
+
+-- A type's code in a message, as `type_code` gives it: an index of the table, or a primitive's negative code. Floats
+-- have none.
+abbrev pub type_code : Types → «Type» → Option ℤ
+type_code types («Type».At index) = cond (ltb index (length types.entries)) (Some (pos index)) None
+type_code types «Type».Null = Some (negsuc 0)
+type_code types «Type».Bool = Some (negsuc 1)
+type_code types «Type».Nat = Some (negsuc 2)
+type_code types «Type».Int = Some (negsuc 3)
+type_code types «Type».Nat8 = Some (negsuc 4)
+type_code types «Type».Nat16 = Some (negsuc 5)
+type_code types «Type».Nat32 = Some (negsuc 6)
+type_code types «Type».Nat64 = Some (negsuc 7)
+type_code types «Type».Int8 = Some (negsuc 8)
+type_code types «Type».Int16 = Some (negsuc 9)
+type_code types «Type».Int32 = Some (negsuc 10)
+type_code types «Type».Int64 = Some (negsuc 11)
+type_code types «Type».Float32 = None
+type_code types «Type».Float64 = None
+type_code types «Type».Text = Some (negsuc 14)
+type_code types «Type».Reserved = Some (negsuc 15)
+type_code types «Type».Empty = Some (negsuc 16)
+type_code types «Type».Principal = Some (negsuc 23)
+
+abbrev pub code_bytes : Types → «Type» → Option (List ℕ)
+code_bytes types ty = elim (type_code types ty) [ None ↦ None | Some z ↦ Some (sleb z) ]
+
+-- The `left` fields from `first + k` on: each its id, then its type's code.
+abbrev pub fields_from : Types → ℕ → ℕ → ℕ → Option (List ℕ)
+fields_from types first k zero = Some []
+fields_from types first k (suc left) = elim (get_elem? types.fields (first + k)) [
+    None ↦ None
+  | Some f ↦ cat (cat (Some (uleb f.id)) (code_bytes types f.ty)) (fields_from types first (suc k) left)
+  ]
+
+-- An entry: its opcode, then its inner type, or its count and fields.
+abbrev pub entry_bytes : Types → Entry → Option (List ℕ)
+entry_bytes types (Entry.Opt inner) = cat (Some (sleb (negsuc 17))) (code_bytes types inner)
+entry_bytes types (Entry.Vec inner) = cat (Some (sleb (negsuc 18))) (code_bytes types inner)
+entry_bytes types (Entry.Record first count) = cat (Some (sleb (negsuc 19) ++ uleb count)) (fields_from types first 0 count)
+entry_bytes types (Entry.Variant first count) = cat (Some (sleb (negsuc 20) ++ uleb count)) (fields_from types first 0 count)
+
+-- The `left` entries from `k` on.
+abbrev pub entries_from : Types → ℕ → ℕ → Option (List ℕ)
+entries_from types k zero = Some []
+entries_from types k (suc left) = elim (get_elem? types.entries k) [
+    None ↦ None
+  | Some e ↦ cat (entry_bytes types e) (entries_from types (suc k) left)
+  ]
+
+-- The codes of the `left` types of `args` from `k` on.
+abbrev pub codes_from : Types → List «Type» → ℕ → ℕ → Option (List ℕ)
+codes_from types args k zero = Some []
+codes_from types args k (suc left) = elim (get_elem? args k) [
+    None ↦ None
+  | Some t ↦ cat (code_bytes types t) (codes_from types args (suc k) left)
+  ]
+
+-- The magic bytes, `DIDL`.
+abbrev pub magic : List ℕ
+magic = 68 ∷ 73 ∷ 68 ∷ 76 ∷ []
+
+-- The header of a message of arguments of the types `args`.
+abbrev pub header_bytes : Types → List «Type» → Option (List ℕ)
+header_bytes types args =
+    cat (Some (magic ++ uleb (length types.entries)))
+      (cat (entries_from types 0 (length types.entries))
+        (cat (Some (uleb (length args))) (codes_from types args 0 (length args))))
+
+-- The `left` arguments from `k` on: the bytes of `nodes` of `values` as `args`, and their cost.
+abbrev pub args_from : Types → List «Type» → Values → List ℕ → ℕ → ℕ → Option (List ℕ × ℕ)
+args_from types args values nodes k zero = Some ([], 0)
+args_from types args values nodes k (suc left) = elim (get_elem? args k) [
+    None ↦ None
+  | Some t ↦ elim (get_elem? nodes k) [
+        None ↦ None
+      | Some n ↦ join (enc 65 types t values n) (args_from types args values nodes (suc k) left)
+      ]
+  ]
+
+-- The primitive types by their codes, `-1` first: `-18` to `-23` are none.
+abbrev pub primitives : List (Option «Type»)
+primitives =
+    Some «Type».Null ∷ Some «Type».Bool ∷ Some «Type».Nat ∷ Some «Type».Int ∷ Some «Type».Nat8 ∷ Some «Type».Nat16
+      ∷ Some «Type».Nat32 ∷ Some «Type».Nat64 ∷ Some «Type».Int8 ∷ Some «Type».Int16 ∷ Some «Type».Int32
+      ∷ Some «Type».Int64 ∷ Some «Type».Float32 ∷ Some «Type».Float64 ∷ Some «Type».Text ∷ Some «Type».Reserved
+      ∷ Some «Type».Empty ∷ None ∷ None ∷ None ∷ None ∷ None ∷ None ∷ Some «Type».Principal ∷ []
+
+-- The primitive type of a negative code, as `primitive` reads it.
+abbrev pub primitive_of : ℤ → Result «Type» Error
+primitive_of (pos n) = Err Error.BadType
+primitive_of (negsuc n) = elim (get_elem? primitives n) [
+    None ↦ Err Error.BadType
+  | Some o ↦ elim o [ None ↦ Err Error.BadType | Some t ↦ Ok t ]
+  ]
+
+-- The `count` fields from `first` on are as `Decoder::fields` takes them: each id fits in 32 bits, and they rise.
+abbrev pub Ids : Types → ℕ → ℕ → Type 0
+Ids types first count =
+    ((k : ℕ) (f : Field) → k < count → field_at types first k ≡ Ok f → f.id < 4294967296) × Increasing types first count
+
+-- ---- A table the decoder reads back as it was written
+
+-- How many fields an entry has.
+abbrev pub width : Entry → ℕ
+width (Entry.Opt _) = 0
+width (Entry.Vec _) = 0
+width (Entry.Record _ count) = count
+width (Entry.Variant _ count) = count
+
+abbrev pub counts : List Entry → ℕ
+counts [] = 0
+counts (e ∷ es) = width e + counts es
+
+-- Each record's or variant's fields follow those of the entries before it, as `Types::record` and `Decoder::fields`
+-- lay them out, and are as `fields` takes them; no field is left over.
+abbrev pub Readable : Types → Type 0
+Readable types =
+    ((k first count : ℕ)
+      → (get_elem? types.entries k ≡ Some (Entry.Record first count)) ⊎ (get_elem? types.entries k ≡ Some (Entry.Variant first count))
+      → (first ≡ counts (take k types.entries)) × Ids types first count)
+    × (length types.fields ≡ counts types.entries)
+
+-- What follows the table in a header: the number of arguments and their codes.
+abbrev pub header_tail : Types → List «Type» → Option (List ℕ)
+header_tail types args = cat (Some (uleb (length args))) (codes_from types args 0 (length args))

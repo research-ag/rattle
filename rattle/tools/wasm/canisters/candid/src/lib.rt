@@ -661,7 +661,9 @@ const FUNC: i64 = -22;
 const SERVICE: i64 = -23;
 
 /// The primitive type of a negative code.
-fn primitive(code: i64) -> Result<Type, Error> {
+fn primitive(code: i64) -> Result<Type, Error>
+    ensures { result ≡ specs.primitive_of code }
+{
     match code {
         -1 => Ok(Type::Null),
         -2 => Ok(Type::Bool),
@@ -762,7 +764,9 @@ impl Decoder {
         Ok(start)
     }
 
-    fn left(&self) -> usize {
+    fn left(&self) -> usize
+        ensures { result ≡ length self.now.input - self.now.at }
+    {
         if self.at < self.input.len() { self.input.len() - self.at } else { 0 }
     }
 
@@ -807,6 +811,10 @@ impl Decoder {
         ensures {
             (z : ℤ) (rest : List ℕ) → specs.fits64 z → drop self.old.at self.old.input ≡ specs.sleb z ++ rest
               → (result ≡ Ok z) × (self.new.at ≡ self.old.at + length (specs.sleb z)) × (self.new.input ≡ self.old.input)
+        }
+        ensures keeps {
+            (self.new.input ≡ self.old.input) × (self.new.wire ≡ self.old.wire)
+              × (self.new.arguments ≡ self.old.arguments) × (self.new.budget ≡ self.old.budget)
         }
     {
         let mut value: u64 = 0;
@@ -863,7 +871,18 @@ impl Decoder {
     }
 
     /// A type in the table or in the list of arguments: a primitive, or an index into a table of `count` entries.
-    fn type_ref(&mut self, count: usize) -> Result<Type, Error> {
+    fn type_ref(&mut self, count: usize) -> Result<Type, Error>
+        ensures reads {
+            (types : _) (t : _) (z : ℤ) (rest : List ℕ) → specs.type_code types t ≡ Some z
+              → count ≡ length types.entries → count ≤ length self.old.input
+              → drop self.old.at self.old.input ≡ specs.sleb z ++ rest
+              → (result ≡ Ok t) × (self.new.at ≡ self.old.at + length (specs.sleb z)) × (self.new.input ≡ self.old.input)
+        }
+        ensures keeps {
+            (self.new.input ≡ self.old.input) × (self.new.wire ≡ self.old.wire)
+              × (self.new.arguments ≡ self.old.arguments) × (self.new.budget ≡ self.old.budget)
+        }
+    {
         let code = self.signed()?;
         if code >= 0 {
             if code as u64 >= count as u64 {
@@ -875,7 +894,17 @@ impl Decoder {
         }
     }
 
-    fn fields(&mut self, count: usize) -> Result<(usize, usize), Error> {
+    fn fields(&mut self, count: usize) -> Result<(usize, usize), Error>
+        ensures reads {
+            (types : _) (first c : ℕ) (fb rest : List ℕ) → count ≡ length types.entries → count ≤ length self.old.input
+              → specs.Ids types first c → first + c ≤ length types.fields → self.old.wire.fields ≡ take first types.fields
+              → specs.fields_from types first 0 c ≡ Some fb → drop self.old.at self.old.input ≡ (specs.uleb c ++ fb) ++ rest
+              → (result ≡ Ok (first, c)) × (self.new.wire.fields ≡ take (first + c) types.fields)
+                × (self.new.wire.entries ≡ self.old.wire.entries) × (self.new.at ≡ self.old.at + length (specs.uleb c ++ fb))
+                × (self.new.input ≡ self.old.input) × (self.new.arguments ≡ self.old.arguments)
+                × (self.new.budget ≡ self.old.budget)
+        }
+    {
         let fields = self.size()?;
         if fields > self.left() {
             return Err(Error::Truncated);
@@ -896,7 +925,16 @@ impl Decoder {
         Ok((first, fields))
     }
 
-    fn header(&mut self) -> Result<(), Error> {
+    fn header(&mut self) -> Result<(), Error>
+        ensures reads {
+            (types args : _) (hb rest : List ℕ) → specs.Readable types → specs.header_bytes types args ≡ Some hb
+              → drop self.old.at self.old.input ≡ hb ++ rest → self.old.wire.entries ≡ [] → self.old.wire.fields ≡ []
+              → self.old.arguments ≡ []
+              → (result ≡ Ok tt) × (self.new.wire.entries ≡ types.entries) × (self.new.wire.fields ≡ types.fields)
+                × (self.new.arguments ≡ args) × (self.new.at ≡ self.old.at + length hb)
+                × (self.new.input ≡ self.old.input) × (self.new.budget ≡ self.old.budget)
+        }
+    {
         let magic = [b'D', b'I', b'D', b'L'];
         let mut i = 0;
         while i < 4 {
@@ -1454,7 +1492,9 @@ fn put_bytes(out: &mut Vec<u8>, bytes: &[u8])
 
 /// The code of a type that the encoder writes: a primitive other than a float, or an entry of the table. An index
 /// is written as a signed number, so one above `i64::MAX` can't be: no table is that long.
-fn type_code(types: &Types, ty: Type) -> Result<i64, Error> {
+fn type_code(types: &Types, ty: Type) -> Result<i64, Error>
+    ensures { (z : _) → specs.type_code types.now ty ≡ Some z → result ≡ Ok z }
+{
     match ty {
         Type::At(index) => {
             if index >= types.entries.len() {
@@ -1487,7 +1527,14 @@ fn type_code(types: &Types, ty: Type) -> Result<i64, Error> {
 }
 
 /// A message of the arguments `nodes` of `values`, of the types `arguments` of `types`.
-pub fn encode(types: &Types, arguments: &[Type], values: &Values, nodes: &[usize]) -> Result<Vec<u8>, Error> {
+pub fn encode(types: &Types, arguments: &[Type], values: &Values, nodes: &[usize]) -> Result<Vec<u8>, Error>
+    ensures message {
+        (hb vb : List ℕ) (cost : ℕ) → length nodes.now ≡ length arguments.now
+          → specs.header_bytes types.now arguments.now ≡ Some hb
+          → specs.args_from types.now arguments.now values.now nodes.now 0 (length arguments.now) ≡ Some (vb, cost)
+          → result ≡ Ok (hb ++ vb)
+    }
+{
     if arguments.len() != nodes.len() {
         return Err(Error::Missing);
     }
