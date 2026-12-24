@@ -4,8 +4,10 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
-from Rattle.ledger_shell.crate.given use account_value-given, init_arg-given
-from RattleGenerated.Prelude use length, ⊤, ◌-◌
+from Rattle.ledger_shell.crate.given use account_value-given, init_arg-given, token_of-given
+from Rattle.ledger_shell.specs use Installed
+from Rattle.ledger_shell.types use Holding
+from RattleGenerated.Prelude use List, length, ⊤, ◌++◌, ◌-◌, ◌≡◌
 
 -- The scan of a subaccount for a byte that isn't zero goes on by one byte, up to the subaccount's length.
 abbrev pub account_value {𝓁} : account_value-given {𝓁, _}
@@ -19,4 +21,12 @@ abbrev pub init_arg {𝓁} : init_arg-given {𝓁, _}
 init_arg = record {
   loop-k = λ now. ⊤;
   loop-k-measure = λ now. now.count - now.k;
+}
+
+-- The initial balances that the loop has passed are minted, in their order, on the token as it was opened.
+abbrev pub token_of {𝓁} : token_of-given {𝓁, _}
+token_of = record {
+  loop-holding = λ now.
+    (done : List Holding) × (done ++ now.holding-iterator ≡ now.args.arg.holdings)
+    × Installed now.args.arg done now.token;
 }

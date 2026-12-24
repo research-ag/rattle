@@ -7,7 +7,8 @@ the amount and the fee, every other balance stays as it was, and a refused trans
 memo, the time, the rules, a duplicate, then the balances; and it gives the index and records the transfer. Around
 it, since H1 (see "The shell's shape"), `../ledger_shell` decodes the argument, hands the fields to the core and
 encodes the answer, and `../ledger_canister` keeps the state and reads the caller and the time from the host. Both
-are proved total, and of their functions only `transfer_at` has a contract yet. The entry file isn't proved.
+are proved total. Since H2 (see "The state and the actions") the shell's contracts say what an install makes, what
+a transfer does to the state, and which text or number a query's reply carries. The entry file isn't proved.
 
 The crate is proved (the default), `#![total]`, with `//library/std` as its only dep. It has no `unsafe`, no axiom
 and no unproved module. It keeps the balances in `std::collections::BTreeMap<[u8; 62], u64>`, as the probe of
@@ -923,3 +924,123 @@ on the release module. No line of `../cases.txt` changed.
 - `../ic0.rt`: the imports, and the five helpers that the file calls.
 - The thread local: no contract says that the state put back is the state taken next time.
 - What the shell's functions compute, but for `transfer_at`: no contract yet, so it is read and tested.
+
+## The state and the actions (H2)
+
+The shell's functions get their first contracts: what an install makes, what a transfer does to the state, and
+which text or number a query's reply carries. Nothing of the code changes, so the modules are the bytes of H1.
+The definitions are in `../ledger_shell/specs/Lib.antt`. The shell's types have no `Model`: a contract sees a
+`Token`, a `TransferArg`, an `InitArg` and a `Holding` as the records of their fields.
+
+**An install.** `install` ensures `specs.Made token` of a token that it gives:
+
+```antt
+Made token = (arg : InitArg) × Installed arg arg.holdings token
+Installed arg done token = (opened : Token) × Opened arg opened × MintedAll opened token done
+MintedAll old new [] = new ≡ old
+MintedAll old new (first ∷ rest) = (between : Token) × Minted old between first × MintedAll between new rest
+Minted old new holding =
+    (index : ℕ) × Handled old.core new.core (initial old holding) 0 (Some (Ok index)) × Kept old new
+```
+
+`Opened arg opened` says that the token has the argument's name, symbol, decimals and minting account, and that its
+ledger has no balances and no transactions, under the argument's fee and the key of its minting account.
+`initial old holding` is the core's `request_of` from the minting account as it came, to the holding's account, of
+its amount, with no fee, no memo and no time. So each initial balance is a request that the core carried out at
+time 0, in the argument's order, and nothing else made the token. `Kept` says that the name, the symbol, the
+decimals and the minting account as it came stay. `token_of`, which `install` calls with the fields that were read,
+ensures `Installed arg arg.holdings token` for that `arg`, and of a failure `specs.Unmade arg`: the minting account
+has no key, or after some of the initial balances the next one has an account without a key or is refused by the
+core. `open` and `mint_initial` have the two halves.
+
+**A transfer.** `icrc1_transfer` ensures two clauses:
+
+```rattle
+ensures rejected { (text : _) → result ≡ types.Reject text → token.new ≡ token.old }
+ensures replied {
+    (bytes : _) → result ≡ types.Reply bytes → specs.Answered token.old token.new message.caller message.time
+}
+```
+
+```antt
+Answered old new caller now =
+    (arg : TransferArg) × (outcome : Result ℕ Refused)
+    × Handled old.core new.core (request caller arg) now (Some outcome) × Kept old new
+```
+
+`request caller arg` is the core's `request_of` with the caller and the argument's seven fields, so its `from` is
+the key of the caller's own account. Whatever bytes arrive, a reply means that the core answered one request of
+the message's caller at the message's time, by its own contract `Transferred`, and a reject means that nothing
+changed. No clause speaks of a trap: the token that the function leaves then is not kept.
+
+**A query.** `icrc1_name` and `icrc1_symbol` ensure `specs.TextReply` of the token's name and symbol, and
+`icrc1_decimals`, `icrc1_fee` and `icrc1_total_supply` ensure `specs.NumberReply` of the decimals as a `nat8` and
+of the core's fee and supply as a `nat`. `icrc1_balance_of` ensures `specs.BalanceReply`: a `NumberReply` of the
+core's balance of the key of some account. Every query also ensures that its answer is never a trap.
+
+```antt
+NumberReply ty number bytes =
+    (types : Types) × (values : Values) × (node : ℕ) × (node_at values node ≡ Some (nat_value number))
+    × Message types ty values node bytes
+Message types ty values node bytes =
+    (header value : List ℕ) × (cost : ℕ) × (header_bytes types [ ty ] ≡ Some header)
+    × (args_from types [ ty ] values [ node ] 0 1 ≡ Some (value, cost)) × (bytes ≡ header ++ value)
+```
+
+`header_bytes` and `args_from` are Candid's, from the encoder's contract. So the reply is, by Candid's own account
+of a message, the message of a value that is this number, under some table of types. It isn't the bytes yet: the
+table is the interface's once `interface` has a contract (H3), and the value's bytes are the number's once the
+writers have theirs (H5). `TextReply` is the same with a text node and the bytes that it points at.
+
+### What the contracts don't say (H2)
+
+- **Which argument.** `Made` and `Answered` hold for some argument. That the fields are those of the message is the
+  readers' part (H4). Until then a reader that swaps the two subaccounts passes the prover, and the cases catch
+  it (55 lines at H1).
+- **The other replies.** `icrc1_minting_account`, `icrc1_metadata` and `icrc1_supported_standards` only never
+  trap, and a transfer's reply has no statement at all. Their values are records and variants, whose builders'
+  contracts wait for Candid (C3 and C6 in "What the scoping found"). A changed address in the standards' reply
+  passes the prover.
+- **That there is an answer.** No clause says when a call gets a reply and when a reject. A query that always
+  rejected would keep its contract.
+- **Why an install fails**, beyond `token_of`: `install` says nothing of its error.
+
+### The proofs bite (H2)
+
+The default tactic takes every goal but four, which `../ledger_shell/proofs/Lib.antt` answers by hand: the step
+and the end of `token_of`'s loop over the initial balances, with the lemma `minted-snoc` (one more minted, after
+those that are), and the two writers `number_reply` and `text_reply`, which name the table of values and the node.
+`piece-end` there is a copy of Candid's lemma of that name, which no other crate can import yet (C5). The loop's
+invariant is that some list of initial balances, which with those left is the argument's, is installed.
+`proofs/` is 133 lines (29 at H1) and `specs/` 137 (15).
+
+Twelve mistakes were planted, one at a time. The prover refuses each, at the goal named:
+
+| Planted | Refused at |
+|---|---|
+| `icrc1_fee` answers the supply | `icrc1_fee`, `returns-clause-replied` |
+| `transfer_at` hands the core time 0 for the message's time | `transfer_at`, `returns` |
+| `token_of` skips the first initial balance | `token_of`: the answer to the loop's step no longer fits |
+| `icrc1_transfer` rejects where the reply can't be made, after the core answered | `icrc1_transfer`, `returns-clause-rejected` |
+| `icrc1_transfer` replies where the request has no key | `icrc1_transfer`, `returns-else-outcome-clause-replied` |
+| `mint_initial` hands the core time 1 | `mint_initial`, `returns-clause-minted` and `-refused` |
+| `mint_initial` asks from the holder's own account | the same two |
+| `open` takes the fee from the decimals | `open`, `returns-clause-some` |
+| `icrc1_balance_of` answers the supply | `icrc1_balance_of`, `returns-clause-replied` |
+| `icrc1_name` answers the symbol | `icrc1_name`, `returns-clause-replied` |
+| `icrc1_decimals` answers as a `nat` | `icrc1_decimals`, `returns-clause-replied` |
+| `answer` traps on an error | `answer`, `returns-clause-never_traps` |
+
+The first three are the ones that the plan named for this step. Two more were planted that these contracts are
+not to catch, and both pass the prover: the two subaccounts swapped in `transfer_arg`, and another address in
+`standards_reply`.
+
+### Same bytes (H2)
+
+The ledger's modules are the files of H1: 426,951 bytes on the default path and 440,531 on the plain path, the same
+as `icrc1_ledger.unproved_core`'s, and the release module is the same 169,112 bytes, all compared with `cmp`. So no
+number of "Numbers (H1)" moves.
+
+On the tip of H2: `bazel build //tools/wasm/canisters/...` passes, `bazel test //tools/wasm/...` 305 pass,
+`tests/check.sh` 392 ok, `canisters/check.sh` 1983 ok, DFINITY's suite 8/8 on the release module. No
+line of `../cases.txt` changed.
