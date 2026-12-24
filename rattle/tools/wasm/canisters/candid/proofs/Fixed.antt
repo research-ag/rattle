@@ -10,7 +10,7 @@ from RattleGenerated.Prelude use bit_and, bit_or
 from RattleIntegers.Integer use modulo, negsuc, pos, ℤ
 from Rattle.candid.specs use fits, le
 from Rattle.core.specs.Numbers.Int use signed
-from Rattle.candid.crate.proofs.Leb use or-add
+from Rattle.candid.specs.Lemmas.Leb use or-add
 
 pub mod-pos : (n : ℕ) → modulo (pos n) (2 ^ 64) ≡ n % 2 ^ 64
 mod-pos n = omega

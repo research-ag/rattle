@@ -19,13 +19,14 @@ from native.List use get_or
 from Rattle.candid.specs use Increasing, enc, enc_rest, field_at, fits64, le, sleb, uleb
 from Rattle.candid.specs use enc_items, ItemsRead, node_at, Fills, Filled, Written
 from Rattle.candid.types use Value
-from Rattle.candid.specs use Grows, SlotsEmpty, SlotsRead, WellFormed, Distinct, Narrow, Rises, hash_from, hash_of
+from Rattle.candid.specs use Grows, SlotsEmpty, SlotsRead, WellFormed, Distinct, Narrow, Rises, hash_from, hash_of, insert, sorted
 from Rattle.candid.specs use args_from, codes_from, counts, entries_from, fields_from, header_parts, header_tail, Ids, magic,
     Readable, laid, rising
 from Prim.Native.Nat use suc
 from Rattle.candid.types use Field, Types, Values, «Type»
 from native.List use get_elem?
 from native.List use drop, take
+from RattleGenerated.Prelude use ◌∷◌
 from RattleGenerated.Prelude use Ok, Some, List, [], length, ◌++◌, ℕ, ⊤, ◌%◌, ◌/◌, ◌^◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≤◌, ◌⊎◌
 
 -- How far a signed number still is from 0 or -1, where its LEB128 form ends.
@@ -77,7 +78,8 @@ impl-Types-add_fields = record {
   -- The new fields up to `k` rise; all of them keep distinct ids if they came so, and ids of 32 bits.
   loop-k = λ now. (now.first ≤ now.k) × (now.first ≡ length now.args.self.old.fields) × (length now.self.old.fields ≡ now.first + length now.fields.now)
     × (take now.first now.self.old.fields ≡ now.args.self.old.fields) × Narrow now.self.old.fields now.first
-    × (Distinct now.fields.now 0 → Distinct now.self.old.fields now.first × Rises now.self.old.fields now.first now.k);
+    × (Distinct now.fields.now 0 → Distinct now.self.old.fields now.first × Rises now.self.old.fields now.first now.k)
+    × (drop now.first now.self.old.fields ≡ sorted (take (now.k - now.first) now.fields.now) ++ drop (now.k - now.first) now.fields.now);
   loop-k-measure = λ now. length now.self.fields - now.k;
   -- The field at `j` moves down: those up to `k` but it rise, and it is below those after it.
   loop-j = λ now.
@@ -89,7 +91,14 @@ impl-Types-add_fields = record {
         × ((a b : ℕ) (x y : Field) → now.first ≤ a → a < b → b ≤ now.k → (a ≡ now.j → ⊥) → (b ≡ now.j → ⊥)
             → get_elem? now.self.old.fields a ≡ Some x → get_elem? now.self.old.fields b ≡ Some y → x.id < y.id)
         × ((b : ℕ) (x y : Field) → now.j < b → b ≤ now.k → get_elem? now.self.old.fields now.j ≡ Some x → get_elem? now.self.old.fields b ≡ Some y
-            → x.id < y.id));
+            → x.id < y.id))
+      × ((x : Field) × (get_elem? now.fields.now (now.k - now.first) ≡ Some x)
+        × (now.j - now.first ≤ length (sorted (take (now.k - now.first) now.fields.now)))
+        × (drop now.first now.self.old.fields ≡ take (now.j - now.first) (sorted (take (now.k - now.first) now.fields.now))
+            ++ (x ∷ (drop (now.j - now.first) (sorted (take (now.k - now.first) now.fields.now)) ++ drop (suc (now.k - now.first)) now.fields.now)))
+        × (insert x (sorted (take (now.k - now.first) now.fields.now))
+            ≡ insert x (take (now.j - now.first) (sorted (take (now.k - now.first) now.fields.now)))
+              ++ drop (now.j - now.first) (sorted (take (now.k - now.first) now.fields.now))));
   loop-j-measure = λ now. now.j;
 }
 

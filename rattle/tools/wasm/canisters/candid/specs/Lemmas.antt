@@ -1,0 +1,15 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The lemmas of `lemmas/`, which the proofs of a crate that uses `candid` can import too: about the numbers (`Leb`,
+-- `Sleb`), the values (`Tables`: `enc-…`; `Same`: `enc-same`), the table (`Header`, `Sort`, `Build`) and fields with
+-- different ids (`Distinct`).
+
+pub mod Leb
+pub mod Sleb
+pub mod Tables
+pub mod Header
+pub mod Sort
+pub mod Build
+pub mod Same
+pub mod Distinct

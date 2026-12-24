@@ -10,7 +10,7 @@ from native.List use get_elem?, length-set, set
 from native.Decide use dec_lt
 from Rattle.candid.specs use Distinct, Narrow, Rises, id_of
 from Rattle.candid.types use Field
-from Rattle.candid.crate.proofs.Tables use get-append-right, get-lt, get-set-other, get-set-same
+from Rattle.candid.specs.Lemmas.Tables use get-append-right, get-lt, get-set-other, get-set-same
 
 -- Two numbers are in one of three orders.
 pub trich : (a b : ℕ) → (a < b) ⊎ ((a ≡ b) ⊎ (b < a))
