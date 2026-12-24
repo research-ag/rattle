@@ -11,8 +11,9 @@ The steps are listed in [`NOTES-upgrades-step-1.md`](NOTES-upgrades-step-1.md). 
 such a module, and step 0 gave the runner the words for an upgrade that keeps the memory
 ([`NOTES-upgrades-step-0.md`](NOTES-upgrades-step-0.md)). Both are in `wasm-backend`. This step was built on
 `wasm-backend` at 457cf78b0, the merge of those two steps, and then took in f49408755 by merge, which brought
-step 0 of the backend's proof ([`NOTES-proof-step-0.md`](NOTES-proof-step-0.md)). The checks were run on both;
-[After the merge](#after-the-merge-of-wasm-backend-at-f49408755) has those of the second.
+step 0 of the backend's proof ([`NOTES-proof-step-0.md`](NOTES-proof-step-0.md)), and 7a9bb2524, which brought
+its step A1 ([`NOTES-proof-step-a1.md`](NOTES-proof-step-a1.md)). The checks were run on all three; the two parts
+after [Checks at the tip](#checks-at-the-tip) have those of the merges.
 
 Step 3 matches statics by name, so that a module can add one and drop one. Step 5 checks what this step leaves to
 the author: the types of the kept values, and the pointers in them.
@@ -364,6 +365,30 @@ encoder's tests. The build of the merged result took all of them from Bazel's ca
 After these checks one comment in `kept.rt` was made more exact. The build passes with it: it checked the
 contracts and the theorem of `mir_to_wasm_proved` again, in 83 seconds. The 243 files are the same again. `bazel
 test` was run again and took all 311 from Bazel's cache; the other checks were not run again.
+
+## After the merge of `wasm-backend` at 7a9bb2524
+
+That commit gives the encoder's two LEB128 writers, `unsigned` and `signed`, a contract each and the proofs of
+them, in `encoder/specs/`, `encoder/lemmas/` and `encoder/proofs/`. This step changes the same file,
+`encoder/src/lib.rt`, at other places. The merge had no conflict.
+
+**The prover takes the merged encoder and the tool's sources as they are.** `bazel build --jobs=3
+//tools/wasm/...` ended with status 0 after 186 seconds. Its log names the typing, the contracts and the theorem
+of `wasm_encoder` and of `mir_to_wasm_proved`, the contracts and the theorem of the encoder's tests, and the
+verdict of the tests' harness. Nothing of this step was changed for it. `Code::memory_size`, which this step
+added, has no contract.
+
+| Check on the merged result | Result |
+|---|---|
+| `bazel build //tools/wasm/...` | passes, and proves the three crates |
+| Every file that the build writes | 243 of 243 as before the merge |
+| The 231 files of the base of this step | 231 of 231 the same |
+| The 226 dumps | the same, 440,942 lines |
+| `bazel test //tools/wasm/...` | 311 pass; 32 ran, those that depend on the tool or the encoder |
+| `tests/check.sh` | 397 ok, 0 failed |
+| `canisters/check.sh` | 2179 ok, 0 failed |
+| `canisters/measure.sh` | `ok measure`, status 0 |
+| `canisters/vectors.sh` | not run |
 
 ## For `BACKEND.md`
 
