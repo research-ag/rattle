@@ -10,6 +10,7 @@ publish = false
 
 [dependencies]
 candid = "0.10.37"
+candid_parser = "0.4.4"
 pocket-ic = "=15.0.0"
 
 # Its own workspace, so that no workspace above it is looked for.
