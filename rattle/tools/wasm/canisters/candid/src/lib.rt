@@ -69,7 +69,9 @@ pub enum Error {
 
 impl Error {
     /// The text of a reject.
-    pub fn text(self) -> &'static [u8] {
+    pub fn text(self) -> &'static [u8]
+        ensures { result.now ≡ specs.error_text self }
+    {
         match self {
             Error::Magic => b"candid: the message doesn't start with DIDL",
             Error::Truncated => b"candid: the message ends too early",
@@ -161,7 +163,9 @@ pub fn field(name: &[u8], ty: Type) -> Field
 }
 
 /// The field of a tuple at this position.
-pub fn position(index: u32, ty: Type) -> Field {
+pub fn position(index: u32, ty: Type) -> Field
+    ensures { (result.id ≡ index) × (result.ty ≡ ty) }
+{
     Field { id: index, ty }
 }
 
@@ -240,6 +244,7 @@ impl Types {
               × (take result self.new.fields ≡ self.old.fields)
               × (specs.Distinct fields.now 0 → specs.Rises self.new.fields result (length self.new.fields))
               × specs.Narrow self.new.fields result
+              × (drop result self.new.fields ≡ specs.sorted fields.now)
         }
     {
         let first = self.fields.len();
@@ -280,6 +285,7 @@ impl Types {
               × (take (length self.old.fields) self.new.fields ≡ self.old.fields)
               × (length self.new.fields ≡ length self.old.fields + length fields.now)
               × (specs.Distinct fields.now 0 → specs.Tabled self.old → specs.Tabled self.new)
+              × (drop (length self.old.fields) self.new.fields ≡ specs.sorted fields.now)
         }
     {
         let first = self.add_fields(fields);
@@ -294,6 +300,7 @@ impl Types {
               × (take (length self.old.fields) self.new.fields ≡ self.old.fields)
               × (length self.new.fields ≡ length self.old.fields + length fields.now)
               × (specs.Distinct fields.now 0 → specs.Tabled self.old → specs.Tabled self.new)
+              × (drop (length self.old.fields) self.new.fields ≡ specs.sorted fields.now)
         }
     {
         let first = self.add_fields(fields);
@@ -410,7 +417,9 @@ fn part(bytes: &[u8], start: usize, count: usize) -> Option<&[u8]>
 }
 
 impl Values {
-    pub fn new() -> Values {
+    pub fn new() -> Values
+        ensures { (result.nodes ≡ []) × (result.items ≡ []) × (result.bytes ≡ []) }
+    {
         Values { nodes: Vec::new(), items: Vec::new(), bytes: Vec::new() }
     }
 
@@ -418,6 +427,7 @@ impl Values {
         ensures {
             (result ≡ length self.old.nodes) × (self.new.nodes ≡ self.old.nodes ++ [ value ])
               × (self.new.items ≡ self.old.items) × (self.new.bytes ≡ self.old.bytes)
+              × (result < 18446744073709551615)
         }
     {
         let index = self.nodes.len();
@@ -463,6 +473,7 @@ impl Values {
         ensures {
             (result ≡ length self.old.nodes) × (self.new.nodes ≡ self.old.nodes ++ [ specs.null_value ])
               × (self.new.items ≡ self.old.items) × (self.new.bytes ≡ self.old.bytes)
+              × (result < 18446744073709551615)
         }
     {
         self.add(Value::Null)
@@ -472,6 +483,7 @@ impl Values {
         ensures {
             (result ≡ length self.old.nodes) × (self.new.nodes ≡ self.old.nodes ++ [ specs.bool_value value ])
               × (self.new.items ≡ self.old.items) × (self.new.bytes ≡ self.old.bytes)
+              × (result < 18446744073709551615)
         }
     {
         self.add(Value::Bool(value))
@@ -482,6 +494,7 @@ impl Values {
         ensures {
             (result ≡ length self.old.nodes) × (self.new.nodes ≡ self.old.nodes ++ [ specs.nat_value value ])
               × (self.new.items ≡ self.old.items) × (self.new.bytes ≡ self.old.bytes)
+              × (result < 18446744073709551615)
         }
     {
         self.add(Value::Nat(value))
@@ -492,6 +505,7 @@ impl Values {
         ensures {
             (result ≡ length self.old.nodes) × (self.new.nodes ≡ self.old.nodes ++ [ specs.int_value value ])
               × (self.new.items ≡ self.old.items) × (self.new.bytes ≡ self.old.bytes)
+              × (result < 18446744073709551615)
         }
     {
         self.add(Value::Int(value))
@@ -503,6 +517,7 @@ impl Values {
             (result ≡ length self.old.nodes)
               × (self.new.nodes ≡ self.old.nodes ++ [ specs.text_of (length self.old.bytes) (length text.now) ])
               × (self.new.items ≡ self.old.items) × (self.new.bytes ≡ self.old.bytes ++ text.now)
+              × (result < 18446744073709551615)
         }
     {
         let first = self.add_bytes(text);
@@ -514,6 +529,7 @@ impl Values {
             (result ≡ length self.old.nodes)
               × (self.new.nodes ≡ self.old.nodes ++ [ specs.blob_of (length self.old.bytes) (length bytes.now) ])
               × (self.new.items ≡ self.old.items) × (self.new.bytes ≡ self.old.bytes ++ bytes.now)
+              × (result < 18446744073709551615)
         }
     {
         let first = self.add_bytes(bytes);
@@ -526,6 +542,7 @@ impl Values {
             (result ≡ length self.old.nodes)
               × (self.new.nodes ≡ self.old.nodes ++ [ specs.principal_of (length self.old.bytes) (length bytes.now) ])
               × (self.new.items ≡ self.old.items) × (self.new.bytes ≡ self.old.bytes ++ bytes.now)
+              × (result < 18446744073709551615)
         }
     {
         let first = self.add_bytes(bytes);
@@ -536,6 +553,7 @@ impl Values {
         ensures {
             (result ≡ length self.old.nodes) × (self.new.nodes ≡ self.old.nodes ++ [ specs.absent ])
               × (self.new.items ≡ self.old.items) × (self.new.bytes ≡ self.old.bytes)
+              × (result < 18446744073709551615)
         }
     {
         self.add(Value::Absent)
@@ -545,6 +563,7 @@ impl Values {
         ensures {
             (result ≡ length self.old.nodes) × (self.new.nodes ≡ self.old.nodes ++ [ specs.present value ])
               × (self.new.items ≡ self.old.items) × (self.new.bytes ≡ self.old.bytes)
+              × (result < 18446744073709551615)
         }
     {
         self.add(Value::Present(value))
@@ -555,6 +574,7 @@ impl Values {
             (result ≡ length self.old.nodes)
               × (self.new.nodes ≡ self.old.nodes ++ [ specs.list_of (length self.old.items) (length items.now) ])
               × (self.new.items ≡ self.old.items ++ items.now) × (self.new.bytes ≡ self.old.bytes)
+              × (result < 18446744073709551615)
         }
     {
         let first = self.add_items(items);
@@ -567,6 +587,7 @@ impl Values {
             (result ≡ length self.old.nodes)
               × (self.new.nodes ≡ self.old.nodes ++ [ specs.record_of (length self.old.items) (length items.now) ])
               × (self.new.items ≡ self.old.items ++ items.now) × (self.new.bytes ≡ self.old.bytes)
+              × (result < 18446744073709551615)
         }
     {
         let first = self.add_items(items);
@@ -585,6 +606,7 @@ impl Values {
                 × specs.Filled named.now (λ p. specs.hash_of p.0.now) (λ p. p.1) types.now first count
                     (length named.now) slots
         }
+        ensures small { (n : ℕ) → result ≡ Ok n → n < 18446744073709551615 }
     {
         let (first, count) = match types.shape(ty)? {
             Shape::Record(first, count) => (first, count),
@@ -621,6 +643,7 @@ impl Values {
         ensures {
             (result ≡ length self.old.nodes) × (self.new.nodes ≡ self.old.nodes ++ [ specs.variant_value case value ])
               × (self.new.items ≡ self.old.items) × (self.new.bytes ≡ self.old.bytes)
+              × (result < 18446744073709551615)
         }
     {
         self.add(Value::Variant(case, value))

@@ -3,6 +3,8 @@
 
 -- What the contracts of `candid` speak of: the bytes of Candid's numbers.
 
+pub mod Lemmas
+
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use ⊤, Bool, true, false, ◌⊎◌, Err, None, Ok, Option, Result, Some, List, cond, eqb, leb, ltb, ◌≤◌, ◌&&◌, ◌++◌, ◌≡◌, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌∷◌, [], ◌<◌, ◌^◌
 from RattleIntegers.Integer use modulo, negsuc, pos, ℤ
@@ -682,6 +684,20 @@ hash_of name = hash_from 0 name
 abbrev pub named : List ℕ → «Type» → Field
 named name ty = record { id = hash_of name; ty = ty }
 
+-- `f` among fields in the order of their ids: after those of a smaller or the same id.
+abbrev pub insert : Field → List Field → List Field
+insert f [] = [ f ]
+insert f (g ∷ gs) = cond (ltb f.id g.id) (f ∷ g ∷ gs) (g ∷ insert f gs)
+
+abbrev pub sorted_onto : List Field → List Field → List Field
+sorted_onto done [] = done
+sorted_onto done (f ∷ fs) = sorted_onto (insert f done) fs
+
+-- The fields in the order of their ids, those of the same id in the order they came in: a record's or a variant's fields
+-- as the table holds them.
+abbrev pub sorted : List Field → List Field
+sorted fs = sorted_onto [] fs
+
 -- No field after these has the id `x`.
 abbrev pub fresh : ℕ → List Field → Bool
 fresh x [] = true
@@ -691,3 +707,45 @@ fresh x (f ∷ fs) = cond (eqb x f.id) false (fresh x fs)
 abbrev pub nodup : List Field → Bool
 nodup [] = true
 nodup (f ∷ fs) = cond (fresh f.id fs) (nodup fs) false
+
+-- What `Error::text` gives.
+abbrev pub error_text : Error → List ℕ
+-- candid: the message doesn't start with DIDL
+error_text Error.Magic =
+    [ 99, 97, 110, 100, 105, 100, 58, 32, 116, 104, 101, 32, 109, 101, 115, 115, 97, 103, 101, 32, 100, 111, 101, 115, 110, 39, 116, 32, 115, 116, 97, 114, 116, 32, 119, 105, 116, 104, 32, 68, 73, 68, 76 ]
+-- candid: the message ends too early
+error_text Error.Truncated =
+    [ 99, 97, 110, 100, 105, 100, 58, 32, 116, 104, 101, 32, 109, 101, 115, 115, 97, 103, 101, 32, 101, 110, 100, 115, 32, 116, 111, 111, 32, 101, 97, 114, 108, 121 ]
+-- candid: a malformed type
+error_text Error.BadType =
+    [ 99, 97, 110, 100, 105, 100, 58, 32, 97, 32, 109, 97, 108, 102, 111, 114, 109, 101, 100, 32, 116, 121, 112, 101 ]
+-- candid: a malformed value
+error_text Error.BadValue =
+    [ 99, 97, 110, 100, 105, 100, 58, 32, 97, 32, 109, 97, 108, 102, 111, 114, 109, 101, 100, 32, 118, 97, 108, 117, 101 ]
+-- candid: a text that isn't UTF-8
+error_text Error.Utf8 =
+    [ 99, 97, 110, 100, 105, 100, 58, 32, 97, 32, 116, 101, 120, 116, 32, 116, 104, 97, 116, 32, 105, 115, 110, 39, 116, 32, 85, 84, 70, 45, 56 ]
+-- candid: a value of the wrong type
+error_text Error.Mismatch =
+    [ 99, 97, 110, 100, 105, 100, 58, 32, 97, 32, 118, 97, 108, 117, 101, 32, 111, 102, 32, 116, 104, 101, 32, 119, 114, 111, 110, 103, 32, 116, 121, 112, 101 ]
+-- candid: a missing field or argument
+error_text Error.Missing =
+    [ 99, 97, 110, 100, 105, 100, 58, 32, 97, 32, 109, 105, 115, 115, 105, 110, 103, 32, 102, 105, 101, 108, 100, 32, 111, 114, 32, 97, 114, 103, 117, 109, 101, 110, 116 ]
+-- candid: a number out of range
+error_text Error.Range =
+    [ 99, 97, 110, 100, 105, 100, 58, 32, 97, 32, 110, 117, 109, 98, 101, 114, 32, 111, 117, 116, 32, 111, 102, 32, 114, 97, 110, 103, 101 ]
+-- candid: types nest too deep
+error_text Error.TooDeep =
+    [ 99, 97, 110, 100, 105, 100, 58, 32, 116, 121, 112, 101, 115, 32, 110, 101, 115, 116, 32, 116, 111, 111, 32, 100, 101, 101, 112 ]
+-- candid: too many values
+error_text Error.TooMany =
+    [ 99, 97, 110, 100, 105, 100, 58, 32, 116, 111, 111, 32, 109, 97, 110, 121, 32, 118, 97, 108, 117, 101, 115 ]
+-- candid: bytes after the last argument
+error_text Error.Trailing =
+    [ 99, 97, 110, 100, 105, 100, 58, 32, 98, 121, 116, 101, 115, 32, 97, 102, 116, 101, 114, 32, 116, 104, 101, 32, 108, 97, 115, 116, 32, 97, 114, 103, 117, 109, 101, 110, 116 ]
+-- candid: an unsupported type
+error_text Error.Unsupported =
+    [ 99, 97, 110, 100, 105, 100, 58, 32, 97, 110, 32, 117, 110, 115, 117, 112, 112, 111, 114, 116, 101, 100, 32, 116, 121, 112, 101 ]
+-- candid: no such value
+error_text Error.NoSuchValue =
+    [ 99, 97, 110, 100, 105, 100, 58, 32, 110, 111, 32, 115, 117, 99, 104, 32, 118, 97, 108, 117, 101 ]
