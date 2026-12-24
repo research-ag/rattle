@@ -20,6 +20,11 @@ canister that does; its cases are in [`../cases.txt`](../cases.txt).
 error a refusal gives is in the code, not the contracts. The crate reads and writes no floats, and takes a `nat` or an
 `int` only if it fits in 64 bits.
 
+That a message with another table of types than the expected one is read correctly isn't proved either: types in another
+order or unused, extra or missing fields, a `nat` for an `int`, a value that doesn't fit its `opt`. The contracts of
+`Decoder` give the values only for a message written with the expected table, as `encode` writes it. For any other they
+say that it doesn't trap or loop; what it is read as is only tested, against Candid's conformance vectors.
+
 The crate was written with an ICRC-1 ledger, on another branch, and the sections follow its steps there, named S4a to
 S4b3 (S4 of the proof of that ledger). "Bites" are mistakes planted in the code or a proof, one at a time, to see that
 the proofs refuse them.
@@ -455,6 +460,13 @@ hash, both refused, and the fields 1 and 0, encoded in their order.
 No contract or proof changes a module: at each step the ledger's module over `candid.unproved` was the same bytes, on
 the default path and the plain one. Proving the crate total (S4a) changed code: a transfer of the ledger then took about
 4,700 instructions fewer, and its module was 200 bytes larger.
+
+`../vectors.sh` reads the messages of the conformance vectors in Candid's repository with this decoder, 8,746 of
+11,388, in 11 s. No message is read as another value than the vector's, and none is read that has to be refused. The
+others ask for a `func`, a `service` or a type of a later version. `../vectors-expected.txt` has the counts. The decoder
+refuses 324 messages that Candid reads: with a `func`, a `service` or a type of a later version in the table, or a float
+where one is expected (304); with a number that takes more than 64 bits, or more bytes than those need (19); and one that
+reaches the depth limit before it fails to fit an `opt`.
 
 On this branch, with each stage's wall time: the proofs pass (20 s); `bazel test //tools/wasm/...` 305 pass; then at the
 same time `tests/check.sh` 392 ok (23 s) and `canisters/check.sh` 1310 ok (58 s).
