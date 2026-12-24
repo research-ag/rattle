@@ -102,6 +102,16 @@ from Rattle.candid.types use Field
 from Rattle.candid.crate.needs use impl-Types-id_at-returns-goal
 from Rattle.candid.crate.needs use impl-Decoder-arguments-loop-k-init-goal, impl-Decoder-arguments-returns-in_err-node-clause-reads-goal, impl-Decoder-arguments-loop-k-preserved-goal
 from Rattle.candid.crate.needs use impl-Decoder-arguments-returns-clause-same-goal, impl-Decoder-arguments-returns-in_err-node-clause-same-goal
+
+from Rattle.candid.crate.proofs.Refusals use fits-up
+from Rattle.candid.crate.proofs.Tables use list-enc
+from RattleIntegers.Integer use negative_part, negsuc, pos, positive_part
+from RattleGenerated.Prelude use leb, eqb, ℤ
+from native.Nat use mod-eq_of_lt
+from Rattle.candid.crate.needs use put_value-returns-clause-only-goal, encode-returns-clause-only-goal, impl-Values-as_bytes-returns-clause-only-goal
+from Rattle.candid.crate.proofs.Refusals use args-written, cat-written, code-written, codes-written, enc-written, entries-written, fields-written, guarded, header-written, items-written, rest-written
+from Rattle.candid.crate.proofs.Tables use lt-ltb, variant-enc, text-enc
+from Rattle.candid.specs use Written, codes_from, args_from, fields_from, entries_from, entry_bytes, code_bytes, enc_rest, fits
 from Rattle.candid.crate.proofs.Same use args-same, filled-all, filled-set
 from Rattle.candid.crate.needs use impl-Values-record_named-loop-k-2-preserved-goal, impl-Values-record_named-returns-then-eq-clause-fills-goal
 from Rattle.candid.specs use Fills, Filled, hash_of
@@ -155,6 +165,7 @@ pub mod Sleb
 pub mod Fixed
 pub mod Utf8
 pub mod Same
+pub mod Refusals
 from Rattle.core.specs.Numbers.Int use signed
 from RattleGenerated.Prelude use bit_and
 from Rattle.candid.crate.proofs.Fixed use le-low1, le-low2, le-low4, le-low8, sext8, sext16, sext32, sext64
@@ -611,7 +622,14 @@ put_value-loop-k-in-Record-preserved known =
           λ last.
             let z = enc_rest-zero _ types values known.args.node known.in-Record.field-0 (suc k) (count - known.k.result)
               st.2 st.3 (omega (last)) st.5 in
-            grind (out, z, append-nil) ) )
+            grind (out, z, append-nil) ),
+      λ w.
+        let E : «Type» → ℕ → Option (List ℕ × ℕ) = λ t m. enc (64 - known.args.depth) types t values m in
+        let kk : known.k.result ≡ suc k = omega (known.k.is) in
+        let e = rw depth at (known.put_value-in-Record.ensures.only (grind (known.in_ok-put_value-2.is))) in
+        inv.3 (rw left (rest-written E types values known.args.node known.in-Record.field-0 k (count - known.k.result) f n
+          fat it e (subst (λ j. Written (enc_rest E types values known.args.node known.in-Record.field-0 j
+            (count - known.k.result))) kk w))) )
 
 pub put_value-returns-clause-writes {𝓁} : put_value-returns-clause-writes-goal {𝓁}
 put_value-returns-clause-writes known bs cost h =
@@ -2692,6 +2710,22 @@ encode-loop-k-2-preserved known =
            rw (way.out-is, way.put_signed-in-Some.ensures.value, ze)
              (append_assoc L.out (sleb st.1) st.2 ∙ ap (λ l. L.out ++ l) (sym st.6) ∙ iv.2))
       | inr way ↦ absurd (grind (known.get-3.ensures.value, way.in-None-get-2.is, lt))
+      ],
+   λ w.
+      let L = known.loop-k-2 in
+      let T = known.args.types.now in
+      let A = known.args.arguments.now in
+      let lt : L.k < length A = grind (known.loop-k-2-test.is, known.len-6.ensures.value) in
+      let left : length A - L.k ≡ suc (length A - suc L.k) = omega (lt) in
+      let kk : known.k.result ≡ suc L.k = omega (known.k.is) in
+      elim known.after-match-get-4.branch [
+        inl way ↦
+          let t = way.in-Some-get-2.field-0.now in
+          let te : get_elem? A L.k ≡ Some t = grind (known.get-3.ensures.value, way.in-Some-get-2.is) in
+          let z = way.in_ok-ty-2.field-0 in
+          L.invariant.2 (rw left (codes-written T A L.k (length A - suc L.k) t z te
+            (way.type_code-ty-in-Some.ensures.only z way.in_ok-ty-2.is) (rw kk at w)))
+      | inr way ↦ absurd (grind (known.get-3.ensures.value, way.in-None-get-2.is, lt))
       ])
 
 pub encode-returns-in_err-ty-2-clause-message {𝓁} : encode-returns-in_err-ty-2-clause-message-goal {𝓁}
@@ -2730,7 +2764,21 @@ encode-loop-k-3-preserved known =
       let pw = known.put_value.ensures.writes st.2 st.4 e65 in
     let kk : known.k.result ≡ suc L.k = omega (known.k.is) in
       (st.3, st.5, rw kk st.9,
-       rw pw.1 (append_assoc L.out st.2 st.3 ∙ ap (λ l. L.out ++ l) (sym st.10) ∙ iv.3)))
+       rw pw.1 (append_assoc L.out st.2 st.3 ∙ ap (λ l. L.out ++ l) (sym st.10) ∙ iv.3)),
+   λ w.
+      let L = known.loop-k-3 in
+      let A = known.args.arguments.now in
+      let N = known.args.nodes.now in
+      let lt : L.k < length A = grind (known.loop-k-3-test.is, known.len-7.ensures.value) in
+      let left : length A - L.k ≡ suc (length A - suc L.k) = omega (lt) in
+      let kk : known.k.result ≡ suc L.k = omega (known.k.is) in
+      let t = known.in-Some-2.field-0.now in
+      let n = known.in-Some-3.field-0.now in
+      let te : get_elem? A L.k ≡ Some t = grind (known.get-4.ensures.value, known.in-Some-2.is) in
+      let ne : get_elem? N L.k ≡ Some n = grind (known.get-5.ensures.value, known.in-Some-3.is) in
+      let e = known.put_value.ensures.only (grind (known.in_ok-put_value.is)) in
+      L.invariant.2 (rw left (args-written known.args.types.now A known.args.values.now N L.k (length A - suc L.k) t n
+        te ne e (rw kk at w))))
 
 pub encode-returns-in_err-put_value-clause-message {𝓁} : encode-returns-in_err-put_value-clause-message-goal {𝓁}
 encode-returns-in_err-put_value-clause-message known hb vb cost hl hh ha =
@@ -2794,7 +2842,47 @@ encode-loop-k-preserved known =
         let q0 : fi.0 ≡ [] = sym (some-inj [] fi.0 (rw z at f2)) in
         (fi.1, rw kk fi.3,
          rw way.out-is (ap (λ l. l ++ fi.1) (sym (append-nil LF.out) ∙ ap (λ l. LF.out ++ l) (sym q0)) ∙ fi.4))
-    ])
+    ],
+   λ w.
+    let L = known.loop-k in
+    let T = known.args.types.now in
+    let lt : L.k < length T.entries = grind (known.loop-k-test.is, known.len-4.ensures.value) in
+    let left : length T.entries - L.k ≡ suc (length T.entries - suc L.k) = omega (lt) in
+    let kk : known.k.result ≡ suc L.k = omega (known.k.is) in
+    let e = known.in-Some.field-0.now in
+    let ek : get_elem? T.entries L.k ≡ Some e = grind (known.get.ensures.value, known.deref.ensures.value, known.in-Some.is) in
+    let own : Written (entry_bytes T e) = elim known.after-match-get.branch [
+        inl way ↦
+          let z = way.in_ok-inner.field-0 in
+          rw way.in-Opt.is (cat-written (Some (sleb (negsuc 17))) (code_bytes T way.in-Opt.field-0) (sleb (negsuc 17), refl)
+            (code-written T way.in-Opt.field-0 z (way.type_code-inner.ensures.only z way.in_ok-inner.is)))
+      | inr (inl way) ↦
+          let z = way.in_ok-inner-2.field-0 in
+          rw way.in-Vec.is (cat-written (Some (sleb (negsuc 18))) (code_bytes T way.in-Vec.field-0) (sleb (negsuc 18), refl)
+            (code-written T way.in-Vec.field-0 z (way.type_code-inner-in-Vec.ensures.only z way.in_ok-inner-2.is)))
+      | inr (inr way) ↦
+          let LF = way.loop-f in
+          let G = way.after-match-get-2 in
+          let z : G.count.now - LF.f ≡ 0 = omega (LF.invariant.0, way.loop-f-test.is) in
+          let fw : Written (fields_from T G.first.now 0 G.count.now) = LF.invariant.2 (rw z ([], refl)) in
+          elim G.branch [
+              inl x ↦
+                let f0 = x.in-Record.field-0 in
+                let c0 = x.in-Record.field-1 in
+                let fe : G.first.now ≡ f0 = ap (λ y. y.now) x.first-is in
+                let ce : G.count.now ≡ c0 = ap (λ y. y.now) x.count-is in
+                rw x.in-Record.is (cat-written (Some (sleb (negsuc 19) ++ uleb c0)) (fields_from T f0 0 c0)
+                  (sleb (negsuc 19) ++ uleb c0, refl) (rw (fe, ce) at fw))
+            | inr x ↦
+                let f0 = x.in-Variant.field-0 in
+                let c0 = x.in-Variant.field-1 in
+                let fe : G.first.now ≡ f0 = ap (λ y. y.now) x.first-is in
+                let ce : G.count.now ≡ c0 = ap (λ y. y.now) x.count-is in
+                rw x.in-Variant.is (cat-written (Some (sleb (negsuc 20) ++ uleb c0)) (fields_from T f0 0 c0)
+                  (sleb (negsuc 20) ++ uleb c0, refl) (rw (fe, ce) at fw))
+            ]
+      ] in
+    L.invariant.2 (rw left (entries-written T L.k (length T.entries - suc L.k) e ek own (rw kk at w))))
 
 pub encode-loop-f-init {𝓁} : encode-loop-f-init-goal {𝓁}
 encode-loop-f-init known =
@@ -2858,7 +2946,10 @@ encode-loop-f-init known =
            rw (known.put_unsigned-2.ensures.value, known.put_signed-2.ensures.value, ope, ce)
              (ap (λ l. l ++ es.2) (reassoc3 L.out (sleb (negsuc 20)) (uleb c0) ef.0 ∙ ap (λ l. L.out ++ l) (sym ef.2))
                ∙ append_assoc L.out es.1 es.2 ∙ ap (λ l. L.out ++ l) (sym es.6) ∙ iv.2))
-    ])
+    ],
+   λ w.
+    let z : known.after-match-get-2.count.now - 0 ≡ known.after-match-get-2.count.now = omega in
+    rw z at w)
 
 pub encode-loop-f-preserved {𝓁} : encode-loop-f-preserved-goal {𝓁}
 encode-loop-f-preserved known =
@@ -2879,7 +2970,19 @@ encode-loop-f-preserved known =
     let ff : known.f.result ≡ suc LF.f = omega (known.f.is) in
     (fs.2, fi.1, rw ff fs.5, fi.3,
      rw (known.put_signed-3.ensures.value, known.put_unsigned-3.ensures.value, ze, fe)
-       (ap (λ l. l ++ fi.1) (reassoc3 LF.out (uleb fs.0.id) (sleb fs.1) fs.2 ∙ ap (λ l. LF.out ++ l) (sym fs.6)) ∙ fi.4)))
+       (ap (λ l. l ++ fi.1) (reassoc3 LF.out (uleb fs.0.id) (sleb fs.1) fs.2 ∙ ap (λ l. LF.out ++ l) (sym fs.6)) ∙ fi.4)),
+   λ w.
+    let LF = known.loop-f in
+    let T = known.args.types.now in
+    let first = known.after-match-get-2.first.now in
+    let cnt = known.after-match-get-2.count.now in
+    let left : cnt - LF.f ≡ suc (cnt - suc LF.f) = omega (known.loop-f-test.is) in
+    let ff : known.f.result ≡ suc LF.f = omega (known.f.is) in
+    let fd = known.in_ok-field.field-0 in
+    let z = known.in_ok-ty.field-0 in
+    let fat : field_at T first LF.f ≡ Ok fd = grind (known.field_at-field.ensures.value, known.in_ok-field.is) in
+    LF.invariant.2 (rw left (fields-written T first LF.f (cnt - suc LF.f) fd z fat
+      (known.type_code-ty.ensures.only z known.in_ok-ty.is) (rw ff at w))))
 
 pub encode-returns-in_err-ty-clause-message {𝓁} : encode-returns-in_err-ty-clause-message-goal {𝓁}
 encode-returns-in_err-ty-clause-message known hb vb cost hl hh ha =
@@ -4339,7 +4442,10 @@ put_value-loop-k-init known =
        λ none.
          let e0 = enc_items-zero (λ t n. enc (64 - depth) types t values n) values inner node 0 count el.1 el.2
            (omega (none)) el.3 in
-         grind (out, e0, append-nil)))
+         grind (out, e0, append-nil)),
+     λ w.
+    let z : count - 0 ≡ count = omega in
+    rw z at w)
 
 pub put_value-loop-k-preserved {𝓁} : put_value-loop-k-preserved-goal {𝓁}
 put_value-loop-k-preserved known =
@@ -4368,7 +4474,13 @@ put_value-loop-k-preserved known =
           λ last.
             let z = enc_items-zero E values inner known.args.node (suc k) (count - known.k.result) st.2 st.3 (omega (last))
               st.5 in
-            grind (out, z, append-nil) ) )
+            grind (out, z, append-nil) ),
+      λ w.
+        let E : «Type» → ℕ → Option (List ℕ × ℕ) = λ t m. enc (64 - known.args.depth) types t values m in
+        let kk : known.k.result ≡ suc k = omega (known.k.is) in
+        let e = rw depth at (known.put_value.ensures.only (grind (known.in_ok-put_value.is))) in
+        inv.3 (rw left (items-written E values inner known.args.node k (count - known.k.result) n it e
+          (subst (λ j. Written (enc_items E values inner known.args.node j (count - known.k.result))) kk w))) )
 
 -- ---- `record_named`: every name's node ends in its field's slot, and no slot stays empty.
 
@@ -4425,3 +4537,219 @@ impl-Values-record_named-returns-then-eq-clause-fills known first count sh fills
     let v = filled-all N (λ p. hash_of p.0.now) (λ p. p.1) T known.in-Record.field-0 known.in-Record.field-1 L.slots fills2
       full known.loop-k-3.k known.loop-k-3-test.is in
     absurd (grind (known.eq.ensures.value, known.if-eq.is, known.get-2.ensures.value, known.deref.ensures.value, v.1, v.2))
+
+-- ---- The converse: what `put_value` writes has bytes in the spec, so it refuses every value that has none.
+
+sign : (n : ℤ) → ((m : ℕ) × (n ≡ pos m)) ⊎ ((m : ℕ) × (n ≡ negsuc m))
+sign (pos m) = inl (m, refl)
+sign (negsuc m) = inr (m, refl)
+
+fits-range : (z : ℤ) → negative_part z ≤ positive_part z + 2 ^ 63 → positive_part z < 2 ^ 63 + negative_part z → fits 63 z ≡ true
+fits-range (pos m) l h = lt-ltb m (2 ^ 63) (omega (h))
+fits-range (negsuc m) l h = lt-ltb m (2 ^ 63) (omega (l))
+
+pub put_value-returns-clause-only {𝓁} : put_value-returns-clause-only-goal {𝓁}
+put_value-returns-clause-only known done =
+    let types = known.args.types.now in
+    let values = known.args.values.now in
+    let node = known.args.node in
+    let depth = known.args.depth in
+    let sh = known.in_ok-shape.field-0 in
+    let v = known.in_ok-value.field-0 in
+    let E : «Type» → ℕ → Option (List ℕ × ℕ) = λ t n. enc (64 - depth) types t values n in
+    let sh-is : shape types known.args.ty ≡ Ok sh = grind (known.shape.ensures.value, known.in_ok-shape.is) in
+    let v-is : node_at values node ≡ Some v =
+      grind (known.get.ensures.value, known.ok_or-value.ensures.value, known.in_ok-value.is) in
+    let whole : Written (enc_value E types values node (Ok sh) (Some v)) → Written (enc (65 - depth) types known.args.ty values node) =
+      enc-written depth types known.args.ty values node sh v known.if-depth-gt64.is sh-is v-is in
+    let dd : 65 - (depth + 1) ≡ 64 - depth = omega (known.if-depth-gt64.is) in
+    elim known.after-match.branch [
+      inl way ↦ whole (rw (way.in-Primitive.is, way.in-Reserved.is) (([], 2), refl))
+    | inr (inl way) ↦ whole (rw (way.in-Primitive.is, way.in-Null.is, way.in-Null-2.is) (([], 1), refl))
+    | inr (inr (inl way)) ↦
+        whole (rw (way.in-Primitive.is, way.in-Bool.is, way.in-Bool-2.is) (([ cond way.in-Bool-2.field-0 1 0 ], 1), refl))
+    | inr (inr (inr (inl way))) ↦
+        let n = way.in-Nat-2.field-0 in
+        whole (rw (way.in-Primitive.is, way.in-Nat.is, way.in-Nat-2.is)
+          (guarded (ltb n (2 ^ 64)) (uleb n) (lt-ltb n (2 ^ 64) way.ranges-n.n)))
+    | inr (inr (inr (inr (inl way)))) ↦
+        let z = way.in-Int-2.field-0 in
+        whole (rw (way.in-Primitive.is, way.in-Int.is, way.in-Int-2.is)
+          (guarded (fits 63 z) (sleb z) (fits-range z (omega (way.ranges-n.n.0.by_parts)) (omega (way.ranges-n.n.1.by_parts)))))
+    | inr (inr (inr (inr (inr (inl way))))) ↦ elim way.after-match-3.branch [
+          inl x ↦
+            let n = x.in-Nat-3.field-0 in
+            let ty : known.args.ty ≡ «Type».Nat8 = grind (sh-is, way.in-Primitive-2.is, x.in-Nat8.is) in
+            let sz : way.fixed_size-size.result ≡ 1 = rw ty at (way.fixed_size-size.ensures.size) in
+            let lg = rw sz at (way.largest.ensures.value way.fixed_size-size.ensures.value) in
+            let ok : ltb n (2 ^ (8 * 1)) ≡ true = lt-ltb n (2 ^ (8 * 1)) (omega (lg, way.if-n-largest.is, x.n-is)) in
+            whole (rw (way.in-Primitive-2.is, x.in-Nat8.is, x.in-Nat-3.is) (guarded (ltb n (2 ^ (8 * 1))) (le 1 n) ok))
+        | inr (inl x) ↦
+            let n = x.in-Nat-4.field-0 in
+            let ty : known.args.ty ≡ «Type».Nat16 = grind (sh-is, way.in-Primitive-2.is, x.in-Nat16.is) in
+            let sz : way.fixed_size-size.result ≡ 2 = rw ty at (way.fixed_size-size.ensures.size) in
+            let lg = rw sz at (way.largest.ensures.value way.fixed_size-size.ensures.value) in
+            let ok : ltb n (2 ^ (8 * 2)) ≡ true = lt-ltb n (2 ^ (8 * 2)) (omega (lg, way.if-n-largest.is, x.n-is)) in
+            whole (rw (way.in-Primitive-2.is, x.in-Nat16.is, x.in-Nat-4.is) (guarded (ltb n (2 ^ (8 * 2))) (le 2 n) ok))
+        | inr (inr (inl x)) ↦
+            let n = x.in-Nat-5.field-0 in
+            let ty : known.args.ty ≡ «Type».Nat32 = grind (sh-is, way.in-Primitive-2.is, x.in-Nat32.is) in
+            let sz : way.fixed_size-size.result ≡ 4 = rw ty at (way.fixed_size-size.ensures.size) in
+            let lg = rw sz at (way.largest.ensures.value way.fixed_size-size.ensures.value) in
+            let ok : ltb n (2 ^ (8 * 4)) ≡ true = lt-ltb n (2 ^ (8 * 4)) (omega (lg, way.if-n-largest.is, x.n-is)) in
+            whole (rw (way.in-Primitive-2.is, x.in-Nat32.is, x.in-Nat-5.is) (guarded (ltb n (2 ^ (8 * 4))) (le 4 n) ok))
+        | inr (inr (inr (x))) ↦
+            let n = x.in-Nat-6.field-0 in
+            let ty : known.args.ty ≡ «Type».Nat64 = grind (sh-is, way.in-Primitive-2.is, x.in-Nat64.is) in
+            let sz : way.fixed_size-size.result ≡ 8 = rw ty at (way.fixed_size-size.ensures.size) in
+            let lg = rw sz at (way.largest.ensures.value way.fixed_size-size.ensures.value) in
+            let ok : ltb n (2 ^ (8 * 8)) ≡ true = lt-ltb n (2 ^ (8 * 8)) (omega (lg, way.if-n-largest.is, x.n-is)) in
+            whole (rw (way.in-Primitive-2.is, x.in-Nat64.is, x.in-Nat-6.is) (guarded (ltb n (2 ^ (8 * 8))) (le 8 n) ok))
+        ]
+    | inr (inr (inr (inr (inr (inr (inl way)))))) ↦
+        let n5 = way.after-match-5.n in
+        let H = way.high.result in
+        let either : (bits : ℕ) → H + 1 ≤ 2 ^ bits → fits bits n5 ≡ true = λ bits hi. elim way.if-n-ge0.branch [
+            inl y ↦ fits-up bits H n5 y.if-n-ge0.is (grind (y.fits.is, y.fits-is, way.if-not-fits.is)) hi
+          | inr y ↦ elim (sign n5) [
+                inl s ↦ absurd (omega ((rw s.1 at (y.if-n-ge0.is)).by_parts))
+              | inr s ↦
+                  -- `!n` of a negative number is its distance below -1.
+                  let m = s.0 in
+                  let small : m < 2 ^ 63 = omega ((rw s.1 at (way.ranges-after-match-5.n.0)).by_parts) in
+                  let all : m % 2 ^ 64 ≡ m = mod-eq_of_lt {n = m} {m = 2 ^ 64} (omega (small)) in
+                  let q = rw s.1 at (sym y.fits.is ∙ sym y.fits-is ∙ way.if-not-fits.is) in
+                  let le : m ≤ H = grind (q, all, small) in
+                  rw s.1 (lt-ltb m (2 ^ bits) (omega (le, hi)))
+              ]
+          ] in
+        elim way.after-match-5.branch [
+          inl x ↦
+            let n = x.in-Int-3.field-0 in
+            let ty : known.args.ty ≡ «Type».Int8 = grind (sh-is, way.in-Primitive-3.is, x.in-Int8.is) in
+            let sz : way.fixed_size-size-2.result ≡ 1 = rw ty at (way.fixed_size-size-2.ensures.size) in
+            let lg = rw sz at (way.largest-2.ensures.value way.fixed_size-size-2.ensures.value) in
+            let hi : way.high.result + 1 ≤ 2 ^ (8 * 1 - 1) = omega (lg, way.high.is) in
+            let ok : fits (8 * 1 - 1) n ≡ true = rw x.n-is at (either (8 * 1 - 1) hi) in
+            whole (rw (way.in-Primitive-3.is, x.in-Int8.is, x.in-Int-3.is) (guarded (fits (8 * 1 - 1) n) (le 1 (modulo n (2 ^ 64))) ok))
+        | inr (inl x) ↦
+            let n = x.in-Int-4.field-0 in
+            let ty : known.args.ty ≡ «Type».Int16 = grind (sh-is, way.in-Primitive-3.is, x.in-Int16.is) in
+            let sz : way.fixed_size-size-2.result ≡ 2 = rw ty at (way.fixed_size-size-2.ensures.size) in
+            let lg = rw sz at (way.largest-2.ensures.value way.fixed_size-size-2.ensures.value) in
+            let hi : way.high.result + 1 ≤ 2 ^ (8 * 2 - 1) = omega (lg, way.high.is) in
+            let ok : fits (8 * 2 - 1) n ≡ true = rw x.n-is at (either (8 * 2 - 1) hi) in
+            whole (rw (way.in-Primitive-3.is, x.in-Int16.is, x.in-Int-4.is) (guarded (fits (8 * 2 - 1) n) (le 2 (modulo n (2 ^ 64))) ok))
+        | inr (inr (inl x)) ↦
+            let n = x.in-Int-5.field-0 in
+            let ty : known.args.ty ≡ «Type».Int32 = grind (sh-is, way.in-Primitive-3.is, x.in-Int32.is) in
+            let sz : way.fixed_size-size-2.result ≡ 4 = rw ty at (way.fixed_size-size-2.ensures.size) in
+            let lg = rw sz at (way.largest-2.ensures.value way.fixed_size-size-2.ensures.value) in
+            let hi : way.high.result + 1 ≤ 2 ^ (8 * 4 - 1) = omega (lg, way.high.is) in
+            let ok : fits (8 * 4 - 1) n ≡ true = rw x.n-is at (either (8 * 4 - 1) hi) in
+            whole (rw (way.in-Primitive-3.is, x.in-Int32.is, x.in-Int-5.is) (guarded (fits (8 * 4 - 1) n) (le 4 (modulo n (2 ^ 64))) ok))
+        | inr (inr (inr (x))) ↦
+            let n = x.in-Int-6.field-0 in
+            let ty : known.args.ty ≡ «Type».Int64 = grind (sh-is, way.in-Primitive-3.is, x.in-Int64.is) in
+            let sz : way.fixed_size-size-2.result ≡ 8 = rw ty at (way.fixed_size-size-2.ensures.size) in
+            let lg = rw sz at (way.largest-2.ensures.value way.fixed_size-size-2.ensures.value) in
+            let hi : way.high.result + 1 ≤ 2 ^ (8 * 8 - 1) = omega (lg, way.high.is) in
+            let ok : fits (8 * 8 - 1) n ≡ true = rw x.n-is at (either (8 * 8 - 1) hi) in
+            whole (rw (way.in-Primitive-3.is, x.in-Int64.is, x.in-Int-6.is) (guarded (fits (8 * 8 - 1) n) (le 8 (modulo n (2 ^ 64))) ok))
+        ]
+    | inr (inr (inr (inr (inr (inr (inr (inl way))))))) ↦
+        let f = way.in-Text-2.field-0 in
+        let c = way.in-Text-2.field-1 in
+        let it = way.in_ok-bytes.field-0 in
+        let got : way.as_bytes.result ≡ Some it = grind (way.ok_or-bytes.ensures.value, way.in_ok-bytes.is) in
+        let bo = way.as_bytes.ensures.only it got in
+        let pc : piece values.bytes f c ≡ Some it.now = rw (v-is, way.in-Text-2.is) at bo in
+        let u : utf8 it.now ≡ true = grind (way.is_utf8.ensures.value, way.if-not-is_utf8.is) in
+        whole (rw (way.in-Primitive-4.is, way.in-Text.is, way.in-Text-2.is)
+          ((uleb c ++ it.now, 1), text-enc E types values node f c it.now pc u))
+    | inr (inr (inr (inr (inr (inr (inr (inr (inl way)))))))) ↦
+        let f = way.in-Principal-2.field-0 in
+        let c = way.in-Principal-2.field-1 in
+        let it = way.in_ok-bytes-2.field-0 in
+        let got : way.as_bytes-in-Principal.result ≡ Some it = grind (way.ok_or-bytes-in-Principal.ensures.value, way.in_ok-bytes-2.is) in
+        let bo = way.as_bytes-in-Principal.ensures.only it got in
+        let pc : piece values.bytes f c ≡ Some it.now = rw (v-is, way.in-Principal-2.is) at bo in
+        let few : leb c 29 ≡ true = grind (way.if-count-gt29.is) in
+        whole (rw (way.in-Primitive-4.is, way.in-Principal.is, way.in-Principal-2.is)
+          (((1 ∷ uleb c) ++ it.now, 1), rw (pc, few) refl))
+    | inr (inr (inr (inr (inr (inr (inr (inr (inr (inl way))))))))) ↦
+        let f = way.in-Blob.field-0 in
+        let c = way.in-Blob.field-1 in
+        let it = way.in_ok-bytes-3.field-0 in
+        let got : way.as_bytes-in-Blob.result ≡ Some it = grind (way.ok_or-bytes-in-Blob.ensures.value, way.in_ok-bytes-3.is) in
+        let bo = way.as_bytes-in-Blob.ensures.only it got in
+        let pc : piece values.bytes f c ≡ Some it.now = rw (v-is, way.in-Blob.is) at bo in
+        whole (rw (way.in-Vec.is, way.in-Nat8-2.is, way.in-Blob.is) ((uleb c ++ it.now, 1 + c), rw pc refl))
+    | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl way)))))))))) ↦
+        let f = way.in-List.field-0 in
+        let c = way.in-List.field-1 in
+        let inner = way.in-Vec.field-0 in
+        let not-byte : inner ≡ «Type».Nat8 → ⊥ = λ q. absurd (grind (q, way.eq.ensures.value, way.if-eq.is)) in
+        let end0 : c - way.loop-k.k ≡ 0 = omega (way.loop-k-test.is) in
+        let w : Written (enc_items E values inner node 0 c) = way.loop-k.invariant.3 (rw end0 (([], 0), refl)) in
+        whole (rw (way.in-Vec.is, way.in-List.is)
+          ((uleb c ++ w.0.0, 1 + w.0.1), list-enc E types values node inner f c w.0.0 w.0.1 not-byte w.1))
+    | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl way))))))))))) ↦ whole (rw (way.in-Opt.is, way.in-Absent.is) (([ 0 ], 1), refl))
+    | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl way)))))))))))) ↦
+        let w = rw dd at (way.put_value-in-Present.ensures.only (sym way.value-is ∙ done)) in
+        whole (rw (way.in-Opt.is, way.in-Present.is) (([ 1 ] ++ w.0.0, 1 + w.0.1), rw w.1 refl))
+    | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl way))))))))))))) ↦
+        let first = way.in-Record.field-0 in
+        let c = way.in-Record.field-1 in
+        let end0 : c - way.loop-k-in-Record.k ≡ 0 = omega (way.loop-k-in-Record-test.is) in
+        let w : Written (enc_rest E types values node first 0 c) = way.loop-k-in-Record.invariant.3 (rw end0 (([], 0), refl)) in
+        let same : eqb way.in-Record-2.field-1 c ≡ true = grind (way.if-have-count.is) in
+        whole (rw (way.in-Record.is, way.in-Record-2.is) (([] ++ w.0.0, 1 + w.0.1), rw (same, w.1) refl))
+    | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl way)))))))))))))) ↦
+        let f = way.in-Variant.field-0 in
+        let c = way.in-Variant.field-1 in
+        let k = way.in-Variant-2.field-0 in
+        let i = way.in-Variant-2.field-1 in
+        let fd = way.in_ok-field-2.field-0 in
+        let fe : field_at types f k ≡ Ok fd = grind (way.field_at-field-in-Variant.ensures.value, way.in_ok-field-2.is) in
+        let w = rw dd at (way.put_value-in-Variant.ensures.only (sym way.value-is ∙ done)) in
+        whole (rw (way.in-Variant.is, way.in-Variant-2.is)
+          ((uleb k ++ w.0.0, 1 + w.0.1), variant-enc E types values node f c k i fd w.0.0 w.0.1 way.if-case-count.is fe w.1))
+    | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (way))))))))))))))) ↦ absurd (grind (done, way.value-is))
+    ]
+
+pub encode-returns-clause-only {𝓁} : encode-returns-clause-only-goal {𝓁}
+encode-returns-clause-only known message ok =
+    let T = known.args.types.now in
+    let A = known.args.arguments.now in
+    let values = known.args.values.now in
+    let N = known.args.nodes.now in
+    let L1 = known.loop-k in
+    let L2 = known.loop-k-2 in
+    let L3 = known.loop-k-3 in
+    let same : length N ≡ length A = grind (known.if-len-len.is, known.len.ensures.value, known.len-2.ensures.value) in
+    let e1 : length T.entries - L1.k ≡ 0 = omega (known.loop-k-test.is, known.len-4.ensures.value) in
+    let e2 : length A - L2.k ≡ 0 = omega (known.loop-k-2-test.is, known.len-6.ensures.value) in
+    let e3 : length A - L3.k ≡ 0 = omega (known.loop-k-3-test.is, known.len-7.ensures.value) in
+    let h = header-written T A (L1.invariant.2 (rw e1 ([], refl))) (L2.invariant.2 (rw e2 ([], refl))) in
+    let a : Written (args_from T A values N 0 (length A)) = L3.invariant.2 (rw e3 (([], 0), refl)) in
+    let r = L3.invariant.1 h.0 a.0.0 a.0.1 same h.1 a.1 in
+    let none-left : [] ≡ r.0 = ap (λ o. elim o [ None ↦ [] | Some z ↦ z.0 ]) (rw e3 at r.2) in
+    (h.0, a.0.0, a.0.1, same, h.1, a.1, grind (ok, r.3, none-left, append-nil))
+
+pub impl-Values-as_bytes-returns-clause-only {𝓁} : impl-Values-as_bytes-returns-clause-only-goal {𝓁}
+impl-Values-as_bytes-returns-clause-only known it got = elim known.after-match-get.branch [
+      inl way ↦
+        let some : way.part.result ≡ Some it = sym way.value-is ∙ got in
+        let is = way.part.ensures.parts it some in
+        let inside = way.part.ensures.inside it some in
+        let cut : piece known.args.self.now.bytes way.after-match-get-3.first way.after-match-get-3.count ≡ Some it.now =
+          grind (is, inside, way.as_slice.ensures.value) in
+        let v = known.get.ensures.value in
+        elim way.after-match-get-3.branch [
+            inl x ↦ rw (sym v ∙ way.in-Some.is, x.in-Text.is, sym x.first-is, sym x.count-is) cut
+          | inr (inl x) ↦ rw (sym v ∙ way.in-Some.is, x.in-Blob.is, sym x.first-is, sym x.count-is) cut
+          | inr (inr x) ↦ rw (sym v ∙ way.in-Some.is, x.in-Principal.is, sym x.first-is, sym x.count-is) cut
+          ]
+    | inr way ↦ absurd (grind (got, way.value-is))
+    ]

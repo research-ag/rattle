@@ -12,10 +12,11 @@ canister that does; its cases are in [`../cases.txt`](../cases.txt).
 | `proofs/` | the proofs |
 | `round_trip/` | a crate of its own that joins the contracts: write, then read back |
 
-**What isn't proved.** That `encode` refuses every value that `enc` has no bytes for: tests hold that for the cases of
-the last section but one. A list of `nat`s at `vec nat8`, which `enc` leaves out, isn't refused: `encode` writes it, and
-it is read back as a blob. That a message's cost is within the decoder's budget is a hypothesis of `round_trip`. The crate reads and writes no
-floats, and takes a `nat` or an `int` only if it fits in 64 bits.
+`encode` succeeds exactly where the values have a Candid form, and refuses all others ("What the encoder refuses").
+
+**What isn't proved.** That a message's cost is within the decoder's budget is a hypothesis of `round_trip`. Which
+error a refusal gives is in the code, not the contracts. The crate reads and writes no floats, and takes a `nat` or an
+`int` only if it fits in 64 bits.
 
 The crate was written with an ICRC-1 ledger, on another branch, and the sections follow its steps there, named S4a to
 S4b3 (S4 of the proof of that ledger). "Bites" are mistakes planted in the code or a proof, one at a time, to see that
@@ -242,15 +243,17 @@ Bites: each of these is refused, but one:
 | `is_utf8` steps one byte at a time | `is_utf8` |
 | `is_utf8` applies the second byte's bounds to the third | `is_utf8` |
 | `primitive_value` makes a text a blob | `primitive_value` |
-| `put_value` doesn't check that a text is UTF-8 | **accepted** |
+| `put_value` doesn't check that a text is UTF-8 | **accepted**, then |
 
-The last is a limit of `put_value`'s contract, which is about values that `enc` writes: for a text that isn't UTF-8, `enc` has no bytes and the contract says nothing, so the check that refuses it isn't proved to be there. The same holds for the encoder's other refusals (a principal longer than 29 bytes, a number out of range): see "The encoder's refusals, held by tests".
+The last was a limit of `put_value`'s contract, which then spoke only of values that `enc` writes. A later contract
+closes it: see "What the encoder refuses".
 
 ## Lists (S4b3, fourth part)
 
 `enc` now gives a list's bytes, a `vec T` that isn't a blob: its count (`uleb`), then each item's bytes in turn, at a
 cost of one and the items' costs (`specs.enc_items`). A list whose item type is `nat8` has none: the decoder reads a
-`vec nat8` as a blob, never as a list, so no list of `nat8` reads back as one.
+`vec nat8` as a blob, never as a list, so no list of `nat8` reads back as one. `put_value` wrote such a list all the
+same; it now refuses it ("What the encoder refuses").
 
 - `put_value` is proved to write a list's bytes. Its loop's invariant: what it has written, then what `enc_items`
   gives for the items from `k` on, is the whole value.
@@ -337,8 +340,6 @@ far as the getters can tell.
 - `Decoder::arguments` has a new contract `same`: under the hypotheses of `reads`, each argument read back is `Same` as
   the one written. `round_trip` has it too. It is `arguments`' contract because one crate can't use another's proofs.
 
-**Not covered:** the encoder's converse: that `encode` refuses what `enc` has no bytes for is held by tests (below).
-
 Bites, one in each of seven functions, all refused: `as_bool` negating, `as_nat` giving 0, `as_opt` giving nothing for
 a null, `count` giving the first index, `as_variant` swapping its two numbers, `field` giving the first item, and `blob`
 starting at 0. A false step planted in `enc-same`, the two variants' items swapped, is refused too.
@@ -373,21 +374,52 @@ count == 0)`). A `vec T` with items is still a blob only if `T` is `nat8`; in an
 - Proofs: one changed. In `decode`'s case of a `vec` (`proofs/Lib.antt`), the branch where the test fails had
   three ways, now two: the test has one disjunct fewer. Nothing else changed.
 
-## The encoder's refusals, held by tests
+## What the encoder refuses
 
-`put_value`'s contract says that it writes a value's bytes where `enc` gives them; it says nothing where `enc` gives
-none, so the checks that refuse such a value aren't proved to be there. Each of the three below was removed in turn:
-the proofs passed, and so did every case. The demo's `encode` method now hands the encoder such values, and its 13
-cases fail when any of the checks is removed (3, 1, 2 and 3 cases on each of the four builds).
+The contracts of `encode` and `put_value` said what they write where the spec has bytes, and nothing where it has none,
+so a missing check would have passed the proofs. Each now has the converse too, `only`: when `encode` succeeds, there
+is a type and a node for each argument, the types and the values have a Candid form, and the message is that form. So
+`encode` refuses exactly what has none:
 
-| Check removed | Cases that then fail |
+- a text that isn't UTF-8, a principal of more than 29 bytes, a number out of its type's range;
+- a value of another shape than its type, a record with another number of fields, a case that the variant hasn't;
+- a node, an item or a type that isn't there, and values nested more than 64 deep;
+- a list at `vec nat8`.
+
+**The last is a change of the code.** `put_value` wrote a list of `nat`s at `vec nat8`, and the decoder read it back as
+a blob: a value that goes out as one kind and comes back as another. It now gives `Mismatch`: a `vec nat8` is built
+with `blob`. No canister here builds such a list, so no case has one; the proof holds this refusal.
+
+How it is proved:
+
+- `specs.Written o` says that `o` is `Some`. `proofs/Refusals.antt` has, for each part of a message, that the whole is
+  `Written` if its parts are.
+- Each loop's invariant has one more part: if what is left is `Written`, the whole is. At the loop's end nothing is
+  left, which takes no bytes and so is `Written`.
+- `as_bytes` and `type_code` have the converse too, and `part` that the bytes it gives are inside.
+
+Bites. Each keeps the check and makes its test wrong, and is refused; the unchanged code with another comment passes
+the same trial.
+
+| Change | Refused in |
 |---|---|
-| a text that isn't UTF-8 (a lone `0xFF`, a surrogate, an overlong `0xC0 0xAF`) | 3 |
-| a principal of more than 29 bytes | 1 |
-| a `nat8` to `nat64` out of range (256 at `nat8`, 2^32 at `nat32`) | 2 |
-| an `int8` to `int64` out of range (128 and -129 at `int8`, 2^31 at `int32`) | 3 |
+| the check for `vec nat8` asks for `nat16` | `put_value` |
+| the UTF-8 test turned round | `put_value` |
+| principals of up to 30 bytes | `put_value` |
+| any `nat8` to `nat64` up to 2^64 | `put_value` |
+| an `int8` to `int64` up to the unsigned range | `put_value` |
+| negative numbers down to twice the range | `put_value` |
+| the variant's case may be one too many | `put_value` |
+| a record may have more fields than its type | `put_value` |
+| more nodes than types | `encode` |
+| `part` gives the bytes there are, if fewer than asked | `part` |
 
-The values at the edge (a valid text, a principal of 29 bytes, 255 at `nat8`, -128 at `int8`) are encoded.
+For the second and third the proof was changed to the new name of the fact that the test gives, so that it is the claim
+that fails, not the name.
+
+The cases hold some of the refusals as well: the demo's `encode` method hands the encoder values that it must refuse (a
+lone `0xFF`, a surrogate, an overlong `0xC0 0xAF`; 30 bytes; 256 at `nat8`, 2^32 at `nat32`; 128 and -129 at `int8`,
+2^31 at `int32`) and values at the edge that it must encode (a valid text, 29 bytes, 255 at `nat8`, -128 at `int8`).
 
 ## Checks
 
@@ -395,7 +427,7 @@ No contract or proof changes a module: at each step the ledger's module over `ca
 the default path and the plain one. Proving the crate total (S4a) changed code: a transfer of the ledger then took about
 4,700 instructions fewer, and its module was 200 bytes larger.
 
-On this branch, with each stage's wall time: the proofs pass (26 s); `bazel test //tools/wasm/...` 305 pass (22 s);
-then at the same time `tests/check.sh` 392 ok (26 s) and `canisters/check.sh` 1298 ok (71 s). The demo's modules are
-305,690 bytes on the default path and 265,069 on the plain one, before `wasm-opt`, the same bytes as on the ledger's
-branch.
+On this branch, with each stage's wall time: the proofs pass (10 s); `bazel test //tools/wasm/...` 305 pass (20 s);
+then at the same time `tests/check.sh` 392 ok (24 s) and `canisters/check.sh` 1298 ok (60 s). The demo's modules are
+306,446 bytes on the default path and 265,203 on the plain one, before `wasm-opt`. Before the refusal of a list at
+`vec nat8`, the last change of the code, they were 305,690 and 265,069.

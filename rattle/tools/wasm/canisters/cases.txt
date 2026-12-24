@@ -256,7 +256,7 @@ update cd bump (5 : nat64) reply (5 : nat64)
 update cd bump (7 : nat64) reply (12 : nat64)
 query cd count () reply (12 : nat64)
 query cd count (1 : nat) reply (12 : nat64)
-# The encoder's refusals, which no proof holds: a text that isn't UTF-8, a principal of more than 29 bytes, and
+# The encoder's refusals, which its contract `only` proves too: a text that isn't UTF-8, a principal of more than 29 bytes, and
 # numbers out of their type's range. Each is refused; the values at the edge are not.
 query cd encode (0 : nat8) reject 4 candid: a text that isn't UTF-8
 query cd encode (1 : nat8) reject 4 candid: a text that isn't UTF-8

@@ -72,6 +72,10 @@ field_at types first offset = elim (get_elem? types.fields (first + offset)) [
 abbrev pub piece : List ℕ → ℕ → ℕ → Option (List ℕ)
 piece bytes first count = cond (leb (first + count) (length bytes)) (Some (take count (drop first bytes))) None
 
+-- There are bytes: `o` isn't `None`.
+abbrev pub Written : {A : Type 0} → Option A → Type 0
+Written o = (z : _) × (o ≡ Some z)
+
 -- One encoding after another: the bytes of both, and the sum of their costs.
 abbrev pub join : Option (List ℕ × ℕ) → Option (List ℕ × ℕ) → Option (List ℕ × ℕ)
 join (Some a) (Some b) = Some (a.0 ++ b.0, a.1 + b.1)
@@ -268,9 +272,9 @@ enc_value e types values node _ _ = None
 
 -- The bytes that `put_value` writes for the value `node` of `values` as the type `ty` of `types`, with `fuel`
 -- levels of nesting left, and how much of its budget the decoder spends to read them back: one for each value, and
--- a blob's length too, which it checks against the budget. `None` where `put_value` refuses, and, until each kind
--- of value is proved, for a list of `nat8`, which the decoder reads back as a blob rather than a list. `empty` has no
--- values, so `None` is exact for it: `decode` refuses it. The floats are none of this library's: `decode` and
+-- a blob's length too, which it checks against the budget. `None` exactly where `put_value` refuses, among them a
+-- list of `nat8`, which the decoder would read back as a blob rather than a list. `empty` has no values, so `None` is
+-- exact for it: `decode` refuses it. The floats are none of this library's: `decode` and
 -- `put_value` refuse them. A `reserved` has no bytes, whatever its value, and costs two: `decode`
 -- spends one, and `skip` one more.
 abbrev pub enc : ℕ → Types → «Type» → Values → ℕ → Option (List ℕ × ℕ)

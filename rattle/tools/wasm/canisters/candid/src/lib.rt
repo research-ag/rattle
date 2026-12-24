@@ -385,6 +385,7 @@ pub struct Values {
 fn part(bytes: &[u8], start: usize, count: usize) -> Option<&[u8]>
     ensures parts { (it : _) → result ≡ Some it → it.now ≡ take count (drop start bytes.now) }
     ensures fits { start + count ≤ length bytes.now → result ≢ None }
+    ensures inside { (it : _) → result ≡ Some it → start + count ≤ length bytes.now }
 {
     if start > bytes.len() || bytes.len() - start < count {
         return None;
@@ -654,6 +655,7 @@ impl Values {
               → it.now ≡ bs
         }
         ensures fits { (bs : List ℕ) → specs.bytes_of self.now (specs.node_at self.now node) ≡ Some bs → result ≢ None }
+        ensures only { (it : _) → result ≡ Some it → specs.bytes_of self.now (specs.node_at self.now node) ≡ Some it.now }
     {
         match self.get(node) {
             Some(Value::Text(first, count)) | Some(Value::Blob(first, count)) | Some(Value::Principal(first, count)) => {
@@ -1708,6 +1710,7 @@ fn put_bytes(out: &mut Vec<u8>, bytes: &[u8])
 /// is written as a signed number, so one above `i64::MAX` can't be: no table is that long.
 fn type_code(types: &Types, ty: Type) -> Result<i64, Error>
     ensures { (z : _) → specs.type_code types.now ty ≡ Some z → result ≡ Ok z }
+    ensures only { (z : _) → result ≡ Ok z → specs.type_code types.now ty ≡ Some z }
 {
     match ty {
         Type::At(index) => {
@@ -1747,6 +1750,13 @@ pub fn encode(types: &Types, arguments: &[Type], values: &Values, nodes: &[usize
           → specs.header_bytes types.now arguments.now ≡ Some hb
           → specs.args_from types.now arguments.now values.now nodes.now 0 (length arguments.now) ≡ Some (vb, cost)
           → result ≡ Ok (hb ++ vb)
+    }
+    ensures only {
+        (message : _) → result ≡ Ok message
+          → (hb vb : List ℕ) × (cost : ℕ) × (length nodes.now ≡ length arguments.now)
+            × (specs.header_bytes types.now arguments.now ≡ Some hb)
+            × (specs.args_from types.now arguments.now values.now nodes.now 0 (length arguments.now) ≡ Some (vb, cost))
+            × (message ≡ hb ++ vb)
     }
 {
     if arguments.len() != nodes.len() {
@@ -1824,6 +1834,7 @@ fn put_value(types: &Types, ty: Type, values: &Values, node: usize, out: &mut Ve
         (bs : List ℕ) (cost : ℕ) → specs.enc (65 - depth) types.now ty values.now node ≡ Some (bs, cost)
           → (result ≡ Ok tt) × (out.new ≡ out.old ++ bs)
     }
+    ensures only { result ≡ Ok tt → specs.Written (specs.enc (65 - depth) types.now ty values.now node) }
     ensures float {
         (t : _) → specs.shape types.now ty ≡ specs.primitive_shape t → specs.is_float t ≡ true → specs.Refused result
     }
@@ -1895,6 +1906,10 @@ fn put_value(types: &Types, ty: Type, values: &Values, node: usize, out: &mut Ve
             Ok(())
         }
         (Shape::Vec(inner), Value::List(_, count)) => {
+            // It would be read back as a blob: a `vec nat8` is built with `blob`.
+            if inner == Type::Nat8 {
+                return Err(Error::Mismatch);
+            }
             put_unsigned(out, count as u64);
             let mut k = 0;
             while k < count {
