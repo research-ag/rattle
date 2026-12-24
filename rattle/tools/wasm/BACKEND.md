@@ -1,12 +1,12 @@
 # The WebAssembly backend for Rattle
 
-Specification of the whole backend, as it stands after step 9, the lowering of `Select` and the entry point `canister_post_upgrade`.
+Specification of the whole backend, as it stands after step 9, the lowering of `Select` and the upgrade hooks `canister_pre_upgrade` and `canister_post_upgrade`.
 
 ## 0. About this document
 
-**What it is.** One document that says what holds now for the whole backend. It describes the tool in `rattle/tools/wasm/` of the fork `research-ag/rattle-wasm` (named `research-ag/rattle` until 2026-12-23) at commit `9b7693028` (branch `wasm-backend-post-upgrade`, one commit on `0a95c5607`, the tip of `wasm-backend` with step 9 and the lowering of `Select` merged). The counts of section 16 were taken there. The numbers of section 17 were taken at `e47b7d39b`, in step 8; step 9, the lowering of `Select` and `canister_post_upgrade` each changed no module that existed, so they hold.
+**What it is.** One document that says what holds now for the whole backend. It describes the tool in `rattle/tools/wasm/` of the fork `research-ag/rattle-wasm` (named `research-ag/rattle` until 2026-12-23) at commit `cd3fe6f14` (branch `wasm-backend-post-upgrade`, which starts at `0a95c5607`, the tip of `wasm-backend` with step 9 and the lowering of `Select` merged). The counts of section 16 were taken there. The numbers of section 17 were taken at `e47b7d39b`, in step 8; step 9, the lowering of `Select` and the upgrade hooks each changed no module that existed, so they hold.
 
-**Status on 2026-12-24.** Steps 1 to 9 and the lowering of the intrinsic `Select`, which the library's sorts need, are merged into the permanent branch `wasm-backend`. The entry point `canister_post_upgrade` comes with the branch `wasm-backend-post-upgrade`, whose pull request carries this version of the document. What exists only since a step is marked with it, "(step 6)" to "(step 9)"; what the lowering of `Select` added is marked "(Select)", and what that branch added "(post-upgrade)".
+**Status on 2026-12-24.** Steps 1 to 9 and the lowering of the intrinsic `Select`, which the library's sorts need, are merged into the permanent branch `wasm-backend`. The upgrade hooks `canister_pre_upgrade` and `canister_post_upgrade` come with the branch `wasm-backend-post-upgrade`, whose pull request carries this version of the document. What exists only since a step is marked with it, "(step 6)" to "(step 9)"; what the lowering of `Select` added is marked "(Select)", and what that branch added "(post-upgrade)".
 
 **The step documents stay.** `SPEC.md` (step 1), `SPEC-step-2.md` to `SPEC-step-6.md` and the `NOTES` files are history. They say why a thing was decided and in which order, and they hold the task lists, the probes and the real dumps. The code cites them by section number, so they are neither edited nor renumbered. Section 19 maps this document to them.
 
@@ -629,6 +629,7 @@ A crossing with the role `Entry` and a symbol that starts with `canister_` is an
 | Symbol | Export name |
 |---|---|
 | `canister_init` | `canister_init` |
+| `canister_pre_upgrade` | `canister_pre_upgrade` (post-upgrade) |
 | `canister_post_upgrade` | `canister_post_upgrade` (post-upgrade) |
 | `canister_update_` and a name of at least one byte | `canister_update ` and the name |
 | `canister_query_` and a name of at least one byte | `canister_query ` and the name |
@@ -639,7 +640,7 @@ A crossing with the role `Entry` and a symbol that starts with `canister_` is an
 - There is at least one entry point, and no two have the same export name.
 - Entry points are sorted by export name, bytewise. That is their order as roots and as exports.
 - An exported symbol that does not start with `canister_` is an ordinary function: compiled only if called, never exported.
-- `canister_post_upgrade` is an entry point like `canister_init`, under the same rules. Neither gets a prologue, and the tool adds no start function. What the first function to run finds in a fresh memory comes from the module itself: the stack pointer and the heap's start are globals with their initial values, statics are data segments, and the page runtime's state is a static. So after an upgrade `canister_post_upgrade` starts from the same values as `canister_init` does after an install. `canister_pre_upgrade` stays refused: it could save nothing, as the system API table has no stable memory. (post-upgrade)
+- `canister_pre_upgrade` and `canister_post_upgrade` are entry points like `canister_init`, under the same rules. None gets a prologue, and the tool adds no start function. `canister_post_upgrade` runs first in a new instance of the new module. What it finds there comes from the module itself: the stack pointer and the heap's start are globals with their initial values, statics are data segments, and the page runtime's state is a static. So it starts from the same values as `canister_init` does after an install. `canister_pre_upgrade` runs on the installed instance, as one more message to it: it finds the state that the canister's methods left. Section 11.7 says which upgrades each can refuse. (post-upgrade)
 
 ### 11.4 The system API
 
@@ -698,7 +699,10 @@ These properties of the Internet Computer are what the cases check:
 - A message that traps loses all its changes, memory growth included. A query's changes are dropped.
 - `memory.grow` gives -1 when the canister cannot have the pages.
 - A canister pays for its memory by size, also for pages it grew and does not use.
-- An upgrade starts with fresh memory. **Heap and statics are lost when the code changes.** `canister_init` does not run then. The new module's `canister_post_upgrade` runs, if it has one, in the fresh memory. If it traps, the upgrade is refused and the canister keeps the module and the state it had, so a canister that must not lose its state can refuse every upgrade that way. (post-upgrade)
+- An upgrade starts with fresh memory. **Heap and statics are lost when the code changes.** `canister_init` does not run then.
+- An upgrade runs two hooks, from two modules: first `canister_pre_upgrade` of the **installed** module, on the old instance, then `canister_post_upgrade` of the **incoming** module, in the fresh memory. Each runs only if its module exports it. A trap in either refuses the upgrade, and the canister keeps the module and the state it had. (post-upgrade)
+- So a trapping `canister_post_upgrade` refuses every upgrade **to** its module. It does not guard a canister that runs that module: an upgrade from it to a module without the hook succeeds, with a fresh state. A trapping `canister_pre_upgrade` refuses every upgrade **of** a canister that runs its module, to any module. A canister that must not lose its state traps in both. (post-upgrade)
+- Neither is absolute. A controller can upgrade with `skip_pre_upgrade`, a flag of `install_code` that leaves out the installed module's `canister_pre_upgrade`; reinstall the canister, which runs neither hook; or uninstall it. (post-upgrade)
 - A query method can also be called as an update.
 - `msg_reply` can be called at most once in a message.
 
@@ -1050,10 +1054,10 @@ One program came with `Select`. `selects` picks through `core::operations::selec
 | `pool` | The page runtime, without an allocator (step 7). Its direct methods call the runtime's functions: 2 MiB alignment, the same address after unmapping, zeros after reuse, unmapping a part, merging, wrong calls, a size too large, a full table, a full table whose ranges fit no request for 2 MiB, and `cost`. Its `i_` methods do the same through the intrinsics, and show that the tool sends them to the runtime |
 | `sorts` | The library's sorts, which reach `Select` (Select). `unstable`, `unstable_by` (the reverse order) and `nth` run `core`'s `sort_unstable`, `sort_unstable_by` and `select_nth_unstable` on the argument's bytes in an array on the stack; `stable` runs `std`'s `sort` on them in a `Vec`. Inputs: empty, one byte, 64 ascending, 64 descending, 64 equal, duplicates, 64 and 200 random; `nth` picks the first, the middle and the last. Both sorts hand 20 items or fewer to insertion sort, and quicksort hands parts of 16 or fewer to a sorting network, so the cases of 64 and 200 items run quicksort, the network and the stable sort's merge, where `Select` picks |
 | `context` | The caller and the time, without an allocator (step 8). `caller` replies with the sender's principal: the anonymous one, the empty one of the management canister, and an ordinary one as a query and as an update. `recent`, `stamp` and `minute` show that the time is a real clock and that it moves by what `advance` says, to the second |
-| `upgrade_trap`, `upgrade_mark` | `canister_post_upgrade` (post-upgrade). `upgrade_trap`'s traps: the upgrade is refused with the trap's message, the value set before is still there, and a later update works. `upgrade_mark`'s sets the value to 42: after the upgrade 42 is read and not the value set before, so the function ran, in a fresh memory |
+| `upgrade_trap`, `upgrade_guard`, `upgrade_mark` | The upgrade hooks (post-upgrade). `upgrade_trap`'s `canister_post_upgrade` traps: an upgrade to it is refused with the trap's message, the value set before is still there, and a later update works; an upgrade from it to `upgrade_mark` succeeds, which is the limit of that hook. `upgrade_guard`'s `canister_pre_upgrade` traps: an upgrade to `upgrade_mark`, whose own hooks would succeed, is refused, and the value is kept; the same upgrade with `skip_pre_upgrade` succeeds. `upgrade_mark`'s `canister_pre_upgrade` returns and its `canister_post_upgrade` sets the value to 42: after an upgrade to itself 42 is read and not the value set before, so both hooks ran, the second in a fresh memory |
 | `generic` | Only for `measure.sh` |
 
-`buffer` and `journal` use `bump`; the `_heap` copies and `sorts` use `heap`. The test programs of 16.1 that allocate use `bump`, except `heap_program`. Nine more crates are refused by the tool and test its refusals, among them `refuses_no_allocator` and `refuses_pre_upgrade` (post-upgrade). The two tests `refuses_no_runtime` compile `buffer_heap` without the page runtime's MIR files, one on each path.
+`buffer` and `journal` use `bump`; the `_heap` copies and `sorts` use `heap`. The test programs of 16.1 that allocate use `bump`, except `heap_program`. Eight more crates are refused by the tool and test its refusals, among them `refuses_no_allocator`. The two tests `refuses_no_runtime` compile `buffer_heap` without the page runtime's MIR files, one on each path.
 
 ### 16.3 The case file and the runner
 
@@ -1063,6 +1067,8 @@ One program came with `Select`. `selects` picks through `core::operations::selec
 install ID MODULE ARGUMENT
 upgrade ID MODULE ARGUMENT
 upgrade ID MODULE ARGUMENT refused TEXT
+upgrade ID MODULE ARGUMENT skip_pre_upgrade
+upgrade ID MODULE ARGUMENT skip_pre_upgrade refused TEXT
 query|update ID METHOD ARGUMENT reply BYTES
 query|update ID METHOD ARGUMENT reject CODE TEXT
 memory ID max BYTES
@@ -1074,7 +1080,7 @@ advance SECONDS
 - `memory` passes if the canister's memory size is at most the bound, and prints the size. (step 6)
 - `query` or `update` may be followed by `@PRINCIPAL`, as in `update@aaaaa-aa`: the textual principal that sends the call. Without it the sender is the anonymous principal. (step 8)
 - `advance` moves PocketIC's time on by that many seconds and then lets it tick. (step 8)
-- `upgrade` installs `MODULE` again in the canister `ID`, as an upgrade. It passes when PocketIC accepts the upgrade. With `refused TEXT` it passes when PocketIC refuses the upgrade with a message that contains `TEXT`, the rest of the line. (post-upgrade)
+- `upgrade` installs `MODULE` in the canister `ID` as an upgrade. It passes when PocketIC accepts the upgrade. With `refused TEXT` it passes when PocketIC refuses the upgrade with a message that contains `TEXT`, the rest of the line. With `skip_pre_upgrade` after the argument, the upgrade sets that flag of `install_code`. The `pocket-ic` crate's `upgrade_canister` does not offer the flag, so the runner then calls the management canister itself. (post-upgrade)
 - **All cases of the file share one PocketIC, and so one clock.** A section that advances the clock changes what every later section sees. `context` moves it on by more than a day, so its section is the last one, and a new section goes before it.
 - The runner prints `ok {line number}: {line}` or `FAILED {line number}: {line} got {what came}`. Its status is 0, 1 for a failed case, 2 for bad arguments.
 
@@ -1088,16 +1094,16 @@ All three run from `rattle/`, outside Bazel's sandbox, and go on after a failure
 | `canisters/check.sh` | Each module valid in all four builds. Every case in all four builds. The same bytes from two runs. Four dumps, one of them `journal_heap`'s with the two `page runtime:` lines. That the release build and the plain build give the same replies; counts of `cost` and memory sizes are left out, because both depend on the code |
 | `canisters/measure.sh` | Prints the tables of section 17 and `ok measure`. Fails unless the release sort takes at most a fifth of the plain build after `wasm-opt`; unless the memory of `journal_heap` is the same after the third round as after the first, for fill and clear, for `churn` and for `spread`; and unless its memory after the first fill is at most `MEMORY_HEAP_FILLED`, 8,600,932 bytes, in every build |
 
-### 16.5 Counts at `9b7693028`
+### 16.5 Counts at `cd3fe6f14`
 
 | Check | Count | Made of |
 |---|---|---|
-| `bazel test //tools/wasm/...` | 307 tests | |
+| `bazel test //tools/wasm/...` | 305 tests | |
 | `tests/check.sh` | 392 `ok` lines | 95 names in 4 builds, 4 instance counts, 6 determinism, 2 crate name |
-| `canisters/check.sh` | 980 `ok` lines | 15 modules and 225 case lines in 4 builds, 15 determinism, 4 dumps, 1 same replies |
+| `canisters/check.sh` | 1021 `ok` lines | 16 modules and 234 case lines in 4 builds, 16 determinism, 4 dumps, 1 same replies |
 | `canisters/measure.sh` | `ok measure` | |
 
-At `9b6589e33`, the end of step 6, the counts were 267, 344 and 594. At `304655e8a`, the end of step 7, they were 275, 352 and 716. At `e47b7d39b`, the end of step 8, they were 281, 360 and 793. At `3d82f5dc8`, the end of step 9, they were 302, 388 and 793. Each program of step 9, and `selects`, adds three tests to the first count: natively, in the interpreter, and from the compiler's baseline generator. `sorts` adds its module, 34 case lines and one determinism line to the third. At `50f21480c`, with `Select`, the counts were 305, 392 and 934. `canister_post_upgrade` adds two tests to the first count, `refuses_pre_upgrade` on each path, and two modules, 9 case lines and two determinism lines to the third.
+At `9b6589e33`, the end of step 6, the counts were 267, 344 and 594. At `304655e8a`, the end of step 7, they were 275, 352 and 716. At `e47b7d39b`, the end of step 8, they were 281, 360 and 793. At `3d82f5dc8`, the end of step 9, they were 302, 388 and 793. Each program of step 9, and `selects`, adds three tests to the first count: natively, in the interpreter, and from the compiler's baseline generator. `sorts` adds its module, 34 case lines and one determinism line to the third. At `50f21480c`, with `Select`, the counts were 305, 392 and 934. The upgrade hooks add three modules, 18 case lines and three determinism lines to the third, and nothing to the first two.
 
 ## 17. Measuring
 
@@ -1190,7 +1196,7 @@ Step 9 at `3d82f5dc8` changed no module that existed: `measure.sh` prints the sa
 
 The lowering of `Select` at `50f21480c` changed no module that existed either. `Select` was refused before, so no module that built could hold one: the 328 modules that the build made before the change, on both paths, are the same bytes after it. The new modules are those of `selects` and of `sorts`.
 
-The entry point `canister_post_upgrade` at `9b7693028` changed no module that existed either: every module that `bazel build //tools/wasm/...` made before the change, 247 of them, is the same bytes after it. The new modules are those of `upgrade_trap` and `upgrade_mark`.
+The upgrade hooks at `cd3fe6f14` changed no module that existed either: every module that `bazel build //tools/wasm/...` makes at `0a95c5607`, 241 of them, is the same bytes on the branch. The new modules are those of `upgrade_trap`, `upgrade_guard` and `upgrade_mark`.
 
 ## 18. Limits, and what later steps add
 
@@ -1200,10 +1206,10 @@ The entry point `canister_post_upgrade` at `9b7693028` changed no module that ex
 |---|---|
 | No calls through pointers, no `dyn` | A function pointer can be made but not called; a method call through a table is refused |
 | Memory never shrinks; `RemapPages` gives null | Section 13.4 |
-| Upgrades lose all state | No stable memory. A canister can refuse upgrades with a `canister_post_upgrade` that traps, but cannot carry state across one. `canister_pre_upgrade` is refused |
+| Upgrades lose all state | No stable memory, so a canister cannot carry state across an upgrade. It can only refuse upgrades, with hooks that trap (11.7), and a controller can get around those |
 | No calls to other canisters | No `ic0.call_*` rows; this includes the management canister |
 | System API of eleven rows | No cycles, certified data or stable memory |
-| Entry points | `canister_init`, `canister_post_upgrade`, updates and queries only |
+| Entry points | `canister_init`, `canister_pre_upgrade`, `canister_post_upgrade`, updates and queries only |
 | No Candid | Arguments and replies are raw bytes |
 | No 128-bit integers, no floats, no SIMD | Refused |
 | No wide arithmetic from the host | The Internet Computer switches Wasm's wide-arithmetic proposal off, so the high half of a 64-bit product takes 54 instructions (section 7.8) |
@@ -1224,7 +1230,7 @@ The order is not decided.
 
 **Calls through pointers, and `dyn`.** `call_indirect` through the table that already exists; `TablePointer`, `Method` through a table, `SizeFrom`, `AlignFrom`, `IsSame`, tables and function pointers in statics. The default path has to keep the copies that a descriptor leads to (12.4). Calls to other canisters need this, because a reply arrives at a function named by its table index.
 
-**The Internet Computer.** Stable memory, and with it upgrades that keep state and `canister_pre_upgrade`; calls to other canisters; more rows of the system API; other entry points; Candid; a canister library in `rattle/library` in place of `ic0.rt`.
+**The Internet Computer.** Stable memory, and with it upgrades that keep state; calls to other canisters; more rows of the system API; other entry points; Candid; a canister library in `rattle/library` in place of `ic0.rt`.
 
 **The language.** 128-bit integers, floats, frames aligned above 16. Of the integer forms up to 64 bits, those that no program has reached: `Div` in `Wrapping` mode on `I32` and `I64`, `Abs` in `Strict` mode, `WideningMul` with two operands, and a `Transmute` from a value to an aggregate, for which `BRIEF-step-9.md` has sequences in its sections 6.11, 6.9, 6.5 and 6.13; and the forms that section 8 names, which have none.
 
@@ -1250,9 +1256,11 @@ The branch `wasm-backend-icrc1` holds the Candid crate and the ledger. It is not
 | 8 | Rotates of 32 and 64 bits; a constant array as one `memory.fill`; the caller and the time | `BRIEF-step-8.md`, `NOTES-step-8.md`, `NOTES-rotate-fill.md` |
 | 9 | Arithmetic with two results (`Wide`); saturating arithmetic, bit counts, byte swaps, bit reversal and rotates on every integer type up to 64 bits; `Abs` | `BRIEF-step-9.md`, `NOTES-step-9.md` |
 | Select | The intrinsic `Select` at a type of one Wasm value, so that the library's sorts compile. Not a numbered step: one commit on its own branch | `NOTES-select.md` |
-| post-upgrade | The entry point `canister_post_upgrade`, exported as `canister_init` is; the runner's `upgrade` case. Not a numbered step: one commit on its own branch | `NOTES-post-upgrade.md` |
+| post-upgrade | The upgrade hooks `canister_pre_upgrade` and `canister_post_upgrade`, exported as `canister_init` is; the runner's `upgrade` case. Not a numbered step: its own branch | `NOTES-post-upgrade.md` |
 
 Each step's spec holds the reasons, the alternatives that were not taken, the task list and the stop conditions. From step 7 on a step has a short brief in place of a spec, and this document is changed with it. Each step's notes hold what was built differently, the real dumps and every measured number. `SPEC-step-3.md` sections 8.6 to 8.10 hold designs that are not built yet; rule R21 points there. So do sections 6.5, 6.9, 6.11 and 6.13 of `BRIEF-step-9.md`, for the forms that no program reached.
+
+`FEASIBILITY.md` is the study that came before step 1, of 19 and 20 December 2026: the verdict, the choice of MIR and of wasm64, the Internet Computer as host, and the first work plan. It is history too. Where it and this document disagree, this document is right.
 
 What the code's citations mean:
 
