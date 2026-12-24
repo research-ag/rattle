@@ -23,6 +23,17 @@ from Rattle.ledger_shell.crate.needs use
     interface-returns-goal, number_reply-returns-goal, text_reply-returns-goal,
     token_of-loop-holding-preserved-goal, token_of-returns-clause-made-goal
 from Rattle.ledger_shell.crate.proofs.Interface use Upto, fielded, placed-is, plain
+from Rattle.ledger_shell.crate.needs use
+    number_reply-returns-clause-written-goal, text_reply-returns-clause-written-goal
+from Rattle.ledger_shell.crate.proofs.Sent use
+    header_of, headed-nat, headed-nat8, headed-text, nat-received, nat-sent, nat-written, nat8-sent, nat8-written,
+    text-sent, text-written
+from Rattle.ledger_shell.crate.needs use
+    icrc1_decimals-returns-clause-received-goal, icrc1_fee-returns-clause-received-goal,
+    icrc1_name-returns-clause-received-goal, icrc1_symbol-returns-clause-received-goal,
+    icrc1_total_supply-returns-clause-received-goal
+from Rattle.candid.specs use uleb, utf8
+from Rattle.ledger_shell.specs use nat8_type, nat_type, text_type
 from Rattle.ledger_shell.crate.proofs.Readers use
     accepted, decoded, init-places, read-end, read-step, read-stop, reads-account, reads-init, reads-transfer,
     transfer-places, unaccepted, undecoded
@@ -91,13 +102,15 @@ from Rattle.ledger_shell.specs use
 from Rattle.ledger_core.specs use balance_of, key_of
 from Rattle.ledger_shell.types use Holding, Token
 from RattleGenerated.Prelude use
-    List, None, Option, Some, [], cond, eqb, false, inl, inr, length, refl, true, ℕ, ◌++◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≤◌
+    List, None, Option, Some, [], cond, eqb, false, inl, inr, length, refl, true, ℕ, ◌%◌, ◌+◌, ◌++◌, ◌<◌, ◌∷◌, ◌≡◌,
+    ◌≤◌, ◌⊎◌
 from std.List use append-nil, append_assoc
 from std.Path use ap, subst, sym, ◌∙◌
 
 pub mod Held
 pub mod Interface
 pub mod Readers
+pub mod Sent
 pub mod Writers
 
 pub ruleset default_tactic = (auto)
@@ -170,6 +183,42 @@ text_reply-returns known bytes same =
   , node
   , held
   , (made.0, made.1, made.2, made.4, made.5, made.6) )
+
+-- A number that fits its type is written: `encode` has the header by computing, and the value's bytes.
+pub number_reply-returns-clause-written {𝓁} : number_reply-returns-clause-written-goal {𝓁}
+number_reply-returns-clause-written known same which =
+  let grown = known.nat-node.ensures.value in
+  let node : node_at known.borrow-nat.new known.nat-node.result ≡ Some (nat_value known.args.number) =
+    rw (grown.0, grown.1) (at_end known.new-values.result.nodes (nat_value known.args.number)) in
+  elim which [
+    inl nat ↦
+      ( header_of nat_type ++ (uleb known.args.number ++ [])
+      , known.encode.ensures.message (header_of nat_type) (uleb known.args.number ++ []) (1 + 0) refl
+          (rw (same, nat) headed-nat.0)
+          (rw (same, nat)
+            (nat-written known.borrow-nat.new known.nat-node.result known.args.number node known.ranges.number)) )
+  | inr nat8 ↦
+      ( header_of nat8_type ++ ((known.args.number % 256 ∷ []) ++ [])
+      , known.encode.ensures.message (header_of nat8_type) ((known.args.number % 256 ∷ []) ++ []) (1 + 0) refl
+          (rw (same, nat8.0) headed-nat8.0)
+          (rw (same, nat8.0)
+            (nat8-written known.borrow-nat.new known.nat-node.result known.args.number node nat8.1)) )
+  ]
+
+-- A text that is UTF-8 is written.
+pub text_reply-returns-clause-written {𝓁} : text_reply-returns-clause-written-goal {𝓁}
+text_reply-returns-clause-written known same good =
+  let grown = known.text-node.ensures.value in
+  let first = length known.new-values.result.bytes in
+  let text = known.args.text.now in
+  let node : node_at known.borrow-text.new known.text-node.result ≡ Some (text_of first (length text)) =
+    rw (grown.0, grown.1) (at_end known.new-values.result.nodes (text_of first (length text))) in
+  let held : piece known.borrow-text.new.bytes first (length text) ≡ Some text =
+    rw grown.3 (piece-end known.new-values.result.bytes text) in
+  ( header_of text_type ++ ((uleb (length text) ++ text) ++ [])
+  , known.encode.ensures.message (header_of text_type) ((uleb (length text) ++ text) ++ []) (1 + 0) refl
+      (rw same headed-text.0)
+      (rw same (text-written known.borrow-text.new known.text-node.result first text node held good)) )
 
 -- ---- The interface's table
 
@@ -897,7 +946,40 @@ icrc1_balance_of-returns-clause-replied known bytes fuel hf is =
     let reply : NumberReply interface nat_type (balance_of key known.args.token.now.core.book.balances) bytes =
         grind (known.number_reply.ensures.value bytes (known.answer.ensures.replied bytes is),
                known.balance_in.ensures.value, hb) in
-    (d.0, owner, subaccount, key, d.1, sym (account-held V n d.0 d.2) ∙ read, keyed, reply)
+    ( d.0, owner, subaccount, key, d.1, sym (account-held V n d.0 d.2) ∙ read, keyed, reply
+    , nat-received fuel (balance_of key known.args.token.now.core.book.balances) bytes (omega) reply )
+
+-- What a receiver of the reply's type gets from the reply of a number or a text: that number, or that text.
+
+pub icrc1_name-returns-clause-received {𝓁} : icrc1_name-returns-clause-received-goal {𝓁}
+icrc1_name-returns-clause-received known bytes fuel hf is =
+    text-sent known.interface-built.result known.as_slice.result.now known.args.token.now.name bytes fuel
+      known.interface-built.ensures.value known.as_slice.ensures.value (omega)
+      (known.text_reply.ensures.value bytes (known.answer.ensures.replied bytes is))
+
+pub icrc1_symbol-returns-clause-received {𝓁} : icrc1_symbol-returns-clause-received-goal {𝓁}
+icrc1_symbol-returns-clause-received known bytes fuel hf is =
+    text-sent known.interface-built.result known.as_slice.result.now known.args.token.now.symbol bytes fuel
+      known.interface-built.ensures.value known.as_slice.ensures.value (omega)
+      (known.text_reply.ensures.value bytes (known.answer.ensures.replied bytes is))
+
+pub icrc1_decimals-returns-clause-received {𝓁} : icrc1_decimals-returns-clause-received-goal {𝓁}
+icrc1_decimals-returns-clause-received known bytes fuel hf is =
+    nat8-sent known.interface-built.result known.args.token.now.decimals known.args.token.now.decimals bytes fuel
+      known.interface-built.ensures.value refl (omega)
+      (known.number_reply.ensures.value bytes (known.answer.ensures.replied bytes is))
+
+pub icrc1_fee-returns-clause-received {𝓁} : icrc1_fee-returns-clause-received-goal {𝓁}
+icrc1_fee-returns-clause-received known bytes fuel hf is =
+    nat-sent known.interface-built.result known.fee_in.result known.args.token.now.core.book.rules.fee bytes fuel
+      known.interface-built.ensures.value known.fee_in.ensures.value (omega)
+      (known.number_reply.ensures.value bytes (known.answer.ensures.replied bytes is))
+
+pub icrc1_total_supply-returns-clause-received {𝓁} : icrc1_total_supply-returns-clause-received-goal {𝓁}
+icrc1_total_supply-returns-clause-received known bytes fuel hf is =
+    nat-sent known.interface-built.result known.supply_in.result known.args.token.now.core.book.supply bytes fuel
+      known.interface-built.ensures.value known.supply_in.ensures.value (omega)
+      (known.number_reply.ensures.value bytes (known.answer.ensures.replied bytes is))
 
 -- A query without arguments replies only to a Candid message.
 
@@ -1020,14 +1102,12 @@ icrc1_balance_of-returns-else-key_of-clause-rejected known text fuel hf is =
     let keyless : key_of owner subaccount ≡ None =
         grind (known.key_of-key.ensures.value, known.owned_opt.ensures.value, known.in-None-key_of.is) in
     let said : text.now ≡ text_balance_subaccount = cc is in
-    inr (d.0, d.1, inr (inl (owner, subaccount, sym (account-held V n d.0 d.2) ∙ read, keyless, said)))
+    inr (d.0, d.1, inr (owner, subaccount, sym (account-held V n d.0 d.2) ∙ read, keyless, said))
 
 pub icrc1_balance_of-returns-clause-rejected {𝓁} : icrc1_balance_of-returns-clause-rejected-goal {𝓁}
 icrc1_balance_of-returns-clause-rejected known text fuel hf is =
-    let d = decoded known.interface-built.result (λ B. B.account) known.read_one.result known.in-Ok.field-0 fuel
-        known.args.argument known.borrow-read_one.new known.interface-built.ensures.value hf reads-account
-        known.read_one.ensures.means known.in-Ok.is in
-    inr (d.0, d.1, inr (inr (known.answer.ensures.rejected text is)))
+    let sent = known.number_reply.ensures.written known.interface-built.ensures.value (inl refl) in
+    absurd (cc (is, known.answer.ensures.ok sent.0 sent.1))
 
 pub install-returns-in-Err-clause-refused {𝓁} : install-returns-in-Err-clause-refused-goal {𝓁}
 install-returns-in-Err-clause-refused known text fuel hf is =
@@ -1058,7 +1138,9 @@ install-returns-clause-refused known text fuel hf is =
     let read : init_arg_of V n ≡ Some arg = known.init_arg.ensures.reads arg hb known.in_ok-init_arg.is in
     inr (d.0, d.1, inr (arg, sym (init-arg-held V n d.0 d.2) ∙ read, known.token_of.ensures.refused text is))
 
--- A query without arguments is rejected for the decoder's error, or, to a Candid message, for the encoder's.
+-- A query without arguments is rejected for the decoder's error, or, to a Candid message, for the encoder's. Where
+-- the reply is one number or one text, the encoder gives a message whenever the number fits and the text is UTF-8,
+-- and `answer` then replies: the reject is the decoder's, or the token's text or its decimals are the cause.
 
 pub icrc1_name-returns-in-Err-clause-rejected {𝓁} : icrc1_name-returns-in-Err-clause-rejected-goal {𝓁}
 icrc1_name-returns-in-Err-clause-rejected known text fuel hf is =
@@ -1069,9 +1151,17 @@ icrc1_name-returns-in-Err-clause-rejected known text fuel hf is =
 
 pub icrc1_name-returns-clause-rejected {𝓁} : icrc1_name-returns-clause-rejected-goal {𝓁}
 icrc1_name-returns-clause-rejected known text fuel hf is =
-    inr (accepted known.interface-built.result known.read_none.result known.in-Ok.field-0 fuel known.args.argument
-           known.interface-built.ensures.value hf known.read_none.ensures.means known.in-Ok.is,
-         known.answer.ensures.rejected text is)
+    let cases : (utf8 known.args.token.now.name ≡ true) ⊎ (utf8 known.args.token.now.name ≡ false) = grind in
+    elim cases [
+      inl good ↦
+        let sent = known.text_reply.ensures.written known.interface-built.ensures.value
+            (subst (λ t. utf8 t ≡ true) (sym known.as_slice.ensures.value) good) in
+        absurd (cc (is, known.answer.ensures.ok sent.0 sent.1))
+    | inr bad ↦
+        inr (accepted known.interface-built.result known.read_none.result known.in-Ok.field-0 fuel known.args.argument
+               known.interface-built.ensures.value hf known.read_none.ensures.means known.in-Ok.is,
+             known.answer.ensures.rejected text is, bad)
+    ]
 
 pub icrc1_symbol-returns-in-Err-clause-rejected {𝓁} : icrc1_symbol-returns-in-Err-clause-rejected-goal {𝓁}
 icrc1_symbol-returns-in-Err-clause-rejected known text fuel hf is =
@@ -1082,9 +1172,17 @@ icrc1_symbol-returns-in-Err-clause-rejected known text fuel hf is =
 
 pub icrc1_symbol-returns-clause-rejected {𝓁} : icrc1_symbol-returns-clause-rejected-goal {𝓁}
 icrc1_symbol-returns-clause-rejected known text fuel hf is =
-    inr (accepted known.interface-built.result known.read_none.result known.in-Ok.field-0 fuel known.args.argument
-           known.interface-built.ensures.value hf known.read_none.ensures.means known.in-Ok.is,
-         known.answer.ensures.rejected text is)
+    let cases : (utf8 known.args.token.now.symbol ≡ true) ⊎ (utf8 known.args.token.now.symbol ≡ false) = grind in
+    elim cases [
+      inl good ↦
+        let sent = known.text_reply.ensures.written known.interface-built.ensures.value
+            (subst (λ t. utf8 t ≡ true) (sym known.as_slice.ensures.value) good) in
+        absurd (cc (is, known.answer.ensures.ok sent.0 sent.1))
+    | inr bad ↦
+        inr (accepted known.interface-built.result known.read_none.result known.in-Ok.field-0 fuel known.args.argument
+               known.interface-built.ensures.value hf known.read_none.ensures.means known.in-Ok.is,
+             known.answer.ensures.rejected text is, bad)
+    ]
 
 pub icrc1_decimals-returns-in-Err-clause-rejected {𝓁} : icrc1_decimals-returns-in-Err-clause-rejected-goal {𝓁}
 icrc1_decimals-returns-in-Err-clause-rejected known text fuel hf is =
@@ -1095,35 +1193,40 @@ icrc1_decimals-returns-in-Err-clause-rejected known text fuel hf is =
 
 pub icrc1_decimals-returns-clause-rejected {𝓁} : icrc1_decimals-returns-clause-rejected-goal {𝓁}
 icrc1_decimals-returns-clause-rejected known text fuel hf is =
-    inr (accepted known.interface-built.result known.read_none.result known.in-Ok.field-0 fuel known.args.argument
-           known.interface-built.ensures.value hf known.read_none.ensures.means known.in-Ok.is,
-         known.answer.ensures.rejected text is)
+    let cases : (known.args.token.now.decimals < 256) ⊎ (256 ≤ known.args.token.now.decimals) = omega in
+    elim cases [
+      inl small ↦
+        let sent = known.number_reply.ensures.written known.interface-built.ensures.value (inr (refl, small)) in
+        absurd (cc (is, known.answer.ensures.ok sent.0 sent.1))
+    | inr large ↦
+        inr (accepted known.interface-built.result known.read_none.result known.in-Ok.field-0 fuel known.args.argument
+               known.interface-built.ensures.value hf known.read_none.ensures.means known.in-Ok.is,
+             known.answer.ensures.rejected text is, large)
+    ]
 
 pub icrc1_fee-returns-in-Err-clause-rejected {𝓁} : icrc1_fee-returns-in-Err-clause-rejected-goal {𝓁}
 icrc1_fee-returns-in-Err-clause-rejected known text fuel hf is =
     let same : text.now ≡ known.text.result.now = cc is in
-    inl (unaccepted known.interface-built.result known.read_none.result known.in-Err.field-0 fuel
+    unaccepted known.interface-built.result known.read_none.result known.in-Err.field-0 fuel
       known.args.argument text.now known.interface-built.ensures.value hf known.read_none.ensures.means
-      known.in-Err.is (same ∙ known.text.ensures.value))
+      known.in-Err.is (same ∙ known.text.ensures.value)
 
 pub icrc1_fee-returns-clause-rejected {𝓁} : icrc1_fee-returns-clause-rejected-goal {𝓁}
 icrc1_fee-returns-clause-rejected known text fuel hf is =
-    inr (accepted known.interface-built.result known.read_none.result known.in-Ok.field-0 fuel known.args.argument
-           known.interface-built.ensures.value hf known.read_none.ensures.means known.in-Ok.is,
-         known.answer.ensures.rejected text is)
+    let sent = known.number_reply.ensures.written known.interface-built.ensures.value (inl refl) in
+    absurd (cc (is, known.answer.ensures.ok sent.0 sent.1))
 
 pub icrc1_total_supply-returns-in-Err-clause-rejected {𝓁} : icrc1_total_supply-returns-in-Err-clause-rejected-goal {𝓁}
 icrc1_total_supply-returns-in-Err-clause-rejected known text fuel hf is =
     let same : text.now ≡ known.text.result.now = cc is in
-    inl (unaccepted known.interface-built.result known.read_none.result known.in-Err.field-0 fuel
+    unaccepted known.interface-built.result known.read_none.result known.in-Err.field-0 fuel
       known.args.argument text.now known.interface-built.ensures.value hf known.read_none.ensures.means
-      known.in-Err.is (same ∙ known.text.ensures.value))
+      known.in-Err.is (same ∙ known.text.ensures.value)
 
 pub icrc1_total_supply-returns-clause-rejected {𝓁} : icrc1_total_supply-returns-clause-rejected-goal {𝓁}
 icrc1_total_supply-returns-clause-rejected known text fuel hf is =
-    inr (accepted known.interface-built.result known.read_none.result known.in-Ok.field-0 fuel known.args.argument
-           known.interface-built.ensures.value hf known.read_none.ensures.means known.in-Ok.is,
-         known.answer.ensures.rejected text is)
+    let sent = known.number_reply.ensures.written known.interface-built.ensures.value (inl refl) in
+    absurd (cc (is, known.answer.ensures.ok sent.0 sent.1))
 
 pub icrc1_minting_account-returns-in-Err-clause-rejected {𝓁} : icrc1_minting_account-returns-in-Err-clause-rejected-goal {𝓁}
 icrc1_minting_account-returns-in-Err-clause-rejected known text fuel hf is =

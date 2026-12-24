@@ -13,7 +13,7 @@
 //! and the answer is a trap, which makes the Internet Computer undo the change.
 //!
 //! All of it is proved total, and the state, the actions, the readers, the writers and the decoding have contracts
-//! (`../ledger_core/NOTES.md`, H2 to H6). An install's token is the argument's token opened, then its initial
+//! (`../ledger_core/NOTES.md`, H2 to H7). An install's token is the argument's token opened, then its initial
 //! balances minted in their order, each a request from the minting account that the core carried out at time 0
 //! (`specs.Made`). A transfer that is rejected leaves the token as it was; one that gets a reply is the core's
 //! answer to a request of the message's caller, at the message's time, and the reply is that answer
@@ -30,7 +30,14 @@
 //! limits; a tree whose fields aren't the method's argument; an account without a key; or, for a query, an error of
 //! the encoder (`specs.TransferRejected`, `specs.BalanceRejected`, `specs.QueryRejected`, `specs.NotMade`). Each of
 //! these is said for every `fuel` above 65: the fuel bounds how deep `received` goes, and the decoder's own bound
-//! on the depth is 64. That a receiver gets a reply's tree back from the reply's bytes has no contract yet.
+//! on the depth is 64.
+//!
+//! Where the reply is one number or one text (the name, the symbol, the decimals, the fee, the supply, a balance), a
+//! receiver of the reply's type gets that number or that text from the reply's bytes (the clauses `received`, and
+//! `specs.BalanceReply`), and the encoder always gives the reply: the fee, the supply and a balance are rejected
+//! only for the argument, and the name, the symbol and the decimals also where the token's text isn't UTF-8 or its
+//! decimals don't fit a `nat8` (`specs.TextRejected`, `specs.DecimalsRejected`). The other four replies have neither
+//! yet: the minting account, the metadata, the standards and a transfer's.
 
 #![total]
 
@@ -486,9 +493,11 @@ pub fn install(argument: Vec<u8>) -> Result<Token, &'static [u8]>
 
 // ---- Writing
 
-/// A query's answer: a reply of these bytes, or a reject with the text of why there are none. Never a trap.
+/// A query's answer: a reply of these bytes, or a reject with the text of why there are none. Never a trap. Bytes
+/// that the encoder gave are always replied with.
 fn answer(reply: Result<Vec<u8>, Error>) -> Answer
     ensures replied { (bytes : _) → result ≡ types.Reply bytes → reply ≡ Ok bytes }
+    ensures ok { (bytes : _) → reply ≡ Ok bytes → result ≡ types.Reply bytes }
     ensures rejected { (text : _) → result ≡ types.Reject text → specs.OfError text.now }
     ensures never_traps { (text : _) → result ≢ types.Trap text }
 {
@@ -498,9 +507,13 @@ fn answer(reply: Result<Vec<u8>, Error>) -> Answer
     }
 }
 
-/// The reply of a text: a message under the table of `built` whose one value is a text of these bytes.
+/// The reply of a text: a message under the table of `built` whose one value is a text of these bytes. Under the
+/// interface's table there is one whenever the bytes are UTF-8.
 fn text_reply(built: &Built, text: &[u8]) -> Result<Vec<u8>, Error>
     ensures { (bytes : _) → result ≡ Ok bytes → specs.TextReply built.now.types text.now bytes }
+    ensures written {
+        built.now ≡ specs.built → specs.IsText text.now → (bytes : List ℕ) × (result ≡ Ok bytes)
+    }
 {
     let mut values = Values::new();
     let node = values.text(text);
@@ -508,9 +521,13 @@ fn text_reply(built: &Built, text: &[u8]) -> Result<Vec<u8>, Error>
 }
 
 /// The reply of a number of the type `ty`, which is `nat` or `nat8`: a message under the table of `built` whose one
-/// value is this number.
+/// value is this number. Under the interface's table there is one for every `nat`, and for a `nat8` below 256.
 fn number_reply(built: &Built, ty: Type, number: u64) -> Result<Vec<u8>, Error>
     ensures { (bytes : _) → result ≡ Ok bytes → specs.NumberReply built.now.types ty number bytes }
+    ensures written {
+        built.now ≡ specs.built → (ty ≡ specs.nat_type) ⊎ ((ty ≡ specs.nat8_type) × (number < 256))
+          → (bytes : List ℕ) × (result ≡ Ok bytes)
+    }
 {
     let mut values = Values::new();
     let node = values.nat(number);
@@ -732,16 +749,21 @@ fn transfer_reply(built: &Built, outcome: Result<u64, Refused>) -> Result<Vec<u8
 
 // ---- Queries
 
-/// `icrc1_name`: the token's name. As every query without arguments, it replies only to a Candid message, and a
-/// reject is the decoder's or, to a Candid message, an error of the encoder.
+/// `icrc1_name`: the token's name, which a receiver of a `text` gets from the reply. As every query without
+/// arguments, it replies only to a Candid message. A reject is the decoder's or, to a Candid message, the encoder's
+/// for a name that isn't UTF-8.
 pub fn icrc1_name(token: &Token, argument: Vec<u8>) -> Answer
     ensures replied {
         (bytes : _) → result ≡ types.Reply bytes → specs.TextReply specs.interface token.now.name bytes
     }
     ensures accepted { (bytes : _) (fuel : ℕ) → 65 < fuel → result ≡ types.Reply bytes → specs.Accepted fuel argument }
+    ensures received {
+        (bytes : _) (fuel : ℕ) → 65 < fuel → result ≡ types.Reply bytes
+          → specs.Received fuel bytes specs.text_type (Tree.Text token.now.name)
+    }
     ensures rejected {
         (text : _) (fuel : ℕ) → 65 < fuel → result ≡ types.Reject text
-          → specs.QueryRejected fuel argument text.now
+          → specs.TextRejected token.now.name fuel argument text.now
     }
     ensures never_traps { (text : _) → result ≢ types.Trap text }
 {
@@ -752,15 +774,19 @@ pub fn icrc1_name(token: &Token, argument: Vec<u8>) -> Answer
     answer(text_reply(&built, token.name.as_slice()))
 }
 
-/// `icrc1_symbol`: the token's symbol.
+/// `icrc1_symbol`: the token's symbol, with the same contract as the name.
 pub fn icrc1_symbol(token: &Token, argument: Vec<u8>) -> Answer
     ensures replied {
         (bytes : _) → result ≡ types.Reply bytes → specs.TextReply specs.interface token.now.symbol bytes
     }
     ensures accepted { (bytes : _) (fuel : ℕ) → 65 < fuel → result ≡ types.Reply bytes → specs.Accepted fuel argument }
+    ensures received {
+        (bytes : _) (fuel : ℕ) → 65 < fuel → result ≡ types.Reply bytes
+          → specs.Received fuel bytes specs.text_type (Tree.Text token.now.symbol)
+    }
     ensures rejected {
         (text : _) (fuel : ℕ) → 65 < fuel → result ≡ types.Reject text
-          → specs.QueryRejected fuel argument text.now
+          → specs.TextRejected token.now.symbol fuel argument text.now
     }
     ensures never_traps { (text : _) → result ≢ types.Trap text }
 {
@@ -771,16 +797,21 @@ pub fn icrc1_symbol(token: &Token, argument: Vec<u8>) -> Answer
     answer(text_reply(&built, token.symbol.as_slice()))
 }
 
-/// `icrc1_decimals`: the token's decimals.
+/// `icrc1_decimals`: the token's decimals, which a receiver of a `nat8` gets from the reply. A reject is the
+/// decoder's or, to a Candid message, the encoder's for decimals that don't fit a `nat8`.
 pub fn icrc1_decimals(token: &Token, argument: Vec<u8>) -> Answer
     ensures replied {
         (bytes : _) → result ≡ types.Reply bytes
           → specs.NumberReply specs.interface specs.nat8_type token.now.decimals bytes
     }
     ensures accepted { (bytes : _) (fuel : ℕ) → 65 < fuel → result ≡ types.Reply bytes → specs.Accepted fuel argument }
+    ensures received {
+        (bytes : _) (fuel : ℕ) → 65 < fuel → result ≡ types.Reply bytes
+          → specs.Received fuel bytes specs.nat8_type (Tree.Nat token.now.decimals)
+    }
     ensures rejected {
         (text : _) (fuel : ℕ) → 65 < fuel → result ≡ types.Reject text
-          → specs.QueryRejected fuel argument text.now
+          → specs.DecimalsRejected token.now.decimals fuel argument text.now
     }
     ensures never_traps { (text : _) → result ≢ types.Trap text }
 {
@@ -791,16 +822,20 @@ pub fn icrc1_decimals(token: &Token, argument: Vec<u8>) -> Answer
     answer(number_reply(&built, Type::Nat8, token.decimals))
 }
 
-/// `icrc1_fee`: the fee of a transfer.
+/// `icrc1_fee`: the fee of a transfer, which a receiver of a `nat` gets from the reply. A reject is the decoder's.
 pub fn icrc1_fee(token: &Token, argument: Vec<u8>) -> Answer
     ensures replied {
         (bytes : _) → result ≡ types.Reply bytes
           → specs.NumberReply specs.interface specs.nat_type token.now.core.book.rules.fee bytes
     }
     ensures accepted { (bytes : _) (fuel : ℕ) → 65 < fuel → result ≡ types.Reply bytes → specs.Accepted fuel argument }
+    ensures received {
+        (bytes : _) (fuel : ℕ) → 65 < fuel → result ≡ types.Reply bytes
+          → specs.Received fuel bytes specs.nat_type (Tree.Nat token.now.core.book.rules.fee)
+    }
     ensures rejected {
         (text : _) (fuel : ℕ) → 65 < fuel → result ≡ types.Reject text
-          → specs.QueryRejected fuel argument text.now
+          → specs.Unaccepted fuel argument text.now
     }
     ensures never_traps { (text : _) → result ≢ types.Trap text }
 {
@@ -811,16 +846,20 @@ pub fn icrc1_fee(token: &Token, argument: Vec<u8>) -> Answer
     answer(number_reply(&built, Type::Nat, ledger_core::fee_in(&token.core)))
 }
 
-/// `icrc1_total_supply`: the supply.
+/// `icrc1_total_supply`: the supply, with the same contract as the fee.
 pub fn icrc1_total_supply(token: &Token, argument: Vec<u8>) -> Answer
     ensures replied {
         (bytes : _) → result ≡ types.Reply bytes
           → specs.NumberReply specs.interface specs.nat_type token.now.core.book.supply bytes
     }
     ensures accepted { (bytes : _) (fuel : ℕ) → 65 < fuel → result ≡ types.Reply bytes → specs.Accepted fuel argument }
+    ensures received {
+        (bytes : _) (fuel : ℕ) → 65 < fuel → result ≡ types.Reply bytes
+          → specs.Received fuel bytes specs.nat_type (Tree.Nat token.now.core.book.supply)
+    }
     ensures rejected {
         (text : _) (fuel : ℕ) → 65 < fuel → result ≡ types.Reject text
-          → specs.QueryRejected fuel argument text.now
+          → specs.Unaccepted fuel argument text.now
     }
     ensures never_traps { (text : _) → result ≢ types.Trap text }
 {
@@ -897,8 +936,8 @@ pub fn icrc1_supported_standards(argument: Vec<u8>) -> Answer
 }
 
 /// `icrc1_balance_of`: the balance of the argument's account, which is the one of the tree that the argument's bytes
-/// are received as. A reject is the decoder's, or says that the tree's fields are no `Account`, or that the account
-/// has no key, or is an error of the encoder.
+/// are received as, and which a receiver of a `nat` gets from the reply. A reject is the decoder's, or says that the
+/// tree's fields are no `Account`, or that the account has no key.
 pub fn icrc1_balance_of(token: &Token, argument: Vec<u8>) -> Answer
     ensures replied {
         (bytes : _) (fuel : ℕ) → 65 < fuel → result ≡ types.Reply bytes

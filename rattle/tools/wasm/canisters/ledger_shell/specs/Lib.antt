@@ -7,12 +7,12 @@
 -- under that table.
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
-    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, eqb, length, ltb, true, ℕ, ⊤, ◌&&◌, ◌++◌, ◌-◌, ◌<◌,
-    ◌∷◌, ◌≡◌, ◌≤◌, ◌⊎◌
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, eqb, false, length, ltb, true, ℕ, ⊤, ◌&&◌, ◌++◌, ◌-◌,
+    ◌<◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌⊎◌
 from Rattle.candid.specs use
     Grows, Increasing, KnownTypes, Sound, args_from, at_type, blob_entry, bytes_of, count_of, error_text, field_at,
     hash_of, header_bytes, item_of, named, nat_of, nat_value, node_at, opt_entry, opt_of, piece, record_entry,
-    record_shape, shape, sorted, text_of, variant_entry, variant_shape, vec_entry
+    record_shape, shape, sorted, text_of, utf8, variant_entry, variant_shape, vec_entry
 from Rattle.candid.specs.Message use Holds, Takes, Tree, Trees, limit, received, tree_at
 from Rattle.candid.types use Entry, Error, Field, Types, Values, «Type»
 from Rattle.ledger_core.specs use
@@ -943,20 +943,29 @@ TextReply types text bytes =
     (values : Values) × (node first : ℕ) × (node_at values node ≡ Some (text_of first (length text)))
     × (piece values.bytes first (length text) ≡ Some text) × Message types «Type».Text values node bytes
 
+-- A text as Candid takes it: UTF-8.
+abbrev pub IsText : List ℕ → Type 0
+IsText bytes = utf8 bytes ≡ true
+
 abbrev pub nat_type : «Type»
 nat_type = «Type».Nat
 
 abbrev pub nat8_type : «Type»
 nat8_type = «Type».Nat8
 
+abbrev pub text_type : «Type»
+text_type = «Type».Text
+
 -- The balance that `icrc1_balance_of` replies with: that of the key of the `Account` that the argument's bytes are
--- received as, under the interface's table.
+-- received as, under the interface's table. The reply is the encoder's message of that number, and a receiver of a
+-- `nat` gets the number from it.
 abbrev pub BalanceReply : Token → ℕ → List ℕ → List ℕ → Type 0
 BalanceReply token fuel argument bytes =
     (w : Tree) × (owner : List ℕ) × (subaccount : Option (List ℕ)) × (key : List ℕ)
     × Received fuel argument account_type w × (account_in w ≡ Some (owner, subaccount))
     × (key_of owner subaccount ≡ Some key)
     × NumberReply interface nat_type (balance_of key token.core.book.balances) bytes
+    × Received fuel bytes nat_type (Tree.Nat (balance_of key token.core.book.balances))
 
 -- The decoder refused the bytes of a method without arguments, with an error of this text: they are no Candid
 -- message, or the error is one of the decoder's limits.
@@ -969,14 +978,24 @@ Unaccepted fuel argument text =
 abbrev pub QueryRejected : ℕ → List ℕ → List ℕ → Type 0
 QueryRejected fuel argument text = Unaccepted fuel argument text ⊎ (Accepted fuel argument × OfError text)
 
+-- Why a query that replies with a text is rejected, with this text: the decoder refused the bytes; or they are a
+-- Candid message, the text `reply` that the reply would be of isn't UTF-8, and the encoder refused it with an error
+-- of Candid's.
+abbrev pub TextRejected : List ℕ → ℕ → List ℕ → List ℕ → Type 0
+TextRejected reply fuel argument text =
+    Unaccepted fuel argument text ⊎ (Accepted fuel argument × OfError text × (utf8 reply ≡ false))
+
+-- The same for `icrc1_decimals`: the decimals don't fit the reply's `nat8`.
+abbrev pub DecimalsRejected : ℕ → ℕ → List ℕ → List ℕ → Type 0
+DecimalsRejected decimals fuel argument text =
+    Unaccepted fuel argument text ⊎ (Accepted fuel argument × OfError text × (256 ≤ decimals))
+
 -- Why `icrc1_balance_of` is rejected, with this text: the decoder refused the bytes; or they are received as a tree
--- whose fields are no `Account`; or the account has no key; or the reply couldn't be encoded, with an error of
--- Candid's.
+-- whose fields are no `Account`; or the account has no key.
 abbrev pub BalanceRejected : ℕ → List ℕ → List ℕ → Type 0
 BalanceRejected fuel argument text =
     Undecoded fuel argument account_type text
     ⊎ ((w : Tree) × Received fuel argument account_type w
         × (((account_in w ≡ None) × (text ≡ text_balance_malformed))
-            ⊎ (((owner : List ℕ) × (subaccount : Option (List ℕ)) × (account_in w ≡ Some (owner, subaccount))
-                × (key_of owner subaccount ≡ None) × (text ≡ text_balance_subaccount))
-            ⊎ OfError text)))
+            ⊎ ((owner : List ℕ) × (subaccount : Option (List ℕ)) × (account_in w ≡ Some (owner, subaccount))
+                × (key_of owner subaccount ≡ None) × (text ≡ text_balance_subaccount))))
