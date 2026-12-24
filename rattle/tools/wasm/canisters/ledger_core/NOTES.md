@@ -849,3 +849,27 @@ The proofs bite. Each of these is refused:
 | `fixed_size` of `nat16` is 4 | `fixed_size` |
 
 The ledger's module is 425,882 bytes, the same bytes as at S4b2, and the same over the unproved crates on both paths. On the tip of S4b3a: `bazel test //tools/wasm/...` 302 pass, `tests/check.sh` 388 ok, `canisters/check.sh` 1631 ok, DFINITY's suite 8/8.
+
+## Candid: variants (S4b3, second part)
+
+`enc` now gives a variant's bytes: the case's index (`uleb`), then its field's value, at a cost of one more than the value's. A case past the variant's count, or one whose field the table lacks, has no bytes.
+
+- `put_value` is proved to write these bytes.
+- `decode` reads them back. Where the message's type is the wanted one, it reads the index, finds the case among the wanted fields by its id, reads the value as that field's type, and adds a node `Variant(case, value)` that `enc` writes as the same bytes at the same cost. So `round_trip` covers values with variants in them.
+- Finding the case needs the variant's field ids in order, as for a record's fields. `WellFormed` now asks this of variants too; `Readable`, which `Types::record` and `Types::variant` keep, already gave it, so `round_trip`'s hypotheses are unchanged.
+- To read the index as a `usize`, `size` has a second contract, `word`: an index below `2^usize_bits` is read whole. The index is below the variant's count, which is a `usize`.
+- New contract on unchanged code: `Values::variant` says what node it adds.
+
+**Not covered yet:** text, a vector other than a blob, reserved, empty and the floats; the getters. Of the ledger's types the transfer result and every TransferError but `GenericError` are now covered; text still keeps out `GenericError`'s message, the name, the symbol, the metadata and the standards, and the vectors of metadata and standards are not blobs.
+
+The proofs bite. Each of these is refused:
+
+| Change | Refused in |
+|---|---|
+| `put_value` writes the case's index plus one | `put_value` |
+| `put_value` writes the value as the first case's type | `put_value` |
+| `decode` gives every value case 0 | `decode` |
+| `decode` refuses the last case | `decode` |
+| `decode` looks for the case among all but the last field | `decode` |
+
+The ledger's module is 425,882 bytes, the same bytes as at S4b3a, and the same over the unproved crates on both paths. On the tip: `bazel test //tools/wasm/...` 305 pass, `tests/check.sh` 392 ok, `canisters/check.sh` 1772 ok, DFINITY's suite 8/8.

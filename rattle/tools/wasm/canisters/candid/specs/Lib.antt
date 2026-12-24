@@ -161,6 +161,10 @@ enc_value e types values node (Ok (Shape.Primitive «Type».Principal)) (Some (V
         None ↦ None
       | Some bs ↦ cond (leb count 29) (Some ((1 ∷ uleb count) ++ bs, 1)) None
       ]
+enc_value e types values node (Ok (Shape.Variant first count)) (Some (Value.Variant case item)) =
+    cond (ltb case count)
+      (elim (field_at types first case) [ Err z ↦ None | Ok f ↦ join (Some (uleb case, 1)) (e f.ty item) ])
+      None
 enc_value e types values node (Ok (Shape.Primitive t)) (Some v) =
     elim (prim_bytes t v) [ None ↦ None | Some bs ↦ Some (bs, 1) ]
 enc_value e types values node (Ok (Shape.Vec «Type».Nat8)) (Some (Value.Blob first count)) =
@@ -177,7 +181,7 @@ enc_value e types values node _ _ = None
 -- The bytes that `put_value` writes for the value `node` of `values` as the type `ty` of `types`, with `fuel`
 -- levels of nesting left, and how much of its budget the decoder spends to read them back: one for each value, and
 -- a blob's length too, which it checks against the budget. `None` where `put_value` refuses, and, until each kind
--- of value is proved, for the kinds not yet covered: text, a vector other than a blob, a variant, reserved.
+-- of value is proved, for the kinds not yet covered: text, a vector other than a blob, reserved.
 abbrev pub enc : ℕ → Types → «Type» → Values → ℕ → Option (List ℕ × ℕ)
 enc zero types ty values node = None
 enc (suc fuel) types ty values node =
@@ -205,6 +209,9 @@ Increasing types first count =
 abbrev pub principal_type : «Type»
 principal_type = «Type».Principal
 
+abbrev pub variant_value : ℕ → ℕ → Value
+variant_value case item = Value.Variant case item
+
 abbrev pub null_value : Value
 null_value = Value.Null
 
@@ -222,7 +229,9 @@ principal_of first count = Value.Principal first count
 
 -- Each record's field ids rise, as `Types::add_fields` sorts them.
 abbrev pub WellFormed : Types → Type 0
-WellFormed types = (i first count : ℕ) → get_elem? types.entries i ≡ Some (Entry.Record first count) → Increasing types first count
+WellFormed types = (i first count : ℕ)
+  → (get_elem? types.entries i ≡ Some (Entry.Record first count)) ⊎ (get_elem? types.entries i ≡ Some (Entry.Variant first count))
+  → Increasing types first count
 
 -- An option of `inner` at `node`, one level down from `depth`.
 abbrev pub enc_opt : ℕ → Types → «Type» → Values → ℕ → Option (List ℕ × ℕ)

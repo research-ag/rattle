@@ -97,6 +97,20 @@ Matches s v =
     ⊎ ((i : «Type») × (n : ℕ) × (s ≡ Ok (Shape.Opt i)) × (v ≡ Value.Present n))
     ⊎ ((f : ℕ) × (c : ℕ) × (i : ℕ) × (h : ℕ) × (s ≡ Ok (Shape.Record f c)) × (v ≡ Value.Record i h))
     ⊎ ((t : «Type») × (bs : List ℕ) × (s ≡ Ok (Shape.Primitive t)) × (prim_bytes t v ≡ Some bs))
+    ⊎ ((f : ℕ) × (c : ℕ) × (k : ℕ) × (i : ℕ) × (s ≡ Ok (Shape.Variant f c)) × (v ≡ Value.Variant k i))
+
+-- A value that fits a variant's shape is a case.
+pub matches-variant : (s : Result Shape Error) (v : Value) (f c : ℕ) → s ≡ Ok (Shape.Variant f c) → Matches s v
+  → (k : ℕ) × (i : ℕ) × (v ≡ Value.Variant k i)
+matches-variant s v f c e m = elim m [
+    inl p ↦ absurd (cc (sym e ∙ p.2))
+  | inr (inl p) ↦ absurd (cc (sym e ∙ p.2))
+  | inr (inr (inl p)) ↦ absurd (cc (sym e ∙ p.1))
+  | inr (inr (inr (inl p))) ↦ absurd (cc (sym e ∙ p.2))
+  | inr (inr (inr (inr (inl p)))) ↦ absurd (cc (sym e ∙ p.4))
+  | inr (inr (inr (inr (inr (inl p))))) ↦ absurd (cc (sym e ∙ p.2))
+  | inr (inr (inr (inr (inr (inr p))))) ↦ (p.2, p.3, p.5)
+  ]
 
 pub matches : (e : «Type» → ℕ → Option (List ℕ × ℕ)) (types : Types) (values : Values) (node : ℕ)
     (s : Result Shape Error) (v : Value) (x : List ℕ × ℕ)
@@ -106,13 +120,14 @@ matches e types values node (Ok (Shape.Vec «Type».Nat8)) (Value.Blob f c) x h 
 matches e types values node (Ok (Shape.Opt i)) Value.Absent x h = inr (inr (inl (i, refl, refl)))
 matches e types values node (Ok (Shape.Opt i)) (Value.Present n) x h = inr (inr (inr (inl (i, n, refl, refl))))
 matches e types values node (Ok (Shape.Record f c)) (Value.Record i k) x h = inr (inr (inr (inr (inl (f, c, i, k, refl, refl)))))
+matches e types values node (Ok (Shape.Variant f c)) (Value.Variant k i) x h = inr (inr (inr (inr (inr (inr (f, c, k, i, refl, refl))))))
 matches e types values node (Ok (Shape.Primitive t)) v x h = go (prim_bytes t v) refl
   where
     h' : ◌≡◌ {A = Option (List ℕ × ℕ)} (elim (prim_bytes t v) [ None ↦ None | Some bs ↦ Some (bs, 1) ]) (Some x)
     h' = h
     go : (o : Option (List ℕ)) → prim_bytes t v ≡ o → Matches (Ok (Shape.Primitive t)) v
     go None q = absurd (cc (subst (λ o. ◌≡◌ {A = Option (List ℕ × ℕ)} (elim o [ None ↦ None | Some bs ↦ Some (bs, 1) ]) (Some x)) q h'))
-    go (Some bs) q = inr (inr (inr (inr (inr (t, bs, refl, q)))))
+    go (Some bs) q = inr (inr (inr (inr (inr (inl (t, bs, refl, q))))))
 matches e types values node s v x h = absurd (cc h)
 
 -- A primitive that `prim_bytes` writes, `enc_value` writes the same, at a cost of one.
@@ -260,6 +275,40 @@ pub prim-Int64-inv : (v : Value) (p : List ℕ) → prim_bytes «Type».Int64 v 
   → (z : ℤ) × (v ≡ Value.Int z) × (p ≡ le 8 (modulo z (2 ^ 64))) × (fits (8 * 8 - 1) z ≡ true)
 prim-Int64-inv (Value.Int z) p q = let f = fixed-int-of 8 z p q in (z, refl, f.0, f.1)
 prim-Int64-inv v p q = absurd (cc q)
+
+pub lt-ltb : (a b : ℕ) → a < b → ltb a b ≡ true
+lt-ltb a b h = grind (h)
+
+-- A variant's bytes: its case, then its field's value.
+abbrev pub VariantParts : («Type» → ℕ → Option (List ℕ × ℕ)) → Types → ℕ → ℕ → ℕ → ℕ → List ℕ → ℕ → Type 0
+VariantParts e types f c k i x y =
+    (k < c) × (fd : Field) × (field_at types f k ≡ Ok fd) × (r : List ℕ) × (d : ℕ) × (e fd.ty i ≡ Some (r, d))
+    × (x ≡ uleb k ++ r) × (y ≡ 1 + d)
+
+pub enc-variant : (e : «Type» → ℕ → Option (List ℕ × ℕ)) (types : Types) (values : Values) (node f c k i : ℕ)
+    (x : List ℕ) (y : ℕ)
+  → enc_value e types values node (Ok (Shape.Variant f c)) (Some (Value.Variant k i)) ≡ Some (x, y)
+  → VariantParts e types f c k i x y
+enc-variant e types values node f c k i x y h = go (ltb k c) refl
+  where
+    go : (b : Bool) → ltb k c ≡ b → VariantParts e types f c k i x y
+    go false q = absurd (cc (rw q at h))
+    go true q = go2 (field_at types f k) refl
+      where
+        go2 : (o : Result Field Error) → field_at types f k ≡ o → VariantParts e types f c k i x y
+        go2 (Err z) r = absurd (cc (rw (q, r) at h))
+        go2 (Ok fd) r =
+            let h2 : join (Some (uleb k, 1)) (e fd.ty i) ≡ Some (x, y) = rw (q, r) at h in
+            let j = join-some (Some (uleb k, 1)) (e fd.ty i) x y h2 in
+            let a0 : j.0 ≡ uleb k = ap (λ o. elim o [ None ↦ [] | Some z ↦ z.0 ]) (sym j.4) in
+            let a1 : j.1 ≡ 1 = ap (λ o. elim o [ None ↦ 0 | Some z ↦ z.1 ]) (sym j.4) in
+            (ltb-lt k c q, fd, r, j.2, j.3, j.5, j.6 ∙ ap (λ l. l ++ j.2) a0, j.7 ∙ ap (λ n. n + j.3) a1)
+
+pub variant-enc : (e : «Type» → ℕ → Option (List ℕ × ℕ)) (types : Types) (values : Values) (node f c k i : ℕ)
+    (fd : Field) (r : List ℕ) (d : ℕ)
+  → k < c → field_at types f k ≡ Ok fd → e fd.ty i ≡ Some (r, d)
+  → enc_value e types values node (Ok (Shape.Variant f c)) (Some (Value.Variant k i)) ≡ Some (uleb k ++ r, 1 + d)
+variant-enc e types values node f c k i fd r d lt fe ee = rw (lt-ltb k c lt, fe, ee) refl
 
 -- With a level left, `enc` is one step of `enc_value` on the type's shape and the node's value.
 pub enc-step : (depth : ℕ) (types : Types) (ty : «Type») (values : Values) (node : ℕ) (s : Shape) (v : Value)
@@ -437,10 +486,15 @@ value-grows ea eb ih types a b node s r c g h =
         let j = join-some (Some ([ 1 ], 1)) (ea p.0 p.1) r c h2 in
         let one = ih p.0 p.1 j.2 j.3 j.5 in
         rw (p.2, p.3, one) (rw j.5 at h2)
-    | inr (inr (inr (inr (inr p)))) ↦
+    | inr (inr (inr (inr (inr (inl p))))) ↦
         let pa = prim-enc ea types a node p.0 v p.1 p.3 in
         let pb = prim-enc eb types b node p.0 v p.1 p.3 in
         rw p.2 (pb ∙ sym pa ∙ rw p.2 at h1)
+    | inr (inr (inr (inr (inr (inr p))))) ↦
+        let h2 = rw (p.4, p.5) at h1 in
+        let ev = enc-variant ea types a node p.0 p.1 p.2 p.3 r c h2 in
+        let one = ih ev.1.ty p.3 ev.3 ev.4 ev.5 in
+        rw (p.4, p.5, ev.6, ev.7) (variant-enc eb types b node p.0 p.1 p.2 p.3 ev.1 ev.3 ev.4 ev.0 ev.2 one)
     | inr (inr (inr (inr (inl p)))) ↦
         let h2 = rw (p.4, p.5) at h1 in
         let go : (t : Bool) → eqb p.3 p.1 ≡ t → enc_value eb types b node s (Some v) ≡ Some (r, c) =
@@ -555,6 +609,8 @@ enc_value-cost e types values node (Ok (Shape.Record f c)) (Value.Record i k) x 
         let one : j.1 ≡ 1 = ap (λ o. elim o [ None ↦ 0 | Some z ↦ z.1 ]) (sym j.4) in
         omega (j.7, one)
     go false q = absurd (cc (rw q at h))
+enc_value-cost e types values node (Ok (Shape.Variant f c)) (Value.Variant k i) x y h =
+    omega ((enc-variant e types values node f c k i x y h).7)
 enc_value-cost e types values node (Ok (Shape.Primitive t)) v x y h = go (prim_bytes t v) refl
   where
     h' : ◌≡◌ {A = Option (List ℕ × ℕ)} (elim (prim_bytes t v) [ None ↦ None | Some bs ↦ Some (bs, 1) ]) (Some (x, y))
@@ -634,6 +690,25 @@ pub shape-record : (types : Types) (ty : «Type») (f c : ℕ) → shape types t
 shape-record types ty f c h = elim (shape-cases types ty) [
     inl p ↦ absurd (cc (sym p ∙ h))
   | inr q ↦ (q.0, shape-at-record types q.0 f c (rw q.1 at h))
+  ]
+
+pub shape-at-variant : (types : Types) (i f c : ℕ) → shape types («Type».At i) ≡ Ok (Shape.Variant f c)
+  → get_elem? types.entries i ≡ Some (Entry.Variant f c)
+shape-at-variant types i f c h = go (get_elem? types.entries i) refl
+  where
+    go : (o : Option Entry) → get_elem? types.entries i ≡ o → get_elem? types.entries i ≡ Some (Entry.Variant f c)
+    go None e = absurd (cc (rw e at h))
+    go (Some (Entry.Variant f2 c2)) e = let h2 : Ok (Shape.Variant f2 c2) ≡ Ok (Shape.Variant f c) = rw e at h in grind (e, h2)
+    go (Some (Entry.Opt t)) e = absurd (cc (rw e at h))
+    go (Some (Entry.Vec t)) e = absurd (cc (rw e at h))
+    go (Some (Entry.Record f2 c2)) e = absurd (cc (rw e at h))
+
+-- A variant's shape comes from an entry of the table.
+pub shape-variant : (types : Types) (ty : «Type») (f c : ℕ) → shape types ty ≡ Ok (Shape.Variant f c)
+  → (i : ℕ) × (get_elem? types.entries i ≡ Some (Entry.Variant f c))
+shape-variant types ty f c h = elim (shape-cases types ty) [
+    inl p ↦ absurd (cc (sym p ∙ h))
+  | inr q ↦ (q.0, shape-at-variant types q.0 f c (rw q.1 at h))
   ]
 
 -- A record is its fields, after a cost of one.
@@ -734,7 +809,8 @@ enc-record-cases d types ty vs n bs cost first count he sh =
     | inr (inl p) ↦ absurd (cc (sym p.2 ∙ sh))
     | inr (inr (inl p)) ↦ absurd (cc (sym p.1 ∙ sh))
     | inr (inr (inr (inl p))) ↦ absurd (cc (sym p.2 ∙ sh))
-    | inr (inr (inr (inr (inr p)))) ↦ absurd (cc (sym p.2 ∙ sh))
+    | inr (inr (inr (inr (inr (inl p))))) ↦ absurd (cc (sym p.2 ∙ sh))
+    | inr (inr (inr (inr (inr (inr p))))) ↦ absurd (cc (sym p.4 ∙ sh))
     | inr (inr (inr (inr (inl p)))) ↦
         let h3 = rw p.5 at h2 in
         let er = enc-record (λ t m. enc (64 - d) types t vs m) types vs n first count p.2 p.3 bs cost h3 in

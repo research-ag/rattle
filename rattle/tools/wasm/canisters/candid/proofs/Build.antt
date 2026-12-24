@@ -15,7 +15,7 @@ from Rattle.candid.crate.proofs.Sort use trich
 
 -- A table that is `Readable` is `WellFormed`.
 pub readable-wf : (T : Types) → Readable T → WellFormed T
-readable-wf T R i first count h = (R.0 i first count (inl h)).1.1
+readable-wf T R i first count h = (R.0 i first count h).1.1
 
 pub get-take-lt : {A : Type 0} (l : List A) (n i : ℕ) → i < n → get_elem? (take n l) i ≡ get_elem? l i
 get-take-lt [] n i h = ap (λ q. get_elem? q i) (take-nil n)

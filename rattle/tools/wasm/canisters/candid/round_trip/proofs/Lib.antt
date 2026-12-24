@@ -24,7 +24,7 @@ round_trip-returns-clause-back known hb vb cost R hn hh ha hlen hcost =
     let small : length known.in_ok-bytes.field-0 ≤ 16777216 = rw bq hlen in
     let budget : D.budget ≡ length known.in_ok-bytes.field-0 * 4 + 1024 = ap (λ x. x.budget) dq ∙ d.6 small in
     let ar = known.arguments.ensures.reads known.args.values.now known.args.nodes.now vb cost
-      (ap (λ x. x.wire) dq ∙ d.2) (ap (λ x. x.arguments) dq ∙ d.3) (λ i first count h. (R.0 i first count (inl h)).1.1) ha
+      (ap (λ x. x.wire) dq ∙ d.2) (ap (λ x. x.arguments) dq ∙ d.3) (λ i first count h. (R.0 i first count h).1.1) ha
       (omega (at, ap length input, length-append hb vb)) (rw (at, input) (drop_left hb vb))
       (omega (budget, ap length bq, hcost)) in
     (ar.0, ar.1, ar.2, ar.3)

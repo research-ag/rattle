@@ -556,7 +556,12 @@ impl Values {
     }
 
     /// A variant's value: the position of its case, as `Types::case` gives it, and the case's value.
-    pub fn variant(&mut self, case: usize, value: usize) -> usize {
+    pub fn variant(&mut self, case: usize, value: usize) -> usize
+        ensures {
+            (result ≡ length self.old.nodes) × (self.new.nodes ≡ self.old.nodes ++ [ specs.variant_value case value ])
+              × (self.new.items ≡ self.old.items) × (self.new.bytes ≡ self.old.bytes)
+        }
+    {
         self.add(Value::Variant(case, value))
     }
 
@@ -930,6 +935,11 @@ impl Decoder {
     fn size(&mut self) -> Result<usize, Error>
         ensures {
             (n : ℕ) (rest : List ℕ) → n < 2 ^ 64 → n ≤ length self.old.input
+              → drop self.old.at self.old.input ≡ specs.uleb n ++ rest
+              → (result ≡ Ok n) × (self.new.at ≡ self.old.at + length (specs.uleb n)) × (self.new.input ≡ self.old.input)
+        }
+        ensures word {
+            (n : ℕ) (rest : List ℕ) → n < 2 ^ 64 → n < 2 ^ usize_bits
               → drop self.old.at self.old.input ≡ specs.uleb n ++ rest
               → (result ≡ Ok n) × (self.new.at ≡ self.old.at + length (specs.uleb n)) × (self.new.input ≡ self.old.input)
         }
