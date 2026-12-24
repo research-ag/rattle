@@ -1614,8 +1614,7 @@ impl-Decoder-decode-returns-clause-reads known vs n bs rest cost hw hi wf he hd 
                   grind (p.2, wsh, way.in-Vec.is, wsw, w.in-Vec-wire_shape.is) in
                 elim w.not-then-eq.branch [
                   inl x ↦ absurd (grind (x.if-eq.is, w.eq.ensures.value, inner))
-                | inr (inl x) ↦ absurd (grind (x.if-eq-then-eq.is, x.eq-then-eq.ensures.value, have))
-                | inr (inr x) ↦ absurd (grind (x.if-eq-else-eq.is, x.eq-else-eq.ensures.value, have))
+                | inr x ↦ absurd (grind (x.if-eq-then-eq.is, x.eq-then-eq.ensures.value, have))
                 ]
             ]
         ]

@@ -810,3 +810,20 @@ bytes, as at S4b1.
 
 On the tip of S4b2: `bazel test //tools/wasm/...` 302 pass, `tests/check.sh` 388 ok, `canisters/check.sh` 1631 ok,
 DFINITY's suite 8/8.
+
+## Every empty `vec` is a blob (pull request 13, F1)
+
+The decoder read an empty `vec` as a blob only when its element type was `empty`. Candid's subtyping says more: an
+empty `vec T` is a value of every `vec` type, so of `vec nat8`, a blob, too. Now an expected `vec nat8` takes a
+`vec nat8`, or an empty `vec` of any type, as a blob of length 0 (`inner == Type::Nat8 && (have == Type::Nat8 ||
+count == 0)`). A `vec T` with items is still a blob only if `T` is `nat8`; in an `opt` it is then null.
+
+For the ledger, this is about the memo: an empty memo sent as `vec bool` is now the empty blob, so the transfer is a
+`Duplicate` of the same one sent with `blob ""`, and not of one with no memo. A memo of booleans with items is null,
+so the same transfer as no memo.
+
+- Cases: `reverse` of an empty `vec bool`, `vec nat`, `vec int`, `vec record { .. }` and `vec empty` gives a blob of
+  length 0; of `vec { true }` it is refused. On the ledger: no memo, `blob ""`, an empty `vec bool` and
+  `vec { true; false }`, as above.
+- Proofs: one changed. In `decode`'s case of a `vec` (`candid/proofs/Lib.antt`), the branch where the test fails had
+  three ways, now two: the test has one disjunct fewer. Nothing else changed; every crate's proofs pass.
