@@ -157,9 +157,8 @@ fn scalar(ty: Ty) -> Result<Class, String> {
 }
 
 fn aggregate(types: &mut Types<'_>, concrete: Concrete) -> Result<Class, String> {
-    let layout = types
-        .layout(concrete)
-        .map_err(|error| format!("a type without a layout: {error:?}"))?;
+    let layout =
+        crate::owned::layout(types, concrete).map_err(|error| format!("a type without a layout: {error:?}"))?;
     if layout.align() > MAX_ALIGN {
         return Err(format!("an alignment of {} bytes", layout.align()));
     }
