@@ -2,7 +2,8 @@
 
 The first contracts of the backend: the encoder's two LEB128 writers end, never panic, and write the bytes that a spec
 gives for the number; and the spec's readers read those bytes back as the same number. Only `encoder/` changes, and no
-module changes. The work is on top of step 0 (`NOTES-proof-step-0.md`) and of `wasm-backend` at `457cf78b0`.
+module changes. The work is on top of step 0 (`NOTES-proof-step-0.md`), which is merged into `wasm-backend` at
+`f49408755`.
 
 ## What is claimed
 
@@ -104,6 +105,21 @@ runs. That is a refusal, but it does not show by itself that no other proof exis
 is plain from a value: the first writes -128 as the one byte `0x00`, and the second writes 64 as the one byte `0x40`,
 which reads as -64.
 
+## After the merge of `wasm-backend` at `f49408755`
+
+The step was made on `wasm-backend` at `457cf78b0` with step 0 on top. Step 0 was then merged, with its part of
+`BACKEND.md`, and `wasm-backend` at `f49408755` was merged into this branch. That base differs from the one the step was
+made on only in `BACKEND.md`. Both were measured again, on the same machine:
+
+| Check | `f49408755` | With this step |
+|---|---|---|
+| `bazel build //tools/wasm/...` | passes | passes |
+| The sha256 of each module | 228 modules, the same as at `457cf78b0` | 228 of 228 the same as at `f49408755` |
+| `bazel test //tools/wasm/...` | | 305 of 305 pass |
+| `tools/wasm/tests/check.sh` | | 397 `ok`, no `FAILED`, the same lines |
+
+The scripts that need PocketIC were not run here either.
+
 ## What it is not
 
 - **The bounds of the format.** `read_uleb` takes a number of any length. WebAssembly bounds an N-bit number by
@@ -123,3 +139,24 @@ not part of this one.
 
 Step A2: every method of `Code` under `#[total]` with an `ensures` on the bytes that it appends, `memory_init`
 included. Three of them were tried before this step and passed without a line of proof.
+
+## For `BACKEND.md`
+
+What the document says at `f49408755` that this step makes out of date. The mark for the step would be "(proof A1)".
+
+| Where | What it says | What is true with this step |
+|---|---|---|
+| Section 0, the status | Step 0 of the proof "comes with the branch `wasm-backend-proof`", and the proved crates are "without contracts yet" | Step 0 is merged. Step A1 gives the encoder its first two contracts and changes no module. A mark for it is missing |
+| Section 1, the row "The tool is in the Rust dialect, and proved only to be safe" | "no function has a contract of its own yet" | Two functions of the encoder have one: `unsigned` and `signed`. No function of `src/` has one |
+| Section 2.5, the cost of the proved crates | "after an edit of the encoder, 25 seconds for it and its tests" | About 30 seconds. The trial, `bazel run //tools/wasm/encoder:wasm_encoder.dev`, takes 3 to 9 seconds |
+| Section 3, the table of parts, the row `encoder/` | Only the crate and what `encode` takes | The crate now has `specs/` (LEB128 and its readers, `specs/Numbers.antt`), `lemmas/` (how the encodings unfold; the round trips; other crates may import them as `Rattle.wasm_encoder.specs.Lemmas.NAME`) and `proofs/` (invariants, the loops' steps, four goal answers) |
+| Section 3, "What the prover checks", the first point | "No function has a contract of its own. So nothing is proved about a module that is written, and nothing about panics or about ending" | `unsigned` and `signed` are `#[total]`: they end and do not panic, and they append `specs.uleb n` and `specs.sleb n`. The spec's readers read those bytes back. Every other function is as the point says, and nothing is proved about a module yet |
+| Section 14, the point on the encoder | "The crate and its tests are proved, without contracts" | With contracts on the two LEB128 writers |
+| Section 15, R3 | No `proved = False`, no `unproved` and no axiom to get a change past the prover | Still true. A contract can now also be weakened, or a `#[total]` removed, to the same end. The rule could name both |
+| Section 18.1, the row "No theorem about a module" | "no function of the tool has a contract. What is proved is that the tool's sources and the encoder have no undefined behaviour" | True of `src/`. For the encoder add: its LEB128 writers are total and write what the spec gives |
+| Section 18.2, "Proof" | The list starts with "the two LEB128 writers equal to a spec", and "`NOTES-proof-step-0.md` says what comes next" | The first item is done. What comes next is in this file: each method of `Code` with an `ensures` on its bytes |
+| Section 19, the table of steps | Ends with the row "proof 0" | A row "proof A1": the LEB128 writers total and equal to a spec; the spec's readers and the round trips; no module changes; this file |
+
+Not out of date: section 16. No test was added and the counts are the same, 305 tests and 397 `ok` lines. The proofs are
+checked by `bazel build`, not by a test. Section 18.3 does not say that the encoder and `canisters/candid` now hold the
+same LEB128 spec twice; nothing is decided about that.
