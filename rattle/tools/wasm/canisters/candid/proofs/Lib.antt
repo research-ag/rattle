@@ -32,7 +32,7 @@ from Rattle.candid.crate.needs use impl-Decoder-signed-returns-in_err-byte-goal,
 from Rattle.candid.crate.proofs.Sleb use at-63, bool-cases, byte-bits, cast-back, floor_div-step, last-neg, last-pos,
     length-sleb-last, length-sleb-more, modulo-lt, small, sread-last, sread-more, value-or
 from RattleIntegers.Integer use floor_div, modulo
-from RattleGenerated.Prelude use ◌-◌, ◌^◌, ◌/◌, ◌*◌, ◌≡◌
+from RattleGenerated.Prelude use ◌-◌, ◌^◌, ◌/◌, ◌*◌, ◌≡◌, ℕ, Option, List, refl
 from Rattle.candid.crate.needs use impl-Values-get-returns-goal, impl-Types-shape-returns-goal,
     impl-Types-field_at-returns-goal, impl-Types-field_at-returns-in-None-goal, impl-Values-item-returns-goal
 from Rattle.candid.crate.proofs.Tables use enc_rest-step, enc_rest-zero, item_of-cases, item_of-items, shape-cases
@@ -46,6 +46,17 @@ from native.Decide use dec_lt
 from Rattle.candid.crate.needs use impl-Decoder-primitive_value-returns-then-byte-ne1-clause-principal-goal, impl-Decoder-primitive_value-returns-in_err-count-2-clause-principal-goal, impl-Decoder-primitive_value-returns-then-count-gt29-clause-principal-goal, impl-Decoder-primitive_value-returns-in_err-start-2-clause-principal-goal, impl-Decoder-primitive_value-returns-in_err-bytes-2-clause-principal-goal,
     impl-Decoder-primitive_value-returns-clause-principal-goal
 from Rattle.candid.crate.proofs.Tables use get-last, principal-wire
+from Rattle.candid.crate.needs use impl-Decoder-attempt-returns-clause-reads-goal
+from Rattle.candid.crate.proofs.Tables use enc-grows, grows-node, grows-trans, node-last
+from Rattle.candid.specs use present
+from Rattle.candid.crate.needs use impl-Decoder-decode_opt-returns-clause-reads-goal
+from Rattle.candid.crate.proofs.Tables use matches-opt
+from Rattle.candid.crate.needs use impl-Decoder-decode-returns-in_err-count-clause-reads-goal, impl-Decoder-decode-returns-then-count-budget-clause-reads-goal, impl-Decoder-decode-returns-in_err-start-clause-reads-goal, impl-Decoder-decode-returns-in_err-bytes-clause-reads-goal, impl-Decoder-decode-returns-then-count-eq0-clause-reads-goal
+from Rattle.candid.specs use Grows, piece, uleb
+from native.List use drop
+from std.List use append-nil
+from Rattle.candid.crate.proofs.Tables use blob-wire, enc-blob-cost, enc-cases, piece-end
+from Rattle.candid.crate.proofs.Leb use drop-cons
 from Rattle.candid.specs use principal_of
 from RattleGenerated.Prelude use [], ◌∷◌
 from native.List use length-append
@@ -820,4 +831,315 @@ impl-Decoder-primitive_value-returns-clause-principal known p rest hh hw small h
              way.take-start-in-Principal.ensures.keeps))
   |   inr (inr (inr (inr (inr (inr (inr (inr (inl way)))))))) ↦ absurd (grind (way.in-Empty.is, hw))
   |   inr (inr (inr (inr (inr (inr (inr (inr (inr (way))))))))) ↦ absurd (grind (way.in_default-want.is, hw))
+    ]
+
+-- ---- `attempt`: a value that fits is read, and wrapped as present.
+
+pub impl-Decoder-attempt-returns-clause-reads {𝓁} : impl-Decoder-attempt-returns-clause-reads-goal {𝓁}
+impl-Decoder-attempt-returns-clause-reads known vs n bs rest cost hw hi wf he hd hb =
+    let d = known.args.depth in
+    let e65 : 65 - (d + 1) ≡ 64 - d = omega in
+    let r = known.decode.ensures.reads vs n bs rest cost hw hi wf (rw e65 he) hd hb in
+    elim known.after-match-decode.branch [
+      inl way ↦
+        let m = way.in-Ok.field-0 in
+        let same : r.0 ≡ m = grind (r.1, way.in-Ok.is) in
+        let mid = known.borrow-decode-2.new in
+        let sm = way.some.ensures.value in
+        let g = grows-node mid known.args.values.new (present m) sm.1 sm.2 sm.3 in
+        let inner : enc (64 - d) known.args.types.now known.args.inner mid m ≡ Some (bs, cost) =
+          rw (← same, ← e65) r.2 in
+        (way.some.result, m, grind (way.value-is),
+         rw sm.0 (node-last mid known.args.values.new (present m) sm.1),
+         enc-grows (64 - d) known.args.types.now known.args.inner mid known.args.values.new m bs cost g inner,
+         grind (way.end-self, r.3), grind (way.end-self, r.4), grind (way.end-self, r.5), grind (way.end-self, r.6),
+         grind (way.end-self, r.7), grind (way.end-self, r.8),
+         grows-trans known.args.values.old mid known.args.values.new r.9 g)
+    | inr (inl way) ↦ absurd (grind (r.1, way.in-Err.is))
+    | inr (inr way) ↦ absurd (grind (r.1, way.in-Err.is))
+    ]
+
+-- ---- `decode_opt`: the byte 0, or the byte 1 and the value.
+
+pub impl-Decoder-decode_opt-returns-clause-reads {𝓁} : impl-Decoder-decode_opt-returns-clause-reads-goal {𝓁}
+impl-Decoder-decode_opt-returns-clause-reads known vs n bs rest cost hw hs wf he hd hb =
+    let d = known.args.depth in
+    let types = known.args.types.now in
+    let inner = known.args.inner in
+    let old = known.args.self.old in
+    let E : «Type» → ℕ → Option (List ℕ × ℕ) = λ t m. enc (64 - d) types t vs m in
+    let mo = matches-opt E types vs n (Ok (Shape.Opt inner)) (node_at vs n) (bs, cost) he in
+    let he2 : enc_value E types vs n (Ok (Shape.Opt inner)) (Some mo.0) ≡ Some (bs, cost) = rw mo.1 at he in
+    elim known.after-match-wire_shape.branch [
+      inl way ↦ absurd (grind (hs, way.in-Primitive.is))
+    | inr (inr way) ↦ elim way.match-wire_shape.branch [
+          inl w ↦ absurd (grind (hs, w.in-Primitive.is))
+        | inr w ↦ absurd (grind (hs, w.in_default-wire_shape-4.is))
+        ]
+    | inr (inl way) ↦
+        let have : way.in-Opt.field-0 ≡ inner = grind (hs, way.in-Opt.is) in
+        let kp = way.byte.ensures.keeps in
+        elim mo.2 [
+          inl p ↦ absurd (cc p.2)
+        | inr (inl p) ↦ absurd (cc p.2)
+        | inr (inr (inr (inr p))) ↦ absurd (cc p.4)
+        | inr (inr (inl p)) ↦
+            let h3 : Some ([ 0 ], 1) ≡ Some (bs, cost) = rw p.2 at he2 in
+            let b : bs ≡ [ 0 ] = sym (ap (λ o. elim o [ None ↦ [] | Some z ↦ z.0 ]) h3) in
+            let c1 : cost ≡ 1 = sym (ap (λ o. elim o [ None ↦ 0 | Some z ↦ z.1 ]) h3) in
+            let dc = drop-cons old.input rest old.at 0 (rw b at hd) in
+            let b0 : way.in_ok-byte.field-0 ≡ 0 = grind (way.byte.ensures.reads dc.0, way.in_ok-byte.is, dc.1) in
+            let mv = way.byte.ensures.value way.in_ok-byte.field-0 way.in_ok-byte.is in
+            elim way.match-byte.branch [
+              inl w ↦
+                let ad = w.add-in_0.ensures.value in
+                let vals = known.args.values in
+                let last = node-last vals.old vals.new Value.Absent ad.1 in
+                (w.add-in_0.result, grind (way.value-is, w.value-is),
+                 rw (ad.0, last, b, c1) refl,
+                 grind (w.end-self, mv.0, b), grind (w.end-self, kp), grind (w.end-self, kp), grind (w.end-self, kp),
+                 omega (c1, ap (λ x. x.budget) w.end-self, kp.3), omega (ap (λ x. x.budget) w.end-self, kp.3),
+                 grows-node vals.old vals.new Value.Absent ad.1 ad.2 ad.3)
+            | inr (inl w) ↦ absurd (omega (b0, w.in_1.is))
+            | inr (inr w) ↦ absurd (grind (b0, w.in_default-byte.is))
+            ]
+        | inr (inr (inr (inl p))) ↦
+            let m0 = p.1 in
+            let h3 : enc_value E types vs n (Ok (Shape.Opt inner)) (Some (Value.Present m0)) ≡ Some (bs, cost) =
+              rw p.3 at he2 in
+            let ep = enc-present E types vs n inner m0 bs cost h3 in
+            let h4 : Some ([ 1 ] ++ ep.0, 1 + ep.1) ≡ Some (bs, cost) = rw ep.2 at h3 in
+            let c1 : cost ≡ 1 + ep.1 = sym (ap (λ o. elim o [ None ↦ 0 | Some z ↦ z.1 ]) h4) in
+            let dc = drop-cons old.input (ep.0 ++ rest) old.at 1 (rw ep.3 at hd) in
+            let b1 : way.in_ok-byte.field-0 ≡ 1 = grind (way.byte.ensures.reads dc.0, way.in_ok-byte.is, dc.1) in
+            let mv = way.byte.ensures.value way.in_ok-byte.field-0 way.in_ok-byte.is in
+            let one : old.at + 1 ≡ suc old.at = omega in
+            elim way.match-byte.branch [
+              inl w ↦ absurd (omega (b1, w.in_0.is))
+            | inr (inl w) ↦
+                let a = w.attempt.ensures.reads vs m0 ep.0 rest ep.1 (kp.1 ∙ hw) have wf ep.2
+                  (rw (mv.0, kp.0, one) dc.2) (omega (c1, hb, kp.3)) in
+                (a.0, grind (way.value-is, w.value-is, a.2),
+                 rw (a.3, a.4, ep.3, c1) refl,
+                 grind (a.5, mv.0, ep.3), grind (a.6, kp), grind (a.7, kp), grind (a.8, kp),
+                 omega (a.9, kp.3, c1), omega (a.10, kp.3),
+                 a.11)
+            | inr (inr w) ↦ absurd (grind (b1, w.in_default-byte.is))
+            ]
+        ]
+    ]
+
+-- ---- `decode`: a blob.
+
+pub impl-Decoder-decode-returns-in_err-count-clause-reads {𝓁} : impl-Decoder-decode-returns-in_err-count-clause-reads-goal {𝓁}
+impl-Decoder-decode-returns-in_err-count-clause-reads known vs n bs rest cost hw hi wf he hd hb =
+    let d = known.args.depth in
+    let T = known.args.types.now in
+    let old = known.args.self.old in
+    let E : «Type» → ℕ → Option (List ℕ × ℕ) = λ t m. enc (64 - d) T t vs m in
+    let ec = enc-cases d T known.args.want vs n bs cost he in
+    let sp = known.spend.ensures.value (omega (ec.1, hb)) in
+    let s1 = known.borrow-spend.new in
+    let ws : known.in_ok-want_shape.field-0 ≡ Shape.Vec known.in-Vec.field-0 = known.in-Vec.is in
+    let wsh : shape T known.args.want ≡ Ok known.in_ok-want_shape.field-0 =
+      grind (known.shape-want_shape.ensures.value, known.in_ok-want_shape.is) in
+    elim ec.4 [
+      inl p ↦ absurd (grind (p.2, wsh, ws))
+    | inr (inr (inl p)) ↦ absurd (grind (p.1, wsh, ws))
+    | inr (inr (inr (inl p))) ↦ absurd (grind (p.2, wsh, ws))
+    | inr (inr (inr (inr p))) ↦ absurd (grind (p.4, wsh, ws))
+    | inr (inl p) ↦
+        let h2 : enc_value E T vs n (Ok (Shape.Vec «Type».Nat8)) (Some (Value.Blob p.0 p.1)) ≡ Some (bs, cost) =
+          rw (p.2, p.3) at ec.5 in
+        let eb = enc-blob E T vs n p.0 p.1 bs cost h2 in
+        let pp = eb.0 in
+        let cc1 = enc-blob-cost E T vs n p.0 p.1 bs cost h2 in
+        let hd1 : drop old.at old.input ≡ bs ++ rest = hd in
+        let hd2 : drop old.at old.input ≡ (uleb (length pp) ++ pp) ++ rest = hd1 ∙ ap (λ b. b ++ rest) (eb.2 ∙ ap (λ c. uleb c ++ pp) (sym eb.3)) in
+        let bw = blob-wire old.input pp rest old.at hd2 in
+        let big : 2 * length old.input < 2 ^ 64 = omega (known.ranges.self-input-facts.0, known.wide_words.address_space) in
+        let sz = known.size-count.ensures.value (length pp) (pp ++ rest) (omega (big, bw.1)) (grind (sp.3, bw.1))
+          (rw (sp.2, sp.3) bw.0) in
+        absurd (grind (sz.0, known.in_err-count.is))
+    ]
+
+pub impl-Decoder-decode-returns-then-count-budget-clause-reads {𝓁} : impl-Decoder-decode-returns-then-count-budget-clause-reads-goal {𝓁}
+impl-Decoder-decode-returns-then-count-budget-clause-reads known vs n bs rest cost hw hi wf he hd hb =
+    let d = known.args.depth in
+    let T = known.args.types.now in
+    let old = known.args.self.old in
+    let E : «Type» → ℕ → Option (List ℕ × ℕ) = λ t m. enc (64 - d) T t vs m in
+    let ec = enc-cases d T known.args.want vs n bs cost he in
+    let sp = known.spend.ensures.value (omega (ec.1, hb)) in
+    let s1 = known.borrow-spend.new in
+    let ws : known.in_ok-want_shape.field-0 ≡ Shape.Vec known.in-Vec.field-0 = known.in-Vec.is in
+    let wsh : shape T known.args.want ≡ Ok known.in_ok-want_shape.field-0 =
+      grind (known.shape-want_shape.ensures.value, known.in_ok-want_shape.is) in
+    elim ec.4 [
+      inl p ↦ absurd (grind (p.2, wsh, ws))
+    | inr (inr (inl p)) ↦ absurd (grind (p.1, wsh, ws))
+    | inr (inr (inr (inl p))) ↦ absurd (grind (p.2, wsh, ws))
+    | inr (inr (inr (inr p))) ↦ absurd (grind (p.4, wsh, ws))
+    | inr (inl p) ↦
+        let h2 : enc_value E T vs n (Ok (Shape.Vec «Type».Nat8)) (Some (Value.Blob p.0 p.1)) ≡ Some (bs, cost) =
+          rw (p.2, p.3) at ec.5 in
+        let eb = enc-blob E T vs n p.0 p.1 bs cost h2 in
+        let pp = eb.0 in
+        let cc1 = enc-blob-cost E T vs n p.0 p.1 bs cost h2 in
+        let hd1 : drop old.at old.input ≡ bs ++ rest = hd in
+        let hd2 : drop old.at old.input ≡ (uleb (length pp) ++ pp) ++ rest = hd1 ∙ ap (λ b. b ++ rest) (eb.2 ∙ ap (λ c. uleb c ++ pp) (sym eb.3)) in
+        let bw = blob-wire old.input pp rest old.at hd2 in
+        let big : 2 * length old.input < 2 ^ 64 = omega (known.ranges.self-input-facts.0, known.wide_words.address_space) in
+        let sz = known.size-count.ensures.value (length pp) (pp ++ rest) (omega (big, bw.1)) (grind (sp.3, bw.1))
+          (rw (sp.2, sp.3) bw.0) in
+        let c0 : known.in_ok-count.field-0 ≡ length pp = grind (sz.0, known.in_ok-count.is) in
+        absurd (omega (c0, known.size-count.ensures.keeps.3, sp.1, cc1, eb.3, hb, known.if-count-budget.is))
+    ]
+
+pub impl-Decoder-decode-returns-in_err-start-clause-reads {𝓁} : impl-Decoder-decode-returns-in_err-start-clause-reads-goal {𝓁}
+impl-Decoder-decode-returns-in_err-start-clause-reads known vs n bs rest cost hw hi wf he hd hb =
+    let d = known.args.depth in
+    let T = known.args.types.now in
+    let old = known.args.self.old in
+    let E : «Type» → ℕ → Option (List ℕ × ℕ) = λ t m. enc (64 - d) T t vs m in
+    let ec = enc-cases d T known.args.want vs n bs cost he in
+    let sp = known.spend.ensures.value (omega (ec.1, hb)) in
+    let s1 = known.borrow-spend.new in
+    let ws : known.in_ok-want_shape.field-0 ≡ Shape.Vec known.in-Vec.field-0 = known.in-Vec.is in
+    let wsh : shape T known.args.want ≡ Ok known.in_ok-want_shape.field-0 =
+      grind (known.shape-want_shape.ensures.value, known.in_ok-want_shape.is) in
+    elim ec.4 [
+      inl p ↦ absurd (grind (p.2, wsh, ws))
+    | inr (inr (inl p)) ↦ absurd (grind (p.1, wsh, ws))
+    | inr (inr (inr (inl p))) ↦ absurd (grind (p.2, wsh, ws))
+    | inr (inr (inr (inr p))) ↦ absurd (grind (p.4, wsh, ws))
+    | inr (inl p) ↦
+        let h2 : enc_value E T vs n (Ok (Shape.Vec «Type».Nat8)) (Some (Value.Blob p.0 p.1)) ≡ Some (bs, cost) =
+          rw (p.2, p.3) at ec.5 in
+        let eb = enc-blob E T vs n p.0 p.1 bs cost h2 in
+        let pp = eb.0 in
+        let cc1 = enc-blob-cost E T vs n p.0 p.1 bs cost h2 in
+        let hd1 : drop old.at old.input ≡ bs ++ rest = hd in
+        let hd2 : drop old.at old.input ≡ (uleb (length pp) ++ pp) ++ rest = hd1 ∙ ap (λ b. b ++ rest) (eb.2 ∙ ap (λ c. uleb c ++ pp) (sym eb.3)) in
+        let bw = blob-wire old.input pp rest old.at hd2 in
+        let big : 2 * length old.input < 2 ^ 64 = omega (known.ranges.self-input-facts.0, known.wide_words.address_space) in
+        let sz = known.size-count.ensures.value (length pp) (pp ++ rest) (omega (big, bw.1)) (grind (sp.3, bw.1))
+          (rw (sp.2, sp.3) bw.0) in
+        let c0 : known.in_ok-count.field-0 ≡ length pp = grind (sz.0, known.in_ok-count.is) in
+        let s2 = known.borrow-size.new in
+        let kz = known.size-count.ensures.keeps in
+        let room : s2.at + known.in_ok-count.field-0 ≤ length s2.input =
+          omega (sz.1, ap length kz.0, sp.2, ap length sp.3, c0, bw.1) in
+        let st = known.take-start.ensures.room room in
+        absurd (grind (st, known.in_err-start.is))
+    ]
+
+pub impl-Decoder-decode-returns-in_err-bytes-clause-reads {𝓁} : impl-Decoder-decode-returns-in_err-bytes-clause-reads-goal {𝓁}
+impl-Decoder-decode-returns-in_err-bytes-clause-reads known vs n bs rest cost hw hi wf he hd hb =
+    let d = known.args.depth in
+    let T = known.args.types.now in
+    let old = known.args.self.old in
+    let E : «Type» → ℕ → Option (List ℕ × ℕ) = λ t m. enc (64 - d) T t vs m in
+    let ec = enc-cases d T known.args.want vs n bs cost he in
+    let sp = known.spend.ensures.value (omega (ec.1, hb)) in
+    let s1 = known.borrow-spend.new in
+    let ws : known.in_ok-want_shape.field-0 ≡ Shape.Vec known.in-Vec.field-0 = known.in-Vec.is in
+    let wsh : shape T known.args.want ≡ Ok known.in_ok-want_shape.field-0 =
+      grind (known.shape-want_shape.ensures.value, known.in_ok-want_shape.is) in
+    elim ec.4 [
+      inl p ↦ absurd (grind (p.2, wsh, ws))
+    | inr (inr (inl p)) ↦ absurd (grind (p.1, wsh, ws))
+    | inr (inr (inr (inl p))) ↦ absurd (grind (p.2, wsh, ws))
+    | inr (inr (inr (inr p))) ↦ absurd (grind (p.4, wsh, ws))
+    | inr (inl p) ↦
+        let h2 : enc_value E T vs n (Ok (Shape.Vec «Type».Nat8)) (Some (Value.Blob p.0 p.1)) ≡ Some (bs, cost) =
+          rw (p.2, p.3) at ec.5 in
+        let eb = enc-blob E T vs n p.0 p.1 bs cost h2 in
+        let pp = eb.0 in
+        let cc1 = enc-blob-cost E T vs n p.0 p.1 bs cost h2 in
+        let hd1 : drop old.at old.input ≡ bs ++ rest = hd in
+        let hd2 : drop old.at old.input ≡ (uleb (length pp) ++ pp) ++ rest = hd1 ∙ ap (λ b. b ++ rest) (eb.2 ∙ ap (λ c. uleb c ++ pp) (sym eb.3)) in
+        let bw = blob-wire old.input pp rest old.at hd2 in
+        let big : 2 * length old.input < 2 ^ 64 = omega (known.ranges.self-input-facts.0, known.wide_words.address_space) in
+        let sz = known.size-count.ensures.value (length pp) (pp ++ rest) (omega (big, bw.1)) (grind (sp.3, bw.1))
+          (rw (sp.2, sp.3) bw.0) in
+        let c0 : known.in_ok-count.field-0 ≡ length pp = grind (sz.0, known.in_ok-count.is) in
+        let s2 = known.borrow-size.new in
+        let kz = known.size-count.ensures.keeps in
+        let room : s2.at + known.in_ok-count.field-0 ≤ length s2.input =
+          omega (sz.1, ap length kz.0, sp.2, ap length sp.3, c0, bw.1) in
+        let st = known.take-start.ensures.room room in
+        let tk = known.take-start.ensures.taken known.in_ok-start.field-0 (grind (st, known.in_ok-start.is)) in
+        let fits = known.part.ensures.fits (grind (tk.0, tk.2, known.as_slice.ensures.value, room)) in
+        elim (none-or-some known.part.result) [
+          inl none ↦ absurd (fits none)
+        | inr some ↦ absurd (grind (known.ok_or-bytes.ensures.value, some.1, known.in_err-bytes.is))
+        ]
+    ]
+
+pub impl-Decoder-decode-returns-then-count-eq0-clause-reads {𝓁} : impl-Decoder-decode-returns-then-count-eq0-clause-reads-goal {𝓁}
+impl-Decoder-decode-returns-then-count-eq0-clause-reads known vs n bs rest cost hw hi wf he hd hb =
+    let d = known.args.depth in
+    let T = known.args.types.now in
+    let old = known.args.self.old in
+    let E : «Type» → ℕ → Option (List ℕ × ℕ) = λ t m. enc (64 - d) T t vs m in
+    let ec = enc-cases d T known.args.want vs n bs cost he in
+    let sp = known.spend.ensures.value (omega (ec.1, hb)) in
+    let s1 = known.borrow-spend.new in
+    let ws : known.in_ok-want_shape.field-0 ≡ Shape.Vec known.in-Vec.field-0 = known.in-Vec.is in
+    let wsh : shape T known.args.want ≡ Ok known.in_ok-want_shape.field-0 =
+      grind (known.shape-want_shape.ensures.value, known.in_ok-want_shape.is) in
+    elim ec.4 [
+      inl p ↦ absurd (grind (p.2, wsh, ws))
+    | inr (inr (inl p)) ↦ absurd (grind (p.1, wsh, ws))
+    | inr (inr (inr (inl p))) ↦ absurd (grind (p.2, wsh, ws))
+    | inr (inr (inr (inr p))) ↦ absurd (grind (p.4, wsh, ws))
+    | inr (inl p) ↦
+        let h2 : enc_value E T vs n (Ok (Shape.Vec «Type».Nat8)) (Some (Value.Blob p.0 p.1)) ≡ Some (bs, cost) =
+          rw (p.2, p.3) at ec.5 in
+        let eb = enc-blob E T vs n p.0 p.1 bs cost h2 in
+        let pp = eb.0 in
+        let cc1 = enc-blob-cost E T vs n p.0 p.1 bs cost h2 in
+        let hd1 : drop old.at old.input ≡ bs ++ rest = hd in
+        let hd2 : drop old.at old.input ≡ (uleb (length pp) ++ pp) ++ rest = hd1 ∙ ap (λ b. b ++ rest) (eb.2 ∙ ap (λ c. uleb c ++ pp) (sym eb.3)) in
+        let bw = blob-wire old.input pp rest old.at hd2 in
+        let big : 2 * length old.input < 2 ^ 64 = omega (known.ranges.self-input-facts.0, known.wide_words.address_space) in
+        let sz = known.size-count.ensures.value (length pp) (pp ++ rest) (omega (big, bw.1)) (grind (sp.3, bw.1))
+          (rw (sp.2, sp.3) bw.0) in
+        let c0 : known.in_ok-count.field-0 ≡ length pp = grind (sz.0, known.in_ok-count.is) in
+        let s2 = known.borrow-size.new in
+        let kz = known.size-count.ensures.keeps in
+        let room : s2.at + known.in_ok-count.field-0 ≤ length s2.input =
+          omega (sz.1, ap length kz.0, sp.2, ap length sp.3, c0, bw.1) in
+        let st = known.take-start.ensures.room room in
+        let tk = known.take-start.ensures.taken known.in_ok-start.field-0 (grind (st, known.in_ok-start.is)) in
+        let fits = known.part.ensures.fits (grind (tk.0, tk.2, known.as_slice.ensures.value, room)) in
+        let got : known.part.result ≡ Some known.in_ok-bytes.field-0 =
+          elim (none-or-some known.part.result) [
+            inl none ↦ absurd (fits none)
+          | inr some ↦ grind (some.1, known.ok_or-bytes.ensures.value, known.in_ok-bytes.is)
+          ] in
+        let input : known.as_slice.result.now ≡ old.input =
+          grind (known.as_slice.ensures.value, tk.2, kz.0, sp.3) in
+        let pos : s2.at ≡ old.at + length (uleb (length pp)) = omega (sz.1, sp.2) in
+        let parts = known.part.ensures.parts known.in_ok-bytes.field-0 got in
+        let bsq : known.in_ok-bytes.field-0.now ≡ pp = (rw (input, tk.0, pos, c0) at parts) ∙ bw.2 in
+        let ab = known.add_bytes-first.ensures.value in
+        let ad = known.add-then-count-eq0.ensures.value in
+        let vals = known.args.values in
+        let mid = known.borrow-add_bytes.new in
+        let v = Value.Blob known.add_bytes-first.result known.in_ok-count.field-0 in
+        let last = node-last mid vals.new v ad.1 in
+        let pe : piece vals.new.bytes known.add_bytes-first.result known.in_ok-count.field-0 ≡ Some pp =
+          rw (ad.3, ab.1, bsq, ab.0, c0) (piece-end vals.old.bytes pp) in
+        let fuel : 65 - d ≡ suc (64 - d) = omega (ec.0) in
+        let g1 : Grows vals.old mid = (([], grind (ab.2, append-nil)), ([], grind (ab.3, append-nil)), (pp, grind (ab.1, bsq))) in
+        let kt = known.take-start.ensures.keeps in
+        (known.add-then-count-eq0.result, refl,
+         rw (fuel, p.2, ad.0, last, pe, eb.2, cc1, c0, eb.3) refl,
+         grind (known.end-self, tk.1, pos, c0, sp.2, eb.2, eb.3, length-append (uleb (length pp)) pp),
+         grind (known.end-self, kt, kz, sp), grind (known.end-self, kt, kz, sp), grind (known.end-self, kt, kz, sp),
+         omega (ap (λ x. x.budget) known.end-self, kt.3, kz.3, sp.1, cc1),
+         omega (ap (λ x. x.budget) known.end-self, kt.3, kz.3, sp.1),
+         grows-trans vals.old mid vals.new g1 (grows-node mid vals.new v ad.1 ad.2 ad.3))
     ]

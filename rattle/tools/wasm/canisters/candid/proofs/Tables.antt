@@ -7,8 +7,8 @@ from Prim.Native.Nat use suc, zero
 from native.List use get_elem?-eq-none, drop, drop-append_of_le, length, length-append, length-drop, length-take, take, take-append_of_le
 from RattleGenerated.Prelude use Bool, Err, List, None, Ok, Option, Result, Some, [], eqb, false, leb, true, ◌<◌, ◌-◌, ◌≤◌, ◌∷◌, cond, inl, inr, ltb, refl, ℕ, ◌+◌, ◌++◌, ◌≡◌, ◌⊎◌
 from std.Path use ap, sym, ◌∙◌
-from native.List use get_elem?, get_or, drop-drop, drop_left, take_left
-from std.List use append_assoc
+from native.List use get_elem?, get_or, drop-drop, drop_left, take-length, take_left
+from std.List use append-nil, append_assoc
 from native.Decide use dec_lt
 from Rattle.candid.crate.proofs.Leb use drop-cons, length-uleb-large, length-uleb-small, room-at
 from Rattle.candid.specs use Grows, enc, enc_rest, enc_value, piece, uleb, field_at, item_of, join, node_at, shape
@@ -64,8 +64,10 @@ item_of-items values v first count i (inr p) = rw p refl
 -- Two encodings joined: both are there, and the bytes are the first's and then the second's.
 pub join-some : (a b : Option (List ℕ × ℕ)) (x : List ℕ) (y : ℕ) → join a b ≡ Some (x, y)
   → (r1 : List ℕ) × (c1 : ℕ) × (r2 : List ℕ) × (c2 : ℕ) × (a ≡ Some (r1, c1)) × (b ≡ Some (r2, c2)) × (x ≡ r1 ++ r2)
+    × (y ≡ c1 + c2)
 join-some (Some p) (Some q) x y h =
-    (p.0, p.1, q.0, q.1, refl, refl, sym (ap (λ o. elim o [ None ↦ [] | Some z ↦ z.0 ]) h))
+    (p.0, p.1, q.0, q.1, refl, refl, sym (ap (λ o. elim o [ None ↦ [] | Some z ↦ z.0 ]) h),
+     sym (ap (λ o. elim o [ None ↦ 0 | Some z ↦ z.1 ]) h))
 join-some (Some p) None x y h = absurd (cc h)
 join-some None b x y h = absurd (cc h)
 
@@ -75,7 +77,7 @@ pub enc_rest-step : (e : «Type» → ℕ → Option (List ℕ × ℕ)) (types :
   → field_at types first k ≡ Ok f → item_of values (node_at values node) k ≡ Some n
   → enc_rest e types values node first k (suc left) ≡ Some (rest, c)
   → (r1 : List ℕ) × (c1 : ℕ) × (r2 : List ℕ) × (c2 : ℕ) × (e f.ty n ≡ Some (r1, c1))
-    × (enc_rest e types values node first (suc k) left ≡ Some (r2, c2)) × (rest ≡ r1 ++ r2)
+    × (enc_rest e types values node first (suc k) left ≡ Some (r2, c2)) × (rest ≡ r1 ++ r2) × (c ≡ c1 + c2)
 enc_rest-step e types values node first k left rest c f n p q h = join-some _ _ rest c (rw (p, q) at h)
 
 -- No field left, no bytes.
@@ -342,3 +344,106 @@ principal-wire l p rest at h =
 pub get-last : {A : Type 0} (l : List A) (v : A) → get_elem? (l ++ (v ∷ [])) (length l) ≡ Some v
 get-last [] v = refl
 get-last (y ∷ ys) v = get-last ys v
+
+-- ---- The values only grow
+
+pub grows-trans : (a b c : Values) → Grows a b → Grows b c → Grows a c
+grows-trans a b c g h =
+    ((g.0.0 ++ h.0.0, h.0.1 ∙ ap (λ l. l ++ h.0.0) g.0.1 ∙ append_assoc a.nodes g.0.0 h.0.0),
+     (g.1.0 ++ h.1.0, h.1.1 ∙ ap (λ l. l ++ h.1.0) g.1.1 ∙ append_assoc a.items g.1.0 h.1.0),
+     (g.2.0 ++ h.2.0, h.2.1 ∙ ap (λ l. l ++ h.2.0) g.2.1 ∙ append_assoc a.bytes g.2.0 h.2.0))
+
+pub grows-node : (a b : Values) (v : Value) → b.nodes ≡ a.nodes ++ (v ∷ []) → b.items ≡ a.items → b.bytes ≡ a.bytes
+  → Grows a b
+grows-node a b v p q r = ((v ∷ [], p), ([], q ∙ sym (append-nil a.items)), ([], r ∙ sym (append-nil a.bytes)))
+
+pub node-last : (a b : Values) (v : Value) → b.nodes ≡ a.nodes ++ (v ∷ []) → node_at b (length a.nodes) ≡ Some v
+node-last a b v p = rw p (get-last a.nodes v)
+
+-- ---- What `decode` needs from an encoding
+
+-- Each value costs the decoder one at least.
+pub enc_value-cost : (e : «Type» → ℕ → Option (List ℕ × ℕ)) (types : Types) (values : Values) (node : ℕ)
+    (s : Result Shape Error) (v : Value) (x : List ℕ) (y : ℕ)
+  → enc_value e types values node s (Some v) ≡ Some (x, y) → 1 ≤ y
+enc_value-cost e types values node (Ok (Shape.Primitive «Type».Principal)) (Value.Principal f c) x y h =
+    go (piece values.bytes f c) refl
+  where
+    go : (o : Option (List ℕ)) → piece values.bytes f c ≡ o → 1 ≤ y
+    go None q = absurd (cc (rw q at h))
+    go (Some p) q = go2 (leb c 29) refl
+      where
+        go2 : (b : Bool) → leb c 29 ≡ b → 1 ≤ y
+        go2 true r = omega (sym (ap (λ o. elim o [ None ↦ 0 | Some z ↦ z.1 ]) (rw (q, r) at h)))
+        go2 false r = absurd (cc (rw (q, r) at h))
+enc_value-cost e types values node (Ok (Shape.Vec «Type».Nat8)) (Value.Blob f c) x y h =
+    go (piece values.bytes f c) refl
+  where
+    go : (o : Option (List ℕ)) → piece values.bytes f c ≡ o → 1 ≤ y
+    go None q = absurd (cc (rw q at h))
+    go (Some p) q = omega (sym (ap (λ o. elim o [ None ↦ 0 | Some z ↦ z.1 ]) (rw q at h)))
+enc_value-cost e types values node (Ok (Shape.Opt i)) Value.Absent x y h =
+    omega (sym (ap (λ o. elim o [ None ↦ 0 | Some z ↦ z.1 ]) h))
+enc_value-cost e types values node (Ok (Shape.Opt i)) (Value.Present n) x y h =
+    let j = join-some (Some ([ 1 ], 1)) (e i n) x y h in
+    let one : j.1 ≡ 1 = ap (λ o. elim o [ None ↦ 0 | Some z ↦ z.1 ]) (sym j.4) in
+    omega (j.7, one)
+enc_value-cost e types values node (Ok (Shape.Record f c)) (Value.Record i k) x y h = go (eqb k c) refl
+  where
+    go : (b : Bool) → eqb k c ≡ b → 1 ≤ y
+    go true q =
+        let j = join-some (Some ([], 1)) (enc_rest e types values node f 0 c) x y (rw q at h) in
+        let one : j.1 ≡ 1 = ap (λ o. elim o [ None ↦ 0 | Some z ↦ z.1 ]) (sym j.4) in
+        omega (j.7, one)
+    go false q = absurd (cc (rw q at h))
+enc_value-cost e types values node s v x y h = absurd (cc h)
+
+-- A value that `enc` encodes: its node, and the one step of `enc_value` that encodes it.
+pub enc-cases : (d : ℕ) (types : Types) (ty : «Type») (vs : Values) (n : ℕ) (bs : List ℕ) (cost : ℕ)
+  → enc (65 - d) types ty vs n ≡ Some (bs, cost)
+  → (d ≤ 64) × (1 ≤ cost) × (v : Value) × (node_at vs n ≡ Some v) × Matches (shape types ty) v
+    × (enc_value (λ t m. enc (64 - d) types t vs m) types vs n (shape types ty) (Some v) ≡ Some (bs, cost))
+enc-cases d types ty vs n bs cost h = elim (dec_lt 64 d) [
+    yes gt ↦
+      let none : 65 - d ≡ 0 = omega (gt) in
+      absurd (cc (rw none at h))
+  | no le ↦
+      let fuel : 65 - d ≡ suc (64 - d) = omega (le) in
+      let h1 : enc_value (λ t m. enc (64 - d) types t vs m) types vs n (shape types ty) (node_at vs n) ≡ Some (bs, cost) =
+        rw fuel at h in
+      let mo = matches-opt (λ t m. enc (64 - d) types t vs m) types vs n (shape types ty) (node_at vs n) (bs, cost) h1 in
+      let h2 : enc_value (λ t m. enc (64 - d) types t vs m) types vs n (shape types ty) (Some mo.0) ≡ Some (bs, cost) =
+        rw mo.1 at h1 in
+      (omega (le), enc_value-cost (λ t m. enc (64 - d) types t vs m) types vs n (shape types ty) mo.0 bs cost h2,
+       mo.0, mo.1, mo.2, h2)
+  ]
+
+-- A blob costs one, and its length.
+pub enc-blob-cost : (e : «Type» → ℕ → Option (List ℕ × ℕ)) (types : Types) (values : Values) (node first count : ℕ)
+    (x : List ℕ) (y : ℕ)
+  → enc_value e types values node (Ok (Shape.Vec «Type».Nat8)) (Some (Value.Blob first count)) ≡ Some (x, y)
+  → y ≡ 1 + count
+enc-blob-cost e types values node first count x y h = go (piece values.bytes first count) refl
+  where
+    go : (o : Option (List ℕ)) → piece values.bytes first count ≡ o → y ≡ 1 + count
+    go None q = absurd (cc (rw q at h))
+    go (Some p) q = sym (ap (λ o. elim o [ None ↦ 0 | Some z ↦ z.1 ]) (rw q at h))
+
+-- Where a blob's length and bytes are in the input.
+pub blob-wire : (l p rest : List ℕ) (at : ℕ) → drop at l ≡ (uleb (length p) ++ p) ++ rest
+  → (drop at l ≡ uleb (length p) ++ (p ++ rest)) × (at + length (uleb (length p)) + length p ≤ length l)
+    × (take (length p) (drop (at + length (uleb (length p))) l) ≡ p)
+blob-wire l p rest at h =
+    let u = uleb (length p) in
+    let h1 : drop at l ≡ u ++ (p ++ rest) = h ∙ append_assoc u p rest in
+    let fits = room-at l (u ++ p) rest at h (omega (uleb-nonempty (length p), length-append u p)) in
+    let past : drop (at + length u) l ≡ p ++ rest =
+      sym (drop-drop (length u) at l) ∙ ap (drop (length u)) h1 ∙ drop_left u (p ++ rest) in
+    (h1, omega (fits, length-append u p), ap (take (length p)) past ∙ take_left p rest)
+
+-- Bytes added at the end are the piece there.
+pub piece-end : (l p : List ℕ) → piece (l ++ p) (length l) (length p) ≡ Some p
+piece-end l p =
+    let fits : leb (length l + length p) (length (l ++ p)) ≡ true = grind (length-append l p) in
+    let got : take (length p) (drop (length l) (l ++ p)) ≡ p = ap (take (length p)) (drop_left l p) ∙ take-length p in
+    rw (fits, got) refl

@@ -1019,6 +1019,16 @@ impl Decoder {
     /// Reads a value of the message's type `wire` as one of the type `want` of `types`.
     fn decode(&mut self, types: &Types, wire: Type, want: Type, values: &mut Values, depth: usize)
         -> Result<usize, Error>
+        ensures reads {
+            (vs : _) (n : ℕ) (bs rest : List ℕ) (cost : ℕ) → self.old.wire ≡ types.now → wire ≡ want
+              → specs.WellFormed types.now → specs.enc (65 - depth) types.now want vs n ≡ Some (bs, cost)
+              → drop self.old.at self.old.input ≡ bs ++ rest → cost ≤ self.old.budget
+              → (n' : ℕ) × (result ≡ Ok n') × (specs.enc (65 - depth) types.now want values.new n' ≡ Some (bs, cost))
+                × (self.new.at ≡ self.old.at + length bs) × (self.new.input ≡ self.old.input)
+                × (self.new.wire ≡ self.old.wire) × (self.new.arguments ≡ self.old.arguments)
+                × (self.old.budget ≤ self.new.budget + cost) × (self.new.budget ≤ self.old.budget)
+                × specs.Grows values.old values.new
+        }
     {
         if depth > MAX_DEPTH {
             return Err(Error::TooDeep);
@@ -1128,6 +1138,17 @@ impl Decoder {
     fn decode_opt(&mut self, types: &Types, wire: Type, wire_shape: Shape, inner: Type, values: &mut Values,
         depth: usize) -> Result<usize, Error>
         requires { depth ≤ 64 }
+        ensures reads {
+            (vs : _) (n : ℕ) (bs rest : List ℕ) (cost : ℕ) → self.old.wire ≡ types.now
+              → wire_shape ≡ specs.opt_shape inner → specs.WellFormed types.now
+              → specs.enc_opt depth types.now inner vs n ≡ Some (bs, cost)
+              → drop self.old.at self.old.input ≡ bs ++ rest → cost ≤ self.old.budget + 1
+              → (n' : ℕ) × (result ≡ Ok n') × (specs.enc_opt depth types.now inner values.new n' ≡ Some (bs, cost))
+                × (self.new.at ≡ self.old.at + length bs) × (self.new.input ≡ self.old.input)
+                × (self.new.wire ≡ self.old.wire) × (self.new.arguments ≡ self.old.arguments)
+                × (self.old.budget + 1 ≤ self.new.budget + cost) × (self.new.budget ≤ self.old.budget)
+                × specs.Grows values.old values.new
+        }
     {
         match wire_shape {
             Shape::Primitive(Type::Null) | Shape::Primitive(Type::Reserved) => Ok(values.add(Value::Absent)),
@@ -1153,6 +1174,17 @@ impl Decoder {
     fn attempt(&mut self, types: &Types, wire: Type, inner: Type, values: &mut Values, depth: usize)
         -> Result<usize, Error>
         requires { depth ≤ 64 }
+        ensures reads {
+            (vs : _) (n : ℕ) (bs rest : List ℕ) (cost : ℕ) → self.old.wire ≡ types.now → wire ≡ inner
+              → specs.WellFormed types.now → specs.enc (64 - depth) types.now inner vs n ≡ Some (bs, cost)
+              → drop self.old.at self.old.input ≡ bs ++ rest → cost ≤ self.old.budget
+              → (n' : ℕ) × (m : ℕ) × (result ≡ Ok n') × (specs.node_at values.new n' ≡ Some (specs.present m))
+                × (specs.enc (64 - depth) types.now inner values.new m ≡ Some (bs, cost))
+                × (self.new.at ≡ self.old.at + length bs) × (self.new.input ≡ self.old.input)
+                × (self.new.wire ≡ self.old.wire) × (self.new.arguments ≡ self.old.arguments)
+                × (self.old.budget ≤ self.new.budget + cost) × (self.new.budget ≤ self.old.budget)
+                × specs.Grows values.old values.new
+        }
     {
         let at = self.at;
         let budget = self.budget;

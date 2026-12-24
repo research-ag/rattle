@@ -161,3 +161,15 @@ principal_type = «Type».Principal
 
 abbrev pub principal_of : ℕ → ℕ → Value
 principal_of first count = Value.Principal first count
+
+-- Each record's field ids rise, as `Types::add_fields` sorts them.
+abbrev pub WellFormed : Types → Type 0
+WellFormed types = (i first count : ℕ) → get_elem? types.entries i ≡ Some (Entry.Record first count) → Increasing types first count
+
+-- An option of `inner` at `node`, one level down from `depth`.
+abbrev pub enc_opt : ℕ → Types → «Type» → Values → ℕ → Option (List ℕ × ℕ)
+enc_opt depth types inner values node =
+    enc_value (λ t m. enc (64 - depth) types t values m) types values node (Ok (Shape.Opt inner)) (node_at values node)
+
+abbrev pub opt_shape : «Type» → Shape
+opt_shape inner = Shape.Opt inner
