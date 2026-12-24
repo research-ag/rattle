@@ -9,10 +9,20 @@ from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
     List, None, Option, Some, cond, eqb, length, ltb, ℕ, ℤ, ◌+◌, ◌++◌, ◌/◌, ◌^◌, ◌∷◌, ◌≤◌, ◌⊎◌, ⊤, []
 from RattleIntegers.Integer use negsuc, pos
-from Rattle.wasm_encoder.specs.Instructions use I32Const, I64Const, instruction
+from Rattle.wasm_encoder.specs.Instructions use I32Const, I64Const, Instruction, instruction, instructions
 from Rattle.wasm_encoder.specs.Numbers use uleb
 from Rattle.wasm_encoder.types use
-    Active, Custom, Data, Export, Function, I32, I64, Import, Memory, Module, Passive, ValType
+    Active, Custom, Data, Export, Function as FunctionOf, I32, I64, Import, Memory, Module as ModuleOf, Passive,
+    ValType
+
+-- ---- A function and a module, as a clause sees them
+
+-- The code of a function is the list of its instructions (`specs/Instructions.antt`, `code`).
+abbrev pub Function : Type 0
+Function = FunctionOf (List Instruction)
+
+abbrev pub Module : Type 0
+Module = ModuleOf (List Instruction)
 
 -- ---- Bytes that may not exist
 
@@ -202,7 +212,7 @@ local_declarations (ty ∷ rest) = 1 ∷ value_type ty ∷ local_declarations re
 
 -- A function's body: the number of declarations, the declarations, the instructions and `end`.
 abbrev pub body : Function → List ℕ
-body it = uleb (length it.locals) ++ local_declarations it.locals ++ it.code.bytes ++ [ 0x0b ]
+body it = uleb (length it.locals) ++ local_declarations it.locals ++ instructions it.code ++ [ 0x0b ]
 
 abbrev pub bodies : List Function → Option (List ℕ)
 bodies [] = Some []

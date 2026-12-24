@@ -127,7 +127,8 @@ abbrev pub AllWhole : List Instruction → Type 0
 AllWhole [] = ⊤
 AllWhole (it ∷ rest) = Whole it × AllWhole rest
 
--- What holds of the bytes of every `Code`: they are the bytes of whole instructions, one after the other.
+-- What holds of the bytes of every `Code`: they are the bytes of whole instructions, one after the other. The
+-- reader at the end of the file gives that list back (`lemmas/ReadBack.antt`).
 abbrev pub Encoded : List ℕ → Type 0
 Encoded bytes = (list : List Instruction) × AllWhole list × (bytes ≡ instructions list)
 

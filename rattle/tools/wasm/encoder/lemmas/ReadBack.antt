@@ -133,3 +133,17 @@ code-joined {first} {second} one other =
 pub code-more : {old : List ℕ} (it : Instruction)
     → Whole it → Encoded old → code (old ++ instruction it) ≡ code old ++ [ it ]
 code-more {old} it is was = code-joined was (encoded-one it is) ∙ ap (λ l. code old ++ l) (code-one it is)
+
+-- ---- A method of `Code`
+
+-- What a method that writes one instruction has to show of the lists, from the bytes that it wrote.
+pub code-written : {old new : List ℕ} {before after : List Instruction} (it : Instruction)
+    → Whole it → Encoded old → before ≡ code old → after ≡ code new → new ≡ old ++ instruction it
+    → after ≡ before ++ [ it ]
+code-written it is was start end written = end ∙ ap code written ∙ code-more it is was ∙ rw start refl
+
+-- The same for a method that writes the bytes of another `Code`.
+pub code-appended : {first second new : List ℕ} {one other after : List Instruction}
+    → Encoded first → Encoded second → one ≡ code first → other ≡ code second → after ≡ code new
+    → new ≡ first ++ second → after ≡ one ++ other
+code-appended a b start added end written = end ∙ ap code written ∙ code-joined a b ∙ rw (start, added) refl

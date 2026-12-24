@@ -9,20 +9,23 @@ from Rattle.wasm_encoder.crate.needs use
     encode-returns-goal, function_section-loop-j-preserved-goal, signed-loop-is_done-preserved-goal,
     signed-returns-then-is_done-goal, unsigned-loop-rest-preserved-goal, unsigned-returns-then-rest-eq0-goal
 from Rattle.wasm_encoder.crate.needs use
-    impl-Code-op-invariant_of-self-goal,
-    impl-Code-op_index-invariant_of-self-goal,
-    impl-Code-i32_const-invariant_of-self-goal,
-    impl-Code-i64_const-invariant_of-self-goal,
-    impl-Code-begin-invariant_of-self-goal,
-    impl-Code-memory-invariant_of-self-goal,
-    impl-Code-memory_copy-invariant_of-self-goal,
-    impl-Code-memory_init-invariant_of-self-goal,
-    impl-Code-memory_size-invariant_of-self-goal,
-    impl-Code-memory_grow-invariant_of-self-goal,
-    impl-Code-memory_fill-invariant_of-self-goal,
-    impl-Code-append-invariant_of-self-goal
+    impl-Code-op-invariant_of-self-goal, impl-Code-op-returns-goal,
+    impl-Code-op_index-invariant_of-self-goal, impl-Code-op_index-returns-goal,
+    impl-Code-i32_const-invariant_of-self-goal, impl-Code-i32_const-returns-goal,
+    impl-Code-i64_const-invariant_of-self-goal, impl-Code-i64_const-returns-goal,
+    impl-Code-begin-invariant_of-self-goal, impl-Code-begin-returns-goal,
+    impl-Code-memory-invariant_of-self-goal, impl-Code-memory-returns-goal,
+    impl-Code-memory_copy-invariant_of-self-goal, impl-Code-memory_copy-returns-goal,
+    impl-Code-memory_init-invariant_of-self-goal, impl-Code-memory_init-returns-goal,
+    impl-Code-memory_size-invariant_of-self-goal, impl-Code-memory_size-returns-goal,
+    impl-Code-memory_grow-invariant_of-self-goal, impl-Code-memory_grow-returns-goal,
+    impl-Code-memory_fill-invariant_of-self-goal, impl-Code-memory_fill-returns-goal,
+    impl-Code-append-invariant_of-self-goal, impl-Code-append-returns-goal,
+    impl-Code-bytes-returns-clause-whole-goal, impl-Code-bytes-returns-goal
 from Rattle.wasm_encoder.specs.Instructions use
-    Access, Begin, I32Const, I64Const, Indexed, MemoryCopy, MemoryFill, MemoryGrow, MemoryInit, MemorySize, Plain
+    Access, Begin, I32Const, I64Const, Indexed, MemoryCopy, MemoryFill, MemoryGrow, MemoryInit, MemorySize, Plain,
+    instructions
+from Rattle.wasm_encoder.specs.Lemmas.ReadBack use code-appended, code-bytes, code-whole, code-written
 from Rattle.wasm_encoder.specs.Lemmas.Whole use encoded-as, encoded-joined, encoded-more
 from Rattle.wasm_encoder.crate.proofs.Sections use indices-next, written, written_as
 use Rattle.wasm_encoder.specs.Module as spec
@@ -138,15 +141,23 @@ encode-returns known =
 
 -- ---- `Code`
 
--- After each method the bytes are still those of whole instructions: the ones that were there, and one more.
+-- A clause sees a `Code` as the list that the spec reads from its bytes. So each method has two things to show
+-- from the bytes that it wrote: they are still those of whole instructions, the ones that were there and one more;
+-- and the list that is read from them is the one that was read before, and that instruction.
 
 pub impl-Code-op-invariant_of-self {𝓁} : impl-Code-op-invariant_of-self-goal {𝓁}
 impl-Code-op-invariant_of-self known =
     record {
       encoded =
         encoded-as (grind (known.push.ensures.value, append_assoc))
-          (encoded-more (Plain known.args.opcode) known.requires known.ranges.self-invariant.encoded);
+          (encoded-more (Plain known.args.opcode) known.requires known.invariant_of-self.encoded);
     }
+
+pub impl-Code-op-returns {𝓁} : impl-Code-op-returns-goal {𝓁}
+impl-Code-op-returns known =
+    code-written {new = known.borrow-push.new} (Plain known.args.opcode) known.requires known.invariant_of-self.encoded
+      known.fields_of-self.is known.end-self
+      (grind (known.push.ensures.value, append_assoc))
 
 pub impl-Code-op_index-invariant_of-self {𝓁} : impl-Code-op_index-invariant_of-self-goal {𝓁}
 impl-Code-op_index-invariant_of-self known =
@@ -154,41 +165,74 @@ impl-Code-op_index-invariant_of-self known =
       encoded =
         encoded-as (grind (known.push.ensures.value, known.unsigned.ensures.value, append_assoc))
           (encoded-more (Indexed known.args.opcode known.args.index) (known.requires, known.ranges.index)
-            known.ranges.self-invariant.encoded);
+            known.invariant_of-self.encoded);
     }
+
+pub impl-Code-op_index-returns {𝓁} : impl-Code-op_index-returns-goal {𝓁}
+impl-Code-op_index-returns known =
+    code-written {new = known.borrow-unsigned.new} (Indexed known.args.opcode known.args.index)
+      (known.requires, known.ranges.index) known.invariant_of-self.encoded
+      known.fields_of-self.is known.end-self
+      (grind (known.push.ensures.value, known.unsigned.ensures.value, append_assoc))
 
 pub impl-Code-i32_const-invariant_of-self {𝓁} : impl-Code-i32_const-invariant_of-self-goal {𝓁}
 impl-Code-i32_const-invariant_of-self known =
     record {
       encoded =
         encoded-as (grind (known.push.ensures.value, known.signed.ensures.value, append_assoc))
-          (encoded-more (I32Const known.args.n) known.ranges.n known.ranges.self-invariant.encoded);
+          (encoded-more (I32Const known.args.n) known.ranges.n known.invariant_of-self.encoded);
     }
+
+pub impl-Code-i32_const-returns {𝓁} : impl-Code-i32_const-returns-goal {𝓁}
+impl-Code-i32_const-returns known =
+    code-written {new = known.borrow-signed.new} (I32Const known.args.n) known.ranges.n known.invariant_of-self.encoded
+      known.fields_of-self.is known.end-self
+      (grind (known.push.ensures.value, known.signed.ensures.value, append_assoc))
 
 pub impl-Code-i64_const-invariant_of-self {𝓁} : impl-Code-i64_const-invariant_of-self-goal {𝓁}
 impl-Code-i64_const-invariant_of-self known =
     record {
       encoded =
         encoded-as (grind (known.push.ensures.value, known.signed.ensures.value, append_assoc))
-          (encoded-more (I64Const known.args.n) known.ranges.n known.ranges.self-invariant.encoded);
+          (encoded-more (I64Const known.args.n) known.ranges.n known.invariant_of-self.encoded);
     }
+
+pub impl-Code-i64_const-returns {𝓁} : impl-Code-i64_const-returns-goal {𝓁}
+impl-Code-i64_const-returns known =
+    code-written {new = known.borrow-signed.new} (I64Const known.args.n) known.ranges.n known.invariant_of-self.encoded
+      known.fields_of-self.is known.end-self
+      (grind (known.push.ensures.value, known.signed.ensures.value, append_assoc))
 
 pub impl-Code-begin-invariant_of-self {𝓁} : impl-Code-begin-invariant_of-self-goal {𝓁}
 impl-Code-begin-invariant_of-self known =
     record {
       encoded =
         encoded-as (grind (known.push.ensures.value, known.push-2.ensures.value, append_assoc))
-          (encoded-more (Begin known.args.opcode) known.requires known.ranges.self-invariant.encoded);
+          (encoded-more (Begin known.args.opcode) known.requires known.invariant_of-self.encoded);
     }
+
+pub impl-Code-begin-returns {𝓁} : impl-Code-begin-returns-goal {𝓁}
+impl-Code-begin-returns known =
+    code-written {new = known.borrow-push-2.new} (Begin known.args.opcode) known.requires known.invariant_of-self.encoded
+      known.fields_of-self.is known.end-self
+      (grind (known.push.ensures.value, known.push-2.ensures.value, append_assoc))
 
 pub impl-Code-memory-invariant_of-self {𝓁} : impl-Code-memory-invariant_of-self-goal {𝓁}
 impl-Code-memory-invariant_of-self known =
     record {
       encoded =
         encoded-as
-          (grind (known.push.ensures.value, known.push-2.ensures.value, known.push-3.ensures.value, append_assoc))
-          (encoded-more (Access known.args.opcode) known.requires known.ranges.self-invariant.encoded);
+          (grind (known.push.ensures.value, known.push-2.ensures.value, known.push-3.ensures.value,
+            append_assoc))
+          (encoded-more (Access known.args.opcode) known.requires known.invariant_of-self.encoded);
     }
+
+pub impl-Code-memory-returns {𝓁} : impl-Code-memory-returns-goal {𝓁}
+impl-Code-memory-returns known =
+    code-written {new = known.borrow-push-3.new} (Access known.args.opcode) known.requires known.invariant_of-self.encoded
+      known.fields_of-self.is known.end-self
+      (grind (known.push.ensures.value, known.push-2.ensures.value, known.push-3.ensures.value,
+        append_assoc))
 
 pub impl-Code-memory_copy-invariant_of-self {𝓁} : impl-Code-memory_copy-invariant_of-self-goal {𝓁}
 impl-Code-memory_copy-invariant_of-self known =
@@ -197,8 +241,15 @@ impl-Code-memory_copy-invariant_of-self known =
         encoded-as
           (grind (known.push.ensures.value, known.push-2.ensures.value, known.push-3.ensures.value,
             known.push-4.ensures.value, append_assoc))
-          (encoded-more MemoryCopy tt known.ranges.self-invariant.encoded);
+          (encoded-more MemoryCopy tt known.invariant_of-self.encoded);
     }
+
+pub impl-Code-memory_copy-returns {𝓁} : impl-Code-memory_copy-returns-goal {𝓁}
+impl-Code-memory_copy-returns known =
+    code-written {new = known.borrow-push-4.new} MemoryCopy tt known.invariant_of-self.encoded
+      known.fields_of-self.is known.end-self
+      (grind (known.push.ensures.value, known.push-2.ensures.value, known.push-3.ensures.value,
+        known.push-4.ensures.value, append_assoc))
 
 pub impl-Code-memory_init-invariant_of-self {𝓁} : impl-Code-memory_init-invariant_of-self-goal {𝓁}
 impl-Code-memory_init-invariant_of-self known =
@@ -207,33 +258,60 @@ impl-Code-memory_init-invariant_of-self known =
         encoded-as
           (grind (known.push.ensures.value, known.push-2.ensures.value, known.push-3.ensures.value,
             known.push-4.ensures.value, append_assoc))
-          (encoded-more MemoryInit tt known.ranges.self-invariant.encoded);
+          (encoded-more MemoryInit tt known.invariant_of-self.encoded);
     }
+
+pub impl-Code-memory_init-returns {𝓁} : impl-Code-memory_init-returns-goal {𝓁}
+impl-Code-memory_init-returns known =
+    code-written {new = known.borrow-push-4.new} MemoryInit tt known.invariant_of-self.encoded
+      known.fields_of-self.is known.end-self
+      (grind (known.push.ensures.value, known.push-2.ensures.value, known.push-3.ensures.value,
+        known.push-4.ensures.value, append_assoc))
 
 pub impl-Code-memory_size-invariant_of-self {𝓁} : impl-Code-memory_size-invariant_of-self-goal {𝓁}
 impl-Code-memory_size-invariant_of-self known =
     record {
       encoded =
         encoded-as (grind (known.push.ensures.value, known.push-2.ensures.value, append_assoc))
-          (encoded-more MemorySize tt known.ranges.self-invariant.encoded);
+          (encoded-more MemorySize tt known.invariant_of-self.encoded);
     }
+
+pub impl-Code-memory_size-returns {𝓁} : impl-Code-memory_size-returns-goal {𝓁}
+impl-Code-memory_size-returns known =
+    code-written {new = known.borrow-push-2.new} MemorySize tt known.invariant_of-self.encoded
+      known.fields_of-self.is known.end-self
+      (grind (known.push.ensures.value, known.push-2.ensures.value, append_assoc))
 
 pub impl-Code-memory_grow-invariant_of-self {𝓁} : impl-Code-memory_grow-invariant_of-self-goal {𝓁}
 impl-Code-memory_grow-invariant_of-self known =
     record {
       encoded =
         encoded-as (grind (known.push.ensures.value, known.push-2.ensures.value, append_assoc))
-          (encoded-more MemoryGrow tt known.ranges.self-invariant.encoded);
+          (encoded-more MemoryGrow tt known.invariant_of-self.encoded);
     }
+
+pub impl-Code-memory_grow-returns {𝓁} : impl-Code-memory_grow-returns-goal {𝓁}
+impl-Code-memory_grow-returns known =
+    code-written {new = known.borrow-push-2.new} MemoryGrow tt known.invariant_of-self.encoded
+      known.fields_of-self.is known.end-self
+      (grind (known.push.ensures.value, known.push-2.ensures.value, append_assoc))
 
 pub impl-Code-memory_fill-invariant_of-self {𝓁} : impl-Code-memory_fill-invariant_of-self-goal {𝓁}
 impl-Code-memory_fill-invariant_of-self known =
     record {
       encoded =
         encoded-as
-          (grind (known.push.ensures.value, known.push-2.ensures.value, known.push-3.ensures.value, append_assoc))
-          (encoded-more MemoryFill tt known.ranges.self-invariant.encoded);
+          (grind (known.push.ensures.value, known.push-2.ensures.value, known.push-3.ensures.value,
+            append_assoc))
+          (encoded-more MemoryFill tt known.invariant_of-self.encoded);
     }
+
+pub impl-Code-memory_fill-returns {𝓁} : impl-Code-memory_fill-returns-goal {𝓁}
+impl-Code-memory_fill-returns known =
+    code-written {new = known.borrow-push-3.new} MemoryFill tt known.invariant_of-self.encoded
+      known.fields_of-self.is known.end-self
+      (grind (known.push.ensures.value, known.push-2.ensures.value, known.push-3.ensures.value,
+        append_assoc))
 
 -- Two `Code`s, joined.
 pub impl-Code-append-invariant_of-self {𝓁} : impl-Code-append-invariant_of-self-goal {𝓁}
@@ -241,5 +319,22 @@ impl-Code-append-invariant_of-self known =
     record {
       encoded =
         encoded-as (grind (auto, known.deref.ensures.value, known.extend_from_slice.ensures.value))
-          (encoded-joined known.ranges.self-invariant.encoded known.ranges.other-invariant.encoded);
+          (encoded-joined known.invariant_of-self.encoded known.invariant_of-other.encoded);
     }
+
+pub impl-Code-append-returns {𝓁} : impl-Code-append-returns-goal {𝓁}
+impl-Code-append-returns known =
+    code-appended {new = known.borrow-extend_from_slice.new}
+      known.invariant_of-self.encoded known.invariant_of-other.encoded
+      known.fields_of-self.is known.fields_of-other.is known.end-self
+      (grind (auto, known.deref.ensures.value, known.extend_from_slice.ensures.value))
+
+-- The bytes are those of the list, and each instruction of the list is whole.
+pub impl-Code-bytes-returns {𝓁} : impl-Code-bytes-returns-goal {𝓁}
+impl-Code-bytes-returns known =
+    let same : known.deref.result.now ≡ known.fields_of-self.bytes = grind (auto, known.deref.ensures.value) in
+    same ∙ sym (code-bytes known.invariant_of-self.encoded) ∙ ap instructions (sym known.fields_of-self.is)
+
+pub impl-Code-bytes-returns-clause-whole {𝓁} : impl-Code-bytes-returns-clause-whole-goal {𝓁}
+impl-Code-bytes-returns-clause-whole known =
+    rw known.fields_of-self.is (code-whole known.invariant_of-self.encoded)
