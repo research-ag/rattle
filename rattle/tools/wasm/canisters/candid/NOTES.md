@@ -442,7 +442,7 @@ things in its loop over the table:
   proof. It gives `BadType` too.
 
 `specs.laid` is that test in the spec, and `header_bytes` has bytes only where it holds; `header_parts` is what it was
-before. So `encode` still succeeds exactly where the spec has bytes. `proofs/Table.antt` proves that `laid` and
+before. So `encode` still succeeds exactly where the spec has bytes. `lemmas/Table.antt` proves that `laid` and
 `Readable`, what the decoder's proofs ask, are the same (`laid-readable`, `readable-laid`).
 
 **`Readable` is gone from the contracts a caller sees.** `round_trip` and `Decoder::new` asked for it, and now follow
@@ -503,6 +503,243 @@ What the ledger's proof asks of this crate beside the round trip. Only contracts
 Refused, one at a time: a sort that swaps equal ids too; an `insert` that puts a field before those of its id; another
 text for an error; a bound of 1,000 on the nodes.
 
+## What any message means, specified (F1)
+
+The contracts above speak of messages that `encode` writes. `specs/Message.antt` says what any message gives a receiver,
+whatever its table and however its numbers are padded: the first step towards proving that the decoder reads other
+encoders' messages. It has three parts, after the functions of the formal
+model in Candid's repository:
+
+- `read_message`: the header and the values at the message's own types, as trees (`Tree`), or `None`;
+- `fit_args`: these values at the types that the receiver expects. `Misfit` turns into `null` at an `opt`, and
+  `Undefined` doesn't;
+- `HoldsAll`: the nodes of a `Values` hold these trees. A list of `nat8` may be a `Blob` or a `List`.
+
+`received` is the first two together. It differs from the model in form:
+
+- A record's or variant's fields go by their places in the type, as in `Values`, not by their ids.
+- `reserved`, a missing option and `null` are three trees, where the model has one value, since the decoder gives three
+  different nodes.
+- Reading and fitting have fuel, a number of levels, where the model has relations. `received-more`
+  (`proofs/Message.antt`) proves that a message which gives trees gives the same ones with more fuel.
+- At an option without an end, `type T = opt T`, a `nat` fits at no fuel (`endless-undefined`). The decoder refuses
+  it by its depth limit.
+- The types that the crate can't express, `func`, `service` and later ones, can be sent but not expected.
+
+It reads what the decoder refuses: numbers of any size and any padding, and floats, as their bytes.
+
+`../vectors-spec.sh` checks it against the conformance vectors in Candid's repository: each vector becomes an equation
+that the proof checker computes, 2,104 with a value and 6,329 refused, in 6 s. All hold. Of the others, 2,522 expect a
+type that the crate doesn't have, and 433 are ones that Candid calls costly and gives no answer for. The vectors aren't in
+this repository, so `proofs/Message.antt` has examples of its own, fourteen messages accepted or refused, which every build computes.
+
+Faults planted in the specification, one at a time:
+
+| Change | Vectors | Own examples |
+|---|---|---|
+| the sign of an `int` starts at 65, not 64 | refused | refused |
+| an `opt` turns `Undefined` into `null` | refused | refused |
+| a missing `nat` counts as `null` | refused | refused |
+| a variant keeps the message's case number | refused | refused |
+| bytes after the last argument are allowed | refused | refused |
+| a `nat` doesn't fit an `int` | refused | refused |
+| a record may have one id twice | refused | refused |
+| a service's method may have a type that isn't a function | **pass** | refused |
+| only a comment, as a control | pass | pass |
+
+The service's method needs its own example because no vector has such a message. What `Holds` says is
+tested by one example only; the vectors don't reach it.
+
+## Numbers and primitive values, read as specified (F2)
+
+The first readers of the decoder are proved against that specification, for every input and not only for `encode`'s:
+`byte`, `take`, `unsigned`, `signed`, `size`, `skip_number`, `little_endian`, `skip_text`, `skip_principal` and
+`primitive_value`. Two relations say it (`specs/Message.antt`, last part):
+
+- `Means result r rest`: with `Ok v`, the specification reads `v` and leaves `rest`, the input from the new place on. With
+  an error, it reads nothing, or the error is one of a limit: `Range`, `TooDeep`, `TooMany`, `Unsupported`. The error is
+  never `Mismatch` or `Missing`, which an `opt` turns into `null`.
+- `Gives` is the same for a value at an expected type. Its node holds what was read and fitted. `Mismatch` comes only
+  for a value that is a `Misfit`, or where nothing can be read.
+
+So a number may be padded: `unsigned` gives its value or `Range`, and `skip_number` skips any. At a limit the contract says
+only that the error is `Range`, not when: a decoder that gave `Range` for every number would satisfy these clauses. The older
+clauses exclude that for `encode`'s bytes. `within` says that the place never passes the input's end.
+
+No code changed. The proofs are in `proofs/Meaning.antt` and `lemmas/Numbers.antt`. The definitions that both
+specifications need are in `specs/Basics.antt` now; `specs/Lib.antt` still exports them. Contracts name the specification
+as `specs.message`.
+
+Planted faults that the checker refuses, by a proof that no longer holds:
+
+| Change | Where |
+|---|---|
+| bits above the 64th are dropped, not refused | `unsigned` |
+| the flag of more bytes is another bit | `skip_number` |
+| a `bool` of 2 is `true` | `primitive_value` |
+| a `nat` over 2^63 at an `int` gives `Mismatch` | `primitive_value` |
+| a wrong type gives `BadType` | `primitive_value` |
+| a skipped text isn't checked | `skip_text` |
+| a principal of 30 bytes; another first byte; text that isn't UTF-8; a sign from 63 on | the specification |
+
+## The header, read as specified (F3)
+
+For every message, `Decoder::new` reads the table and the argument types that the specification reads (`read_header`), and
+stops at the same byte. Where it gives an error, the specification reads no header, or the error is one of a limit. That
+covers `type_ref`, `fields`, `type_refs`, `foreign`, `functions`, `comes_before`, `header` and `new`: the table of `opt`,
+`vec`, `record`, `variant`, `func`, `service` and types of later versions, the order of fields and of methods, the
+annotations of a function, and that each method of a service is a function of the table.
+
+- `Reads result r P rest` (`specs/Message.antt`) is `Means` for a function that gives something else than what `r` reads:
+  `P` says how the two go together. `fields` gives a range of the table's fields, `foreign` a kind and more methods.
+- `fields` and `header` give up early where more entries are announced than bytes are left. That is no limit of its own:
+  each entry takes a byte at least (`ids-long`, `types-long`, `entries-long` in `lemmas/Reading.antt`), so the
+  specification reads nothing there either.
+- As before, the contract doesn't say when an error is one of a limit. The next sections cover `skip` and
+  `decode`; `arguments` has no such contract yet.
+
+No code changed. The proofs are in `proofs/Headers.antt`, in `proofs/Lib.antt` for the loops that already had one, and in
+`lemmas/Reading.antt`.
+
+Planted faults that the checker refuses, by a proof that no longer holds:
+
+| Change | Where |
+|---|---|
+| the length of the name before isn't kept; a method's index is another number | `foreign` |
+| annotation 4 instead of 3; the code of `principal` read as a later type | `foreign` |
+| the id before isn't kept; a wrong field gives `Mismatch` | `fields` |
+| a variant is kept as a record | `header` |
+| an empty name comes before an empty one; equal ids; `oneway` with results; a later type from another code; methods of any entry; another magic; a `vec` read as an `opt` | the specification |
+
+## Values skipped as specified (F4)
+
+For every message, `skip` passes over the value that the specification reads (`read_value`), and stops at the same byte.
+Where it gives an error, the specification reads no value there, or the error is one of a limit. That covers every type a
+message can have, at the 65 levels that the decoder allows.
+
+- `Skips result r rest` (`specs/Message.antt`): `Ok` is that `r` reads some value and leaves `rest`. An error may be one
+  that an `opt` turns into `null`, as `Mismatch` for a value of type `empty`: the specification reads nothing there, and
+  `attempt`, which skips the value again, gets the same error.
+- The loops over a vector's items and a record's fields keep what is left after the whole value the same as what is left
+  after the rest of the items (`rest_of`), so they don't name the values already passed.
+- A signed number is skipped as an unsigned one: both end at the same byte (`sleb-rest`).
+- `wire_shape` and `wire_field` ensure exactly what the table has, or `BadType`; `spend`'s error is one of a limit.
+
+The contract doesn't say when an error is one of a limit, and not that the value fits the type a receiver expects: the
+next section has that for `decode`, `decode_opt` and `attempt`.
+
+No code changed. The proofs are in `proofs/Skips.antt` and `lemmas/Skipping.antt`.
+
+Planted faults that the checker refuses, by a proof that no longer holds:
+
+| Change | Where |
+|---|---|
+| a variant's case, or a record's field, is always the first; a vector's first item isn't skipped; a later type's references aren't skipped | `skip` |
+| an empty budget gives `BadValue` | `spend` |
+| a `bool` may be 2; a `func` without a method's name; a `service` read as a text; an `opt` without its value; a later type without its references; `empty` has a value; a record read from its second field on | the specification |
+
+## Values read as specified (F5, F6)
+
+For every message, the node that `decode` gives holds the value that the specification reads and fits to the expected type
+(`read_value`, then `fit`), and `decode` stops at the same byte. Where `decode` gives an error, one of these holds: the
+specification reads no value; or the error is one of a limit; or it is `Mismatch` or `Missing`, and the value that the
+specification reads doesn't fit. So where the specification has a value, the decoder gives that value or an error of a
+limit. `decode_opt`, `attempt` and `default` have the same contract at their part.
+
+- `Gives` (`specs/Message.antt`) says this. `Stands` does for `default`, where a field is missing.
+- The contract is about a receiver's table that is `Sound` (`specs/Lib.antt`): each type in it names types that the table
+  has, and the ids of a record's or variant's fields rise. The table of the message is `WellFormed`. Both are
+  hypotheses here. The next section shows the second, and gives a caller what it needs for the first.
+- `attempt` turns only `Mismatch` and `Missing` into `null`. With either, the specification may also read no value; then
+  `skip`, which comes next, fails too, and `attempt` gives its error.
+- The decoder allows 65 levels, and after an `opt` that doesn't fit it skips the value one level deeper than it read it. So
+  the contract takes one level of fuel more than `skip`'s.
+- A record's fields come in the message's order, and stand in the slots of the expected ones. The loop over them keeps
+  what each slot holds (`Slots` in `lemmas/Fitting.antt`), and the loop after it what is still missing (`Filling`).
+- A blob is read in one piece where the specification reads as many `nat8` (`blob-read` in `lemmas/Shapes.antt`).
+  Where the receiver expects one, `fit` gives a `Tree.Blob`: see "An expected blob is a blob".
+- `find` ensures exactly the place that the specification finds.
+
+Not covered (`arguments` is in the next section):
+
+- When an error is one of a limit: a decoder that gave `TooMany` for every message would keep this contract. The
+  contracts for messages that `encode` writes, and the vectors, exclude that.
+- That `attempt` gives back the nodes and the budget of a value that didn't fit. The contract holds without either.
+
+No code changed. The proofs are in `proofs/Decodes.antt` and `proofs/Options.antt`, in `proofs/Lib.antt` for the loops that
+already had one, and in `lemmas/Fitting.antt`, `lemmas/Holding.antt` and `lemmas/Shapes.antt`.
+
+Planted faults that the checker refuses, by a proof that no longer holds:
+
+| Change | Where |
+|---|---|
+| the position isn't put back after a misfit | `attempt` |
+| an empty `opt` gives `reserved`; a value of another type isn't put in an `opt` | `decode_opt` |
+| a wrong blob length; a node goes to the first slot; the first field's default for each missing one; the message's case number; an unknown case gives `BadValue`; every field has the first one's type | `decode` |
+| a missing `null` gives `Absent` | `default` |
+| the field after the one with the id | `find` |
+| a misfit in an `opt` isn't `null`; an `opt` drops its value; a missing `null` is a misfit; the message's case number; a record's fields from the second on; a service doesn't fit a principal; a `nat` at an `int` stays a `nat`; a value at `reserved` is kept | the specification |
+
+These are refused too, but at a name or a case in the proofs that moved, so they say less: every error in an `opt` gives
+`null`; `Missing` doesn't; the values aren't cut back; a service at a principal is a mismatch; a list of one item of any type is
+a blob; an unexpected field isn't skipped. A change of a comment passes, in the code and in the specification.
+
+## A whole message read as specified (F7)
+
+For every message, the nodes that `arguments` gives hold the trees that the specification has for the receiver
+(`received`: the header, each argument read and fitted, defaults for missing ones, extra ones skipped, and no byte left
+over). Where it gives an error, the specification has no trees, or the error is one of a limit.
+
+- `Decoder::new` ensures that it gives the header that the specification reads, or an error where there is none or at a
+  limit. `Decoder::arguments` ensures `Takes` of `taken`, which is `received` from the arguments on (`specs/Message.antt`).
+  `takes-received` in `lemmas/Taking.antt` joins the two for a caller.
+- `new` now ensures too that the message's table is `WellFormed`: no caller has to show anything about a table that comes
+  in a message.
+- The receiver's table still has to be `Sound`, and the expected types ones that it has. That is a hypothesis because it
+  isn't so for every table that `Types` can build: a caller can name an entry that isn't there, use an id twice, or name
+  an entry that it adds later, as a recursive type does.
+
+What a caller has to show it (`lemmas/Sound.antt`):
+
+- `tabled-sound`: a table that is `Tabled` and `Closed` is `Sound`. The builders keep it `Tabled`, a record or variant
+  if its ids differ.
+- Each builder also keeps the table `Closed`, if the types that it is given are ones that the table has after it.
+- A table whose entries name one another is `Closed` only once it is whole. For one that is written out, `closes` tests
+  that by computing, and `closes-closed` takes `refl`. `list-sound` there does this for `opt record { nat; list }`.
+
+The two loops of `arguments` keep `Left`: the trees so far, and what the rest of the message gives after them, are the
+whole.
+
+Not covered: when an error is one of a limit, as above. No canister's proof uses these contracts yet.
+
+No code changed. `proofs/Table.antt` is now `lemmas/Table.antt`, as callers need its lemmas. The answers are in
+`proofs/Arguments.antt`, and in `proofs/Lib.antt` for the first loop.
+
+Refused, by a proof that no longer holds: bytes left over accepted; the last extra argument not skipped; an argument read
+as the expected type; the first argument read each time. In the specification: bytes left over accepted; no error of a
+limit; trees for a refused message; the expected types taken for the sent ones; a `closes` that passes an unknown type, or
+doesn't look at a `vec`'s. Refused too, but at a name that moved, so they say less: an error for a missing argument, and one
+for an extra argument. A change of a comment passes, in the code and in the specification.
+
+## An expected blob is a blob
+
+Where a receiver expects a `vec nat8`, the node that it gets is a `Blob`, at any depth: also in an `opt` or a record.
+Before, the contracts allowed a `List` node there too, so a caller that reads only a blob's bytes couldn't show that it reads
+every blob that was sent.
+
+- `fit` gives `Tree.Blob p` at an expected `vec nat8`, and `Tree.Vec` at every other `vec` (`as_list` in
+  `specs/Message.antt`). Only a `Blob` node with the bytes `p` holds the first, and only a `List` node the second. A blob as
+  it was sent is still a `Tree.Vec` of numbers: `read_value` doesn't know what is expected.
+- The type decides, not the items: an empty list, of any type, is an empty blob at `vec nat8` and a list at `vec nat`.
+- `decode` reads item by item only where the expected type isn't `nat8`, or where it is and a list with items has another
+  type. In the second case no item fits, so the loop never ends with a value (`stays-list` in `lemmas/Shapes.antt`).
+- `../vectors-spec.sh` expects `Tree.Blob` at every `vec nat8` of the vectors.
+
+No code changed. Refused, by a proof that no longer holds: a text node for a blob; a blob that starts at another byte.
+Refused too, but at a name or a case that moved, so they say less: an empty list of another type that stays a list; an
+empty blob as a list; an empty list as a blob at any type. In the specification: an expected blob that stays a list; a blob at `vec nat16`; a blob without its bytes; a
+blob held by a text. A change of a comment passes, in both.
+
 ## Checks
 
 No contract or proof changes a module: at each step the ledger's module over `candid.unproved` was the same bytes, on
@@ -516,8 +753,8 @@ refuses 136 messages that Candid reads: with a float where one is expected (116)
 bits, or more bytes than those need (19); and one that reaches the depth limit before it fails to fit an `opt`. Before
 the types below were read it refused 188 more.
 
-On this branch, with each stage's wall time: the proofs pass (20 s); `bazel test //tools/wasm/...` 305 pass; then at the
-same time `tests/check.sh` 392 ok (23 s) and `canisters/check.sh` 1422 ok (62 s).
+On this branch, with `wasm-backend` at 8956df5a4 merged and each stage's wall time: `bazel test //tools/wasm/...` 311 pass
+(9 s, most of them cached); then at the same time `tests/check.sh` 397 ok (34 s) and `canisters/check.sh` 2179 ok (96 s).
 
 The demo's modules before `wasm-opt`, by the changes of the code:
 
@@ -528,3 +765,12 @@ The demo's modules before `wasm-opt`, by the changes of the code:
 | the table checked | 307,226 | 265,584 |
 | three more cases in the demo itself | 308,362 | 266,672 |
 | `func`, `service` and later types skipped, and the demo's `who` | 322,299 | 273,996 |
+
+## For `BACKEND.md`
+
+It has what this crate's first readers and `vectors-spec.sh` need. New on this branch:
+
+- The whole decoder is proved against the specification of a message, not only its first readers: values (F5, F6), and
+  `Decoder::new` and `arguments` for a whole message (F7). A caller has to show that its own type table is `Sound`; the
+  crate has the lemmas for that. When an error is one of a limit is not covered.
+- No canister's proof in `wasm-backend` uses this yet.

@@ -20,6 +20,8 @@ rattle_library(
     proved = False,
     root = "ic0.rt",
     rust_deps = [],
+    # The versions of `keeper` are in folders of their own.
+    visibility = ["//tools/wasm/canisters:__subpackages__"],
 )
 
 rattle_library(
@@ -308,6 +310,79 @@ crate_mir(
     name = "hello_mir",
     crate = ":hello",
 )
+
+# Step 2 of the upgrades that keep state (`NOTES-upgrades-step-2.md`): two of the canisters as kept modules, which
+# `canister --kept` builds. `keeper/` has a canister in three versions that is built that way only.
+KEPT = ["counter", "journal_heap"]
+
+[
+    canister_module(
+        name = name + "_kept_wasm",
+        canister = ":" + name,
+        kept = True,
+    )
+    for name in KEPT
+]
+
+[
+    canister_module(
+        name = name + "_kept_plain_wasm",
+        canister = ":" + name,
+        kept = True,
+        optimized = False,
+    )
+    for name in KEPT
+]
+
+# Crates that `canister --kept` refuses, on both paths, each with one whole line of its error: a static or a thread
+# local that doesn't fit its area of a kept module.
+KEPT_REFUSED = [
+    (
+        "refuses_kept_room",
+        "error: refuses_kept_room::BIG: unsupported MIR: a static of 2200004 bytes ends beyond the room that a kept module has for the writable statics and the thread locals, 2097120 bytes",
+    ),
+    (
+        "refuses_kept_thread_local",
+        "error: refuses_kept_thread_local::BIG: unsupported MIR: a thread local of 2200000 bytes ends beyond the room that a kept module has for the writable statics and the thread locals, 2097120 bytes",
+    ),
+    (
+        "refuses_kept_constants",
+        "error: refuses_kept_constants::TABLE: unsupported MIR: a static of 1000000 bytes ends beyond the room that a kept module has for the statics that aren't writable, 978944 bytes",
+    ),
+]
+
+[
+    rattle_library(
+        name = name,
+        srcs = [name + ".rt"],
+        const_eval = True,
+        proved = False,
+        root = name + ".rt",
+        deps = [":ic0"],
+    )
+    for name, _ in KEPT_REFUSED
+]
+
+[
+    canister_refusal_test(
+        name = name + "_test",
+        canister = ":" + name,
+        error = error,
+        kept = True,
+    )
+    for name, error in KEPT_REFUSED
+]
+
+[
+    canister_refusal_test(
+        name = name + "_plain",
+        canister = ":" + name,
+        error = error,
+        kept = True,
+        optimized = False,
+    )
+    for name, error in KEPT_REFUSED
+]
 
 # Section 9.5 of `SPEC-step-4.md`: crates that `mir_to_wasm canister` refuses, each with one whole line of its error.
 REFUSED = [

@@ -1,0 +1,78 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.wasm_encoder.crate.needs use
+    signed-loop-is_done-preserved-goal, signed-returns-then-is_done-goal, unsigned-loop-rest-preserved-goal,
+    unsigned-returns-then-rest-eq0-goal
+from Rattle.wasm_encoder.crate.proofs.Steps use flag128, low7, sleb-done, sleb-more
+from Rattle.wasm_encoder.specs.Lemmas.Leb use uleb-large, uleb-small
+from Rattle.wasm_encoder.specs use sleb, uleb
+from RattleGenerated.Prelude use bit_and, inl, inr, refl, ℕ, ◌%◌, ◌+◌, ◌<◌, ◌^◌, ◌≡◌, ◌≤◌
+from RattleIntegers.Integer use modulo
+from native.Bits use bit_laws
+from std.List use append-nil, append_assoc
+
+pub mod Steps
+
+pub ruleset default_tactic = (auto, append-nil, append_assoc)
+
+-- ---- `unsigned`
+
+-- The last byte: `rest` is below 128, so it is the whole of `uleb rest`.
+pub unsigned-returns-then-rest-eq0 {𝓁} : unsigned-returns-then-rest-eq0-goal {𝓁}
+unsigned-returns-then-rest-eq0 known =
+    let small : known.loop-rest.rest < 128 = omega (known.rest.is, known.if-rest-eq0.is) in
+    let byte : known.byte.result ≡ known.loop-rest.rest = omega (known.byte.is, low7 known.loop-rest.rest, small) in
+    grind (known.push.ensures.value, known.loop-rest.invariant, byte,
+      uleb-small known.loop-rest.rest small, append_assoc)
+
+-- A byte with more to follow: the low seven bits with the flag, then `uleb` of the rest.
+pub unsigned-loop-rest-preserved {𝓁} : unsigned-loop-rest-preserved-goal {𝓁}
+unsigned-loop-rest-preserved known =
+    let big : 128 ≤ known.loop-rest.rest = omega (known.rest.is, known.if-rest-eq0.is) in
+    let byte : known.byte.result ≡ known.loop-rest.rest % 128 = omega (known.byte.is, low7 known.loop-rest.rest) in
+    let low : known.byte.result < 128 = omega byte in
+    grind (known.push-2.ensures.value, known.loop-rest.invariant, byte, known.rest.is,
+      flag128 known.byte.result low, uleb-large known.loop-rest.rest big, append_assoc)
+
+-- ---- `signed`
+
+-- The last byte: the rest is all sign, and the byte's bit 6 agrees with it.
+pub signed-returns-then-is_done {𝓁} : signed-returns-then-is_done-goal {𝓁}
+signed-returns-then-is_done known =
+    let z = known.loop-is_done.rest in
+    let low : known.byte.result ≡ bit_and (modulo z (2 ^ 64)) 127 = grind (known.byte.is, bit_laws) in
+    elim known.after-if-rest-eq0.branch [
+      inl way ↦
+        let stops = sleb-done z known.rest.result (modulo z (2 ^ 64)) known.byte.result refl low known.rest.is
+          (elim way.after-if-rest-eq0-2.branch [
+            inl w ↦ inl (w.if-rest-eq0.is, w.if-byte-eq0.is)
+          | inr w ↦ inr (w.if-rest-eq.is, w.if-byte-ne0.is)
+          ]) in
+        grind (known.push.ensures.value, known.loop-is_done.invariant, stops, append_assoc)
+    | inr way ↦ absurd (cc (way.is_done-is, known.if-is_done.is))
+    ]
+
+-- A byte with more to follow.
+pub signed-loop-is_done-preserved {𝓁} : signed-loop-is_done-preserved-goal {𝓁}
+signed-loop-is_done-preserved known =
+    let z = known.loop-is_done.rest in
+    let low : known.byte.result ≡ bit_and (modulo z (2 ^ 64)) 127 = grind (known.byte.is, bit_laws) in
+    elim known.after-if-rest-eq0.branch [
+      inl way ↦ absurd (cc (way.is_done-is, known.if-is_done.is))
+    | inr way ↦
+        let goes-on = sleb-more z known.rest.result (modulo z (2 ^ 64)) known.byte.result refl low known.rest.is
+          (elim way.not-then-rest-eq0.branch [
+            inl w ↦ inl w.if-rest-eq0.is
+          | inr w ↦ inr (w.if-rest-eq0.is, w.if-byte-eq0.is)
+          ])
+          (elim way.not-then-rest-eq.branch [
+            inl w ↦ inl w.if-rest-eq.is
+          | inr w ↦ inr (w.if-rest-eq.is, w.if-byte-ne0.is)
+          ]) in
+        grind (known.push-2.ensures.value, known.loop-is_done.invariant, goes-on, append_assoc)
+    ]
