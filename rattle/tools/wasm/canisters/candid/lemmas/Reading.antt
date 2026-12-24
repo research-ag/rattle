@@ -46,11 +46,11 @@ starts (x ∷ xs) (b ∷ bs) = provided (eqb b x) (starts xs bs)
 
 -- ---- Each number, type, field, entry and method takes at least a byte
 
-and-some : {A B : Type 0} (o : Option A) (f : A → Option B) (y : B) → and_then o f ≡ Some y → (x : A) × (o ≡ Some x) × (f x ≡ Some y)
+pub and-some : {A B : Type 0} (o : Option A) (f : A → Option B) (y : B) → and_then o f ≡ Some y → (x : A) × (o ≡ Some x) × (f x ≡ Some y)
 and-some None f y h = absurd (cc h)
 and-some (Some x) f y h = (x, refl, h)
 
-if-some : {A : Type 0} (b : Bool) (o : Option A) (y : A) → provided b o ≡ Some y → o ≡ Some y
+pub if-some : {A : Type 0} (b : Bool) (o : Option A) (y : A) → provided b o ≡ Some y → o ≡ Some y
 if-some true o y h = h
 if-some false o y h = absurd (cc h)
 
