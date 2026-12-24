@@ -93,6 +93,8 @@ def tree_term(table, ty, value):
     if kind == "opt":
         return "Tree.Absent" if value is None else f"(Tree.Present {tree_term(table, body, value['opt'])})"
     if kind == "vec":
+        if body == "nat8":
+            return f"(Tree.Blob {listed([int(item['nat8']) for item in value['vec']])})"
         return f"(Tree.Vec {trees_term([tree_term(table, body, item) for item in value['vec']])})"
     if kind == "record":
         values = dict(value["record"])

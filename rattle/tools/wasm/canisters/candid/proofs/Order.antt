@@ -14,7 +14,7 @@ from Rattle.candid.specs use insert, sorted, sorted_onto
 from Rattle.candid.types use Field
 from Rattle.candid.specs.Lemmas.Header use get-some, some-inj, take-get
 from Rattle.candid.specs.Lemmas.Sleb use bool-cases
-from Rattle.candid.crate.proofs.Table use drop-get
+from Rattle.candid.specs.Lemmas.Table use drop-get
 from Rattle.candid.specs.Lemmas.Tables use ltb-lt
 
 length-insert : (x : Field) (l : List Field) → length (insert x l) ≡ suc (length l)

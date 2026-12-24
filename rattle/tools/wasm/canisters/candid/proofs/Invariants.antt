@@ -16,6 +16,8 @@ from Rattle.candid.crate.given use
 from RattleIntegers.Integer use floor_div, modulo, negsuc, pos, ℤ
 from Rattle.candid.specs use follows, lead, utf8, utf8_from
 from native.List use get_or
+from Rattle.candid.specs.Lemmas.Fitting use Filling, Items, Parts
+from Rattle.candid.specs use Known, KnownTypes, Sound
 from Rattle.candid.specs use Increasing, enc, enc_rest, field_at, fits64, le, sleb, uleb
 from Rattle.candid.specs use enc_items, ItemsRead, node_at, Fills, Filled, Written
 from Rattle.candid.types use Value
@@ -23,11 +25,13 @@ from Rattle.candid.specs use Grows, SlotsEmpty, SlotsRead, WellFormed, Distinct,
 from Rattle.candid.specs use args_from, codes_from, counts, entries_from, fields_from, header_parts, header_tail, Ids, magic,
     Readable, laid, rising
 from Prim.Native.Nat use suc
-from Rattle.candid.specs.Message use and_then, before, functions, of_le, read_entries, read_header, read_fields, read_ids, read_items, read_magic, read_methods, read_sleb,
+from Rattle.candid.specs.Message use and_then, before, functions, of_le, read_entries, read_header, Tree, Trees, find_id, fit, read_fields, read_ids, read_items, read_magic, read_methods, read_sleb,
     read_types, read_uleb, read_value
 from RattleGenerated.Prelude use None
 from Rattle.candid.specs.Lemmas.Reading use didl, last_name, low_id, starts
 from Rattle.candid.specs.Lemmas.Numbers use joined, rest_of
+from Rattle.candid.specs.Lemmas.Taking use Left
+from Rattle.candid.specs.Message use HoldsAll, taken
 from Rattle.candid.types use Field, Types, Values, «Type»
 from native.List use get_elem?
 from native.List use drop, take
@@ -70,7 +74,8 @@ impl-Types-find = record {
   -- The search has not gone past a field with the id.
   loop-k = λ now. (now.k ≤ now.count)
     × ((k : ℕ) (f : Field) → k < now.count → Increasing now.self.now now.first now.count
-      → field_at now.self.now now.first k ≡ Ok f → now.id ≡ f.id → now.k ≤ k);
+      → field_at now.self.now now.first k ≡ Ok f → now.id ≡ f.id → now.k ≤ k)
+    × (find_id now.self.now now.first 0 now.count now.id ≡ find_id now.self.now now.first now.k (now.count - now.k) now.id);
   loop-k-measure = λ now. now.count - now.k;
 }
 
@@ -305,17 +310,38 @@ impl-Decoder-arguments = record {
         × (p ++ q ≡ bs) × (cp + c ≡ cost) × (length now.nodes ≡ now.k)
         × (drop now.self.old.at now.self.old.input ≡ q) × (now.self.old.at + length q ≡ length now.self.old.input)
         × (c ≤ now.self.old.budget) × (now.self.old.wire ≡ now.types.now) × (now.self.old.arguments ≡ now.expected.now)
-        × Grows now.args.values.old now.values.old);
+        × Grows now.args.values.old now.values.old)
+    × ((now.self.old.input ≡ now.args.self.old.input) × (now.self.old.wire ≡ now.args.self.old.wire)
+      × (now.self.old.arguments ≡ now.args.self.old.arguments))
+    × (now.args.self.old.at ≤ length now.args.self.old.input → now.self.old.at ≤ length now.self.old.input)
+    -- For any message: the nodes hold the first `k` trees, and what the rest gives is the rest of the whole.
+    × ((fuel : ℕ) → 65 < fuel → WellFormed now.args.self.old.wire → Sound now.types.now
+      → KnownTypes now.types.now now.expected.now
+      → now.args.self.old.at ≤ length now.args.self.old.input
+      → (pre : Trees) × Left (taken fuel now.args.self.old.wire now.types.now now.args.self.old.arguments now.expected.now
+            (drop now.args.self.old.at now.args.self.old.input))
+          fuel now.args.self.old.wire now.types.now (drop now.k now.args.self.old.arguments) (drop now.k now.expected.now) (drop now.self.old.at now.self.old.input) pre
+        × HoldsAll now.values.old now.nodes pre);
   loop-k-measure = λ now. length now.expected - now.k;
   -- Under them every argument is read: there is none to skip, and no byte is left.
-  loop-k-2 = λ now. (vs : Values) (nodes0 bs : List ℕ) (cost : ℕ) → now.args.self.old.wire ≡ now.types.now
+  loop-k-2 = λ now. ((vs : Values) (nodes0 bs : List ℕ) (cost : ℕ) → now.args.self.old.wire ≡ now.types.now
       → now.args.self.old.arguments ≡ now.expected.now → WellFormed now.types.now
       → args_from now.types.now now.expected.now vs nodes0 0 (length now.expected.now) ≡ Some (bs, cost)
       → now.args.self.old.at ≤ length now.args.self.old.input → drop now.args.self.old.at now.args.self.old.input ≡ bs
       → cost ≤ now.args.self.old.budget
       → (now.k ≡ now.total) × (args_from now.types.now now.expected.now now.values.old now.nodes 0 (length now.expected.now) ≡ Some (bs, cost))
         × (length now.nodes ≡ length now.expected.now) × (now.self.old.at ≡ length now.self.old.input)
-        × Grows now.args.values.old now.values.old;
+        × Grows now.args.values.old now.values.old)
+    × ((now.self.old.input ≡ now.args.self.old.input) × (now.self.old.wire ≡ now.args.self.old.wire)
+      × (now.self.old.arguments ≡ now.args.self.old.arguments))
+    × (now.args.self.old.at ≤ length now.args.self.old.input → now.self.old.at ≤ length now.self.old.input)
+    × ((fuel : ℕ) → 65 < fuel → WellFormed now.args.self.old.wire → Sound now.types.now
+      → KnownTypes now.types.now now.expected.now
+      → now.args.self.old.at ≤ length now.args.self.old.input
+      → (pre : Trees) × Left (taken fuel now.args.self.old.wire now.types.now now.args.self.old.arguments now.expected.now
+            (drop now.args.self.old.at now.args.self.old.input))
+          fuel now.args.self.old.wire now.types.now (drop now.k now.args.self.old.arguments) [] (drop now.self.old.at now.self.old.input) pre
+        × HoldsAll now.values.old now.nodes pre);
   loop-k-2-measure = λ now. now.total - now.k;
 }
 
@@ -340,7 +366,17 @@ impl-Decoder-decode = record {
         × (now.self.old.arguments ≡ now.args.self.old.arguments)
         × Grows now.args.values.old now.values.old
         × (length now.items ≡ now.k)
-        × ItemsRead now.args.depth now.args.types.now vs n now.inner now.k now.items now.values.old);
+        × ItemsRead now.args.depth now.args.types.now vs n now.inner now.k now.items now.values.old)
+    × ((now.self.old.input ≡ now.args.self.old.input) × (now.self.old.wire ≡ now.args.self.old.wire)
+      × (now.self.old.arguments ≡ now.args.self.old.arguments))
+    × (now.args.self.old.at ≤ length now.args.self.old.input → now.self.old.at ≤ length now.self.old.input)
+    × Grows now.args.values.old now.values.old
+    × ((r f : ℕ) → 64 < r + now.args.depth → 64 < f + now.args.depth → WellFormed now.args.self.old.wire → Sound now.args.types.now
+      → Known now.args.types.now now.args.want → now.args.self.old.at ≤ length now.args.self.old.input
+      → Items (read_value (suc r) now.args.self.old.wire now.args.wire (drop now.args.self.old.at now.args.self.old.input))
+          (read_value r now.args.self.old.wire now.have) (fit f now.args.self.old.wire now.args.types.now now.have now.inner)
+          (now.count - now.k) (drop now.self.old.at now.self.old.input) now.values.old now.items)
+    × (length now.items ≡ now.k);
   loop-k-measure = λ now. now.count - now.k;
   -- Every slot so far waits for its field.
   loop-k-in-Record = λ now. (now.k ≤ now.count) × (length now.slots ≡ now.k)
@@ -363,7 +399,16 @@ impl-Decoder-decode = record {
         × (now.self.old.arguments ≡ now.args.self.old.arguments)
         × Grows now.args.values.old now.values.old
         × SlotsEmpty now.k now.count now.slots
-        × SlotsRead now.args.depth now.args.types.now vs n now.first now.k now.slots now.values.old);
+        × SlotsRead now.args.depth now.args.types.now vs n now.first now.k now.slots now.values.old)
+    × ((now.self.old.input ≡ now.args.self.old.input) × (now.self.old.wire ≡ now.args.self.old.wire)
+      × (now.self.old.arguments ≡ now.args.self.old.arguments))
+    × (now.args.self.old.at ≤ length now.args.self.old.input → now.self.old.at ≤ length now.self.old.input)
+    × Grows now.args.values.old now.values.old
+    × ((r f : ℕ) → 64 < r + now.args.depth → 64 < f + now.args.depth → WellFormed now.args.self.old.wire → Sound now.args.types.now
+      → Known now.args.types.now now.args.want → now.args.self.old.at ≤ length now.args.self.old.input
+      → Parts (read_value (suc r) now.args.self.old.wire now.args.wire (drop now.args.self.old.at now.args.self.old.input))
+          (read_value r now.args.self.old.wire) (fit f now.args.self.old.wire now.args.types.now) now.args.self.old.wire now.args.types.now now.have_first now.first now.count
+          now.k (now.have_count - now.k) (drop now.self.old.at now.self.old.input) now.values.old now.slots);
   loop-k-in-Record-2-measure = λ now. now.have_count - now.k;
   -- Under `decode`'s hypotheses no field is missing, so the slots and the values stay.
   loop-k-in-Record-3 = λ now. (now.k ≤ now.count)
@@ -373,7 +418,14 @@ impl-Decoder-decode = record {
       → drop now.args.self.old.at now.args.self.old.input ≡ bs ++ rest → cost ≤ now.args.self.old.budget
       → (length now.slots ≡ now.count)
         × Grows now.args.values.old now.values.old
-        × SlotsRead now.args.depth now.args.types.now vs n now.first now.count now.slots now.values.old);
+        × SlotsRead now.args.depth now.args.types.now vs n now.first now.count now.slots now.values.old)
+    × Grows now.args.values.old now.values.old
+    × ((r f : ℕ) → 64 < r + now.args.depth → 64 < f + now.args.depth → WellFormed now.args.self.old.wire → Sound now.args.types.now
+      → Known now.args.types.now now.args.want → now.args.self.old.at ≤ length now.args.self.old.input
+      → (vs : Trees) × ((read_value (suc r) now.args.self.old.wire now.args.wire (drop now.args.self.old.at now.args.self.old.input))
+          ≡ Some (Tree.Record vs, drop now.self.old.at now.self.old.input))
+        × Filling (fit f now.args.self.old.wire now.args.types.now) now.args.self.old.wire now.args.types.now now.have_first now.have_count vs now.first now.count now.k
+          now.values.old now.slots);
   loop-k-in-Record-3-measure = λ now. now.count - now.k;
 }
 
