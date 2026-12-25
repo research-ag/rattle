@@ -1,0 +1,162 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Adding, subtracting and multiplying.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌^◌, ◌≤◌
+from RattleGenerated.Prelude use Bool, List, Some, [], cond, false, true, ℤ, ◌∷◌
+from RattleIntegers.Integer use modulo, ◌*ℤ◌, ◌+ℤ◌, ◌-ℤ◌
+from RattleIntegers.Proofs.Modulo use modulo-add, modulo-mul, modulo-sub
+from Rattle.mir.specs.Meaning use int_ty_of
+from Rattle.mir.types use ty-IntTy as IntTy
+from Rattle.mir_to_wasm_proved.specs.Computes use Leaves, Pushes, sized, stands, typed, word
+from Rattle.mir_to_wasm_proved.specs.Lemmas.Normal use normal, normal-wraps, normalize-runs
+from Rattle.mir_to_wasm_proved.specs.Lemmas.Runs use runs-nil, runs-piece
+from Rattle.mir_to_wasm_proved.specs.Lemmas.Words use to_bits-wrap-narrow
+from Rattle.mir_to_wasm_proved.specs.Lowered use Lit, Sub, applied, applied_narrowed, long, normalize_int
+from Rattle.mir_to_wasm_proved.specs.Machine use Locals, State, Val, add, mul, push, run, sub, w32, w64
+from Rattle.mir_to_wasm_proved.specs.Opcodes use i32_add, i32_mul, i32_sub, i64_add, i64_mul, i64_sub
+from Rattle.wasm_encoder.specs.Instructions use Instruction
+use RattleLanguage.Syntax
+from RattleLanguage.Syntax use i32, i64
+from RattleLanguage.Operators use wrap
+from RattleLanguage.Value use from_bits, to_bits, width
+from RattleSep.Proofs.Operators use fits-wrap
+from native.Bits use two-pow-pos
+from std.Bool use false≢true
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- Both operands and then one instruction, which takes the two values to a third.
+pub applied-leaves : (Keep : Locals → Type 0) (x y : List Instruction) (it : Instruction) (a b c : Val)
+    → Pushes Keep x a
+    → Pushes Keep y b
+    → ((st : State) → run [ it ] (push b (push a st)) ≡ Some (push c st))
+    → Leaves Keep (applied x y it) c
+applied-leaves Keep x y it a b c pushes_a pushes_b computes st keep =
+    (st.locals, keep,
+      runs-piece (Sub x) _ st (push a st) _ (pushes_a st keep)
+        (runs-piece (Sub y) _ (push a st) (push b (push a st)) _ (pushes_b (push a st) keep)
+          (runs-piece (Lit [ it ]) [] (push b (push a st)) (push c st) _ (computes st) (runs-nil (push c st)))))
+
+-- An instruction of two numbers that there is at both widths.
+abbrev pub Twice : Instruction → Instruction → (Syntax.IntTy → ℤ → ℤ → ℤ) → Type 0
+Twice narrow long f =
+    ((a b : ℤ) (st : State) → run [ narrow ] (push (w32 b) (push (w32 a) st)) ≡ Some (push (w32 (f i32 a b)) st))
+      × ((a b : ℤ) (st : State) → run [ long ] (push (w64 b) (push (w64 a) st)) ≡ Some (push (w64 (f i64 a b)) st))
+
+pub adds : Twice i32_add i64_add add
+adds = (λ a b st. refl, λ a b st. refl)
+
+pub subs : Twice i32_sub i64_sub sub
+subs = (λ a b st. refl, λ a b st. refl)
+
+pub muls : Twice i32_mul i64_mul mul
+muls = (λ a b st. refl, λ a b st. refl)
+
+pub picked-leaves : (Keep : Locals → Type 0) (wide : Bool) (x y : List Instruction) (narrow long : Instruction)
+    (f : Syntax.IntTy → ℤ → ℤ → ℤ) (a b : ℤ)
+    → Twice narrow long f
+    → Pushes Keep x (typed wide a)
+    → Pushes Keep y (typed wide b)
+    → Leaves Keep (applied x y (cond wide long narrow)) (typed wide (f (word wide) a b))
+picked-leaves Keep true x y narrow long f a b twice pushes_a pushes_b =
+    applied-leaves Keep x y long (w64 a) (w64 b) (w64 (f i64 a b)) pushes_a pushes_b (twice.1 a b)
+picked-leaves Keep false x y narrow long f a b twice pushes_a pushes_b =
+    applied-leaves Keep x y narrow (w32 a) (w32 b) (w32 (f i32 a b)) pushes_a pushes_b (twice.0 a b)
+
+pub picked-runs : (wide : Bool) (narrow long : Instruction) (f : Syntax.IntTy → ℤ → ℤ → ℤ) (a b : ℤ)
+    → Twice narrow long f
+    → (st : State)
+    → run [ cond wide long narrow ] (push (typed wide b) (push (typed wide a) st))
+      ≡ Some (push (typed wide (f (word wide) a b)) st)
+picked-runs true narrow long f a b twice = twice.1 a b
+picked-runs false narrow long f a b twice = twice.0 a b
+
+-- Both operands, one instruction, and then what makes the result canonical.
+pub narrowed-leaves : (Keep : Locals → Type 0) (it : IntTy) (x y : List Instruction) (instruction : Instruction)
+    (a b : Val) (c : ℤ)
+    → Pushes Keep x a
+    → Pushes Keep y b
+    → ((st : State) → run [ instruction ] (push b (push a st)) ≡ Some (push (typed (long it) c) st))
+    → Leaves Keep (applied_narrowed it x y instruction) (typed (long it) (normal it c))
+narrowed-leaves Keep it x y instruction a b c pushes_a pushes_b computes st keep =
+    (st.locals, keep,
+      runs-piece (Sub x) _ st (push a st) _ (pushes_a st keep)
+        (runs-piece (Sub y) _ (push a st) (push b (push a st)) _ (pushes_b (push a st) keep)
+          (runs-piece (Lit [ instruction ]) _ (push b (push a st)) (push (typed (long it) c) st) _ (computes st)
+            (runs-piece (Sub (normalize_int it)) [] (push (typed (long it) c) st)
+              (push (typed (long it) (normal it c)) st) _ (normalize-runs it c st)
+              (runs-nil (push (typed (long it) (normal it c)) st))))))
+
+-- A type of at most 64 bits is no wider than its WebAssembly type.
+pub within_word : (it : IntTy) → sized it ≡ true → width (int_ty_of it) ≤ width (word (long it))
+within_word IntTy.U8 _ = omega
+within_word IntTy.U16 _ = omega
+within_word IntTy.U32 _ = omega
+within_word IntTy.U64 _ = omega
+within_word IntTy.U128 large = absurd (false≢true large)
+within_word IntTy.I8 _ = omega
+within_word IntTy.I16 _ = omega
+within_word IntTy.I32 _ = omega
+within_word IntTy.I64 _ = omega
+within_word IntTy.I128 large = absurd (false≢true large)
+
+-- The low bits of the result are those of the operands' low bits.
+abbrev pub Congruent : (ℤ → ℤ → ℤ) → Type 0
+Congruent g =
+    (ty : Syntax.IntTy) (a a' b b' : ℤ)
+      → to_bits ty a ≡ to_bits ty a'
+      → to_bits ty b ≡ to_bits ty b'
+      → to_bits ty (g a b) ≡ to_bits ty (g a' b')
+
+pub add-congruent : Congruent (λ a b. a +ℤ b)
+add-congruent ty a a' b b' same_a same_b =
+    let n = 2 ^ width ty in
+    modulo-add n (two-pow-pos (width ty)) a b ∙ ap (λ m. (m + modulo b n) % n) same_a
+      ∙ ap (λ m. (modulo a' n + m) % n) same_b ∙ sym (modulo-add n (two-pow-pos (width ty)) a' b')
+
+pub sub-congruent : Congruent (λ a b. a -ℤ b)
+sub-congruent ty a a' b b' same_a same_b =
+    let n = 2 ^ width ty in
+    modulo-sub n (two-pow-pos (width ty)) a b ∙ ap (λ m. (m + (n - modulo b n)) % n) same_a
+      ∙ ap (λ m. (modulo a' n + (n - m)) % n) same_b ∙ sym (modulo-sub n (two-pow-pos (width ty)) a' b')
+
+pub mul-congruent : Congruent (λ a b. a *ℤ b)
+mul-congruent ty a a' b b' same_a same_b =
+    let n = 2 ^ width ty in
+    modulo-mul n (two-pow-pos (width ty)) a b ∙ ap (λ m. m * modulo b n % n) same_a
+      ∙ ap (λ m. modulo a' n * m % n) same_b ∙ sym (modulo-mul n (two-pow-pos (width ty)) a' b')
+
+-- The values that stand for two numbers, the operator at the width of the values, and then the result made
+-- canonical: that is the value that stands for the operator's result, wrapped at the type.
+pub wrapping-value : (it : IntTy) (g : ℤ → ℤ → ℤ) (a b : ℤ)
+    → Congruent g
+    → sized it ≡ true
+    → normal it (wrap (word (long it)) (g (wrap (word (long it)) a) (wrap (word (long it)) b)))
+      ≡ wrap (word (long it)) (wrap (int_ty_of it) (g a b))
+wrapping-value it g a b congruent small =
+    let ty = int_ty_of it in
+    let big = word (long it) in
+    let within = within_word it small in
+    normal-wraps it (wrap big (g (wrap big a) (wrap big b))) small (fits-wrap big _)
+      ∙ ap (λ m. wrap big (from_bits ty m))
+          (to_bits-wrap-narrow ty big within (g (wrap big a) (wrap big b))
+            ∙ congruent ty (wrap big a) a (wrap big b) b (to_bits-wrap-narrow ty big within a)
+                (to_bits-wrap-narrow ty big within b))
+
+-- Adding, subtracting or multiplying where the result wraps.
+pub wrapping-leaves : (Keep : Locals → Type 0) (it : IntTy) (x y : List Instruction) (narrow long_one : Instruction)
+    (g : ℤ → ℤ → ℤ) (a b : ℤ)
+    → Twice narrow long_one (λ ty m n. wrap ty (g m n))
+    → Congruent g
+    → sized it ≡ true
+    → Pushes Keep x (stands it a)
+    → Pushes Keep y (stands it b)
+    → Leaves Keep (applied_narrowed it x y (cond (long it) long_one narrow)) (stands it (wrap (int_ty_of it) (g a b)))
+wrapping-leaves Keep it x y narrow long_one g a b twice congruent small pushes_a pushes_b =
+    let big = word (long it) in
+    subst (λ v. Leaves Keep (applied_narrowed it x y (cond (long it) long_one narrow)) (typed (long it) v))
+      (wrapping-value it g a b congruent small)
+      (narrowed-leaves Keep it x y (cond (long it) long_one narrow) (stands it a) (stands it b)
+        (wrap big (g (wrap big a) (wrap big b))) pushes_a pushes_b
+        (picked-runs (long it) narrow long_one (λ ty m n. wrap ty (g m n)) (wrap big a) (wrap big b) twice))

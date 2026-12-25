@@ -1,0 +1,47 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- How a sequence runs: one part after another, and so piece by piece.
+
+from RattleGenerated.Prelude use List, None, Option, Some, [], refl, ◌∷◌, ◌≡◌
+from Rattle.mir_to_wasm_proved.specs.Lowered use Lit, Piece, Sub, flat, piece
+from Rattle.mir_to_wasm_proved.specs.Machine use State, after, run, step
+from Rattle.wasm_encoder.specs.Instructions use Instruction
+from std.List use ◌++◌
+
+pub run-append : (a b : List Instruction) (st : State) → run (a ++ b) st ≡ after (run a st) (run b)
+unfolding ◌++◌
+run-append [] b st = refl
+run-append (it ∷ rest) b st = go (step it st) (run-append rest b)
+  where
+    go : (r : Option State)
+        → ((next : State) → run (rest ++ b) next ≡ after (run rest next) (run b))
+        → after r (run (rest ++ b)) ≡ after (after r (run rest)) (run b)
+    go None ih = refl
+    go (Some next) ih = ih next
+
+-- A part that ends in `mid`, and then a part from `mid`.
+pub runs-append : (a b : List Instruction) (st mid : State) (last : Option State)
+    → run a st ≡ Some mid
+    → run b mid ≡ last
+    → run (a ++ b) st ≡ last
+runs-append a b st mid last first second = rw (run-append a b st, first) second
+
+pub runs-nil : (st : State) → run (flat []) st ≡ Some st
+unfolding flat
+runs-nil st = refl
+
+pub runs-piece : (first : Piece) (rest : List Piece) (st mid : State) (last : Option State)
+    → run (piece first) st ≡ Some mid
+    → run (flat rest) mid ≡ last
+    → run (flat (first ∷ rest)) st ≡ last
+unfolding flat
+runs-piece first rest st mid last head tail = runs-append (piece first) (flat rest) st mid last head tail
+
+-- One instruction that ends in `mid`, and then the rest.
+pub runs-cons : (it : Instruction) (rest : List Instruction) (st mid : State) (last : Option State)
+    → run [ it ] st ≡ Some mid
+    → run rest mid ≡ last
+    → run (it ∷ rest) st ≡ last
+unfolding ◌++◌
+runs-cons it rest st mid last first tail = runs-append [ it ] rest st mid last first tail

@@ -2,3 +2,13 @@
 -- SPDX-License-Identifier: Apache-2.0
 
 pub mod Laid
+pub mod Runs
+pub mod Words
+pub mod Normal
+pub mod Arithmetic
+pub mod Compare
+pub mod Bitwise
+pub mod Choice
+pub mod Bools
+pub mod Division
+pub mod Table
