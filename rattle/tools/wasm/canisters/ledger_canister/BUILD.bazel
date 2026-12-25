@@ -1,8 +1,8 @@
 # Copyright 2026 Anthropic PBC
 # SPDX-License-Identifier: Apache-2.0
 
-# The ICRC-1 ledger canister's state (../ledger_core/NOTES.md, S3 and H1), kept in a thread local, and one total
-# function for each method, over the shell's functions and the host's imports.
+# One total function for each method of the ICRC-1 ledger canister (../ledger_core/NOTES.md, S3 and H1), handed the
+# canister's state, over the shell's functions and the host's imports. The entry file keeps the state between calls.
 
 load("//bazel:rules.bzl", "rattle_library")
 
@@ -11,8 +11,6 @@ rattle_library(
     const_eval = True,
     visibility = ["//tools/wasm/canisters:__pkg__"],
     deps = [
-        "//library/access",
-        "//library/os",
         "//library/std",
         "//tools/wasm/canisters/candid",
         "//tools/wasm/canisters/host",
@@ -29,8 +27,6 @@ rattle_library(
     proved = False,
     visibility = ["//tools/wasm/canisters:__pkg__"],
     deps = [
-        "//library/access",
-        "//library/os",
         "//library/std",
         "//tools/wasm/canisters/candid:candid.unproved",
         "//tools/wasm/canisters/host:host.unproved",

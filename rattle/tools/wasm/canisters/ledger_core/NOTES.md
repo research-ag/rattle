@@ -930,7 +930,8 @@ on the release module. No line of `../cases.txt` changed.
 - `../icrc1_ledger.rt`, 115 lines under its comment: that `collected` gives the argument's bytes, that `respond`
   answers with what it was given, and that each export calls its method's function.
 - `../ic0.rt`: the imports, and the five helpers that the file calls.
-- The thread local: no contract says that the state put back is the state taken next time.
+- The thread local: no contract says that the state put back is the state taken next time. (It is said since
+  "The state, handed to the proved functions (after H7)" below.)
 - What the shell's functions compute, but for `transfer_at`: no contract yet, so it is read and tested.
 
 ## The state and the actions (H2)
@@ -2297,7 +2298,9 @@ type `Token`, and `TextRejected`, `DecimalsRejected` and `MetadataRejected` are 
   `Sendable` is an induction over the calls, and nothing has a model of them. `ledger_canister`, which keeps the
   state in a thread local, is proved total, but no contract of it says that the state put is the state taken next
   time; and the entry file `icrc1_ledger.rt`, which calls it, is not proved. (The first half is said now, by
-  the type: "A token's invariant, and the canister's contracts (after H7)" below. The second half stands.)
+  the type: "A token's invariant, and the canister's contracts (after H7)" below. The second half is said
+  since "The state, handed to the proved functions (after H7)" below, where the crate keeps no state; the entry
+  file is still not proved.)
 - **`typed` is of the code, not of the bytes alone.** `ReceivedTyped` is true of every message, but the answer
   needs that what the header leaves is a part of the bytes, and the shell has that only from `Decoder::new`'s
   contract, where the decoder accepted the header. So the clause is for `result ≡ Ok`. (No longer: Candid's
@@ -2727,7 +2730,8 @@ names Candid as a dependency in its `BUILD.bazel`, for the specs.
   `library/os/src/thread_local.rt`). Saying it needs that model in the library, which is not the ledger's file
   and means building the compiler anew; and under it, that a canister's memory at the start of a call is its
   memory at the end of the last one, which is the platform's and the backend's to say. So a function here that
-  didn't put the state back would break no contract (T21 below).
+  didn't put the state back would break no contract (T21 below). (The functions are handed the state since
+  "The state, handed to the proved functions (after H7)" below, and their contracts name it.)
 - **Which token.** `Held` says "some token with the invariant". So `NameReplied` and `SymbolReplied` say the
   same in effect: a receiver of a text gets a text that is UTF-8, as a token with any such name exists. The
   clauses say what shape a reply has and that the argument was a Candid message; whose name it is they don't.
@@ -2909,7 +2913,8 @@ no twin in this crate.
 ### What the contracts don't say (after H7, the minting account)
 
 - **The state between calls** stands, as at the invariant. `as_it_came` is of the token that the shell is
-  handed. That this is the token that `install` made, with the transfers since, no contract says.
+  handed. That this is the token that `install` made, with the transfers since, no contract says. (The next
+  section says it.)
 - **The install argument's account, in one statement.** `Made`, `Kept` and `as_it_came` are three clauses. No
   lemma here chains them from an install's argument over its mints and the transfers since to a reply. (For the
   name, the symbol and the decimals H7's second part had such lemmas, by hand, and they went with the invariant.)
@@ -2986,3 +2991,246 @@ On the ledger branch's tip `529d7ae55` with the change: `bazel build //tools/was
 `bazel test //tools/wasm/...`: 329 pass, none run anew. `tests/check.sh`: 397 ok. `canisters/check.sh`: 4098
 ok, none failed. DFINITY's suite: 8/8 on the release module. The same five were run on `529d7ae55` before the
 change, with the same counts.
+
+## The state, handed to the proved functions (after H7)
+
+Since the invariant, the first point of "What the contracts don't say" was the state between calls: no contract
+said that the state that one call left is the state that the next one finds. The library's thread local has no
+model, and giving it one is a change of the library, which stays as it is. So the proved crate has no global
+any more. Each of `ledger_canister`'s eleven functions is handed the state as a parameter, and the unproved
+entry file keeps it between calls. A contract now names the state before a call and the state after it, and the
+specs put the calls of a canister's life one after the other.
+
+Done on the minting account's step merged with the ledger branch's tip `e99a80116`. No file under
+`rattle/compiler` or `rattle/library` changed.
+
+### The functions
+
+The state is an `Option<Token>`: `None` until an install has made a token.
+
+```
+pub fn install(state: &mut Option<Token>, argument: Vec<u8>) -> Result<(), &'static [u8]>
+pub fn icrc1_name(state: &Option<Token>, argument: Vec<u8>) -> Answer        // and the other eight queries
+pub fn icrc1_transfer(state: &mut Option<Token>, argument: Vec<u8>) -> Answer
+```
+
+A query gets the state by `&`: that it leaves the state is the type's to say, and its clauses speak of
+`state.now`. An install and a transfer get it by `&mut`, and their clauses speak of `state.old` and `state.new`.
+A query's body is `let Some(token) = state else { return Answer::Reject(NOT_READY); };` and the shell's function
+on `token`. The transfer reads the host's message first, as before, and lends the shell the token inside the
+state. Nothing is taken out and put back, so the `Box` around the token is gone, and so are the crate's
+dependencies on `access` and `os`.
+
+The eleven functions have 33 clauses, in the words of `ledger_canister/specs/Lib.antt`:
+
+| Function | `Reply bytes` | `Reject text` | `Trap text` |
+|---|---|---|---|
+| the seven queries of a token without arguments | `Replied`: the argument is a Candid message without arguments, and a receiver of the reply's type gets the shell's tree of the token that the state holds | `Rejected`: the state holds no token and `text` is `not_ready`; or it holds one, and the shell's `Unaccepted` | never |
+| `icrc1_supported_standards` | the same with the standards' tree, which is no token's; it is still given only where the state holds a token | `Rejected` | never |
+| `icrc1_balance_of` | `BalanceReplied`: the shell's `BalanceReply` of the token that the state holds | `BalanceRefused`: no token and `not_ready`; or a token, and the shell's `BalanceRejected` | never |
+| `icrc1_transfer` | `TransferReplied`: the state held a token and holds a token now, both with the invariant, and the shell's `Answered` from the first to the second, for some caller of at most 29 bytes and some time | `TransferRefused`: the state is as it was; and it holds no token and `text` is `not_ready`, or it holds one, and the shell's `TransferRejected` for some such caller | only with the text `caller_too_long`, and the state is as it was |
+
+The transfer has a fourth clause, `Stepped`, of every answer: the state is as it was, or the transfer replied.
+And `install`: `Ok` only where the state now holds the token that the argument makes (`Installed`, the shell's
+`Made`), and `Err text` with the shell's `NotMade` for the argument and the state as it was.
+
+```
+Held state P = (token : Token) × (state ≡ Some token) × Whole token × P token
+Refused state text reason = ((state ≡ None) × (text ≡ not_ready)) ⊎ Held state (λ token. reason)
+```
+
+`Held` had no state before, and said "some token with the invariant". Now it is of the token that the function
+was handed. `Refused` says which text a reject has for a state without a token: `not_ready`. Every other reject
+is of a token that the state holds. That a query of a state without a token is a reject at all is by reading the
+clauses, and no lemma states it: a reply is of a token that the state holds, and a query never traps.
+
+The default tactic proves 30 of the 33. The three of the transfer's last return have answers
+(`ledger_canister/proofs/Lib.antt`). `replied` and `rejected` name the host's message and the two tokens.
+`stepped` goes by the three cases of the shell's answer, which is never a trap. The token after a transfer has
+the invariant without a lemma now: the shell was lent the token inside the state, and the prover knows the
+invariant of what such a borrow gives back (the fact `ranges-returned-state-field-0`). Through the `Box` it gave
+nothing of the token after the call, and the proof rebuilt the invariant from `Kept` and the rules; that part
+of the proof went.
+
+### The entry file
+
+`../icrc1_ledger.rt` keeps the state:
+
+```
+static STATE: State<Option<Token>> = State::new(None);
+
+fn query(method: impl FnOnce(&Option<Token>, Vec<u8>) -> Answer) {
+    let argument = collected();
+    respond(STATE.with(|state| method(state, argument)));
+}
+```
+
+and `update`, the same with `&mut`. `canister_init` calls `install` inside `STATE.with` and traps on an `Err`.
+Each query's export is `query(ledger_canister::icrc1_X)`, and the transfer's is
+`update(ledger_canister::icrc1_transfer)`. `ic0::State<T>` is the `RefCell` in a static that the other canisters
+here use (`../ic0.rt`); its `with` hands out a `&mut T`, which is what the proved functions take. The two
+helpers are generic over the method's function. A parameter that is a function pointer was tried first: the
+backend refuses the call through it ("unsupported MIR: an indirect call").
+
+So the stored state is the plain static `STATE` of the crate `icrc1_ledger`, of the type
+`ic0::State<Option<ledger_shell::Token>>`: no thread local and no `Box`. Before, it was the thread local `STATE`
+of `ledger_canister` (`ledger_canister::STATE::SLOT`), of the type `Option<Box<Token>>`. The two upgrade hooks
+are as they were.
+
+### A canister's life
+
+```
+Stepped old new argument =
+    (new ≡ old) ⊎ ((fuel : ℕ) × (bytes : List ℕ) × TransferReplied old new fuel argument bytes)
+
+Lived first [] last = last ≡ first
+Lived first (argument ∷ rest) last = (next : Option Token) × Stepped first next argument × Lived next rest last
+```
+
+`Lived first arguments last` says that from the state `first` the calls of a life left the state `last`, each
+call handed the state that the one before left. Only the transfers are in the list, by their arguments: a query
+leaves the state by its type, and an install that fails by its clause. `Stepped` is the transfer's fourth
+clause.
+
+`ledger_canister/proofs/Life.antt` proves, from the words of the contracts:
+
+- `life`: if an install of the bytes `argument` succeeded and left the state `first` (`Installed`), and
+  `Lived first arguments last`, then the bytes are received as an install argument `arg`, and `last` holds a
+  token with the invariant that is `Named arg`: its name, symbol, decimals, fee, and its minting account's owner
+  and subaccount are the argument's. Every start of a life is a life, so this is of every state of a life.
+- `name-for-good`, `symbol-for-good`, `decimals-for-good`, `fee-for-good`: after any life, what `icrc1_name`,
+  `icrc1_symbol`, `icrc1_decimals` and `icrc1_fee` reply is received as the field that the install's argument
+  named. Each puts three contracts together: the install's, the transfer's and the query's.
+- `held-of`: a clause of the token that a state holds is of any token that the state is known to hold. With it,
+  a query's clause on the state that a transfer left is of the token `after` of `TransferReplied`.
+- Under these: `made-named` (the token that an install makes is named as its argument, as the mints leave the
+  rules and all of the token but its core), `stepped-named`, `lived-named`, and `handled-rules`, which moved
+  here from `proofs/Lib.antt`.
+
+### What this rests on
+
+Not proved, and written in the head comments of `../icrc1_ledger.rt` and of `ledger_canister/src/lib.rt`:
+
+- **The entry file hands each call the state that the call before left.** It is unproved. `STATE` is named in
+  three places, `canister_init`, `query` and `update`, and each hands it to one function of `ledger_canister`.
+- **The Internet Computer keeps a canister's memory from one message to the next, and undoes what a message
+  that traps did to it.** So a trap leaves the state that the call before left, wherever it happens. A query's
+  changes aren't kept either; a query here makes none.
+- **`canister_init` runs once in a life.** `install` on a state that holds a token would replace the token.
+  Nothing in the crate forbids that, and `Lived` has no install after the first.
+- **The backend.** That the static is memory that the module reads back as it wrote it is the backend's to keep,
+  as for all code that it compiles.
+
+No proof refuses a mistake in the entry file (E1 below).
+
+### What the contracts don't say (after H7, the state)
+
+- **The caller and the time** of a transfer are still "some caller of at most 29 bytes and some time": nothing
+  models the host.
+- **A trap's cause**, as before.
+- **The text alone.** For a state without a token a reject has the text `not_ready`. That a reject with those
+  bytes is of a state without a token is not said: no clause says that none of the shell's rejects has them.
+- **Balances and the supply over a life.** Each step of a life has the shell's `Answered`, and in it the core's
+  `Transferred`. No lemma here adds them up over a life.
+- **The minting account for good.** `Named` has the token's two fields of the minting account as the
+  argument's, and the invariant has their key in the rules. No lemma like `name-for-good` was written for
+  `icrc1_minting_account`: the canister's `MinterReplied` is of the rules' key, and the step from the key to the
+  account is `account-of-key`, for a subaccount of zeros or none.
+- **Upgrades.** Nothing here speaks of one. Both hooks trap, as before.
+- The entry file `icrc1_ledger.rt` is not proved, and H7's other points stand.
+
+### The proofs bite (after H7, the state)
+
+Seventeen mistakes were planted in the proved crate, one at a time, each run through the crate's trial, and the
+tree put back with `git checkout`. All seventeen are refused.
+
+| # | Mistake | Refused at |
+|---|---|---|
+| P1 | code: a transfer empties the state after the shell has answered | the transfer's three answers: the state after the call does not hold the token after it |
+| P2 | code: a transfer runs on a fresh ledger and leaves the state as it was | the answers of `replied` and `rejected`; and `rejected` at the plant's own return |
+| P3 | code: an install that succeeds does not store the token | `install`, `made` |
+| P4 | code: an install that fails empties the state | `install`, `refused` |
+| P5 | code: a transfer that is rejected empties the state | the transfer's three answers |
+| P6 | code: a transfer whose caller is too long empties the state before it traps | `icrc1_transfer`: `trapped` and `stepped` at that return |
+| P7 | code: `icrc1_supported_standards` answers whatever the state | `replied` and `rejected` |
+| P8 | code: a query takes the token out of the state | the compiler: "this place can't be borrowed as mutable" |
+| P9 | code: `icrc1_name` says "the ledger is not initialized" of a state that holds a token | `icrc1_name`, `rejected` |
+| P10 | code: `icrc1_name` gives a reject of the argument where the state holds no token | `icrc1_name`, `rejected` at that return |
+| P11 | proof: the transfer's reply names the two tokens the other way round | the answer of `replied` |
+| P12 | proof: after a reply the state is said to hold the token from before | `stepped-named` |
+| P13 | proof: a step of a life is skipped | `lived-named` |
+| P14 | specs: the same ledger later has the same core | `minted-same` and `answered-same`: `handled-rules` gives the rules, not the core |
+| P15 | specs: a transfer always leaves the state as it was | the answer of `stepped`, and `stepped-named` |
+| P16 | specs: a life without calls ends in any state | `lived-named` |
+| P17 | contract: a rejected transfer is said to leave the state without a token | the answer of `rejected` |
+
+P1 and P8 are T21 of the invariant's step, which no contract refused then: a function that loses the state. A
+query can't even be written that way now. P2 is "which token": the shell's clauses held of the fresh ledger, and
+the clause here asks for the token that the state held. P3 to P6 are what the clauses on `state.new` add. For
+P1, P2, P5, P11 and P17 what is refused is the hand answer, which no longer fits; that no other answer exists is
+by reading (the state after the call is not what the clause says of it).
+
+P2 was also planted on the shape before, on `c07c67977` with the state in the thread local: the transfer takes
+the token, runs the shell's transfer on a fresh token in a `Box`, and puts the old one back. With the two hand
+answers reading the fresh token's facts (`deref_mut-fresh` for `deref_mut-token`, two names), the trial passes,
+and so does a build of the crate with its proofs. So that shape accepted it, as it accepted T21.
+
+One more was planted in the entry file. E1: `query` hands every query a state without a token, not `STATE`.
+`bazel build //tools/wasm/canisters/...` passes, as nothing there is proved. DFINITY's suite ran none of its 8
+tests on that module: it stops with "No standard is supported by the given ledger", and exits with 0.
+`canisters/check.sh` was not run on it.
+
+### Numbers (after H7, the state)
+
+| File | Lines added | Lines removed |
+|---|---|---|
+| `ledger_canister/src/lib.rt` | 94 | 118 |
+| `ledger_canister/specs/Lib.antt` | 100 | 56 |
+| `ledger_canister/proofs/Lib.antt` | 43 | 35 |
+| `ledger_canister/proofs/Life.antt` (new) | 167 | 0 |
+| `ledger_canister/BUILD.bazel` | 2 | 6 |
+| `../icrc1_ledger.rt` | 44 | 17 |
+
+One clause more (33), three answers by hand where there were two, and seventeen lemmas in `Life.antt`, of which
+`handled-rules` was there before. No `requires`, no axiom, no unproved module.
+
+The module, in bytes:
+
+| | default path | plain path | release (`wasm-opt -O3`) |
+|---|---|---|---|
+| Before | 439,713 | 447,278 | 176,664 |
+| Now | 438,127 | 452,687 | 176,115 |
+
+The release module is 549 bytes smaller. The plain path's is 5,409 bytes larger: by reading, not measured apart,
+the two generic helpers are compiled once for each method there.
+
+Instructions per transfer, release, PocketIC 15.0.0, measured as in "Numbers (H1)" with the same cases:
+
+| | 5 accounts | 10,000 accounts |
+|---|---|---|
+| Before | 255,649 / 257,212 / 257,724 / 257,724 / 257,212 | 263,288 / 261,959 / 262,645 / 262,645 / 261,959 |
+| Now | 253,864 / 255,427 / 255,939 / 255,939 / 255,427 | 261,503 / 260,174 / 260,860 / 260,860 / 260,174 |
+
+| created_at_time, 5 accounts | 3 recorded: new / duplicate |
+|---|---|
+| Before | 298,662 / 286,528 |
+| Now | 296,877 / 284,759 |
+
+1,785 fewer per transfer, and 1,769 for the duplicate: 0.7 percent. The before row is the "After the merge" row
+of H2's numbers, measured again. What the `Box` cost and what the thread local cost were not measured apart. A
+cell without the `RefCell`'s count of borrows would save a check and two writes more for each call; it was not
+tried, as it needs an `unsafe` line in the entry file.
+
+### The modules changed (after H7, the state)
+
+Code changed, so the ledger's modules are not the bytes of the steps before. The modules over the crates built
+without proofs (`icrc1_ledger.unproved_core`) are the same bytes as the ledger's on both paths, compared with
+`cmp`.
+
+### The checks (after H7, the state)
+
+On the change (the minting account's step merged with `e99a80116`, then this): `bazel build
+//tools/wasm/canisters/...` passes. `bazel test //tools/wasm/...`: 343 pass, none run anew. `tests/check.sh`: 397
+ok, none failed. `canisters/check.sh`: 4533 ok, none failed. DFINITY's suite: 8/8 on the release module. Before
+the change, on that merge: the same counts, with 63 of the 343 run anew, and the modules of the steps before.
+`vectors-spec.sh` was not run.
