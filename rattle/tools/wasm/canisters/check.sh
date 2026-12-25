@@ -10,9 +10,11 @@
 # have it. Two runs of each command give the built bytes, the dumps start as they should, and the replies of the two
 # paths are the same. The runner fails each case of wrong-cases.txt that is wrong, with the output of
 # wrong-expected.txt. The kept modules, which `canister --kept` builds, are in each build too, and each has the parts
-# of a kept module. Run it from `rattle/`, with `POCKET_IC_BIN` naming the PocketIC server. It runs outside Bazel's
-# sandbox, so that it finds wasm-tools, wasm-opt, Cargo and the server. The runner's build output goes to
-# `CARGO_TARGET_DIR`, which is outside the repository: `~/.cache/rattle-wasm-runner` if it isn't set.
+# of a kept module. Last, the cases are played across wasm-opt on each path: every upgrade is to the module after
+# wasm-opt where the installed one is without it, and to the one without it where the installed one is after it.
+# Run it from `rattle/`, with `POCKET_IC_BIN` naming the PocketIC server. It runs outside Bazel's sandbox, so that it
+# finds wasm-tools, wasm-opt, Cargo and the server. The runner's build output goes to `CARGO_TARGET_DIR`, which is
+# outside the repository: `~/.cache/rattle-wasm-runner` if it isn't set.
 
 set -uo pipefail
 
@@ -854,5 +856,70 @@ else
   echo "FAILED same replies (release, plain): $(head -n 4 "$scratch/diff" | tr '\n' '|')"
   failed=1
 fi
+
+# Across wasm-opt (upgrades 8). What a kept module finds in the memory does not go by the build of the module that
+# left it: a module after wasm-opt takes the memory of one without it, of the same version or of another, and the
+# other way round. In each of the four runs above the two modules of an upgrade are of one build. Here a folder has
+# every module twice, NAME__raw without wasm-opt and NAME__opt after it, and the cases are played with every upgrade
+# to the kind that the canister does not run; every install is of one kind, raw in the first run and opt in the
+# second. A `status` case asks for the kind that is installed: the hash that the system gives then says which of the
+# two files the upgrade took.
+# crossed RAW OPT PATH: the cases on the modules of the folders RAW and OPT, once with RAW's installed and once with
+# OPT's. A line for each of the two, and before it the runner's line for each case that failed.
+crossed() {
+  local raw=$1 opt=$2 path=$3 name first mark status taken passed
+  rm -rf "$scratch/crossed"
+  mkdir "$scratch/crossed"
+  for name in "${handwritten[@]}" "${canisters[@]}" "${kept[@]}"; do
+    if cmp -s "$raw/$name.wasm" "$opt/$name.wasm"; then
+      echo "FAILED crossed ($name, $path): wasm-opt left the module's bytes as they were, so its upgrades cross nothing"
+      failed=1
+    fi
+    cp "$raw/$name.wasm" "$scratch/crossed/${name}__raw.wasm" 2> /dev/null
+    cp "$opt/$name.wasm" "$scratch/crossed/${name}__opt.wasm" 2> /dev/null
+  done
+  for first in raw opt; do
+    mark="$path, first $([ $first = raw ] && echo "without wasm-opt" || echo "after wasm-opt")"
+    awk -v first=$first -v count="$scratch/crossed-count" '
+      $1 == "install" {
+        kind[$2] = first
+        sub(/^install[ \t]+[^ \t]+[ \t]+[^ \t]+/, "&__" first)
+      }
+      $1 == "upgrade" {
+        from = kind[$2]
+        to = from == "raw" ? "opt" : "raw"
+        keep = 0
+        refused = 0
+        for (i = 5; i <= NF && !refused; i++) {
+          if ($i == "refused") refused = 1
+          else if ($i == "keep") keep = 1
+        }
+        if (!refused) {
+          kind[$2] = to
+          if (keep && to != from) taken++
+        }
+        sub(/^upgrade[ \t]+[^ \t]+[ \t]+[^ \t]+/, "&__" to)
+      }
+      $1 == "status" && $3 == "module" {
+        sub(/^status[ \t]+[^ \t]+[ \t]+module[ \t]+[^ \t]+/, "&__" kind[$2])
+      }
+      { print }
+      END { print taken + 0 > count }
+    ' "$here/cases.txt" > "$scratch/crossed-cases"
+    "$CARGO_TARGET_DIR/release/runner" "$scratch/crossed-cases" "$scratch/crossed" > "$scratch/crossed-out"
+    status=$?
+    taken=$(cat "$scratch/crossed-count")
+    passed=$(grep -c '^ok ' "$scratch/crossed-out")
+    if [ $status = 0 ] && ! grep -qv '^ok ' "$scratch/crossed-out" && [ "$taken" -gt 0 ]; then
+      echo "ok crossed ($mark): $passed cases, $taken upgrades with keep to the other kind"
+    else
+      grep -v '^ok ' "$scratch/crossed-out" | sed "s/\$/ (crossed, $mark)/"
+      echo "FAILED crossed ($mark): $passed cases passed; $taken upgrades with keep are to the other kind"
+      failed=1
+    fi
+  done
+}
+crossed "$scratch/default" "$scratch/release" "default path"
+crossed "$scratch/plain" "$scratch/plain-opt" "plain path"
 
 exit $failed
