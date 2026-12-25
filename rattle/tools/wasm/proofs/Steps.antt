@@ -10,13 +10,15 @@ from RattleGenerated.Prelude use ThisTarget
 mod Steps ⦃this_target : ThisTarget⦄ where
 
 from Prim.Native.Nat use ℕ, ◌<◌, ◌^◌
-from RattleDenotation.Expressions use Locals as LocalValues, update
+from RattleDenotation.Context use Context, gives, has_type
+from RattleDenotation.Denotation use normally, run_statement
+from RattleDenotation.Expressions use Locals as LocalValues, gives_in, update
 from RattleDescriptions.Calls use ThisCall
 from RattleGenerated.Prelude use
     Bool, List, Ok, Result, Some, false, pos, true, ℤ, ⊤, ◌++◌, ◌∷◌, ◌≡◌
 from RattleOwnership.Formula.Forms use Trivial
 from RattleOwnership.References use MutValue
-from Rattle.mir.specs.Meaning use binary_op_of, int_ty_of, ty_of, unary_op_of
+from Rattle.mir.specs.Meaning use binary_op_of, int_ty_of, rvalue_of, ty_of, unary_op_of
 from Rattle.mir.types use
     body-Statement as Statement, operator-BinaryOp as BinaryOp, operator-Mode as Mode, operator-UnaryOp as UnaryOp,
     rvalue-Operand as Operand, rvalue-Rvalue as Rvalue, ty-IntTy as IntTy, ty-Ty as Ty
@@ -33,6 +35,7 @@ from Rattle.mir_to_wasm_proved.specs.Computes use
 from Rattle.mir_to_wasm_proved.specs.Lemmas.Assigns use
     assigns-bool-binary, assigns-bool-operand, assigns-bool-unary, assigns-copy, assigns-int-binary,
     assigns-int-operand, assigns-int-unary, assigns-shift, example-assignment
+from Rattle.mir_to_wasm_proved.specs.Lemmas.Meant use locals-binary-ends
 from Rattle.mir_to_wasm_proved.specs.Lemmas.Steps use
     amount-class, binary-bool-computed, binary-constants-computed, binary-copies-computed, binary-int-computed,
     binary-typed-bool, binary-typed-computed, binary-typed-shift, bool-constant-supplied, constant-supplied,
@@ -44,9 +47,10 @@ from Rattle.mir_to_wasm_proved.specs.Machine use Locals, State, Val, run, truth,
 from Rattle.mir_to_wasm_proved.types use lower-Lowering as Lowering, types-Class as Class
 from Rattle.std.contracts use string-String-Value as String
 from Rattle.wasm_encoder.specs.Instructions use Instruction
-from RattleLanguage.Operators use binary_value, constant_value, unary_value
+from RattleLanguage.Operators use binary_mode, binary_value, constant_value, unary_value
 use RattleLanguage.Syntax
 from RattleLanguage.Value use Value, bool, fits, from_bits, int, width
+from RattleTrees.Tree use pure
 from native.List use get_elem?
 from std.Path use refl
 
@@ -642,6 +646,52 @@ statement-assigns-shift trivial call self target index op ty a b result expected
     assigns-shift self.old self.new values target index distinct has op ty a b it found m n value
       (ensures returned expected has_class not_memory) is_amount is_int is_found small small_found reads_a fits_m
       reads_b gives
+
+-- `target = first op second` on two MIR locals, in both accounts. `run_statement` is what the statement means in
+-- the language, where `context` has the declarations and `types` the types of the locals, and `rvalue_of` is the
+-- compiler's own mapping of an rvalue of MIR to the language's syntax. Where the locals have two numbers of an
+-- integer type of at most 64 bits, the first has the operator's type, the operator gives `value` as a value with
+-- all its bits, and `value` has the type of `target`: the language says that the statement ends normally with
+-- `value` as the value of `target`, and the call appended a list which, from WebAssembly locals that hold the
+-- values before, ends with locals that hold the values that the language says. `has_type` is taken, not shown.
+pub statement-assigns-locals-both {𝓁} : (trivial : Trivial {𝓁}) (call : ThisCall) (self : MutValue Lowering)
+    (target index first second : ℕ) (op : BinaryOp) (ty : Ty) (result : Result ⊤ String) (expected : Class)
+    (values : LocalValues) (it : IntTy) (m n : ℤ) (value : Value) (context : Context) (types : List Syntax.Ty)
+    (target_ty : Syntax.Ty)
+    (ensures :
+      statement-ensures trivial call self
+        (Statement.Assign target (Rvalue.Binary op ty (Operand.Copy first) (Operand.Copy second))) result)
+    (returned : result ≡ Ok tt) (has_class : get_elem? self.old.types target ≡ Some (Ok expected))
+    (not_memory : is_memory expected ≡ false)
+    → get_elem? self.old.locals target ≡ Some (Some index)
+    → Distinct self.old.locals
+    → (ensures returned expected has_class not_memory).3.0 ≡ Class.Int it
+    → takes_amount op ≡ false
+    → sized it ≡ true
+    → covered op it ≡ true
+    → values first ≡ Some (int (int_ty_of it) m)
+    → fits (int_ty_of it) m ≡ true
+    → values second ≡ Some (int (int_ty_of it) n)
+    → fits (int_ty_of it) n ≡ true
+    → binary_value (binary_op_of op) (int (int_ty_of it) m) (int (int_ty_of it) n) ≡ Some value
+    → has_type context (int (int_ty_of it) m) (ty_of ty) ≡ true
+    → gives_in (binary_mode (binary_op_of op)) value ≡ gives value
+    → get_elem? types target ≡ Some target_ty
+    → has_type context value target_ty ≡ true
+    → (run_statement context types
+          (Syntax.assign target
+            (rvalue_of (Rvalue.Binary op ty (Operand.Copy first) (Operand.Copy second))))
+          values
+        ≡ pure (normally (update values target value)))
+      × Updated values target value self.old self.new
+statement-assigns-locals-both trivial call self target index first second op ty result expected values it m n
+    value context types target_ty ensures returned has_class not_memory has distinct is_int no_amount small
+    is_covered reads_a fits_m reads_b fits_n gives_value typed plain has_ty result_typed =
+    (locals-binary-ends context types values target first second op ty (int (int_ty_of it) m)
+        (int (int_ty_of it) n) value target_ty reads_a typed reads_b gives_value plain has_ty result_typed,
+      assigns-int-binary self.old self.new values target index distinct has op ty (Operand.Copy first)
+        (Operand.Copy second) it m n value (ensures returned expected has_class not_memory) is_int no_amount small
+        is_covered reads_a fits_m reads_b fits_n gives_value)
 
 -- Every call of `Lowering::statement` for the assignment of the wrapping sum of the MIR locals 0 and 1 to the MIR
 -- local 2: where it returns, the class of the operands' type was found to be the one of `U8`, and the locals 0 and
