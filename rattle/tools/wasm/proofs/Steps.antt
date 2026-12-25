@@ -29,8 +29,8 @@ from Rattle.mir_to_wasm_proved.crate.contracts use
 from Rattle.mir_to_wasm_proved.specs.Computes use Computed, Pushes, Supplied, sized, stand, stands
 from Rattle.mir_to_wasm_proved.specs.Lemmas.Steps use
     binary-bool-computed, binary-constants-computed, binary-copies-computed, binary-int-computed,
-    binary-typed-computed, bool-constant-supplied, constant-supplied, copy-supplied, example-wrapping-sum,
-    unary-bool-computed, unary-constant-computed, unary-copy-computed, unary-int-computed
+    binary-typed-bool, binary-typed-computed, bool-constant-supplied, constant-supplied, copy-supplied,
+    example-wrapping-sum, unary-bool-computed, unary-constant-computed, unary-copy-computed, unary-int-computed
 from Rattle.mir_to_wasm_proved.specs.Lemmas.Table use covered, covered_unary
 from Rattle.mir_to_wasm_proved.specs.Lowered use operand_code, takes_amount
 from Rattle.mir_to_wasm_proved.specs.Machine use Locals, State, Val, run, truth, w32
@@ -302,6 +302,22 @@ binary-typed-int-computed Keep trivial call self op ty it a b result out m n ens
     small is_covered fits_m fits_n pushes_m pushes_n =
     binary-typed-computed Keep self.old self.new op it a b out m n (ensures out returned) is_int no_amount small
       is_covered fits_m fits_n pushes_m pushes_n
+
+-- The same if that class is the one of the booleans.
+pub binary-typed-bool-computed {𝓁} : (Keep : Locals → Type 0) (trivial : Trivial {𝓁}) (call : ThisCall)
+    (self : MutValue Lowering) (op : BinaryOp) (ty : Ty) (a b : Operand) (result : Result Class String)
+    (out : Class) (p q : Bool)
+    (ensures : binary-ensures trivial call self op ty a b result)
+    (returned : result ≡ Ok out)
+    → (ensures out returned).0 ≡ Class.Bool
+    → takes_amount op ≡ false
+    → Pushes Keep (operand_code self.old.locals a Class.Bool) (w32 (truth p))
+    → Pushes Keep (operand_code self.old.locals b Class.Bool) (w32 (truth q))
+    → Computed Keep self.old self.new (binary_value (binary_op_of op) (bool p) (bool q))
+binary-typed-bool-computed Keep trivial call self op ty a b result out p q ensures returned is_bool no_amount
+    pushes_p pushes_q =
+    binary-typed-bool Keep self.old self.new op a b out p q (ensures out returned) is_bool no_amount pushes_p
+      pushes_q
 
 -- ---- An example
 
