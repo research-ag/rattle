@@ -1072,8 +1072,9 @@ Assigned old new _ = ⊤
 -- ---- The table of the locals
 
 -- `Lowering::locals` has the WebAssembly local of each MIR local that has one, and `Lowering::types` the class of
--- each, or the error of its type. `lower` builds both before it makes the `Lowering`, and nothing writes them
--- afterwards.
+-- each, or the error of its type. `lower` builds both before it makes the `Lowering`. `Tabled` below is the
+-- invariant of the type `Lowering`, a ghost field of the struct: the compiler makes it a goal where a `Lowering`
+-- is made and after a method writes or lends a field, and a fact wherever a `Lowering` is used.
 
 -- No two MIR locals have the same WebAssembly local.
 abbrev pub Distinct : List (Option ℕ) → Type 0

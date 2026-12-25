@@ -18,8 +18,10 @@ abbrev pub all_plain : List ℕ → Bool
 all_plain [] = true
 all_plain (opcode ∷ rest) = plain opcode && all_plain rest
 
--- What holds of the table of the locals of every `Lowering`. A loop of a method keeps only what its invariant
--- says, so each loop that appends to the code says that the lowering is still one with such a table.
+-- What holds of the table of the locals of every `Lowering`. A loop keeps only what its invariant says. In the
+-- eight loops of methods below, and in one of `lower`, the prover asks that the lowering at the loop's head is
+-- still one with such a table, so their invariants say it. Which loops those are, the trial told: without the
+-- line it names an open goal `invariant_of-self`.
 abbrev pub tabled : Lowering → Type 0
 tabled lowering = Tabled lowering.types lowering.locals lowering.fp
 
@@ -41,12 +43,13 @@ lower-impl-Lowering-c-t-a-reverse_rounds = record {
         × tabled now.self.old;
 }
 
--- The arms of a `Switch`, the keys of an arm, and the ends of the blocks that were opened.
+-- The arms of a `Switch` and the keys of an arm. The last loop, which ends the blocks that were opened, needs
+-- no invariant.
 abbrev pub lower-impl-Lowering-c-t-a-switch {𝓁} : lower-impl-Lowering-c-t-a-switch-given {𝓁, _}
 lower-impl-Lowering-c-t-a-switch = record {
   loop-keys = λ now. tabled now.self.old;
   loop-key = λ now. tabled now.self.old;
-  loop-self = λ now. tabled now.self.old;
+  loop-self = λ now. ⊤;
 }
 
 -- The addends of `WideningMul`, at each of the three widths.
