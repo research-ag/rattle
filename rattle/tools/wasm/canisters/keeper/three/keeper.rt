@@ -1,8 +1,9 @@
 // Copyright 2026 Anthropic PBC
 // SPDX-License-Identifier: Apache-2.0
 
-//! `keeper`, version three: version two (`../two`) with one more static, `EXTRA`. Its module doesn't fit the memory
-//! of the other two versions, and an upgrade from either to it is refused.
+//! `keeper`, version three: version two (`../two`) with one more static, `EXTRA`. An upgrade from the other
+//! versions to it gives `EXTRA` room and its first value. An upgrade from it to a version without `EXTRA` is
+//! refused, unless that module drops `EXTRA` by its name.
 //!
 //! Arguments and replies are raw bytes, and a number is a `u64`, low byte first.
 

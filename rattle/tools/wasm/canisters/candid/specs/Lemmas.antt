@@ -24,3 +24,10 @@ pub mod Shapes
 pub mod Table
 pub mod Sound
 pub mod Taking
+pub mod Building
+pub mod Fuel
+pub mod Back
+pub mod Typed
+pub mod Sent
+pub mod Rest
+pub mod Received

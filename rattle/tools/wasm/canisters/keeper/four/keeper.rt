@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! `keeper`, version four: version two (`../two`) with another first value of one static, `UPGRADES`, which starts
-//! at 100. The statics are the same and at the same places, but a memory of the other versions doesn't hold what this
-//! module would have written, and an upgrade from them to it is refused.
+//! at 100. Its type holds a cell, so the program writes it: in an upgrade, the memory's value stays, and the first
+//! value counts only where the memory is new.
 //!
 //! Arguments and replies are raw bytes, and a number is a `u64`, low byte first.
 

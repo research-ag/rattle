@@ -521,7 +521,8 @@ model in Candid's repository:
 - `reserved`, a missing option and `null` are three trees, where the model has one value, since the decoder gives three
   different nodes.
 - Reading and fitting have fuel, a number of levels, where the model has relations. `received-more`
-  (`proofs/Message.antt`) proves that a message which gives trees gives the same ones with more fuel.
+  (`lemmas/Fuel.antt`) proves that a message which gives trees gives the same ones with more fuel, and `received-same`
+  that any two fuels which are enough give the same trees, so a caller can name one tree for all of them.
 - At an option without an end, `type T = opt T`, a `nat` fits at no fuel (`endless-undefined`). The decoder refuses
   it by its depth limit.
 - The types that the crate can't express, `func`, `service` and later ones, can be sent but not expected.
@@ -740,6 +741,78 @@ Refused too, but at a name or a case that moved, so they say less: an empty list
 empty blob as a list; an empty list as a blob at any type. In the specification: an expected blob that stays a list; a blob at `vec nat16`; a blob without its bytes; a
 blob held by a text. A change of a comment passes, in both.
 
+## A value built, and the tree it holds
+
+`lemmas/Building.antt`, for a canister's proof that its reply is a message of a certain value. The builders' contracts say
+which node they add; these lemmas go from there to `Holds`, without a look into `Values`.
+
+- **A builder's node holds its tree.** One lemma for each builder: `null-made`, `boolean-made`, `nat-made`, `int-made`,
+  `text-made`, `blob-made`, `principal-made`, `none-made`, `some-made`, `variant-made`, `list-made` and `record-made`. Each
+  takes the builder's `ensures` as it is (`Made`, `MadeBytes` or `MadeItems`) and, where the value has parts, that these are
+  held. What was there before stays: `made-grows`, `bytes-grows` and `items-grows`, with `holds-grows` of
+  `lemmas/Holding.antt`. These three find the node, its value and what it adds from the `ensures` that they are given.
+- **`Fills` for names that are written out.** `names-fill` gives it from a test, `names`: the fields' ids rise, no name comes
+  twice, each is a field's, and each field has one. The nodes have to be below 2^64 - 1, which the builders ensure.
+- **`record_named` in one step.** `named-built` takes the names, the nodes, the trees that these hold, and the clause that
+  `record_named` ensures. It gives the node, and that it holds the trees in the order of the fields (`in_places`). For a
+  table that is written out, both computations are `refl`.
+
+`proofs/Building.antt` has examples. A crate of its own, not kept, had a function that builds a text, a number and a record
+of the two with `record_named`, and its proof was these lemmas alone. Refused there: the two nodes swapped in the code; a
+name that is no field's; a field left out; another number claimed; the trees in the order of the names.
+
+The ledger's shell has tried them on its replies, not kept in this branch: they fit as they are, `Writers.antt` goes from
+454 lines to 78, and the `refl`s of `named-built` compute over its table of 23 entries and 41 fields without a visible cost.
+
+No code changed. `variant-made` takes the case's index as it is: that the index is the right one for a name is
+`position`'s contract.
+
+## A value that has its type is sent, and read back
+
+`lemmas/Sent.antt`, for a canister's proof that its reply arrives: `encode` doesn't refuse it, and the caller gets the value.
+
+- **`Typed`** (`lemmas/Typed.antt`) says that a tree has a type of a table, at most so many levels deep. For a type and a
+  tree that are written out it computes to the facts about the leaves: a text is UTF-8, a principal has at most 29 bytes, a
+  number of a fixed size is in its range. **`Small`** says that every `nat` and `int` in it fits 64 bits. They are two, as a
+  message can hold a larger `nat`, which has its type all the same, and `encode` and the decoder stop at 64 bits.
+- **`enc-sent`** takes a node that holds a tree with both, and a table that is `WellFormed`: the ids of each record and
+  variant rise. Then `enc` has bytes for the node, and with any fuel from its depth on `read_value` reads a tree from them,
+  whatever follows them, which `fit` gives back as the tree that the node holds.
+- **Rising ids are needed.** A receiver looks a field up by its id. With one id twice it gets the first field for both:
+  `example-twice` in `proofs/Sent.antt`.
+- **What the encoder writes is read back** by the specification (`lemmas/Back.antt`): `uleb`, `sleb`, the fixed sizes, and
+  a length with its bytes. The proofs of the decoder's loops have this for the code, not for the specification.
+
+`enc` counts what reading costs too. That this is within the decoder's limits isn't part of `enc-sent`: `encode` checks it,
+and refuses a message that is over them. The header isn't either: `enc-sent` is about one argument's bytes. No type
+has a float's value here, as no node holds one.
+
+`proofs/Sent.antt` has examples. A crate of its own, not kept, built a record of a text and a number, and proved with
+`enc-sent` that it is sent and read back. Refused there: a text that isn't known to be UTF-8; a `nat8` below 2^9; another
+number received; one level of depth for a record, which takes two; ids that aren't known to rise.
+
+## What a receiver gets has its type
+
+`lemmas/Received.antt`, for a canister that keeps what it was sent and sends it back later: it has the facts that
+`enc-sent` needs.
+
+- **`taken-typed`**: if `taken` gives trees from the arguments' bytes, each is `Typed` as the type expected in its place,
+  one level deeper than the fuel. It asks that every byte is below 256, `Bytes`, which `grind` proves of a slice of `u8`,
+  and nothing of either table. It says nothing of `Small`: a `nat` can be larger than 64 bits in a message, though
+  the decoder refuses those.
+- **`received-typed`**: the same of a whole message, from `received`, with nothing known of its header.
+- **One level deeper**, as a missing field is `null` or absent without a value to read, also where the fuel is at its end.
+- **Taking a tree apart**: `record-tree`, `field-tree`, `fields-end`, `text-tree`, `principal-tree` and `nat8-tree` go from
+  `Typed` at a tree that is a variable to the form that it has. `tree-typed` gives one field's tree and its type, without
+  the fields before it.
+- `lemmas/Rest.antt`: what a reader of the specification leaves unread is still bytes, for each reader, also those of the
+  header (`header-bytes`).
+
+`proofs/Received.antt` takes a record of a `nat8` and a text apart. The same in a crate of its own, not kept, proved it of a
+function's `&[u8]`. Refused there: a `nat8` below 2^7; bytes that can be 256; a `nat16` expected, claimed below 2^8; a table
+whose record has one field, claimed to give two. The same with `received` and `received-typed`, and refused: a `nat8` below
+2^7; bytes that can be 256; another table in the message than the one claimed of.
+
 ## Checks
 
 No contract or proof changes a module: at each step the ledger's module over `candid.unproved` was the same bytes, on
@@ -753,8 +826,8 @@ refuses 136 messages that Candid reads: with a float where one is expected (116)
 bits, or more bytes than those need (19); and one that reaches the depth limit before it fails to fit an `opt`. Before
 the types below were read it refused 188 more.
 
-On this branch, with `wasm-backend` at 8956df5a4 merged and each stage's wall time: `bazel test //tools/wasm/...` 311 pass
-(9 s, most of them cached); then at the same time `tests/check.sh` 397 ok (34 s) and `canisters/check.sh` 2179 ok (96 s).
+On this branch, with `wasm-backend` at 4c6b8b97d and each stage's wall time: `bazel test //tools/wasm/...` 323 pass
+(13 s, most of them cached); then at the same time `tests/check.sh` 397 ok (24 s) and `canisters/check.sh` 3040 ok (191 s).
 
 The demo's modules before `wasm-opt`, by the changes of the code:
 
@@ -768,9 +841,7 @@ The demo's modules before `wasm-opt`, by the changes of the code:
 
 ## For `BACKEND.md`
 
-It has what this crate's first readers and `vectors-spec.sh` need. New on this branch:
-
-- The whole decoder is proved against the specification of a message, not only its first readers: values (F5, F6), and
-  `Decoder::new` and `arguments` for a whole message (F7). A caller has to show that its own type table is `Sound`; the
-  crate has the lemmas for that. When an error is one of a limit is not covered.
-- No canister's proof in `wasm-backend` uses this yet.
+It has what the decoder's proof needs, the lemmas for a caller that builds a value (`lemmas/Building.antt`), and
+`lemmas/Fuel.antt`, by which the specification gives one tree for every fuel that is enough,
+`lemmas/Sent.antt`, by which a value that has its type is sent and read back, and `lemmas/Received.antt`, by which what a
+receiver gets has its type. No code changed, and no canister in `wasm-backend` uses them yet.

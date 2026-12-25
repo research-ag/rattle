@@ -1,0 +1,55 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! `rooms`, version one: a canister whose kept statics take most of the kept area (step 3 of the upgrades that
+//! keep state, `NOTES-upgrades-step-3.md`). Its module is built with `--kept`. In a new memory `A_BIG`, `B_MID` and
+//! `C_BIG` follow each other. Versions two and three (`../two`, `../three`) drop the two large ones and add one
+//! static: version three's fits the room that `A_BIG` leaves, and version two's fits neither room, though it fits
+//! a new memory.
+
+use ic0::State;
+
+static A_BIG: State<[u8; 900000]> = State::new([0; 900000]);
+static B_MID: State<[u8; 64]> = State::new([0; 64]);
+static C_BIG: State<[u8; 900000]> = State::new([0; 900000]);
+
+/// Writes each static: `A_BIG` starts with 4096 bytes of 255, the byte at `k` of `B_MID` is `k + 1`, and the last
+/// byte of `C_BIG` is 204.
+#[unsafe(export_name = "canister_update_fill")]
+pub extern "C" fn fill() {
+    A_BIG.with(|a| {
+        let mut k = 0;
+        while k < 4096 {
+            a[k] = 255;
+            k += 1;
+        }
+    });
+    B_MID.with(|b| {
+        let mut k = 0;
+        while k < 64 {
+            b[k] = k as u8 + 1;
+            k += 1;
+        }
+    });
+    C_BIG.with(|c| c[899999] = 204);
+    ic0::reply(&[]);
+}
+
+/// `B_MID`.
+#[unsafe(export_name = "canister_query_b")]
+pub extern "C" fn b() {
+    B_MID.with(|b| ic0::reply(&b[..]));
+}
+
+/// A byte of `A_BIG` from each end of what `fill` wrote, the byte after it, and the last byte of `C_BIG`.
+#[unsafe(export_name = "canister_query_ends")]
+pub extern "C" fn ends() {
+    let (first, last, after) = A_BIG.with(|a| (a[0], a[4095], a[4096]));
+    let end = C_BIG.with(|c| c[899999]);
+    ic0::reply(&[first, last, after, end]);
+}
+
+#[unsafe(export_name = "canister_query_version")]
+pub extern "C" fn version() {
+    ic0::reply(b"one");
+}

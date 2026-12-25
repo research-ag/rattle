@@ -77,6 +77,9 @@ pub struct Instances<'u> {
     /// By number: whether the instance is one of the page runtime's, which its two functions reach through calls
     /// and function pointers, the two included (`BRIEF-step-7.md` section 4.1).
     pub runtime: Vec<bool>,
+    /// By number: whether the kept runtime's four functions reach the instance, the four included, if they are
+    /// among the roots.
+    pub kept_runtime: Vec<bool>,
 }
 
 impl<'u> Instances<'u> {
@@ -121,6 +124,47 @@ pub fn page_function(intrinsic: Intrinsic<'_>) -> Option<&'static str> {
 /// The id of a function of the page runtime.
 pub fn runtime_id(function: &str) -> ItemId {
     ItemId::root(RUNTIME).child(function)
+}
+
+/// The crate of the kept runtime, `tools/wasm/runtime/kept.rt` (`NOTES-upgrades-step-3.md`).
+pub const KEPT_RUNTIME: &str = "wasm_kept";
+
+/// The kept runtime's four functions that the start function of a kept module calls, in the order of their numbers,
+/// which follow the entry points': each with the number of its parameters, all addresses or counts. None has a
+/// result.
+pub const KEPT_FUNCTIONS: [(&str, usize); 4] = [("begin", 2), ("find", 3), ("sweep", 3), ("add", 4)];
+
+/// The id of a function of the kept runtime.
+pub fn kept_id(function: &str) -> ItemId {
+    ItemId::root(KEPT_RUNTIME).child(function)
+}
+
+/// The ids of the kept runtime's four functions, as roots for the optimizer, or the error that the runtime is not
+/// among the units.
+pub fn kept_roots(functions: &Functions<'_>) -> Result<Vec<ItemId>, String> {
+    let mut roots = Vec::new();
+    for (name, _) in KEPT_FUNCTIONS {
+        let id = kept_id(name);
+        if !functions.contains_key(&id) {
+            return Err(String::from("error: a kept module without the kept runtime among the MIR files"));
+        }
+        roots.push(id);
+    }
+    Ok(roots)
+}
+
+/// The kept runtime's four functions, as roots of the walk after the entry points: before the optimizer the error
+/// of `kept_roots`, and after it the error that it dropped one.
+pub fn kept_functions<'u>(functions: &Functions<'u>, optimized: bool) -> Result<Vec<&'u Named<PackedFunction>>, String> {
+    let mut found = Vec::new();
+    for (name, _) in KEPT_FUNCTIONS {
+        match functions.get(&kept_id(name)).copied() {
+            Some(it) => found.push(it),
+            None if optimized => return Err(format!("error: the optimizer dropped the kept runtime's {name}")),
+            None => return Err(String::from("error: a kept module without the kept runtime among the MIR files")),
+        }
+    }
+    Ok(found)
 }
 
 /// The page runtime's two functions that are among the units, as roots for the optimizer (section 4.3).
@@ -233,6 +277,7 @@ pub fn walk<'u>(
         too_many: false,
         table: Vec::new(),
         runtime: Vec::new(),
+        kept_runtime: Vec::new(),
     };
     // By number: the instances that each one calls or names by a function pointer, for the marking at the end.
     let mut edges: Vec<Vec<u32>> = Vec::new();
@@ -339,17 +384,29 @@ pub fn walk<'u>(
         }
         edges.push(out);
     }
-    found.runtime = runtime_instances(&found, &edges);
+    let mut pages = Vec::new();
+    for name in ["map_pages", "unmap_pages"] {
+        pages.push(runtime_id(name));
+    }
+    found.runtime = reached_from(&found, &edges, &pages);
+    // The kept runtime's functions are instances only as roots.
+    let mut kept = Vec::new();
+    for root in roots {
+        if KEPT_FUNCTIONS.iter().any(|it| kept_id(it.0) == root.id()) {
+            kept.push(root.id());
+        }
+    }
+    found.kept_runtime = reached_from(&found, &edges, &kept);
     found
 }
 
-/// By number: the instances that the page runtime's two functions reach through calls and function pointers, the
-/// two included.
-fn runtime_instances(found: &Instances<'_>, edges: &[Vec<u32>]) -> Vec<bool> {
+/// By number: the instances that the functions of these ids, without generic arguments, reach through calls and
+/// function pointers, those included. For the page runtime's two functions, those are its instances.
+fn reached_from(found: &Instances<'_>, edges: &[Vec<u32>], ids: &[ItemId]) -> Vec<bool> {
     let mut marked = vec![false; found.order.len()];
     let mut work = Vec::new();
-    for name in ["map_pages", "unmap_pages"] {
-        let key = Key { id: runtime_id(name), arguments: Vec::new() };
+    for id in ids {
+        let key = Key { id: *id, arguments: Vec::new() };
         if let Some(&number) = found.numbers.get(&key) {
             work.push(number);
         }

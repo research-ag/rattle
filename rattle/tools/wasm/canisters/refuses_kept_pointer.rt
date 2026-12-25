@@ -1,0 +1,15 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! A crate that `canister --kept` refuses (step 3 of the upgrades that keep state): the static `NAME` is kept, and
+//! starts with the address of a text. The text is the module's, and has another address in another module, while
+//! the static's bytes stay.
+
+use ic0::State;
+
+static NAME: State<&'static [u8]> = State::new(b"a name");
+
+#[unsafe(export_name = "canister_query_name")]
+pub extern "C" fn name() {
+    NAME.with(|name| ic0::reply(*name));
+}
