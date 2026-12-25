@@ -1,0 +1,95 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! `locals`, version one: a canister with two thread locals, of which a kept module keeps one (step 4 of the
+//! upgrades that keep state, `NOTES-upgrades-step-4.md`). Its module is built with `--kept`. `KEPT_TICKS` is
+//! `persist::Kept`: the memory has it by its name, and it is zeros in a new memory only. `TICKS` is not: it is in
+//! the module area, after the statics that aren't kept, and it is zeros again after every upgrade. The static
+//! `SEVEN` is not kept either, and starts as 7 after every upgrade: its type is a `Kept` of this crate's own.
+//! `PAIR` is kept, and its cells are the elements of an array. Version two (`../two`) differs in one text of the
+//! same length and in the numbers that `PAIR` starts with, so each static and thread local has the address there
+//! that it has here.
+//!
+//! Replies are raw bytes, and a number is a `u64`, low byte first.
+
+use core::cell::UnsafeCell;
+use core::sync::atomic::{AtomicU64, Ordering};
+use persist::Persist;
+
+#[derive(Drop)]
+struct Counter(UnsafeCell<u64>);
+
+unsafe impl Sync for Counter {}
+
+// A number, and no pointer.
+unsafe impl Persist for Counter {}
+
+impl Counter {
+    fn get(&self) -> u64 {
+        unsafe { *self.0.get() }
+    }
+
+    fn count(&self) -> u64 {
+        unsafe {
+            let cell = self.0.get();
+            *cell += 1;
+            *cell
+        }
+    }
+}
+
+/// A type of this crate with the last name of `persist::Kept`. The tool knows the mark by its whole name, so a
+/// static of this type is not kept.
+struct Kept(AtomicU64);
+
+#[thread_local]
+static KEPT_TICKS: persist::Kept<Counter>;
+
+#[thread_local]
+static TICKS: Counter;
+
+static SEVEN: Kept = Kept(AtomicU64::new(7));
+
+/// Kept, and its cells are the elements of an array: the tool reaches a part of a value through the elements of an
+/// array that has any. So the memory's numbers stay, whatever a module starts them with.
+static PAIR: persist::Kept<[AtomicU64; 2]> = persist::Kept::new([AtomicU64::new(1), AtomicU64::new(2)]);
+
+fn reply_numbers(kept: u64, plain: u64, seven: u64) {
+    let mut all = [0u8; 24];
+    all[..8].copy_from_slice(&ic0::le_bytes(kept));
+    all[8..16].copy_from_slice(&ic0::le_bytes(plain));
+    all[16..].copy_from_slice(&ic0::le_bytes(seven));
+    ic0::reply(&all);
+}
+
+/// Adds one to each of the three, and replies them: `KEPT_TICKS`, `TICKS`, `SEVEN`. It adds one to the second number
+/// of `PAIR` too.
+#[unsafe(export_name = "canister_update_tick")]
+pub extern "C" fn tick() {
+    let pair: &[AtomicU64; 2] = &PAIR;
+    pair[1].fetch_add(1, Ordering::SeqCst);
+    let (kept, plain) = unsafe { (KEPT_TICKS.count(), TICKS.count()) };
+    reply_numbers(kept, plain, SEVEN.0.fetch_add(1, Ordering::SeqCst) + 1);
+}
+
+/// The three as they are.
+#[unsafe(export_name = "canister_query_ticks")]
+pub extern "C" fn ticks() {
+    let (kept, plain) = unsafe { (KEPT_TICKS.get(), TICKS.get()) };
+    reply_numbers(kept, plain, SEVEN.0.load(Ordering::SeqCst));
+}
+
+/// The two numbers of `PAIR`.
+#[unsafe(export_name = "canister_query_pair")]
+pub extern "C" fn pair() {
+    let pair: &[AtomicU64; 2] = &PAIR;
+    let mut both = [0u8; 16];
+    both[..8].copy_from_slice(&ic0::le_bytes(pair[0].load(Ordering::SeqCst)));
+    both[8..].copy_from_slice(&ic0::le_bytes(pair[1].load(Ordering::SeqCst)));
+    ic0::reply(&both);
+}
+
+#[unsafe(export_name = "canister_query_version")]
+pub extern "C" fn version() {
+    ic0::reply(b"one");
+}

@@ -1,0 +1,35 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! A crate that `canister --kept` refuses (step 4 of the upgrades that keep state): the type of the thread local
+//! `PAIR` is an array of `Kept`, and not `Kept`. Without `--kept` the tool builds it.
+
+use core::cell::UnsafeCell;
+use persist::{Kept, Persist};
+
+#[derive(Drop)]
+struct Counter(UnsafeCell<u64>);
+
+unsafe impl Sync for Counter {}
+
+// A number, and no pointer.
+unsafe impl Persist for Counter {}
+
+impl Counter {
+    fn count(&self) -> u64 {
+        unsafe {
+            let cell = self.0.get();
+            *cell += 1;
+            *cell
+        }
+    }
+}
+
+#[thread_local]
+static PAIR: [Kept<Counter>; 2];
+
+#[unsafe(export_name = "canister_update_inc")]
+pub extern "C" fn inc() {
+    let count = unsafe { PAIR[ic0::argument_size() & 1].count() };
+    ic0::reply(&ic0::le_bytes(count));
+}

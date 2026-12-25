@@ -461,24 +461,27 @@ status kh module kept
 query kh get - reply 0000000000000000
 query kh hooks - reply 000100
 
-# The kept modules, which the tool builds with `--kept` (steps 2 and 3 of the upgrades): counter_kept, hello_kept and
-# journal_heap_kept are counter, hello and journal_heap built that way, and keeper_one to keeper_seven, keeper_idle and
-# keeper_drops are versions of one crate, as rooms_one to rooms_three, rooms_half and rooms_strict are of another. An
-# upgrade to a kept module with `keep` finds the memory of the module before: each kept static is found by its name,
-# the heap is as it was, and only the constants are the new module's.
+# The kept modules, which the tool builds with `--kept` (steps 2 to 4 of the upgrades): counter_kept, hello_kept and
+# journal_heap_kept are counter, hello and journal_heap built that way, and keeper_one to keeper_eight, keeper_idle,
+# keeper_drops and keeper_eight_drops are versions of one crate, as rooms_one to rooms_three, rooms_half and
+# rooms_strict are of another, and locals_one and locals_two of a third. An upgrade to a kept module with `keep`
+# finds the memory of the module before. A static that is `Kept` is found by its name, and the heap is as it was.
+# The constants and every other static of the canister are the new module's.
 install kc counter_kept 0a00000000000000
 update kc inc - reply 0b00000000000000
 # The same module again. It has the section, so the system wants the word.
 upgrade kc counter_kept - refused Missing upgrade option
 upgrade kc counter_kept - keep
 status kc module counter_kept
-query kc get - reply 0b00000000000000
-update kc inc - reply 0c00000000000000
+# counter's static is not `Kept`. The module keeps the memory and nothing of the canister's in it: the count is 0,
+# its first value, and neither the 11 of the memory nor the 10 of canister_init, which an upgrade doesn't run.
+query kc get - reply 0000000000000000
+update kc inc - reply 0100000000000000
 # replace gives the module a new memory. The tool's guard, which is the module's canister_post_upgrade, refuses
 # that, and the canister stays as it was. counter has no canister_post_upgrade of its own.
 upgrade kc counter_kept - replace refused kept: an upgrade to this module has to keep the memory of a kept module
 status kc module counter_kept
-query kc get - reply 0c00000000000000
+query kc get - reply 0100000000000000
 # To a module without the section: the system refuses keep, and replace leaves the state behind, by that word.
 upgrade kc counter - keep refused Invalid upgrade option
 upgrade kc counter - replace
@@ -488,27 +491,33 @@ query kc get - reply 0000000000000000
 upgrade kc counter_kept - refused kept: an upgrade to this module has to keep the memory of a kept module
 upgrade kc counter_kept - keep refused kept: an upgrade to this module has to keep the memory of a kept module
 query kc get - reply 0000000000000000
-# A canister with a heap: the log on the heap, the heap's own statics and thread locals and the page runtime's pool
-# are all kept, so the heap goes on where it was, and grows.
+# A canister with a heap whose log is not `Kept`: the new module starts with an empty log. The heap's own statics and
+# thread locals and the page runtime's pool are the library's, and kept without a word, so the heap goes on where it
+# was, and grows. The bytes that the log had on it stay there, and nothing owns them.
 install kj journal_heap_kept -
 update kj fill 0a00000000000000 reply 0a00000000000000
 query kj sum - reply 2d00000000000000
 upgrade kj journal_heap_kept - keep
-query kj sum - reply 2d00000000000000
-update kj fill a086010000000000 reply aa86010000000000
+query kj len - reply 0000000000000000
+query kj sum - reply 0000000000000000
+update kj fill a086010000000000 reply a086010000000000
 upgrade kj journal_heap_kept - keep
-query kj len - reply aa86010000000000
-update kj clear - reply 0000000000000000
+query kj len - reply 0000000000000000
 update kj fill 0a00000000000000 reply 0a00000000000000
 query kj sum - reply 2d00000000000000
-# Another canister's kept module doesn't have this memory's statics: the start function names the first that the
-# module neither has nor drops, and traps. The library's statics are not named: they stay for a module that has them.
-upgrade kj counter_kept - keep refused kept: the memory has a static that this module neither has nor drops: journal_heap::LOG
-upgrade kj keeper_one - keep refused kept: the memory has a static that this module neither has nor drops: journal_heap::LOG
+update kj clear - reply 0000000000000000
+# Nothing in this memory is the canister's own, and the library's statics stay for a module that has them. So
+# another canister's kept module takes the memory, and this one takes it back.
+upgrade kj counter_kept - keep
+status kj module counter_kept
+query kj get - reply 0000000000000000
+upgrade kj journal_heap_kept - keep
+update kj fill 0a00000000000000 reply 0a00000000000000
+query kj sum - reply 2d00000000000000
 upgrade kj journal_heap - keep refused Invalid upgrade option
 query kj sum - reply 2d00000000000000
 # keeper: a counter that canister_init sets to 10, a count of the runs of its own canister_post_upgrade, which the
-# guard calls, and a log on the heap whose byte at position p is p % 251.
+# guard calls, and a log on the heap whose byte at position p is p % 251. The three statics are `Kept`.
 install ke keeper_one -
 query ke version - reply 6f6e65
 query ke motto - reply 6b65657073
@@ -520,6 +529,11 @@ upgrade ke keeper_one - keep
 query ke get - reply 0b00000000000000
 query ke len - reply 2003000000000000
 query ke upgrades - reply 0100000000000000
+# Another canister's kept module doesn't have this memory's statics: the start function names the first that the
+# module neither has nor drops, and traps. The library's statics are not named.
+upgrade ke counter_kept - keep refused kept: the memory has a static that this module neither has nor drops: keeper::COUNT
+upgrade ke journal_heap_kept - keep refused kept: the memory has a static that this module neither has nor drops: keeper::COUNT
+status ke module keeper_one
 # Version two has the same statics, other code and longer constants, and its code reaches the statics in another
 # order: the state is kept, the texts are the new module's, `inc` adds two, and the new method `total` reads the log
 # that version one wrote.
@@ -653,6 +667,101 @@ query k7 mark - reply 1100000000000000
 upgrade k7 keeper_six - keep refused kept: a static of the memory starts with another value in this module: keeper::MARK
 upgrade k7 keeper_seven - keep
 query k7 mark - reply 1100000000000000
+# What is not `Kept` (step 4). Besides its three kept statics, keeper has `CALLS`, which starts as 500 in version one
+# and as 700 in version two, and `DRAFT`, a second list of bytes on the heap. `call` adds one to `CALLS`, `draft`
+# appends bytes to `DRAFT`, and `draft_at` replies the address of the draft's bytes.
+install kt keeper_one -
+update kt inc - reply 0b00000000000000
+update kt fill 2003000000000000 reply 2003000000000000
+update kt call - reply f501000000000000
+update kt call - reply f601000000000000
+update kt draft 0010000000000000 reply 0010000000000000
+query kt drafted - reply 0010000000000000
+query kt draft_at - reply 0000680000000000
+# The same module again, so every static has the address that it had. The kept ones have their values. The other two
+# are as the module starts them, and not as the memory had them.
+upgrade kt keeper_one - keep
+query kt get - reply 0b00000000000000
+query kt len - reply 2003000000000000
+query kt upgrades - reply 0100000000000000
+query kt calls - reply f401000000000000
+query kt drafted - reply 0000000000000000
+# The draft's 4096 bytes are still on the heap, at 6,815,744, and nothing owns them. The heap's statics are the
+# library's, and kept: a new draft of that length gets the 4096 bytes after them, and the log is as it was, and grows.
+update kt draft 0010000000000000 reply 0010000000000000
+query kt draft_at - reply 0010680000000000
+query kt first - reply 000102030405060708090a0b0c0d0e0f
+update kt fill 2003000000000000 reply 4006000000000000
+query kt drafted - reply 0010000000000000
+update kt call - reply f501000000000000
+# Version two starts `CALLS` at 700. Its `total` reads the log.
+upgrade kt keeper_two - keep
+query kt calls - reply bc02000000000000
+query kt drafted - reply 0000000000000000
+query kt get - reply 0b00000000000000
+query kt total - reply 6df0020000000000
+update kt call - reply bd02000000000000
+# Version two has a canister_pre_upgrade, which empties the draft before an upgrade from it. The heap has the memory
+# back, so the draft of the module after it, of version two or of version one, gets the same memory.
+update kt draft 0010000000000000 reply 0010000000000000
+query kt draft_at - reply 0020680000000000
+upgrade kt keeper_two - keep
+query kt drafted - reply 0000000000000000
+update kt draft 0010000000000000 reply 0010000000000000
+query kt draft_at - reply 0020680000000000
+upgrade kt keeper_one - keep
+query kt calls - reply f401000000000000
+update kt draft 0010000000000000 reply 0010000000000000
+query kt draft_at - reply 0020680000000000
+# In version eight `COUNT` is not `Kept`, and starts as 40. The memory's `keeper::COUNT` is state that would be lost
+# without a word: refused, with the static's name. keeper_eight_drops is version eight with that word,
+# `--drop keeper::COUNT`. Its `COUNT` is 40 after every upgrade.
+upgrade kt keeper_eight - keep refused kept: the memory has a static that this module neither has nor drops: keeper::COUNT
+status kt module keeper_one
+upgrade kt keeper_eight_drops - keep
+query kt version - reply 6569676874
+query kt get - reply 2800000000000000
+update kt inc - reply 2900000000000000
+query kt len - reply 4006000000000000
+upgrade kt keeper_eight_drops - keep
+query kt get - reply 2800000000000000
+update kt inc - reply 2900000000000000
+# The memory has no `keeper::COUNT` left, so the module without the word takes it now.
+upgrade kt keeper_eight - keep
+query kt get - reply 2800000000000000
+update kt inc - reply 2900000000000000
+# Version one keeps `COUNT`, and the memory has none: it gets room in the kept area and its first value, 0, and
+# not the 41 that the module area had. From then on it is kept.
+upgrade kt keeper_one - keep
+query kt get - reply 0000000000000000
+update kt inc - reply 0100000000000000
+upgrade kt keeper_one - keep
+query kt get - reply 0100000000000000
+query kt len - reply 4006000000000000
+# locals: a thread local that is `Kept`, one that is not, and a static that is not and starts as 7. `tick` adds one to
+# each and replies the three, and `ticks` replies them as they are. `PAIR` is a kept static of two numbers that start
+# as 1 and 2: `tick` adds one to the second, and `pair` replies both.
+install kl locals_one -
+query kl ticks - reply 000000000000000000000000000000000700000000000000
+query kl pair - reply 01000000000000000200000000000000
+update kl tick - reply 010000000000000001000000000000000800000000000000
+update kl tick - reply 020000000000000002000000000000000900000000000000
+update kl tick - reply 030000000000000003000000000000000a00000000000000
+query kl pair - reply 01000000000000000500000000000000
+# Version two has each of the three at the address that it has in version one. The kept thread local has its value.
+# The other one is zeros again and the static is 7 again: the start function wrote both. Version two starts the pair
+# as 5 and 6. Its cells are the elements of an array, which the tool takes for cells: the upgrade is taken, and the
+# numbers are the memory's.
+upgrade kl locals_two - keep
+query kl version - reply 74776f
+query kl ticks - reply 030000000000000000000000000000000700000000000000
+query kl pair - reply 01000000000000000500000000000000
+update kl tick - reply 040000000000000001000000000000000800000000000000
+query kl pair - reply 01000000000000000600000000000000
+upgrade kl locals_one - keep
+query kl version - reply 6f6e65
+query kl ticks - reply 040000000000000000000000000000000700000000000000
+query kl pair - reply 01000000000000000600000000000000
 # rooms: three statics that take most of the kept area. `fill` writes each, and `ends` replies bytes of the two
 # large ones: 255, 255, 0 of `A_BIG` and 204 of `C_BIG`.
 install kr rooms_one -
@@ -804,8 +913,9 @@ update kd poke 31793b00000000000000000000000000 reply -
 upgrade kd rooms_one - keep
 query kd ends - reply ffff00cc
 query kd b - reply 0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f40
-# A kept module without a kept static: its record has no entry, and the head's third word is 0. counter_kept after
-# it adds the first entry, and then hello_kept is a module that doesn't name a static of the memory.
+# A kept module without a kept static: its record has no entry, and the head's third word is 0. counter_kept keeps
+# nothing either, and leaves it so. locals_one after it adds the first entries, those of its kept static and of its
+# kept thread local, and then hello_kept is a module that doesn't name a static of the memory.
 install kn hello_kept -
 query kn greet - reply 68656c6c6f
 upgrade kn hello_kept - keep
@@ -816,9 +926,15 @@ query kn peek 1000200000000000 reply 0000000000000000
 upgrade kn counter_kept - keep
 query kn get - reply 0000000000000000
 update kn inc - reply 0100000000000000
-upgrade kn hello_kept - keep refused kept: the memory has a static that this module neither has nor drops: counter::COUNT
-status kn module counter_kept
-query kn get - reply 0100000000000000
+upgrade kn kept_peek - keep
+query kn peek 1000200000000000 reply 0000000000000000
+upgrade kn locals_one - keep
+update kn tick - reply 010000000000000001000000000000000800000000000000
+upgrade kn hello_kept - keep refused kept: the memory has a static that this module neither has nor drops: locals::PAIR
+status kn module locals_one
+query kn ticks - reply 010000000000000001000000000000000800000000000000
+upgrade kn kept_peek - keep
+query kn peek 1000200000000000 reply 2000200000000000
 # A memory without a record. kept_peek's own is zeros and has the first size of a kept module's, so the start function
 # takes it for new, and the guard refuses the upgrade. With one bit set in any word where the record's head goes, or
 # with one page more, the start function refuses it.
