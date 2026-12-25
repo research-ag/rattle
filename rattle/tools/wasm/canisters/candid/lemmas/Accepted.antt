@@ -1,0 +1,374 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- What the encoder takes has its type: `enc-typed`, the converse of `enc-sent`.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use Bool, Err, List, None, Ok, Option, Result, Some, [], cond, eqb, false, inl, inr, leb,
+    length, ltb, refl, true, ℕ, ◌&&◌, ◌+◌, ◌++◌, ◌-◌, ◌<◌, ◌^◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌⊎◌
+from RattleIntegers.Integer use modulo, negsuc, pos, ℤ
+from native.Bool use eqb-eq-true_iff, ltb-eq-true_iff
+from native.List use get_elem?
+from std.Path use sym, ◌∙◌
+from Rattle.candid.specs use enc, enc_items, enc_rest, enc_value, field_at, fits, is_byte, join, le, node_at, piece,
+    shape, sleb, uleb, utf8
+from Rattle.candid.specs.Lemmas.Header use some-inj
+from Rattle.candid.specs.Lemmas.Holding use size
+from Rattle.candid.specs.Lemmas.Sent use whole-count
+from Rattle.candid.specs.Lemmas.Tables use enc-list, piece-length
+from Rattle.candid.specs.Lemmas.Typed use Leaf, Small, Smalls, Typed, TypedFields, TypedItems, TypedShape
+from Rattle.candid.specs.Message use Holds, HoldsItems, Tree, Trees
+from Rattle.candid.types use Entry, Error, Field, Shape, Types, Value, Values, «Type»
+
+-- ---- Tables without `reserved`
+
+abbrev pub is_reserved : «Type» → Bool
+is_reserved «Type».Reserved = true
+is_reserved t = false
+
+abbrev clear_entry : Entry → Bool
+clear_entry (Entry.Opt t) = cond (is_reserved t) false true
+clear_entry (Entry.Vec t) = cond (is_reserved t) false true
+clear_entry e = true
+
+abbrev clear_entries : List Entry → Bool
+clear_entries [] = true
+clear_entries (e ∷ es) = clear_entry e && clear_entries es
+
+abbrev clear_fields : List Field → Bool
+clear_fields [] = true
+clear_fields (f ∷ fs) = cond (is_reserved f.ty) false true && clear_fields fs
+
+-- No type that the table holds is `reserved`. It computes for a table that is written out, also one that refers to itself.
+abbrev pub unreserved : Types → Bool
+unreserved T = clear_entries T.entries && clear_fields T.fields
+
+both : (a b : Bool) → (a && b) ≡ true → (a ≡ true) × (b ≡ true)
+both true true h = (refl, refl)
+both true false h = absurd (cc h)
+both false b h = absurd (cc h)
+
+clear : (t : «Type») → cond (is_reserved t) false true ≡ true → is_reserved t ≡ false
+clear «Type».Reserved h = absurd (cc h)
+clear t h = refl
+
+entry-clear : (es : List Entry) (i : ℕ) (e : Entry) → clear_entries es ≡ true → get_elem? es i ≡ Some e → clear_entry e ≡ true
+entry-clear [] i e h g = absurd (cc g)
+entry-clear (x ∷ es) zero e h g = rw (← some-inj x e g) (both (clear_entry x) (clear_entries es) h).0
+entry-clear (x ∷ es) (suc i) e h g = entry-clear es i e (both (clear_entry x) (clear_entries es) h).1 g
+
+field-clear : (fs : List Field) (i : ℕ) (f : Field) → clear_fields fs ≡ true → get_elem? fs i ≡ Some f → is_reserved f.ty ≡ false
+field-clear [] i f h g = absurd (cc g)
+field-clear (x ∷ fs) zero f h g = rw (← some-inj x f g) (clear x.ty (both (cond (is_reserved x.ty) false true) (clear_fields fs) h).0)
+field-clear (x ∷ fs) (suc i) f h g = field-clear fs i f (both (cond (is_reserved x.ty) false true) (clear_fields fs) h).1 g
+
+field-at-clear : (T : Types) (first k : ℕ) (f : Field) → unreserved T ≡ true → field_at T first k ≡ Ok f → is_reserved f.ty ≡ false
+field-at-clear T first k f u h = go (get_elem? T.fields (first + k)) refl
+  where
+    go : (o : Option Field) → get_elem? T.fields (first + k) ≡ o → is_reserved f.ty ≡ false
+    go None q = absurd (cc (rw q at h))
+    go (Some g) q =
+        let same : g ≡ f = cc (rw q at h) in
+        rw (← same) (field-clear T.fields (first + k) g (both (clear_entries T.entries) (clear_fields T.fields) u).1 q)
+
+inner-clear : (T : Types) (ty inner : «Type») → unreserved T ≡ true
+  → (shape T ty ≡ Ok (Shape.Opt inner)) ⊎ (shape T ty ≡ Ok (Shape.Vec inner)) → is_reserved inner ≡ false
+inner-clear T («Type».At i) inner u h = go (get_elem? T.entries i) refl
+  where
+    known : (e : Entry) → get_elem? T.entries i ≡ Some e → clear_entry e ≡ true
+    known e q = entry-clear T.entries i e (both (clear_entries T.entries) (clear_fields T.fields) u).0 q
+    go : (o : Option Entry) → get_elem? T.entries i ≡ o → is_reserved inner ≡ false
+    go None q = elim (rw q at h) [ inl x ↦ absurd (cc x) | inr x ↦ absurd (cc x) ]
+    go (Some (Entry.Opt t)) q =
+        let same : t ≡ inner = elim (rw q at h) [ inl x ↦ cc x | inr x ↦ absurd (cc x) ] in rw (← same) (clear t (known (Entry.Opt t) q))
+    go (Some (Entry.Vec t)) q =
+        let same : t ≡ inner = elim (rw q at h) [ inl x ↦ absurd (cc x) | inr x ↦ cc x ] in rw (← same) (clear t (known (Entry.Vec t) q))
+    go (Some e) q = elim (rw q at h) [ inl x ↦ absurd (cc x) | inr x ↦ absurd (cc x) ]
+inner-clear T ty inner u h = elim h [ inl x ↦ absurd (cc x) | inr x ↦ absurd (cc x) ]
+
+-- ---- Primitive values
+
+-- Some bytes and a cost.
+abbrev Taken : Option (List ℕ × ℕ) → Type 0
+Taken o = (z : List ℕ × ℕ) × (o ≡ Some z)
+
+taken-if : (b : Bool) (o : Option (List ℕ × ℕ)) → Taken (cond b o None) → (b ≡ true) × Taken o
+taken-if true o h = (refl, h)
+taken-if false o h = absurd (cc h.1)
+
+abbrev Encoded : («Type» → ℕ → Option (List ℕ × ℕ)) → Types → Values → ℕ → «Type» → Value → Type 0
+Encoded e T V n t v = Taken (enc_value e T V n (Ok (Shape.Primitive t)) (Some v))
+
+if-some-bytes : (b : Bool) (bs : List ℕ) → Taken (elim (cond b (Some bs) None) [ None ↦ None | Some x ↦ Some (x, 1) ]) → b ≡ true
+if-some-bytes true bs h = refl
+if-some-bytes false bs h = absurd (cc h.1)
+
+nat-leaf : (e : _) (T : Types) (V : Values) (n x : ℕ) (t : «Type») → is_reserved t ≡ false → Encoded e T V n t (Value.Nat x)
+  → Leaf t (Tree.Nat x) × (x < 2 ^ 64)
+nat-leaf e T V n x «Type».Nat r h = (tt, (ltb-eq-true_iff x (2 ^ 64)).0 (if-some-bytes (ltb x (2 ^ 64)) (uleb x) h))
+nat-leaf e T V n x «Type».Nat8 r h = let b = if-some-bytes (ltb x (2 ^ 8)) (le 1 x) h in
+    let l = (ltb-eq-true_iff x (2 ^ 8)).0 b in (b, omega (l))
+nat-leaf e T V n x «Type».Nat16 r h = let b = if-some-bytes (ltb x (2 ^ 16)) (le 2 x) h in
+    let l = (ltb-eq-true_iff x (2 ^ 16)).0 b in (b, omega (l))
+nat-leaf e T V n x «Type».Nat32 r h = let b = if-some-bytes (ltb x (2 ^ 32)) (le 4 x) h in
+    let l = (ltb-eq-true_iff x (2 ^ 32)).0 b in (b, omega (l))
+nat-leaf e T V n x «Type».Nat64 r h = let b = if-some-bytes (ltb x (2 ^ 64)) (le 8 x) h in (b, (ltb-eq-true_iff x (2 ^ 64)).0 b)
+nat-leaf e T V n x «Type».Reserved r h = absurd (cc r)
+nat-leaf e T V n x t r h = absurd (cc h.1)
+
+fits-more : (a b : ℕ) (z : ℤ) → 2 ^ a ≤ 2 ^ b → fits a z ≡ true → fits b z ≡ true
+fits-more a b (pos n) le h = (ltb-eq-true_iff n (2 ^ b)).1 (omega ((ltb-eq-true_iff n (2 ^ a)).0 h, le))
+fits-more a b (negsuc n) le h = (ltb-eq-true_iff n (2 ^ b)).1 (omega ((ltb-eq-true_iff n (2 ^ a)).0 h, le))
+
+int-leaf : (e : _) (T : Types) (V : Values) (n : ℕ) (z : ℤ) (t : «Type») → is_reserved t ≡ false → Encoded e T V n t (Value.Int z)
+  → Leaf t (Tree.Int z) × (fits 63 z ≡ true)
+int-leaf e T V n z «Type».Int r h = (tt, if-some-bytes (fits 63 z) (sleb z) h)
+int-leaf e T V n z «Type».Int8 r h = let b = if-some-bytes (fits 7 z) (le 1 (modulo z (2 ^ 64))) h in (b, fits-more 7 63 z (omega) b)
+int-leaf e T V n z «Type».Int16 r h = let b = if-some-bytes (fits 15 z) (le 2 (modulo z (2 ^ 64))) h in (b, fits-more 15 63 z (omega) b)
+int-leaf e T V n z «Type».Int32 r h = let b = if-some-bytes (fits 31 z) (le 4 (modulo z (2 ^ 64))) h in (b, fits-more 31 63 z (omega) b)
+int-leaf e T V n z «Type».Int64 r h = let b = if-some-bytes (fits 63 z) (le 8 (modulo z (2 ^ 64))) h in (b, b)
+int-leaf e T V n z «Type».Reserved r h = absurd (cc r)
+int-leaf e T V n z t r h = absurd (cc h.1)
+
+null-leaf : (e : _) (T : Types) (V : Values) (n : ℕ) (t : «Type») → is_reserved t ≡ false → Encoded e T V n t Value.Null → Leaf t Tree.Null
+null-leaf e T V n «Type».Null r h = tt
+null-leaf e T V n «Type».Reserved r h = absurd (cc r)
+null-leaf e T V n t r h = absurd (cc h.1)
+
+bool-leaf : (e : _) (T : Types) (V : Values) (n : ℕ) (b : Bool) (t : «Type») → is_reserved t ≡ false → Encoded e T V n t (Value.Bool b)
+  → Leaf t (Tree.Boolean b)
+bool-leaf e T V n b «Type».Bool r h = tt
+bool-leaf e T V n b «Type».Reserved r h = absurd (cc r)
+bool-leaf e T V n b t r h = absurd (cc h.1)
+
+text-leaf : (e : _) (T : Types) (V : Values) (n first count : ℕ) (p : List ℕ) (t : «Type») → is_reserved t ≡ false
+  → piece V.bytes first count ≡ Some p → Encoded e T V n t (Value.Text first count) → Leaf t (Tree.Text p)
+text-leaf e T V n first count p «Type».Text r g h = (taken-if (utf8 p) (Some (uleb count ++ p, 1)) (rw g at h)).0
+text-leaf e T V n first count p «Type».Reserved r g h = absurd (cc r)
+text-leaf e T V n first count p t r g h = absurd (cc h.1)
+
+principal-leaf : (e : _) (T : Types) (V : Values) (n first count : ℕ) (p : List ℕ) (t : «Type») → is_reserved t ≡ false
+  → piece V.bytes first count ≡ Some p → Encoded e T V n t (Value.Principal first count) → Leaf t (Tree.Principal p)
+principal-leaf e T V n first count p «Type».Principal r g h =
+    let few = (taken-if (leb count 29) (Some ((1 ∷ uleb count) ++ p, 1)) (rw g at h)).0 in
+    rw (piece-length V.bytes first count p g) few
+principal-leaf e T V n first count p «Type».Reserved r g h = absurd (cc r)
+principal-leaf e T V n first count p t r g h = absurd (cc h.1)
+
+-- No primitive type but `reserved` has another value.
+abbrev compound : Value → Bool
+compound Value.Reserved = true
+compound Value.Absent = true
+compound (Value.Present n) = true
+compound (Value.Blob f c) = true
+compound (Value.List f c) = true
+compound (Value.Record f c) = true
+compound (Value.Variant c n) = true
+compound v = false
+
+no-leaf : (e : _) (T : Types) (V : Values) (n : ℕ) (v : Value) (t : «Type») → compound v ≡ true → is_reserved t ≡ false
+  → Encoded e T V n t v → ⊥
+no-leaf e T V n v t c r h = go v t c r h
+  where
+    go : (v : Value) (t : «Type») → compound v ≡ true → is_reserved t ≡ false → Encoded e T V n t v → ⊥
+    go Value.Null t c r h = absurd (cc c)
+    go (Value.Bool b) t c r h = absurd (cc c)
+    go (Value.Nat x) t c r h = absurd (cc c)
+    go (Value.Int x) t c r h = absurd (cc c)
+    go (Value.Text f x) t c r h = absurd (cc c)
+    go (Value.Principal f x) t c r h = absurd (cc c)
+    go v «Type».Reserved c r h = absurd (cc r)
+    go v t c r h = absurd (cc h.1)
+
+-- ---- The parts of a value
+
+abbrev Kept : ℕ → Types → «Type» → Tree → Type 0
+Kept d T t w = Typed (suc d) T t w × Small w
+
+abbrev Below : ℕ → Types → Values → Type 0
+Below d T V = (t : «Type») (n : ℕ) (w : Tree) → is_reserved t ≡ false → Holds V n w → Taken (enc d T t V n) → Kept d T t w
+
+joined-both : (a b : Option (List ℕ × ℕ)) → Taken (join a b) → Taken a × Taken b
+joined-both (Some a) (Some b) h = ((a, refl), (b, refl))
+joined-both (Some a) None h = absurd (cc h.1)
+joined-both None b h = absurd (cc h.1)
+
+items-back : (d : ℕ) (T : Types) (V : Values) → Below d T V → (inner : «Type») → is_reserved inner ≡ false → (n k : ℕ) (ws : Trees)
+  → HoldsItems V n k ws → Taken (enc_items (λ t m. enc d T t V m) V inner n k (size ws))
+  → TypedItems (λ w. Typed (suc d) T inner w) ws × Smalls ws
+items-back d T V below inner r n k Trees.End h e = (tt, tt)
+items-back d T V below inner r n k (Trees.More w ws) h e =
+    let j = joined-both (enc d T inner V h.0) (enc_items (λ t m. enc d T t V m) V inner n (suc k) (size ws)) (rw h.1 at e) in
+    let a = below inner h.0 w r h.2 j.0 in
+    let b = items-back d T V below inner r n (suc k) ws h.3 j.1 in
+    ((a.0, b.0), (a.1, b.1))
+
+fields-back : (d : ℕ) (T : Types) (V : Values) → Below d T V → unreserved T ≡ true → (first n k : ℕ) (ws : Trees)
+  → HoldsItems V n k ws → Taken (enc_rest (λ t m. enc d T t V m) T V n first k (size ws))
+  → TypedFields (λ t w. Typed (suc d) T t w) T first k (size ws) ws × Smalls ws
+fields-back d T V below u first n k Trees.End h e = (tt, tt)
+fields-back d T V below u first n k (Trees.More w ws) h e =
+    go (λ x. fields-back d T V below u first n (suc k) ws h.3 x) (field_at T first k) refl
+  where
+    go : (Taken (enc_rest (λ t m. enc d T t V m) T V n first (suc k) (size ws))
+        → TypedFields (λ t w. Typed (suc d) T t w) T first (suc k) (size ws) ws × Smalls ws)
+      → (o : Result Field Error) → field_at T first k ≡ o
+      → TypedFields (λ t w. Typed (suc d) T t w) T first k (suc (size ws)) (Trees.More w ws) × Smalls (Trees.More w ws)
+    go ih (Err x) q = absurd (cc (rw q at e).1)
+    go ih (Ok f) q =
+        let j = joined-both (enc d T f.ty V h.0) (enc_rest (λ t m. enc d T t V m) T V n first (suc k) (size ws)) (rw (q, h.1) at e) in
+        let a = below f.ty h.0 w (field-at-clear T first k f u q) h.2 j.0 in
+        let b = ih j.1 in
+        (rw q (a.0, b.0), (a.1, b.1))
+
+-- ---- The whole value
+
+blob-only : (e : _) (T : Types) (V : Values) (n f c : ℕ) (inner : «Type»)
+  → Taken (enc_value e T V n (Ok (Shape.Vec inner)) (Some (Value.Blob f c))) → is_byte inner ≡ true
+blob-only e T V n f c «Type».Nat8 h = refl
+blob-only e T V n f c inner h = absurd (cc h.1)
+
+not-byte-bool : (t : «Type») → (t ≡ «Type».Nat8 → ⊥) → is_byte t ≡ false
+not-byte-bool «Type».Nat8 h = absurd (h refl)
+not-byte-bool t h = refl
+
+-- A primitive type: the tree is one of its values.
+leaf-back : (e : _) (T : Types) (V : Values) (n : ℕ) (t : «Type») (w : Tree) → is_reserved t ≡ false → Holds V n w
+  → Taken (enc_value e T V n (Ok (Shape.Primitive t)) (node_at V n)) → Leaf t w × Small w
+leaf-back e T V n t Tree.Null r h x = (null-leaf e T V n t r (rw h at x), tt)
+leaf-back e T V n t Tree.Reserved r h x = absurd (no-leaf e T V n Value.Reserved t refl r (rw h at x))
+leaf-back e T V n t (Tree.Boolean b) r h x = (bool-leaf e T V n b t r (rw h at x), tt)
+leaf-back e T V n t (Tree.Nat m) r h x = nat-leaf e T V n m t r (rw h at x)
+leaf-back e T V n t (Tree.Int z) r h x = int-leaf e T V n z t r (rw h at x)
+leaf-back e T V n t (Tree.Text p) r h x =
+    let g : piece V.bytes h.0 h.1 ≡ Some p = rw h.2 at h.3 in (text-leaf e T V n h.0 h.1 p t r g (rw h.2 at x), tt)
+leaf-back e T V n t (Tree.Principal p) r h x =
+    let g : piece V.bytes h.0 h.1 ≡ Some p = rw h.2 at h.3 in (principal-leaf e T V n h.0 h.1 p t r g (rw h.2 at x), tt)
+leaf-back e T V n t Tree.Absent r h x = absurd (no-leaf e T V n Value.Absent t refl r (rw h at x))
+leaf-back e T V n t (Tree.Present v) r h x = absurd (no-leaf e T V n (Value.Present h.0) t refl r (rw h.1 at x))
+leaf-back e T V n t (Tree.Blob p) r h x = absurd (no-leaf e T V n (Value.Blob h.0 h.1) t refl r (rw h.2 at x))
+leaf-back e T V n t (Tree.Vec vs) r h x = absurd (no-leaf e T V n (Value.List h.0 h.1) t refl r (rw h.2 at x))
+leaf-back e T V n t (Tree.Record vs) r h x = absurd (no-leaf e T V n (Value.Record h.0 h.1) t refl r (rw h.2 at x))
+leaf-back e T V n t (Tree.Variant k v) r h x = absurd (no-leaf e T V n (Value.Variant k h.0) t refl r (rw h.1 at x))
+leaf-back e T V n t w r h x = absurd h
+
+primitive-clear : (T : Types) (ty t : «Type») → is_reserved ty ≡ false → shape T ty ≡ Ok (Shape.Primitive t) → is_reserved t ≡ false
+primitive-clear T («Type».At i) t r q = go (get_elem? T.entries i) refl
+  where
+    go : (o : Option Entry) → get_elem? T.entries i ≡ o → is_reserved t ≡ false
+    go None e = absurd (cc (rw e at q))
+    go (Some (Entry.Opt x)) e = absurd (cc (rw e at q))
+    go (Some (Entry.Vec x)) e = absurd (cc (rw e at q))
+    go (Some (Entry.Record f c)) e = absurd (cc (rw e at q))
+    go (Some (Entry.Variant f c)) e = absurd (cc (rw e at q))
+    go (Some (Entry.Foreign k)) e = absurd (cc (rw e at q))
+primitive-clear T ty t r q = let same : ty ≡ t = cc q in rw (← same) r
+
+-- ---- A tree of another shape
+
+-- Which kind of tree, and of value, for the kinds that a compound type takes.
+abbrev tree_kind : Tree → ℕ
+tree_kind Tree.Absent = 1
+tree_kind (Tree.Present w) = 2
+tree_kind (Tree.Blob p) = 3
+tree_kind (Tree.Vec ws) = 4
+tree_kind (Tree.Record ws) = 5
+tree_kind (Tree.Variant k w) = 6
+tree_kind w = 0
+
+abbrev value_kind : Value → ℕ
+value_kind Value.Absent = 1
+value_kind (Value.Present i) = 2
+value_kind (Value.Blob f c) = 3
+value_kind (Value.List f c) = 4
+value_kind (Value.Record f c) = 5
+value_kind (Value.Variant k i) = 6
+value_kind v = 0
+
+abbrev takes : Result Shape Error → ℕ → Bool
+takes (Ok (Shape.Primitive t)) k = true
+takes (Ok (Shape.Opt t)) k = leb 1 k && leb k 2
+takes (Ok (Shape.Vec t)) k = leb 3 k && leb k 4
+takes (Ok (Shape.Record f c)) k = eqb k 5
+takes (Ok (Shape.Variant f c)) k = eqb k 6
+takes o k = false
+
+held : (V : Values) (n : ℕ) (w : Tree) → Holds V n w → (v : Value) × (node_at V n ≡ Some v) × (value_kind v ≡ tree_kind w)
+held V n Tree.Null h = (Value.Null, h, refl)
+held V n Tree.Reserved h = (Value.Reserved, h, refl)
+held V n (Tree.Boolean b) h = (Value.Bool b, h, refl)
+held V n (Tree.Nat m) h = (Value.Nat m, h, refl)
+held V n (Tree.Int z) h = (Value.Int z, h, refl)
+held V n (Tree.Text p) h = (Value.Text h.0 h.1, h.2, refl)
+held V n (Tree.Principal p) h = (Value.Principal h.0 h.1, h.2, refl)
+held V n Tree.Absent h = (Value.Absent, h, refl)
+held V n (Tree.Present w) h = (Value.Present h.0, h.1, refl)
+held V n (Tree.Blob p) h = (Value.Blob h.0 h.1, h.2, refl)
+held V n (Tree.Vec ws) h = (Value.List h.0 h.1, h.2, refl)
+held V n (Tree.Record ws) h = (Value.Record h.0 h.1, h.2, refl)
+held V n (Tree.Variant k w) h = (Value.Variant k h.0, h.1, refl)
+held V n w h = absurd h
+
+refused : (e : _) (T : Types) (V : Values) (n : ℕ) (o : Result Shape Error) (v : Value) → takes o (value_kind v) ≡ false
+  → Taken (enc_value e T V n o (Some v)) → ⊥
+refused e T V n (Ok (Shape.Primitive t)) v k x = absurd (cc k)
+refused e T V n (Ok (Shape.Opt t)) Value.Absent k x = absurd (cc k)
+refused e T V n (Ok (Shape.Opt t)) (Value.Present i) k x = absurd (cc k)
+refused e T V n (Ok (Shape.Vec t)) (Value.Blob f c) k x = absurd (cc k)
+refused e T V n (Ok (Shape.Vec t)) (Value.List f c) k x = absurd (cc k)
+refused e T V n (Ok (Shape.Record a b)) (Value.Record f c) k x = absurd (cc k)
+refused e T V n (Ok (Shape.Variant a b)) (Value.Variant j i) k x = absurd (cc k)
+refused e T V n (Ok (Shape.Vec «Type».Nat8)) v k x = absurd (cc x.1)
+refused e T V n (Ok (Shape.Vec t)) v k x = absurd (cc x.1)
+refused e T V n o v k x = absurd (cc x.1)
+
+other : (e : _) (T : Types) (V : Values) (n : ℕ) (o : Result Shape Error) (w : Tree) → Holds V n w → takes o (tree_kind w) ≡ false
+  → Taken (enc_value e T V n o (node_at V n)) → ⊥
+other e T V n o w h k x = let v = held V n w h in refused e T V n o v.0 (rw v.2 k) (rw v.1 at x)
+
+-- One level, at a type of the shape `o`.
+level-back : (d : ℕ) (T : Types) (V : Values) → Below d T V → unreserved T ≡ true → (ty : «Type») (o : Result Shape Error) (n : ℕ) (w : Tree)
+  → is_reserved ty ≡ false → shape T ty ≡ o → Holds V n w → Taken (enc_value (λ t m. enc d T t V m) T V n o (node_at V n))
+  → TypedShape (λ t x. Typed (suc d) T t x) T o w × Small w
+level-back d T V below u ty (Ok (Shape.Primitive t)) n w r q h e =
+    leaf-back (λ t m. enc d T t V m) T V n t w (primitive-clear T ty t r q) h e
+level-back d T V below u ty (Ok (Shape.Opt inner)) n Tree.Absent r q h e = (tt, tt)
+level-back d T V below u ty (Ok (Shape.Opt inner)) n (Tree.Present v) r q h e =
+    below inner h.0 v (inner-clear T ty inner u (inl q)) h.2 (joined-both (Some ([ 1 ], 1)) (enc d T inner V h.0) (rw h.1 at e)).1
+level-back d T V below u ty (Ok (Shape.Vec inner)) n (Tree.Blob p) r q h e =
+    ((blob-only (λ t m. enc d T t V m) T V n h.0 h.1 inner (rw h.2 at e), inr refl), tt)
+level-back d T V below u ty (Ok (Shape.Vec inner)) n (Tree.Vec vs) r q h e =
+    let x = rw h.2 at e in
+    let l = enc-list (λ t m. enc d T t V m) T V n inner h.0 h.1 x.0.0 x.0.1 x.1 in
+    let count : h.1 ≡ size vs = some-inj h.1 (size vs) (rw h.2 at (whole-count V n vs h.3)) in
+    let its : Taken (enc_items (λ t m. enc d T t V m) V inner n 0 (size vs)) = ((l.1, l.2), rw count at l.3) in
+    let a = items-back d T V below inner (inner-clear T ty inner u (inr q)) n 0 vs h.3 its in
+    ((not-byte-bool inner l.0, a.0), a.1)
+level-back d T V below u ty (Ok (Shape.Record first count)) n (Tree.Record vs) r q h e =
+    let x = taken-if (eqb h.1 count) (join (Some ([], 1)) (enc_rest (λ t m. enc d T t V m) T V n first 0 count)) (rw h.2 at e) in
+    let have : h.1 ≡ count = (eqb-eq-true_iff h.1 count).0 x.0 in
+    let held : h.1 ≡ size vs = some-inj h.1 (size vs) (rw h.2 at (whole-count V n vs h.3)) in
+    let same : count ≡ size vs = sym have ∙ held in
+    let fs : Taken (enc_rest (λ t m. enc d T t V m) T V n first 0 (size vs)) =
+      rw same at (joined-both (Some ([], 1)) (enc_rest (λ t m. enc d T t V m) T V n first 0 count) x.1).1 in
+    rw same (fields-back d T V below u first n 0 vs h.3 fs)
+level-back d T V below u ty (Ok (Shape.Variant first count)) n (Tree.Variant case v) r q h e =
+    let x = taken-if (ltb case count) _ (rw h.1 at e) in go x.0 x.1 (field_at T first case) refl
+  where
+    go : ltb case count ≡ true → Taken (elim (field_at T first case) [ Err z ↦ None | Ok f ↦ join (Some (uleb case, 1)) (enc d T f.ty V h.0) ])
+      → (o : Result Field Error) → field_at T first case ≡ o
+      → TypedShape (λ t x. Typed (suc d) T t x) T (Ok (Shape.Variant first count)) (Tree.Variant case v) × Small v
+    go lt x (Err z) f = absurd (cc (rw f at x).1)
+    go lt x (Ok g) f =
+        let a = below g.ty h.0 v (field-at-clear T first case g u f) h.2 (joined-both (Some (uleb case, 1)) (enc d T g.ty V h.0) (rw f at x)).1 in
+        rw f ((lt, a.0), a.1)
+level-back d T V below u ty o n w r q h e = absurd (other (λ t m. enc d T t V m) T V n o w h refl e)
+
+-- A node that the encoder takes at `ty`, and that holds the tree `t`: the tree has the type, and its numbers fit 64
+-- bits. One level more than the encoder's, as it writes a blob at the last level, which a receiver reads as a list.
+-- A `reserved` is left out, as the encoder takes any node there.
+pub enc-typed : (d : ℕ) (T : Types) (ty : «Type») (V : Values) (n : ℕ) (t : Tree) (bs : List ℕ) (c : ℕ)
+  → unreserved T ≡ true → is_reserved ty ≡ false → Holds V n t → enc d T ty V n ≡ Some (bs, c) → Typed (suc d) T ty t × Small t
+enc-typed zero T ty V n t bs c u r h e = absurd (cc e)
+enc-typed (suc d) T ty V n t bs c u r h e =
+    level-back d T V (λ v m w g k x. enc-typed d T v V m w x.0.0 x.0.1 u g k x.1) u ty (shape T ty) n t r refl h ((bs, c), e)

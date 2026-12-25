@@ -96,7 +96,7 @@ held-count V n k Trees.End h = let e : k + 0 ≡ k = omega in rw e h
 held-count V n k (Trees.More w ws) h =
     let e : k + suc (size ws) ≡ suc k + size ws = omega in rw e (held-count V n (suc k) ws h.3)
 
-whole-count : (V : Values) (n : ℕ) (ws : Trees) → HoldsItems V n 0 ws → count_of (node_at V n) ≡ Some (size ws)
+pub whole-count : (V : Values) (n : ℕ) (ws : Trees) → HoldsItems V n 0 ws → count_of (node_at V n) ≡ Some (size ws)
 whole-count V n ws h = let e : 0 + size ws ≡ size ws = omega in rw e at (held-count V n 0 ws h)
 
 items-go : (d : ℕ) (T : Types) (V : Values) → Below d T V → (inner : «Type») (n k : ℕ) (ws : Trees) → HoldsItems V n k ws
