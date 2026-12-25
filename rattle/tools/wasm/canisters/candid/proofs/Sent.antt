@@ -1,0 +1,46 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- `lemmas/Sent.antt` as a caller uses it, and why it asks for rising ids.
+
+from RattleGenerated.Prelude use [], ◌∷◌, List, Some, ltb, refl, true, ℕ, ◌++◌, ◌<◌, ◌^◌, ◌≡◌, ◌≤◌
+from Rattle.candid.specs use WellFormed, enc, utf8
+from Rattle.candid.specs.Lemmas.Sent use enc-sent
+from Rattle.candid.specs.Lemmas.Typed use Typed
+from Rattle.candid.specs.Message use Fit, Holds, Tree, Trees, fit, read_value
+from Rattle.candid.types use Entry, Types, Values, «Type»
+
+-- `variant { Ok : nat; Err : record { age : nat8; name : text } }`.
+abbrev reply : Types
+reply = record {
+    entries = [ Entry.Variant 0 2, Entry.Record 2 2 ]
+    ; fields = [ record { id = 17724; ty = «Type».Nat }, record { id = 3456837; ty = «Type».At 1 },
+        record { id = 4846783; ty = «Type».Nat8 }, record { id = 1224700491; ty = «Type».Text } ]
+  }
+
+abbrev failed : ℕ → List ℕ → Tree
+failed age name = Tree.Variant 1 (Tree.Record (Trees.More (Tree.Nat age) (Trees.More (Tree.Text name) Trees.End)))
+
+-- For a tree that is written out, `Typed` and `Small` are the facts about its leaves.
+example-sent : (V : Values) (n age : ℕ) (name : List ℕ) → WellFormed reply → ltb age (2 ^ 8) ≡ true → age < 2 ^ 64 → utf8 name ≡ true
+  → Holds V n (failed age name)
+  → (bs : List ℕ) × (c : ℕ) × (enc 65 reply («Type».At 0) V n ≡ Some (bs, c))
+    × ((fuel : ℕ) (rest : List ℕ) → 65 ≤ fuel
+        → (s : Tree) × (read_value fuel reply («Type».At 0) (bs ++ rest) ≡ Some (s, rest))
+          × (fit fuel reply reply («Type».At 0) («Type».At 0) s ≡ Fit.Fits (failed age name)))
+example-sent V n age name wf byte small text h =
+    enc-sent 65 reply («Type».At 0) V n (failed age name) wf h (refl, (byte, (text, tt))) (small, (tt, tt))
+
+-- One tree of another type, one case too many, and a record that lacks a field have no such facts.
+example-typed-not : (Typed 65 reply («Type».At 0) (Tree.Variant 0 Tree.Null) → ⊥)
+    × (Typed 65 reply («Type».At 1) (Tree.Record (Trees.More (Tree.Nat 1) Trees.End)) → ⊥)
+    × (Typed 65 reply («Type».At 0) (Tree.Variant 2 (Tree.Nat 1)) → ⊥)
+example-typed-not = (λ x. absurd x.1, λ x. absurd x.1, λ x. absurd (cc x.0))
+
+-- With one id twice, a receiver gets the first field for both: what `WellFormed` rules out.
+abbrev twice : Types
+twice = record { entries = [ Entry.Record 0 2 ] ; fields = [ record { id = 7; ty = «Type».Nat8 }, record { id = 7; ty = «Type».Nat8 } ] }
+
+example-twice : fit 65 twice twice («Type».At 0) («Type».At 0) (Tree.Record (Trees.More (Tree.Nat 1) (Trees.More (Tree.Nat 2) Trees.End)))
+    ≡ Fit.Fits (Tree.Record (Trees.More (Tree.Nat 1) (Trees.More (Tree.Nat 1) Trees.End)))
+example-twice = refl

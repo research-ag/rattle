@@ -767,6 +767,49 @@ The ledger's shell has tried them on its replies, not kept in this branch: they 
 No code changed. `variant-made` takes the case's index as it is: that the index is the right one for a name is
 `position`'s contract.
 
+## A value that has its type is sent, and read back
+
+`lemmas/Sent.antt`, for a canister's proof that its reply arrives: `encode` doesn't refuse it, and the caller gets the value.
+
+- **`Typed`** (`lemmas/Typed.antt`) says that a tree has a type of a table, at most so many levels deep. For a type and a
+  tree that are written out it computes to the facts about the leaves: a text is UTF-8, a principal has at most 29 bytes, a
+  number of a fixed size is in its range. **`Small`** says that every `nat` and `int` in it fits 64 bits. They are two, as a
+  message can hold a larger `nat`, which has its type all the same, and `encode` and the decoder stop at 64 bits.
+- **`enc-sent`** takes a node that holds a tree with both, and a table that is `WellFormed`: the ids of each record and
+  variant rise. Then `enc` has bytes for the node, and with any fuel from its depth on `read_value` reads a tree from them,
+  whatever follows them, which `fit` gives back as the tree that the node holds.
+- **Rising ids are needed.** A receiver looks a field up by its id. With one id twice it gets the first field for both:
+  `example-twice` in `proofs/Sent.antt`.
+- **What the encoder writes is read back** by the specification (`lemmas/Back.antt`): `uleb`, `sleb`, the fixed sizes, and
+  a length with its bytes. The proofs of the decoder's loops have this for the code, not for the specification.
+
+`enc` counts what reading costs too. That this is within the decoder's limits isn't part of `enc-sent`: `encode` checks it,
+and refuses a message that is over them. The header isn't either: `enc-sent` is about one argument's bytes. No type
+has a float's value here, as no node holds one.
+
+`proofs/Sent.antt` has examples. A crate of its own, not kept, built a record of a text and a number, and proved with
+`enc-sent` that it is sent and read back. Refused there: a text that isn't known to be UTF-8; a `nat8` below 2^9; another
+number received; one level of depth for a record, which takes two; ids that aren't known to rise.
+
+## What a receiver gets has its type
+
+`lemmas/Received.antt`, for a canister that keeps what it was sent and sends it back later: it has the facts that
+`enc-sent` needs.
+
+- **`taken-typed`**: if `taken` gives trees from the arguments' bytes, each is `Typed` as the type expected in its place,
+  one level deeper than the fuel. It asks that every byte is below 256, `Bytes`, which `grind` proves of a slice of `u8`,
+  and nothing of either table. It says nothing of `Small`: a `nat` can be larger than 64 bits in a message, though
+  the decoder refuses those.
+- **One level deeper**, as a missing field is `null` or absent without a value to read, also where the fuel is at its end.
+- **Taking a tree apart**: `record-tree`, `field-tree`, `fields-end`, `text-tree`, `principal-tree` and `nat8-tree` go from
+  `Typed` at a tree that is a variable to the form that it has. `tree-typed` gives one field's tree and its type, without
+  the fields before it.
+- `lemmas/Rest.antt`: what a reader of the specification leaves unread is still bytes, for each reader.
+
+`proofs/Received.antt` takes a record of a `nat8` and a text apart. The same in a crate of its own, not kept, proved it of a
+function's `&[u8]`. Refused there: a `nat8` below 2^7; bytes that can be 256; a `nat16` expected, claimed below 2^8; a table
+whose record has one field, claimed to give two.
+
 ## Checks
 
 No contract or proof changes a module: at each step the ledger's module over `candid.unproved` was the same bytes, on
@@ -780,8 +823,8 @@ refuses 136 messages that Candid reads: with a float where one is expected (116)
 bits, or more bytes than those need (19); and one that reaches the depth limit before it fails to fit an `opt`. Before
 the types below were read it refused 188 more.
 
-On this branch, with `wasm-backend` at 6d948cf35 and each stage's wall time: `bazel test //tools/wasm/...` 311 pass
-(9 s, most of them cached); then at the same time `tests/check.sh` 397 ok (17 s) and `canisters/check.sh` 2179 ok (68 s).
+On this branch, with `wasm-backend` at bdbfba8a9 and each stage's wall time: `bazel test //tools/wasm/...` 311 pass
+(11 s, most of them cached); then at the same time `tests/check.sh` 397 ok (17 s) and `canisters/check.sh` 2179 ok (75 s).
 
 The demo's modules before `wasm-opt`, by the changes of the code:
 
@@ -795,6 +838,7 @@ The demo's modules before `wasm-opt`, by the changes of the code:
 
 ## For `BACKEND.md`
 
-It has what the decoder's proof needs. New on this branch: lemmas for a caller that builds a value (`lemmas/Building.antt`),
-from the builders' contracts to the tree that a node holds, and `lemmas/Fuel.antt`, by which the specification gives one
-tree for every fuel that is enough. No code changed, and no canister in `wasm-backend` uses them yet.
+It has what the decoder's proof needs, the lemmas for a caller that builds a value (`lemmas/Building.antt`), and
+`lemmas/Fuel.antt`, by which the specification gives one tree for every fuel that is enough. New on this branch:
+`lemmas/Sent.antt`, by which a value that has its type is sent and read back, and `lemmas/Received.antt`, by which what a
+receiver gets has its type. No code changed, and no canister in `wasm-backend` uses them yet.

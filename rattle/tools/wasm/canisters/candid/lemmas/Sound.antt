@@ -240,7 +240,7 @@ closed-fields A B e added he c other old new each =
 
 -- ---- A message's table
 
-provided-is : {A : Type 0} (b : Bool) (o : Option A) (y : A) → provided b o ≡ Some y → b ≡ true
+pub provided-is : {A : Type 0} (b : Bool) (o : Option A) (y : A) → provided b o ≡ Some y → b ≡ true
 provided-is true o y h = refl
 provided-is false o y h = absurd (cc h)
 
