@@ -4,20 +4,21 @@
 -- What every reader of the specification leaves unread is still bytes: numbers below 256.
 
 from Prim.Native.Nat use suc, zero
-from RattleGenerated.Prelude use Bool, Err, List, None, Ok, Result, Some, [], cond, eqb, false, leb, length, ltb, refl,
-    true, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌⊎◌, inl, inr
+from RattleGenerated.Prelude use Bool, Err, List, None, Ok, Option, Result, Some, [], cond, eqb, false, leb, length,
+    ltb, refl, true, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌++◌, ◌&&◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌⊎◌, inl, inr
 from RattleIntegers.Integer use negsuc, pos, ℤ
 from native.List use drop, get_elem?, take
 from std.Path use ap, subst
-from Rattle.candid.specs use field_at, shape, utf8
+from Rattle.candid.specs use field_at, primitive_of, shape, utf8
 from Rattle.candid.specs.Lemmas.Header use some-inj
 from Rattle.candid.specs.Lemmas.Reading use and-some, if-some
 from Rattle.candid.specs.Lemmas.Sleb use bool-cases
-from Rattle.candid.specs.Message use Read, Tree, Trees, and_then, of_le, provided, read_blob, read_byte, read_bytes,
-    read_fields, read_items, read_primitive, read_principal, read_shape, read_sleb, read_text, read_uleb, read_value,
-    shifted, signed_of
+from Rattle.candid.specs.Message use Added, Read, Tree, Trees, and_then, of_le, provided, read_blob, read_byte,
+    read_bytes, read_annotation, read_code, read_entries, read_entry, read_entry_of, read_header, read_ids, read_magic,
+    read_members, read_methods, read_type, read_type_list, read_types, read_fields, read_items, read_primitive,
+    read_principal, read_shape, read_sleb, read_text, read_uleb, read_value, shifted, signed_of
 from Rattle.candid.types use Func as KindFunc, Future as KindFuture, Service as KindService
-from Rattle.candid.types use Error, Field, Shape, Types, «Type»
+from Rattle.candid.types use Entry, Error, Field, Shape, Types, «Type»
 
 abbrev pub Bytes : List ℕ → Type 0
 Bytes bs = (k b : ℕ) → get_elem? bs k ≡ Some b → b < 256
@@ -82,7 +83,7 @@ keeps-sleb (x ∷ bs) y b h = go (λ y c g. keeps-sleb bs y c g) (ltb x 64) refl
 keeps-blob : Keeps read_blob
 keeps-blob = keeps-then read_uleb (λ n. read_bytes n) keeps-uleb (λ n. keeps-bytes n)
 
-keeps-text : Keeps read_text
+pub keeps-text : Keeps read_text
 keeps-text = keeps-then read_blob (λ p bs. provided (utf8 p) (Some (p, bs))) keeps-blob (λ p. keeps-test (utf8 p) (λ bs. Some (p, bs)) (keeps-now p))
 
 keeps-principal : Keeps read_principal
@@ -177,3 +178,154 @@ keeps-shape r T h (Ok (Shape.Variant first count)) =
 pub keeps-value : (fuel : ℕ) (T : Types) (t : «Type») → Keeps (read_value fuel T t)
 keeps-value zero T t = λ bs y b q. absurd (cc q)
 keeps-value (suc fuel) T t = keeps-shape (λ u. read_value fuel T u) T (λ u. keeps-value fuel T u) (shape T t)
+
+-- ---- The header
+
+-- The last step of a reader: what it gives, and the bytes that it leaves.
+abbrev typed : «Type» → List ℕ → Read «Type»
+typed t rest = Some (t, rest)
+
+abbrev listed : List ℕ → List ℕ → Read (List ℕ)
+listed l rest = Some (l, rest)
+
+abbrev added : Entry → List ℕ → List ℕ → Read Added
+added e ms rest = Some ((e, [], ms), rest)
+
+ended : {A : Type 0} (a : A) (rest : List ℕ) (y : A × List ℕ) → Bytes rest → ◌≡◌ {A = Read A} (Some (a, rest)) (Some y) → Bytes y.1
+ended a rest y b h = keeps-now a rest y b h
+
+keeps-type : (count : ℕ) → Keeps (read_type count)
+keeps-type count bs y b h =
+    let a = and-some (read_sleb bs) _ y h in go a.0.0 a.0.1 (keeps-sleb bs a.0 b a.1) a.2
+  where
+    go : (code : ℤ) (rest : List ℕ) → Bytes rest → elim code [
+          pos index ↦ provided (ltb index count) (typed («Type».At index) rest)
+        | negsuc n ↦ elim (primitive_of (negsuc n)) [ Err _ ↦ None | Ok t ↦ typed t rest ] ] ≡ Some y → Bytes y.1
+    go (pos i) rest c h = ended («Type».At i) rest y c (if-some (ltb i count) _ y h)
+    go (negsuc n) rest c h = at (primitive_of (negsuc n)) refl
+      where
+        at : (o : Result «Type» Error) → primitive_of (negsuc n) ≡ o → Bytes y.1
+        at (Err e) q = absurd (cc (rw q at h))
+        at (Ok t) q = ended t rest y c (rw q at h)
+
+keeps-types : (count left : ℕ) → Keeps (read_types count left)
+keeps-types count zero bs y b h = ended [] bs y b h
+keeps-types count (suc left) bs y b h =
+    let a = and-some (read_type count bs) _ y h in
+    let c = and-some (read_types count left a.0.1) _ y a.2 in
+    ended (a.0.0 ∷ c.0.0) c.0.1 y (keeps-types count left a.0.1 c.0 (keeps-type count bs a.0 b a.1) c.1) c.2
+
+keeps-type-list : (count : ℕ) → Keeps (read_type_list count)
+keeps-type-list count = keeps-then read_uleb (λ n. read_types count n) keeps-uleb (λ n. keeps-types count n)
+
+keeps-ids : (count low left : ℕ) → Keeps (read_ids count low left)
+keeps-ids count low zero bs y b h = ended [] bs y b h
+keeps-ids count low (suc left) bs y b h =
+    let a = and-some (read_uleb bs) _ y h in
+    let t = and-some (read_type count a.0.1) _ y (if-some _ _ y a.2) in
+    let c = and-some (read_ids count (suc a.0.0) left t.0.1) _ y t.2 in
+    let after = keeps-type count a.0.1 t.0 (keeps-uleb bs a.0 b a.1) t.1 in
+    ended (record { id = a.0.0; ty = t.0.0 } ∷ c.0.0) c.0.1 y (keeps-ids count (suc a.0.0) left t.0.1 c.0 after c.1) c.2
+
+keeps-methods : (count : ℕ) (last : Option (List ℕ)) (left : ℕ) → Keeps (read_methods count last left)
+keeps-methods count last zero bs y b h = ended [] bs y b h
+keeps-methods count last (suc left) bs y b h =
+    let a = and-some (read_text bs) _ y h in
+    let t = and-some (read_type count a.0.1) _ y (if-some _ _ y a.2) in
+    go (λ name z g k. keeps-methods count (Some name) left z g k) a.0.0 t.0.0 t.0.1
+      (keeps-type count a.0.1 t.0 (keeps-text bs a.0 b a.1) t.1) t.2
+  where
+    go : ((name : List ℕ) (z : List ℕ) (g : List ℕ × List ℕ) → Bytes z → read_methods count (Some name) left z ≡ Some g → Bytes g.1)
+      → (name : List ℕ) (t : «Type») (rest : List ℕ) → Bytes rest → elim t [
+          «Type».At index ↦ and_then (read_methods count (Some name) left rest) (λ ms. listed (index ∷ ms.0) ms.1)
+        | _ ↦ None ] ≡ Some y → Bytes y.1
+    go ih name («Type».At i) rest c h =
+        let m = and-some (read_methods count (Some name) left rest) _ y h in ended (i ∷ m.0.0) m.0.1 y (ih name rest m.0 c m.1) m.2
+    go ih name t rest c h = absurd (cc h)
+
+keeps-annotation : (results : List «Type») → Keeps (read_annotation results)
+keeps-annotation results bs y b h =
+    let a = and-some (read_uleb bs) _ y h in
+    let c = keeps-uleb bs a.0 b a.1 in
+    elim (bool-cases (eqb a.0.0 0)) [
+        inl t ↦ ended tt a.0.1 y c (rw t at a.2)
+      | inr f ↦
+          let m = and-some (read_byte a.0.1) _ y (if-some (eqb a.0.0 1) _ y (rw f at a.2)) in
+          ended tt m.0.1 y (keeps-byte a.0.1 m.0 c m.1) (if-some _ _ y m.2)
+      ]
+
+keeps-members : (make : ℕ → ℕ → Entry) (count next : ℕ) → Keeps (read_members make count next)
+keeps-members make count next bs y b h =
+    let a = and-some (read_uleb bs) _ y h in
+    let c = and-some (read_ids count 0 a.0.0 a.0.1) _ y a.2 in
+    ended (make next a.0.0, c.0.0, []) c.0.1 y (keeps-ids count 0 a.0.0 a.0.1 c.0 (keeps-uleb bs a.0 b a.1) c.1) c.2
+
+keeps-function : (count : ℕ) (bs : List ℕ) (y : Added × List ℕ) → Bytes bs
+  → and_then (read_type_list count bs) (λ ps. and_then (read_type_list count ps.1) (λ rs.
+      and_then (read_annotation rs.0 rs.1) (λ a. added (Entry.Foreign KindFunc) [] a.1))) ≡ Some y → Bytes y.1
+keeps-function count bs y b h =
+    let p = and-some (read_type_list count bs) _ y h in
+    let r = and-some (read_type_list count p.0.1) _ y p.2 in
+    let a = and-some (read_annotation r.0.0 r.0.1) _ y r.2 in
+    let c = keeps-type-list count p.0.1 r.0 (keeps-type-list count bs p.0 b p.1) r.1 in
+    ended (Entry.Foreign KindFunc, [], []) a.0.1 y (keeps-annotation r.0.0 r.0.1 a.0 c a.1) a.2
+
+keeps-service : (count : ℕ) (bs : List ℕ) (y : Added × List ℕ) → Bytes bs
+  → and_then (read_uleb bs) (λ c. and_then (read_methods count None c.0 c.1) (λ ms. added (Entry.Foreign KindService) ms.0 ms.1)) ≡ Some y
+  → Bytes y.1
+keeps-service count bs y b h =
+    let c = and-some (read_uleb bs) _ y h in
+    let m = and-some (read_methods count None c.0.0 c.0.1) _ y c.2 in
+    ended (Entry.Foreign KindService, [], m.0.0) m.0.1 y (keeps-methods count None c.0.0 c.0.1 m.0 (keeps-uleb bs c.0 b c.1) m.1) m.2
+
+keeps-entry-of : (n count next : ℕ) → Keeps (read_entry_of n count next)
+keeps-entry-of n count next bs y b h =
+    elim (bool-cases (eqb n 17)) [
+        inl t ↦ let a = and-some (read_type count bs) _ y (rw t at h) in
+          ended (Entry.Opt a.0.0, [], []) a.0.1 y (keeps-type count bs a.0 b a.1) a.2
+      | inr n17 ↦ elim (bool-cases (eqb n 18)) [
+        inl t ↦ let a = and-some (read_type count bs) _ y (rw (n17, t) at h) in
+          ended (Entry.Vec a.0.0, [], []) a.0.1 y (keeps-type count bs a.0 b a.1) a.2
+      | inr n18 ↦ elim (bool-cases (eqb n 19)) [
+        inl t ↦ keeps-members (λ first c. Entry.Record first c) count next bs y b (rw (n17, n18, t) at h)
+      | inr n19 ↦ elim (bool-cases (eqb n 20)) [
+        inl t ↦ keeps-members (λ first c. Entry.Variant first c) count next bs y b (rw (n17, n18, n19, t) at h)
+      | inr n20 ↦ elim (bool-cases (eqb n 21)) [
+        inl t ↦ keeps-function count bs y b (rw (n17, n18, n19, n20, t) at h)
+      | inr n21 ↦ elim (bool-cases (eqb n 22)) [
+        inl t ↦ keeps-service count bs y b (rw (n17, n18, n19, n20, n21, t) at h)
+      | inr n22 ↦ let a = and-some (read_blob bs) _ y (if-some (ltb 23 n) _ y (rw (n17, n18, n19, n20, n21, n22) at h)) in
+          ended (Entry.Foreign KindFuture, [], []) a.0.1 y (keeps-blob bs a.0 b a.1) a.2
+      ] ] ] ] ] ]
+
+keeps-entry : (count next : ℕ) → Keeps (read_entry count next)
+keeps-entry count next bs y b h =
+    let a = and-some (read_sleb bs) _ y h in go a.0.0 a.0.1 (keeps-sleb bs a.0 b a.1) a.2
+  where
+    go : (code : ℤ) (rest : List ℕ) → Bytes rest → read_code code count next rest ≡ Some y → Bytes y.1
+    go (pos n) rest c h = absurd (cc h)
+    go (negsuc n) rest c h = keeps-entry-of n count next rest y c h
+
+keeps-entries : (count next left : ℕ) → Keeps (read_entries count next left)
+keeps-entries count next zero bs y b h = ended ([], [], []) bs y b h
+keeps-entries count next (suc left) bs y b h =
+    let e = and-some (read_entry count next bs) _ y h in
+    let r = and-some (read_entries count (next + length e.0.0.1) left e.0.1) _ y e.2 in
+    ended (e.0.0.0 ∷ r.0.0.0, e.0.0.1 ++ r.0.0.1, e.0.0.2 ++ r.0.0.2) r.0.1 y
+      (keeps-entries count (next + length e.0.0.1) left e.0.1 r.0 (keeps-entry count next bs e.0 b e.1) r.1) r.2
+
+magic-bytes : (bs b0 : List ℕ) → Bytes bs → read_magic bs ≡ Some b0 → Bytes b0
+magic-bytes (a ∷ x ∷ c ∷ d ∷ bs) b0 b h =
+    let four = bytes-drop 4 (a ∷ x ∷ c ∷ d ∷ bs) b in
+    subst (λ l. Bytes l) (some-inj bs b0 (if-some (eqb a 68 && eqb x 73 && eqb c 68 && eqb d 76) (Some bs) b0 h)) four
+magic-bytes bs b0 b h = absurd (cc h)
+
+-- What follows a header in a message's bytes is bytes.
+pub header-bytes : (bs rest : List ℕ) (h : Types × List «Type») → Bytes bs → read_header bs ≡ Some (h, rest) → Bytes rest
+header-bytes bs rest h b e =
+    let m = and-some (read_magic bs) _ (h, rest) e in
+    let n = and-some (read_uleb m.0) _ (h, rest) m.2 in
+    let t = and-some (read_entries n.0.0 0 n.0.0 n.0.1) _ (h, rest) n.2 in
+    let a = and-some (read_type_list n.0.0 t.0.1) _ (h, rest) (if-some _ _ (h, rest) t.2) in
+    let after = keeps-entries n.0.0 0 n.0.0 n.0.1 t.0 (keeps-uleb m.0 n.0 (magic-bytes bs m.0 b m.1) n.1) t.1 in
+    ended (record { entries = t.0.0.0; fields = t.0.0.1 }, a.0.0) a.0.1 (h, rest) (keeps-type-list n.0.0 t.0.1 a.0 after a.1) a.2
