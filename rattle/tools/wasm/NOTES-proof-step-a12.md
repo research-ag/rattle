@@ -165,6 +165,9 @@ fn statement(&mut self, statement: Statement<'_>) -> Result<(), String>
     ensures { result ≡ Ok tt → specs.Assigned self.old self.new statement }
 ```
 
+`local` had a clause already, on the WebAssembly local that the table has; `class` is its second. The clauses of
+`rvalue` and of `statement` are their first. With them 31 functions of `src/` have a contract, 29 before.
+
 `Evaluates` in `specs/Lowered.antt` is, for an operand and for a unary and a binary operator, what `operand`,
 `unary` and `binary` already say; of the other 25 kinds of rvalue it says nothing. `Assigned` is `Assigns` for
 an assignment and nothing for the other statements:
@@ -337,6 +340,18 @@ What the table does and does not show:
 - **Nothing was planted in `lower`,** where the table of the locals is built. No clause speaks of it, so no
   proof would notice a change there. The two facts about the table are hypotheses for that reason.
 
+### After the pull request was opened
+
+The planning session opened pull request 50 for this step and put one commit on the branch, `f864508f0`, which
+changes `BACKEND.md` alone. Since then, on this machine:
+
+- **The seven checks on `f864508f0`** give what the table above has for the merge: both builds pass, 290 of 290
+  modules are the same bytes as on `54a5fbe7b`, 343 of 343 tests pass, `tests/check.sh` has its 397 `ok` and
+  `tests/machine.sh` its three.
+- **The count of contracts.** The table below did not have the row on section 1 at first. A script that counts
+  the functions of `src/` with an `ensures` gives 29 at `0da467936` and at `54a5fbe7b`, and 31 at `f864508f0`: 26
+  in `src/lower.rt` and 5 in `src/types.rt`.
+
 ## For `BACKEND.md`
 
 What the document says at `54a5fbe7b` that this step makes out of date. The mark for the step would be
@@ -344,6 +359,7 @@ What the document says at `54a5fbe7b` that this step makes out of date. The mark
 
 | Where | What it says | What is true now |
 |---|---|---|
+| Section 1, the row "The tool is in the Rust dialect" | "Of the tool's `src/`, 29 functions have a contract" (proof A7) | 31: `rvalue` and `statement` are new (proof A12). `local` had one and has a second clause |
 | Section 3, the table of parts, `proofs/` | `Lib.antt` has the default tactic "and three written answers"; `Steps.antt` with 25 theorems | Four written answers: the fourth is for the end of `Lowering::statement` (proof A12). `Steps.antt` has 35 theorems: ten of proof A12 about `Lowering::statement` on an assignment |
 | The same, `specs/` | `Lowered.antt`: what the lowering appends for an operand and for a unary and a binary operator. `Computes.antt`: the words of proof A10 | `Lowered.antt` also has what `rvalue` appends for those three kinds of rvalue (`Evaluates`) and what `statement` appends for an assignment to a local that is not in memory (`Sets`, `Assigns`, `Assigned`). `Computes.antt` also has the invariant on the locals `Holds`, with `Distinct`, `operand_value`, `Moves` and `Updated` (proof A12) |
 | The same, `lemmas/` | The files up to `Shifted.antt`, `Engine.antt`, `Steps.antt` | Two more (proof A12): `Assigns.antt`, the invariant on the locals and what an assignment does to it; `Meant.antt`, what the language's own account says of an assignment |
