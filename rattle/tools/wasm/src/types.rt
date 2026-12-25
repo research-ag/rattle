@@ -362,6 +362,20 @@ fn holds(types: &mut Types<'_>, concrete: Concrete, marks: Option<&[ItemId]>) ->
 /// crate `persist` says `Persist` of `Box` and of `Vec`, and of no other type that holds a pointer.
 pub const OWNERS: [&str; 2] = ["alloc::boxed::Box", "alloc::vec::Header"];
 
+/// The most types that the description of one kept type names, and that the search for a pointer in one looks at.
+/// A type can name no end of types: one that holds, behind a `Box` or a `Vec`, a value of itself with a larger
+/// generic argument, as `Nest<T>` with a field of the type `Option<Box<Nest<Vec<T>>>>` does. The compiler takes
+/// such a type, since it lays a value out without the types behind its pointers, and both walks here follow the
+/// generic arguments of the `OWNERS`. Past this number the type is refused, and the error names the static.
+pub const MOST_TYPES: usize = 1024;
+
+/// The error for a kept type that names more than `MOST_TYPES` types.
+fn too_many_types() -> String {
+    format!(
+        "the type of what is kept names more than {MOST_TYPES} types; one that holds itself with a larger generic argument behind a `Box` or a `Vec` names no end of them"
+    )
+}
+
 /// The name of every type that the units declare, by its id.
 pub fn names(units: &[Unit]) -> BTreeMap<ItemId, String> {
     let mut found = BTreeMap::new();
@@ -383,7 +397,8 @@ pub fn names(units: &[Unit]) -> BTreeMap<ItemId, String> {
 /// of a `Box` or a `Vec` is that type.
 ///
 /// Two modules that describe a static's type with the same lines lay its value out the same way, and what its
-/// `Box`es and `Vec`s own. A field has no name here, since the MIR has none.
+/// `Box`es and `Vec`s own. A field has no name here, since the MIR has none. A type that names more than
+/// `MOST_TYPES` types has no description, and is an error.
 pub fn describe(
     types: &mut Types<'_>,
     names: &BTreeMap<ItemId, String>,
@@ -428,6 +443,10 @@ fn described(
         }
     }
     let number = seen.len();
+    // Each call below this one is for a type that `seen` doesn't have, so this also bounds how deep the calls go.
+    if number >= MOST_TYPES {
+        return Err(too_many_types());
+    }
     seen.push(it);
     lines.push(String::new());
     let (size, align) = crate::frame::size_and_align(class_of(types, it)?);
@@ -500,6 +519,10 @@ fn described(
 /// before each, or ` behind ` where the next one is an owner and the part is of what it points to. A reference,
 /// a function pointer and a borrowed slice or text are such pointers. They point to what an upgrade does not
 /// keep: a constant, a function, or a static that isn't kept.
+///
+/// It looks at no more than `MOST_TYPES` structs, enums, arrays and `MaybeUninit`s, and gives the error of
+/// `describe` past that. Each one that it looks at is one that `describe` names, so after a `describe` of the
+/// same type that gave no error, which is how `statics.rt` calls it, it doesn't get there.
 pub fn holds_pointer(
     types: &mut Types<'_>,
     names: &BTreeMap<ItemId, String>,
@@ -508,6 +531,8 @@ pub fn holds_pointer(
     // Each with its place: the names of the structs and enums that it is a part of, after `in` or `behind`.
     let mut work = vec![(concrete, String::new())];
     let mut seen: Vec<Concrete> = Vec::new();
+    // Those of `seen` that are no scalar, constant or witness: what `describe` gives a line.
+    let mut named = 0usize;
     while let Some((it, place)) = work.pop() {
         if seen.contains(&it) {
             continue;
@@ -515,6 +540,14 @@ pub fn holds_pointer(
         seen.push(it);
         if !types.owns(it) {
             return Err(String::from("a type that the table doesn't know"));
+        }
+        if let Some(View::Array(..)) | Some(View::Simd(..)) | Some(View::MaybeUninit(_)) | Some(View::Instance(_)) =
+            types.try_view(it)
+        {
+            if named >= MOST_TYPES {
+                return Err(too_many_types());
+            }
+            named += 1;
         }
         match types.try_view(it) {
             Some(View::Scalar(Ty::RawPointer)) | Some(View::Scalar(Ty::NonNull)) => return Ok(Some(place)),

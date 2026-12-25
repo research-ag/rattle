@@ -366,6 +366,10 @@ KEPT_REFUSED = [
         "error: refuses_kept_behind::LINES: unsupported MIR: the type of what is kept holds a pointer that isn't a `Box`'s or a `Vec`'s, in `core::slice::RefSlice` in `core::str::RefStr` behind `alloc::vec::Header` in `alloc::vec::Vec` in `refuses_kept_behind::Lines` in `core::cell::UnsafeCell` in `core::cell::ref_cell::RefCell` in `ic0::State` in `persist::Kept`: an upgrade keeps the heap, and not a constant, a function or a static without the mark",
     ),
     (
+        "refuses_kept_nested",
+        "error: refuses_kept_nested::NEST: unsupported MIR: the type of what is kept names more than 1024 types; one that holds itself with a larger generic argument behind a `Box` or a `Vec` names no end of them",
+    ),
+    (
         "refuses_kept_edge",
         "error: refuses_kept_edge::EDGE: unsupported MIR: a static of 2097026 bytes ends beyond the room that a kept module has for its kept statics and their entries, 2097120 bytes",
     ),
@@ -381,7 +385,7 @@ KEPT_REFUSED = [
         deps = [
             ":ic0",
             ":persist",
-        ] + (["//library/alloc"] if name == "refuses_kept_behind" else []),
+        ] + (["//library/alloc"] if name in ("refuses_kept_behind", "refuses_kept_nested") else []),
     )
     for name, _ in KEPT_REFUSED
 ]
