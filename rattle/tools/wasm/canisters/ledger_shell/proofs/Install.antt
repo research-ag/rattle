@@ -3,10 +3,10 @@
 
 -- What an install read can be sent back: the tree that the install argument is received as has the argument's type
 -- (Candid's `received-typed`, which `proofs/Lib.antt` calls), so the name and the symbol that the shell reads from
--- it are UTF-8 and the decimals fit a `nat8`. An install's token keeps them, and so does every transfer after it:
--- none of its replies is one that Candid can't carry.
+-- it are UTF-8 and the decimals fit a `nat8`. That is what `token_of` asks of `install`, for the invariant of the
+-- type `Token`.
 
-from RattleGenerated.Prelude use List, Option, Some, [], inl, inr, ltb, refl, true, ℕ, ◌<◌, ◌^◌, ◌∷◌, ◌≡◌
+from RattleGenerated.Prelude use List, Option, Some, ltb, refl, true, ℕ, ◌^◌, ◌≡◌
 from Rattle.candid.specs use named, utf8
 from Rattle.candid.specs.Lemmas.Header use some-inj
 from Rattle.candid.specs.Lemmas.Reading use and-some
@@ -15,11 +15,10 @@ from Rattle.candid.specs.Lemmas.Typed use Typed
 from Rattle.candid.specs.Message use Tree, tree_at
 from Rattle.candid.types use «Type»
 from Rattle.ledger_shell.specs use
-    DecimalsRejected, Installed, Kept, MetadataRejected, MintedAll, Sendable, TextRejected, Unaccepted, account_in,
-    and_then, field_in, holdings_in, init_arg_in, init_fields, init_type, interface, name_decimals,
+    account_in, and_then, field_in, holdings_in, init_arg_in, init_fields, init_type, interface, name_decimals,
     name_initial_balances, name_minting_account, name_token_name, name_token_symbol, name_transfer_fee, tree_bytes,
     tree_items, tree_nat
-from Rattle.ledger_shell.types use Holding, InitArg, Token
+from Rattle.ledger_shell.types use InitArg
 from std.Path use ap, ◌∙◌
 
 -- ---- The install argument
@@ -66,54 +65,3 @@ init-sendable w arg typed h =
     let es : s.0 ≡ arg.symbol = text-of (tree_at r.0 1) symbol.0 s.0 a2.0 symbol.1 s.1 a2.1 ∙ ap (λ x. x.symbol) same in
     let ed : d.0 ≡ arg.decimals = nat-of (tree_at r.0 0) decimals.0 d.0 a3.0 decimals.1 d.1 a3.1 ∙ ap (λ x. x.decimals) same in
     (rw (← en) n.2, rw (← es) s.2, rw (← ed) d.2)
-
--- ---- The token
-
--- Initial balances minted leave all of the token but its core.
-pub minted-kept : (a b : Token) (done : List Holding) → MintedAll a b done → Kept a b
-minted-kept a b [] all = rw all (refl, refl, refl, refl, refl)
-minted-kept a b (first ∷ rest) all =
-    let k1 : Kept a all.0 = all.1.2 in
-    let k2 : Kept all.0 b = minted-kept all.0 b rest all.2 in
-    (k2.0 ∙ k1.0, k2.1 ∙ k1.1, k2.2 ∙ k1.2, k2.3 ∙ k1.3, k2.4 ∙ k1.4)
-
--- The token that an install makes of an argument of the argument's type.
-pub installed-sendable : (w : Tree) (arg : InitArg) (token : Token) → Typed 67 interface init_type w
-  → init_arg_in w ≡ Some arg → Installed arg arg.holdings token → Sendable token
-installed-sendable w arg token typed h made =
-    let s = init-sendable w arg typed h in
-    let k = minted-kept made.0 token arg.holdings made.2 in
-    let d : arg.decimals < 256 = grind (s.2) in
-    ( rw (k.0 ∙ made.1.0) s.0, rw (k.1 ∙ made.1.1) s.1, rw (k.2 ∙ made.1.2) d )
-
--- What keeps a token's name, symbol and decimals keeps that: a transfer does, whatever it answers.
-pub sendable-kept : (old new : Token) → Kept old new → Sendable old → Sendable new
-sendable-kept old new k s = (rw k.0 s.0, rw k.1 s.1, rw k.2 s.2)
-
--- ---- The rejects that such a token never meets
---
--- `icrc1_name`, `icrc1_symbol`, `icrc1_decimals` and `icrc1_metadata` are rejected for the argument or because
--- Candid can't carry the reply. For a token that can be sent, only the argument is left.
-
-pub sendable-name : (token : Token) (fuel : ℕ) (argument text : List ℕ) → Sendable token
-  → TextRejected token.name fuel argument text → Unaccepted fuel argument text
-sendable-name token fuel argument text s why =
-    elim why [ inl u ↦ u | inr bad ↦ absurd (cc (s.0, bad.2)) ]
-
-pub sendable-symbol : (token : Token) (fuel : ℕ) (argument text : List ℕ) → Sendable token
-  → TextRejected token.symbol fuel argument text → Unaccepted fuel argument text
-sendable-symbol token fuel argument text s why =
-    elim why [ inl u ↦ u | inr bad ↦ absurd (cc (s.1, bad.2)) ]
-
-pub sendable-decimals : (token : Token) (fuel : ℕ) (argument text : List ℕ) → Sendable token
-  → DecimalsRejected token.decimals fuel argument text → Unaccepted fuel argument text
-sendable-decimals token fuel argument text s why =
-    elim why [ inl u ↦ u | inr bad ↦ absurd (omega) ]
-
-pub sendable-metadata : (token : Token) (fuel : ℕ) (argument text : List ℕ) → Sendable token
-  → MetadataRejected token.name token.symbol fuel argument text → Unaccepted fuel argument text
-sendable-metadata token fuel argument text s why =
-    elim why [
-      inl u ↦ u
-    | inr bad ↦ elim bad.2 [ inl name ↦ absurd (cc (s.0, name)) | inr symbol ↦ absurd (cc (s.1, symbol)) ]
-    ]

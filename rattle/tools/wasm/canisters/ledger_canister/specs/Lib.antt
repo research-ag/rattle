@@ -1,0 +1,108 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- What the canister's functions promise whatever state the canister holds. No contract can name that state, as the
+-- thread local that keeps it has no model. So each clause is of one call. Where the shell's clause is of the token
+-- that it is handed, the clause here is of some token with the invariant of its type (`Held`): it says what a reply
+-- is, and not which token's.
+from RattleGenerated.Prelude use List, [], length, true, ℕ, ◌<◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌⊎◌
+from Rattle.candid.specs use utf8
+from Rattle.candid.specs.Message use Tree
+from Rattle.candid.types use «Type»
+from Rattle.ledger_shell.specs use
+    Accepted, Answered, BalanceRejected, BalanceReply, Made, Received, TransferRejected, Unaccepted,
+    maybe_account_type, metadata_tree, metadata_type, minter_tree, nat8_type, nat_type, standards_tree,
+    standards_type, text_type
+from Rattle.ledger_shell.types use Token
+
+-- ---- The texts
+
+-- "the ledger is not initialized": what every method answers until an install has put a state.
+abbrev pub not_ready : List ℕ
+not_ready =
+    116 ∷ 104 ∷ 101 ∷ 32 ∷ 108 ∷ 101 ∷ 100 ∷ 103 ∷ 101 ∷ 114 ∷ 32 ∷ 105 ∷ 115 ∷ 32 ∷ 110 ∷ 111 ∷ 116 ∷ 32 ∷ 105 ∷
+    110 ∷ 105 ∷ 116 ∷ 105 ∷ 97 ∷ 108 ∷ 105 ∷ 122 ∷ 101 ∷ 100 ∷ []
+
+-- "caller too long": the trap of a transfer whose caller the host gives with more than 29 bytes.
+abbrev pub caller_too_long : List ℕ
+caller_too_long =
+    99 ∷ 97 ∷ 108 ∷ 108 ∷ 101 ∷ 114 ∷ 32 ∷ 116 ∷ 111 ∷ 111 ∷ 32 ∷ 108 ∷ 111 ∷ 110 ∷ 103 ∷ []
+
+-- ---- Some token
+
+-- What the type `Token` has as its invariant: the name and the symbol are UTF-8, and the decimals fit a `nat8`.
+abbrev pub Whole : Token → Type 0
+Whole token = (utf8 token.name ≡ true) × (utf8 token.symbol ≡ true) × (token.decimals < 256)
+
+-- Of some token with that invariant. The shell says it of the token that the function took from the thread local.
+abbrev pub Held : (Token → Type 0) → Type 0
+Held P = (token : Token) × Whole token × P token
+
+-- ---- The queries without arguments
+
+-- Why one is rejected, with this text: no install has put a state, or the decoder refused the bytes. Nothing else:
+-- a state that is there is a token, and by its invariant the encoder gives each of its replies.
+abbrev pub Rejected : ℕ → List ℕ → List ℕ → Type 0
+Rejected fuel argument text = (text ≡ not_ready) ⊎ Unaccepted fuel argument text
+
+-- A reply: the argument's bytes are a Candid message, and a receiver of the type `ty` gets from the reply the tree
+-- `tree` of some token.
+abbrev pub Replied : ℕ → List ℕ → List ℕ → «Type» → (Token → Tree) → Type 0
+Replied fuel argument bytes ty tree = Accepted fuel argument × Held (λ token. Received fuel bytes ty (tree token))
+
+abbrev pub NameReplied : ℕ → List ℕ → List ℕ → Type 0
+NameReplied fuel argument bytes = Replied fuel argument bytes text_type (λ token. Tree.Text token.name)
+
+abbrev pub SymbolReplied : ℕ → List ℕ → List ℕ → Type 0
+SymbolReplied fuel argument bytes = Replied fuel argument bytes text_type (λ token. Tree.Text token.symbol)
+
+abbrev pub DecimalsReplied : ℕ → List ℕ → List ℕ → Type 0
+DecimalsReplied fuel argument bytes = Replied fuel argument bytes nat8_type (λ token. Tree.Nat token.decimals)
+
+abbrev pub FeeReplied : ℕ → List ℕ → List ℕ → Type 0
+FeeReplied fuel argument bytes = Replied fuel argument bytes nat_type (λ token. Tree.Nat token.core.book.rules.fee)
+
+abbrev pub SupplyReplied : ℕ → List ℕ → List ℕ → Type 0
+SupplyReplied fuel argument bytes = Replied fuel argument bytes nat_type (λ token. Tree.Nat token.core.book.supply)
+
+abbrev pub MinterReplied : ℕ → List ℕ → List ℕ → Type 0
+MinterReplied fuel argument bytes =
+    Replied fuel argument bytes maybe_account_type (λ token. minter_tree token.core.book.rules.minter)
+
+abbrev pub MetadataReplied : ℕ → List ℕ → List ℕ → Type 0
+MetadataReplied fuel argument bytes =
+    Replied fuel argument bytes metadata_type
+      (λ token. metadata_tree token.name token.symbol token.decimals token.core.book.rules.fee)
+
+-- The standards are no token's: the reply is said in full.
+abbrev pub StandardsReplied : ℕ → List ℕ → List ℕ → Type 0
+StandardsReplied fuel argument bytes = Accepted fuel argument × Received fuel bytes standards_type standards_tree
+
+-- ---- A balance
+
+abbrev pub BalanceReplied : ℕ → List ℕ → List ℕ → Type 0
+BalanceReplied fuel argument bytes = Held (λ token. BalanceReply token fuel argument bytes)
+
+-- Why `icrc1_balance_of` is rejected: no install has put a state, or the shell's reasons, which are of the argument.
+abbrev pub BalanceRefused : ℕ → List ℕ → List ℕ → Type 0
+BalanceRefused fuel argument text = (text ≡ not_ready) ⊎ BalanceRejected fuel argument text
+
+-- ---- A transfer
+
+-- A reply: the shell's transfer from some token to some token, both with the invariant, for a caller of at most 29
+-- bytes and a time. The host gave the two, and nothing models the host.
+abbrev pub TransferReplied : ℕ → List ℕ → List ℕ → Type 0
+TransferReplied fuel argument bytes =
+    (old new : Token) × (caller : List ℕ) × (time : ℕ) × Whole old × Whole new × (length caller ≤ 29)
+    × Answered old new caller time fuel argument bytes
+
+-- Why a transfer is rejected: no install has put a state, or the shell's reasons for such a caller.
+abbrev pub TransferRefused : ℕ → List ℕ → List ℕ → Type 0
+TransferRefused fuel argument text =
+    (text ≡ not_ready) ⊎ ((caller : List ℕ) × (length caller ≤ 29) × TransferRejected caller fuel argument text)
+
+-- ---- An install
+
+-- An install that succeeds: the argument makes some token, which is then the canister's state.
+abbrev pub Installed : ℕ → List ℕ → Type 0
+Installed fuel argument = Held (λ token. Made fuel argument token)

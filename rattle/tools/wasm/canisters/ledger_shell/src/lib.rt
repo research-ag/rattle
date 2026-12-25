@@ -28,24 +28,23 @@
 //! `received` of `../candid/specs/Message.antt`; `specs.transfer_arg_in`, `specs.init_arg_in`, `specs.account_in`).
 //! A method without arguments replies only to a Candid message (`specs.Accepted`). A reject's text says why: the
 //! decoder's error, with which a receiver gets nothing from the bytes unless the error is one of the decoder's
-//! limits; a tree whose fields aren't the method's argument; an account without a key; or, for a query whose reply
-//! Candid can't carry, an error of the encoder (`specs.TransferRejected`, `specs.BalanceRejected`,
-//! `specs.TextRejected`, `specs.DecimalsRejected`, `specs.MetadataRejected`, `specs.NotMade`). Each of these is said
-//! for every `fuel` above 65: the fuel bounds how deep `received` goes, and the decoder's own bound on the depth
-//! is 64.
+//! limits; a tree whose fields aren't the method's argument; or an account without a key (`specs.Unaccepted`,
+//! `specs.TransferRejected`, `specs.BalanceRejected`, `specs.NotMade`). Each of these is said for every `fuel`
+//! above 65: the fuel bounds how deep `received` goes, and the decoder's own bound on the depth is 64.
 //!
 //! A receiver of a reply's type gets the reply's value from the reply's bytes (the clauses `received`,
 //! `specs.BalanceReply` and `specs.Answered`): the number or the text of a query for one, and the tree of the
-//! minting account, of the metadata, of the standards and of a transfer's result. And the encoder gives every reply
-//! that Candid can carry. The fee, the supply, a balance, the minting account and the standards are rejected only
-//! for the argument (`specs.Unaccepted`); the name, the symbol, the decimals and the metadata also where a text of
-//! the token isn't UTF-8 or its decimals don't fit a `nat8`; and a transfer that the core has answered always gets
-//! its reply, so `icrc1_transfer` never traps.
+//! minting account, of the metadata, of the standards and of a transfer's result. And the encoder gives every
+//! reply: a query is rejected only for its argument, and a transfer that the core has answered always gets its
+//! reply, so `icrc1_transfer` never traps.
 //!
-//! A token that `install` makes has no such text and no such decimals (`specs.Sendable`): what a receiver gets from
-//! the install argument has the argument's type, by Candid's `received-typed`, so its texts are UTF-8 and its `nat8`
-//! is below 256. A transfer keeps the three (`specs.Kept`), and for a token with them a query is rejected only for
-//! its argument (the lemmas of `proofs/Install.antt`).
+//! For the name, the symbol, the decimals and the metadata that rests on the token: Candid carries a text only if
+//! it is UTF-8, and the decimals only if they fit a `nat8`. Every token is such a one, by the invariant of the type
+//! `Token`. `open`, the only code that makes a token, asks for the three facts, and `install` proves them where it
+//! calls for a token: what a receiver gets from the install argument has the argument's type, by Candid's
+//! `received-typed`, so its texts are UTF-8 and its `nat8` is below 256. No code changes the three, which the
+//! prover checks wherever a token is changed. So whatever token a function here is handed, and wherever it was
+//! kept since `install` made it, these four queries reply to every Candid message.
 
 #![total]
 
@@ -56,6 +55,7 @@ use ledger_core::{Ledger, Refused, Request, Rules};
 
 ghost { from Rattle.ledger_core.specs use key_of, request_of };
 ghost { from Rattle.candid.specs.Message use Holds, Tree };
+ghost { from Rattle.candid.specs use utf8 };
 
 // ---- The interface
 
@@ -166,7 +166,9 @@ fn interface() -> Built
 // ---- The state and the answer
 
 /// The ledger's state: the token's name, symbol and decimals, the minting account as it came, and the core. Only
-/// `install` makes one.
+/// `install` makes one. Its invariant is what Candid needs to carry the token's replies: the name and the symbol
+/// are UTF-8, and the decimals fit a `nat8`. Code that makes or changes a token proves it, and code that has one
+/// may assume it.
 #[derive(Drop)]
 pub struct Token {
     name: Vec<u8>,
@@ -175,6 +177,7 @@ pub struct Token {
     minter_owner: Vec<u8>,
     minter_subaccount: Option<Vec<u8>>,
     core: Ledger,
+    ghost sendable: { (utf8 name ≡ true) × (utf8 symbol ≡ true) × (decimals < 256) },
 }
 
 /// What a call is answered with: a reply of these bytes, a reject with this text, or a trap with this text. A trap
@@ -417,7 +420,8 @@ fn init_arg(built: &Built, values: &Values, node: usize) -> Result<InitArg, &'st
 // ---- Install
 
 /// The token of these fields, with no balances and no transactions, under this fee and the minting account's key, or
-/// `None` if the minting account has no key.
+/// `None` if the minting account has no key. It is the only code that makes a token, so it asks for the token's
+/// invariant.
 fn open(
     name: Vec<u8>,
     symbol: Vec<u8>,
@@ -426,6 +430,7 @@ fn open(
     minter_owner: Vec<u8>,
     minter_subaccount: Option<Vec<u8>>,
 ) -> Option<Token>
+    requires sendable { (utf8 name ≡ true) × (utf8 symbol ≡ true) × (decimals < 256) }
     ensures none { result ≡ None → key_of minter_owner minter_subaccount ≡ None }
     ensures some {
         (token : _) → result ≡ Some token
@@ -466,8 +471,10 @@ fn mint_initial(token: &mut Token, owner: Vec<u8>, subaccount: Option<Vec<u8>>, 
 }
 
 /// The token of an install argument's fields: opened, then each initial balance minted, in their order. It gives no
-/// token if the minting account has no key, or once an initial balance can't be minted.
+/// token if the minting account has no key, or once an initial balance can't be minted. It asks of the argument
+/// what `open` asks.
 fn token_of(arg: InitArg) -> Result<Token, &'static [u8]>
+    requires sendable { (utf8 arg.name ≡ true) × (utf8 arg.symbol ≡ true) × (arg.decimals < 256) }
     ensures made { (token : _) → result ≡ Ok token → specs.Installed arg arg.holdings token }
     ensures refused { (text : _) → result ≡ Err text → specs.Unmade arg }
 {
@@ -484,12 +491,11 @@ fn token_of(arg: InitArg) -> Result<Token, &'static [u8]>
 /// canister keeps the token if there is one, and traps with the text otherwise. A token that it gives is that of the
 /// fields of the tree that the argument's bytes are received as, with all its initial balances minted. It gives
 /// none where the decoder refuses the bytes, where the tree's fields are no `InitArgs`, and where the minting
-/// account has no key or an initial balance can't be minted. A token that it gives can be sent
-/// (`specs.Sendable`): the tree has the type `InitArgs`, so the name and the symbol are UTF-8 and the decimals fit
-/// a `nat8`, and Candid can carry every reply of the token's queries.
+/// account has no key or an initial balance can't be minted. It asks nothing of the bytes, and proves what
+/// `token_of` asks: the tree has the type `InitArgs`, so the name and the symbol are UTF-8 and the decimals fit a
+/// `nat8`.
 pub fn install(argument: Vec<u8>) -> Result<Token, &'static [u8]>
     ensures made { (token : _) (fuel : ℕ) → 65 < fuel → result ≡ Ok token → specs.Made fuel argument token }
-    ensures sendable { (token : _) → result ≡ Ok token → specs.Sendable token }
     ensures refused {
         (text : _) (fuel : ℕ) → 65 < fuel → result ≡ Err text → specs.NotMade fuel argument text.now
     }
@@ -786,8 +792,8 @@ fn transfer_reply(built: &Built, outcome: Result<u64, Refused>) -> Result<Vec<u8
 // ---- Queries
 
 /// `icrc1_name`: the token's name, which a receiver of a `text` gets from the reply. As every query without
-/// arguments, it replies only to a Candid message. A reject is the decoder's or, to a Candid message, the encoder's
-/// for a name that isn't UTF-8.
+/// arguments, it replies only to a Candid message. A reject is the decoder's: the encoder takes the name, which is
+/// UTF-8 by the token's invariant.
 pub fn icrc1_name(token: &Token, argument: Vec<u8>) -> Answer
     ensures replied {
         (bytes : _) → result ≡ types.Reply bytes → specs.TextReply specs.interface token.now.name bytes
@@ -799,7 +805,7 @@ pub fn icrc1_name(token: &Token, argument: Vec<u8>) -> Answer
     }
     ensures rejected {
         (text : _) (fuel : ℕ) → 65 < fuel → result ≡ types.Reject text
-          → specs.TextRejected token.now.name fuel argument text.now
+          → specs.Unaccepted fuel argument text.now
     }
     ensures never_traps { (text : _) → result ≢ types.Trap text }
 {
@@ -822,7 +828,7 @@ pub fn icrc1_symbol(token: &Token, argument: Vec<u8>) -> Answer
     }
     ensures rejected {
         (text : _) (fuel : ℕ) → 65 < fuel → result ≡ types.Reject text
-          → specs.TextRejected token.now.symbol fuel argument text.now
+          → specs.Unaccepted fuel argument text.now
     }
     ensures never_traps { (text : _) → result ≢ types.Trap text }
 {
@@ -834,7 +840,7 @@ pub fn icrc1_symbol(token: &Token, argument: Vec<u8>) -> Answer
 }
 
 /// `icrc1_decimals`: the token's decimals, which a receiver of a `nat8` gets from the reply. A reject is the
-/// decoder's or, to a Candid message, the encoder's for decimals that don't fit a `nat8`.
+/// decoder's: the decimals fit a `nat8` by the token's invariant.
 pub fn icrc1_decimals(token: &Token, argument: Vec<u8>) -> Answer
     ensures replied {
         (bytes : _) → result ≡ types.Reply bytes
@@ -847,7 +853,7 @@ pub fn icrc1_decimals(token: &Token, argument: Vec<u8>) -> Answer
     }
     ensures rejected {
         (text : _) (fuel : ℕ) → 65 < fuel → result ≡ types.Reject text
-          → specs.DecimalsRejected token.now.decimals fuel argument text.now
+          → specs.Unaccepted fuel argument text.now
     }
     ensures never_traps { (text : _) → result ≢ types.Trap text }
 {
@@ -934,8 +940,8 @@ pub fn icrc1_minting_account(token: &Token, argument: Vec<u8>) -> Answer
 }
 
 /// `icrc1_metadata`: the name, the symbol, the decimals and the fee, each under its name. A receiver of the
-/// metadata's type gets them from the reply: the encoder gave it, so the name and the symbol are UTF-8. A reject
-/// that isn't for the argument says that one of the two isn't.
+/// metadata's type gets them from the reply, and only the argument is a reason for a reject: the name and the
+/// symbol are UTF-8 by the token's invariant.
 pub fn icrc1_metadata(token: &Token, argument: Vec<u8>) -> Answer
     ensures replied {
         (bytes : _) → result ≡ types.Reply bytes
@@ -951,7 +957,7 @@ pub fn icrc1_metadata(token: &Token, argument: Vec<u8>) -> Answer
     }
     ensures rejected {
         (text : _) (fuel : ℕ) → 65 < fuel → result ≡ types.Reject text
-          → specs.MetadataRejected token.now.name token.now.symbol fuel argument text.now
+          → specs.Unaccepted fuel argument text.now
     }
     ensures never_traps { (text : _) → result ≢ types.Trap text }
 {
