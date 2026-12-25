@@ -1,0 +1,546 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The invariant on the locals: the WebAssembly locals hold the values of the MIR locals. From such locals, what
+-- pushes an operand pushes the operand's value, and what an assignment appends ends with locals that hold the
+-- values with the new one. So a step for an assignment is stated with no word about the code of its operands.
+
+from Prim.Native.Nat use ℕ, ◌<◌, ◌^◌
+from RattleDenotation.Expressions use Locals as LocalValues, update
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, eqb, false, ltb, pos, true, ℤ, ◌++◌, ◌∷◌
+from Rattle.mir.specs.Meaning use binary_op_of, int_ty_of, ty_of, unary_op_of
+from Rattle.mir.specs.Types.Rvalues.Rvalue use Rvalue
+from Rattle.mir.types use
+    operator-BinaryOp as BinaryOp, operator-Mode as Mode, operator-UnaryOp as UnaryOp, rvalue-Operand as Operand,
+    rvalue-Rvalue as Rvalue-variants, ty-IntTy as IntTy, ty-Ty as Ty
+from Rattle.mir_to_wasm_proved.specs.Computes use
+    Computed, Distinct, Holds, Leaves, Moves, Pushes, Updated, operand_value, sized, stand, stands
+from Rattle.mir_to_wasm_proved.specs.Lemmas.Constants use bool-constant-pushes, constant-pushes, local-pushes
+from Rattle.mir_to_wasm_proved.specs.Lemmas.Runs use put-other, put-same, runs-append, set-runs
+from Rattle.mir_to_wasm_proved.specs.Lemmas.Steps use
+    binary-typed-bool, binary-typed-computed, binary-typed-shift, unary-bool-computed, unary-int-computed
+from Rattle.mir_to_wasm_proved.specs.Lemmas.Table use covered, covered_unary, stand-int
+from Rattle.mir_to_wasm_proved.specs.Lowered use
+    Appends, Emits, Sets, constant_code, local_code, operand_code, scratch_of, set_code, takes_amount, unary_code
+from Rattle.mir_to_wasm_proved.specs.Machine use Locals, State, Val, push, put, run, truth, w32
+from Rattle.mir_to_wasm_proved.types use lower-Lowering as Lowering, types-Class as Class
+from Rattle.wasm_encoder.specs.Instructions use Instruction, local_set
+from RattleLanguage.Floats use forget_nan, is_pattern
+from RattleLanguage.Operators use binary_value, constant_value, unary_value
+use RattleLanguage.Syntax
+from RattleLanguage.Value use Value, bool, fits, float, from_bits, int, unit, width
+from native.List use get_elem?
+from std.Bool use false≢true
+from std.List use append_assoc
+from std.Option use none-ne-some, some-injective
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- The language's value of a constant
+
+-- What a value is, to tell values apart.
+abbrev is_number : Value → Bool
+is_number (int ty n) = true
+is_number _ = false
+
+abbrev is_truth : Value → Bool
+is_truth (bool b) = true
+is_truth _ = false
+
+abbrev type_of : Value → Syntax.IntTy
+type_of (int ty n) = ty
+type_of _ = Syntax.i8
+
+abbrev number_of : Value → ℤ
+number_of (int ty n) = n
+number_of _ = pos 0
+
+abbrev truth_of : Value → Bool
+truth_of (bool b) = b
+truth_of _ = false
+
+abbrev lifted : (Value → Bool) → Option Value → Bool
+lifted is None = false
+lifted is (Some value) = is value
+
+-- A value that the language gives only under a test.
+only-if : (test : Bool) (a b : Value) → cond test (Some a) None ≡ Some b → (test ≡ true) × (a ≡ b)
+only-if true a b given = (refl, some-injective a b given)
+only-if false a b given = absurd (none-ne-some b given)
+
+-- It is not of a kind that the value under the test is not of.
+never : (is : Value → Bool) (test : Bool) (a : Value)
+    → is a ≡ false
+    → lifted is (cond test (Some a) None) ≡ true
+    → ⊥
+never is true a is_not given = false≢true (sym is_not ∙ given)
+never is false a is_not given = false≢true given
+
+-- The language's constant of a type is a number of an integer type only if the type is that type. Then its bits
+-- are bits of the type, and the number is the one of the bits.
+constant-is-int : (ty : Syntax.Ty) (bits : ℕ) (it : Syntax.IntTy) (m : ℤ)
+    → constant_value ty bits ≡ Some (int it m)
+    → (ty ≡ Syntax.int it) × (bits < 2 ^ width it) × (m ≡ from_bits it bits)
+constant-is-int Syntax.unit bits it m given =
+    absurd (never is_number (eqb bits 0) unit refl (ap (lifted is_number) given))
+constant-is-int Syntax.bool bits it m given =
+    absurd (never is_number (ltb bits 2) (bool (eqb bits 1)) refl (ap (lifted is_number) given))
+constant-is-int Syntax.usize bits it m given = absurd (none-ne-some (int it m) given)
+constant-is-int Syntax.isize bits it m given = absurd (none-ne-some (int it m) given)
+constant-is-int Syntax.raw_pointer bits it m given = absurd (false≢true (ap (lifted is_number) given))
+constant-is-int Syntax.non_null bits it m given = absurd (none-ne-some (int it m) given)
+constant-is-int (Syntax.int ty) bits it m given =
+    let got = only-if (ltb bits (2 ^ width ty)) (int ty (from_bits ty bits)) (int it m) given in
+    let same : ty ≡ it = ap type_of got.1 in
+    subst (λ found. (Syntax.int ty ≡ Syntax.int found) × (bits < 2 ^ width found) × (m ≡ from_bits found bits))
+      same (refl, grind_qf only got.0, sym (ap number_of got.1))
+constant-is-int (Syntax.Ty.float format) bits it m given =
+    absurd (never is_number (is_pattern format bits) (float format bits) refl (ap (lifted is_number) given))
+constant-is-int (Syntax.Ty.maybe_nan format) bits it m given =
+    absurd (never is_number (is_pattern format bits) (forget_nan format bits) refl (ap (lifted is_number) given))
+constant-is-int (Syntax.array element count) bits it m given = absurd (none-ne-some (int it m) given)
+constant-is-int (Syntax.simd lane count) bits it m given = absurd (none-ne-some (int it m) given)
+constant-is-int (Syntax.named id) bits it m given = absurd (none-ne-some (int it m) given)
+constant-is-int (Syntax.maybe_uninit inner) bits it m given = absurd (none-ne-some (int it m) given)
+constant-is-int (Syntax.generic index) bits it m given = absurd (none-ne-some (int it m) given)
+
+-- The same for a boolean: the type is the booleans, the bits are 0 or 1, and it is true for 1.
+constant-is-bool : (ty : Syntax.Ty) (bits : ℕ) (p : Bool)
+    → constant_value ty bits ≡ Some (bool p)
+    → (ty ≡ Syntax.bool) × (bits < 2) × (p ≡ eqb bits 1)
+constant-is-bool Syntax.unit bits p given =
+    absurd (never is_truth (eqb bits 0) unit refl (ap (lifted is_truth) given))
+constant-is-bool Syntax.bool bits p given =
+    let got = only-if (ltb bits 2) (bool (eqb bits 1)) (bool p) given in
+    (refl, grind_qf only got.0, sym (ap truth_of got.1))
+constant-is-bool Syntax.usize bits p given = absurd (none-ne-some (bool p) given)
+constant-is-bool Syntax.isize bits p given = absurd (none-ne-some (bool p) given)
+constant-is-bool Syntax.raw_pointer bits p given = absurd (false≢true (ap (lifted is_truth) given))
+constant-is-bool Syntax.non_null bits p given = absurd (none-ne-some (bool p) given)
+constant-is-bool (Syntax.int ty) bits p given =
+    absurd
+      (never is_truth (ltb bits (2 ^ width ty)) (int ty (from_bits ty bits)) refl (ap (lifted is_truth) given))
+constant-is-bool (Syntax.Ty.float format) bits p given =
+    absurd (never is_truth (is_pattern format bits) (float format bits) refl (ap (lifted is_truth) given))
+constant-is-bool (Syntax.Ty.maybe_nan format) bits p given =
+    absurd (never is_truth (is_pattern format bits) (forget_nan format bits) refl (ap (lifted is_truth) given))
+constant-is-bool (Syntax.array element count) bits p given = absurd (none-ne-some (bool p) given)
+constant-is-bool (Syntax.simd lane count) bits p given = absurd (none-ne-some (bool p) given)
+constant-is-bool (Syntax.named id) bits p given = absurd (none-ne-some (bool p) given)
+constant-is-bool (Syntax.maybe_uninit inner) bits p given = absurd (none-ne-some (bool p) given)
+constant-is-bool (Syntax.generic index) bits p given = absurd (none-ne-some (bool p) given)
+
+-- ---- What an operand's code pushes, from locals that hold the values
+
+-- A MIR local whose value has a WebAssembly value that stands for it: the code pushes that value. The invariant
+-- has the WebAssembly local, so nothing is asked of the table.
+pub held-local-pushes : (table : List (Option ℕ)) (values : LocalValues) (local : ℕ) (scalar : Class)
+    (value : Value) (stood : Val)
+    → values local ≡ Some value
+    → stand value ≡ Some stood
+    → Pushes (Holds table values) (operand_code table (Operand.Copy local) scalar) stood
+held-local-pushes table values local scalar value stood has_value stands_for st keep =
+    let found = keep local value stood has_value stands_for in
+    subst (λ slot. run (local_code slot) st ≡ Some (push stood st)) (sym found.1)
+      (local-pushes (λ locals. locals found.0 ≡ Some stood) found.0 stood (λ locals at. at) st found.2)
+
+-- An operand whose value in the language is the number `m` of an integer type of at most 64 bits, in the class of
+-- that type: its code pushes the value that stands for `m`. For a constant, the constant's type is then that type.
+pub int-operand-pushes : (table : List (Option ℕ)) (values : LocalValues) (a : Operand) (it : IntTy) (m : ℤ)
+    → sized it ≡ true
+    → operand_value values a ≡ Some (int (int_ty_of it) m)
+    → Pushes (Holds table values) (operand_code table a (Class.Int it)) (stands it m)
+int-operand-pushes table values (Operand.Copy local) it m small reads =
+    held-local-pushes table values local (Class.Int it) (int (int_ty_of it) m) (stands it m) reads
+      (stand-int it m small)
+int-operand-pushes table values (Operand.Constant ty bits) it m small reads =
+    let is = constant-is-int (ty_of ty) bits (int_ty_of it) m reads in
+    subst (λ n. Pushes (Holds table values) (constant_code (Class.Int it) bits) (stands it n)) (sym is.2)
+      (constant-pushes (Holds table values) it bits small is.1)
+int-operand-pushes table values (Operand.WideConstant ty bits) it m small reads =
+    absurd (none-ne-some (int (int_ty_of it) m) reads)
+
+-- The same for an operand whose value is a boolean, in the class of the booleans.
+pub bool-operand-pushes : (table : List (Option ℕ)) (values : LocalValues) (a : Operand) (p : Bool)
+    → operand_value values a ≡ Some (bool p)
+    → Pushes (Holds table values) (operand_code table a Class.Bool) (w32 (truth p))
+bool-operand-pushes table values (Operand.Copy local) p reads =
+    held-local-pushes table values local Class.Bool (bool p) (w32 (truth p)) reads refl
+bool-operand-pushes table values (Operand.Constant ty bits) p reads =
+    let is = constant-is-bool (ty_of ty) bits p reads in
+    subst (λ q. Pushes (Holds table values) (constant_code Class.Bool bits) (w32 (truth q))) (sym is.2)
+      (bool-constant-pushes (Holds table values) bits is.1)
+bool-operand-pushes table values (Operand.WideConstant ty bits) p reads = absurd (none-ne-some (bool p) reads)
+
+-- Code that pushes a value leaves it, with the locals as they were.
+pushes-leaves : (Keep : Locals → Type 0) (code : List Instruction) (value : Val)
+    → Pushes Keep code value
+    → Leaves Keep code value
+pushes-leaves Keep code value pushes st keep = (st.locals, keep, pushes st keep)
+
+-- ---- Setting the local of an assignment
+
+-- The WebAssembly local of another MIR local is not the one that was set, since no two MIR locals have the same.
+-- So it has what it had.
+other-local : (table : List (Option ℕ)) (target index local found : ℕ) (locals : Locals) (stood : Val)
+    → Distinct table
+    → get_elem? table target ≡ Some (Some index)
+    → get_elem? table local ≡ Some (Some found)
+    → eqb local target ≡ false
+    → put locals index stood found ≡ locals found
+other-local table target index local found locals stood distinct has has_local differs = go (eqb found index) refl
+  where
+    go : (same : Bool) → eqb found index ≡ same → put locals index stood found ≡ locals found
+    go true is_same =
+        let shared : found ≡ index = grind_qf only is_same in
+        let at : local ≡ target =
+              distinct local target index (subst (λ i. get_elem? table local ≡ Some (Some i)) shared has_local) has
+        in
+        let clash : ⊥ = grind_qf only (differs, at) in
+        absurd clash
+    go false is_other = put-other locals index found stood is_other
+
+-- Locals that hold the values, after the WebAssembly local of `target` is set to the value that stands for
+-- `result`: they hold the values with `result` as the value of `target`.
+pub set-holds : (table : List (Option ℕ)) (values : LocalValues) (target index : ℕ) (result : Value) (stood : Val)
+    (locals : Locals)
+    → Distinct table
+    → get_elem? table target ≡ Some (Some index)
+    → stand result ≡ Some stood
+    → Holds table values locals
+    → Holds table (update values target result) (put locals index stood)
+set-holds table values target index result stood locals distinct has stands_for keep local value other has_value
+    other_stands =
+    go (eqb local target) refl has_value
+  where
+    go : (same : Bool)
+        → eqb local target ≡ same
+        → cond same (Some result) (values local) ≡ Some value
+        → (found : ℕ) × (get_elem? table local ≡ Some (Some found))
+          × (put locals index stood found ≡ Some other)
+    go true is_same given =
+        let at : local ≡ target = grind_qf only is_same in
+        let is_result : result ≡ value = some-injective result value given in
+        let is_stood : stood ≡ other =
+              some-injective stood other (sym stands_for ∙ ap stand is_result ∙ other_stands)
+        in
+        (index, subst (λ l. get_elem? table l ≡ Some (Some index)) (sym at) has,
+          put-same locals index stood ∙ ap Some is_stood)
+    go false differs given =
+        let found = keep local value other given other_stands in
+        (found.0, found.1,
+          other-local table target index local found.0 locals stood distinct has found.1 differs ∙ found.2)
+
+-- Code that leaves the value that stands for `result`, and then the set of the WebAssembly local of `target`: from
+-- locals that hold the values, it ends with locals that hold them with `result` as the value of `target`, and
+-- with the stack as it was.
+pub set-moves : (table : List (Option ℕ)) (values : LocalValues) (target index : ℕ) (result : Value) (stood : Val)
+    (code : List Instruction)
+    → Distinct table
+    → get_elem? table target ≡ Some (Some index)
+    → stand result ≡ Some stood
+    → Leaves (Holds table values) code stood
+    → Moves (Holds table values) (Holds table (update values target result)) (code ++ [ local_set index ])
+set-moves table values target index result stood code distinct has stands_for leaves st keep =
+    let ran = leaves st keep in
+    (put ran.0 index stood, set-holds table values target index result stood ran.0 distinct has stands_for ran.1,
+      runs-append code [ local_set index ] st (record { stack = stood ∷ st.stack; locals = ran.0 })
+        (Some (record { stack = st.stack; locals = put ran.0 index stood })) ran.2
+        (set-runs index stood (record { stack = st.stack; locals = ran.0 })))
+
+-- One such code after another.
+pub moves-append : (First Second Third : Locals → Type 0) (a b : List Instruction)
+    → Moves First Second a
+    → Moves Second Third b
+    → Moves First Third (a ++ b)
+moves-append First Second Third a b first second st keep =
+    let ran = first st keep in
+    let next = second (record { stack = st.stack; locals = ran.0 }) ran.1 in
+    (next.0, next.1,
+      runs-append a b st (record { stack = st.stack; locals = ran.0 })
+        (Some (record { stack = st.stack; locals = next.0 })) ran.2 next.2)
+
+-- ---- A step, and then the set
+
+-- Two steps that each appended a list appended the two lists.
+appends-both : (old mid new : Lowering) (first second : List Instruction)
+    → Appends old mid first
+    → Appends mid new second
+    → Appends old new (first ++ second)
+appends-both old mid new first second a b =
+    (b.0 ∙ ap (λ code. code ++ second) a.0 ∙ append_assoc old.code first second, b.1 ∙ a.1, b.2 ∙ a.2, b.3 ∙ a.3)
+
+-- A step whose list leaves the value that stands for `result`, and then a step that sets the WebAssembly local of
+-- `target`: together they are a step for the assignment of `result` to `target`.
+pub left-updated : (old mid new : Lowering) (values : LocalValues) (target index : ℕ) (result : Value)
+    (stood : Val) (list : List Instruction)
+    → Distinct old.locals
+    → get_elem? old.locals target ≡ Some (Some index)
+    → stand result ≡ Some stood
+    → Appends old mid list
+    → Leaves (Holds old.locals values) list stood
+    → Appends mid new [ local_set index ]
+    → Updated values target result old new
+left-updated old mid new values target index result stood list distinct has stands_for appends leaves sets =
+    (list ++ [ local_set index ], appends-both old mid new list [ local_set index ] appends sets,
+      set-moves old.locals values target index result stood list distinct has stands_for leaves)
+
+-- The same from a step that computed what the language gives, where the language gives a result.
+pub computed-updated : (old mid new : Lowering) (values : LocalValues) (target index : ℕ)
+    (given : Option Value) (result : Value)
+    → Distinct old.locals
+    → get_elem? old.locals target ≡ Some (Some index)
+    → Computed (Holds old.locals values) old mid given
+    → given ≡ Some result
+    → Appends mid new [ local_set index ]
+    → Updated values target result old new
+computed-updated old mid new values target index given result distinct has computed is_result sets =
+    let known : Computed (Holds old.locals values) old mid (Some result) =
+          subst (λ r. Computed (Holds old.locals values) old mid r) is_result computed
+    in
+    left-updated old mid new values target index result known.2.0 known.0 distinct has known.2.1 known.1
+      known.2.2 sets
+
+-- ---- An assignment, from what `Lowering::statement` says
+
+-- `Sets` is what the clause of `Lowering::statement` gives for an assignment to the MIR local `target`: what
+-- `Lowering::rvalue` appended, and then the set. `values` are the values of the MIR locals before the statement,
+-- and `index` is the WebAssembly local of `target`. A theorem here asks for the operands' values in the language
+-- and for nothing about their code: the invariant has the locals, and a constant has its code.
+mod _ (old new : Lowering) (values : LocalValues) (target index : ℕ) (distinct : Distinct old.locals)
+    (has : get_elem? old.locals target ≡ Some (Some index)) where
+  -- `Sets` has the WebAssembly local that the table has for `target`: the step ended with the set of `index`.
+  sets-local : (rvalue : Rvalue) (step : Sets old new target rvalue) → Appends step.2 new [ local_set index ]
+  sets-local rvalue step =
+      subst (λ slot. Appends step.2 new (set_code slot)) (some-injective step.1 (Some index) (sym step.5 ∙ has))
+        step.4
+
+  -- ---- An operand
+
+  -- A MIR local whose value has a WebAssembly value that stands for it. Nothing is asked of the class.
+  pub assigns-copy : (local : ℕ) (value : Value) (stood : Val)
+      (step : Sets old new target (Rvalue-variants.Operand (Operand.Copy local)))
+      → values local ≡ Some value
+      → stand value ≡ Some stood
+      → Updated values target value old new
+  assigns-copy local value stood step has_value stands_for =
+      left-updated old step.2 new values target index value stood
+        (operand_code old.locals (Operand.Copy local) step.0) distinct has stands_for step.3
+        (pushes-leaves (Holds old.locals values) (operand_code old.locals (Operand.Copy local) step.0) stood
+          (held-local-pushes old.locals values local step.0 value stood has_value stands_for))
+        (sets-local (Rvalue-variants.Operand (Operand.Copy local)) step)
+
+  -- An operand whose value is the number `m` of an integer type of at most 64 bits, where `rvalue` gave the class
+  -- of that type.
+  pub assigns-int-operand : (a : Operand) (it : IntTy) (m : ℤ)
+      (step : Sets old new target (Rvalue-variants.Operand a))
+      → step.0 ≡ Class.Int it
+      → sized it ≡ true
+      → operand_value values a ≡ Some (int (int_ty_of it) m)
+      → Updated values target (int (int_ty_of it) m) old new
+  assigns-int-operand a it m step is_int small reads =
+      left-updated old step.2 new values target index (int (int_ty_of it) m) (stands it m)
+        (operand_code old.locals a (Class.Int it)) distinct has (stand-int it m small)
+        (subst (λ found. Appends old step.2 (operand_code old.locals a found)) is_int step.3)
+        (pushes-leaves (Holds old.locals values) (operand_code old.locals a (Class.Int it)) (stands it m)
+          (int-operand-pushes old.locals values a it m small reads))
+        (sets-local (Rvalue-variants.Operand a) step)
+
+  -- An operand whose value is a boolean, where `rvalue` gave the class of the booleans.
+  pub assigns-bool-operand : (a : Operand) (p : Bool) (step : Sets old new target (Rvalue-variants.Operand a))
+      → step.0 ≡ Class.Bool
+      → operand_value values a ≡ Some (bool p)
+      → Updated values target (bool p) old new
+  assigns-bool-operand a p step is_bool reads =
+      left-updated old step.2 new values target index (bool p) (w32 (truth p))
+        (operand_code old.locals a Class.Bool) distinct has refl
+        (subst (λ found. Appends old step.2 (operand_code old.locals a found)) is_bool step.3)
+        (pushes-leaves (Holds old.locals values) (operand_code old.locals a Class.Bool) (w32 (truth p))
+          (bool-operand-pushes old.locals values a p reads))
+        (sets-local (Rvalue-variants.Operand a) step)
+
+  -- ---- A unary operator
+
+  -- On an operand whose value is the number `m` of an integer type of at most 64 bits, for the rows that
+  -- `covered_unary` lists, where `rvalue` gave the class of that type and the language gives the operator the
+  -- result `result`.
+  pub assigns-int-unary : (op : UnaryOp) (ty : Ty) (a : Operand) (it : IntTy) (m : ℤ) (result : Value)
+      (step : Sets old new target (Rvalue-variants.Unary op ty a))
+      → step.0 ≡ Class.Int it
+      → sized it ≡ true
+      → covered_unary op it ≡ true
+      → operand_value values a ≡ Some (int (int_ty_of it) m)
+      → unary_value (unary_op_of op) (int (int_ty_of it) m) ≡ Some result
+      → Updated values target result old new
+  assigns-int-unary op ty a it m result step is_int small is_covered reads gives =
+      computed-updated old step.2 new values target index (unary_value (unary_op_of op) (int (int_ty_of it) m))
+        result distinct has
+        (unary-int-computed (Holds old.locals values) old step.2 op it a m small is_covered
+          (int-operand-pushes old.locals values a it m small reads)
+          (subst
+            (λ found. Emits old step.2 (unary_code op found (scratch_of old) (operand_code old.locals a found)))
+            is_int step.3))
+        gives (sets-local (Rvalue-variants.Unary op ty a) step)
+
+  -- The same on an operand whose value is a boolean.
+  pub assigns-bool-unary : (op : UnaryOp) (ty : Ty) (a : Operand) (p : Bool) (result : Value)
+      (step : Sets old new target (Rvalue-variants.Unary op ty a))
+      → step.0 ≡ Class.Bool
+      → operand_value values a ≡ Some (bool p)
+      → unary_value (unary_op_of op) (bool p) ≡ Some result
+      → Updated values target result old new
+  assigns-bool-unary op ty a p result step is_bool reads gives =
+      computed-updated old step.2 new values target index (unary_value (unary_op_of op) (bool p)) result distinct
+        has
+        (unary-bool-computed (Holds old.locals values) old step.2 op a p
+          (bool-operand-pushes old.locals values a p reads)
+          (subst
+            (λ found. Emits old step.2 (unary_code op found (scratch_of old) (operand_code old.locals a found)))
+            is_bool step.3))
+        gives (sets-local (Rvalue-variants.Unary op ty a) step)
+
+  -- ---- A binary operator
+
+  -- An operator that is no shift and no rotation, on operands whose values are two numbers `m` and `n` of an
+  -- integer type of at most 64 bits, for the rows that `covered` lists. `step.3` is `Binary`, which has the class
+  -- that the operands' type was found to have.
+  pub assigns-int-binary : (op : BinaryOp) (ty : Ty) (a b : Operand) (it : IntTy) (m n : ℤ) (result : Value)
+      (step : Sets old new target (Rvalue-variants.Binary op ty a b))
+      → step.3.0 ≡ Class.Int it
+      → takes_amount op ≡ false
+      → sized it ≡ true
+      → covered op it ≡ true
+      → operand_value values a ≡ Some (int (int_ty_of it) m)
+      → fits (int_ty_of it) m ≡ true
+      → operand_value values b ≡ Some (int (int_ty_of it) n)
+      → fits (int_ty_of it) n ≡ true
+      → binary_value (binary_op_of op) (int (int_ty_of it) m) (int (int_ty_of it) n) ≡ Some result
+      → Updated values target result old new
+  assigns-int-binary op ty a b it m n result step is_int no_amount small is_covered reads_a fits_m reads_b fits_n
+      gives =
+      computed-updated old step.2 new values target index
+        (binary_value (binary_op_of op) (int (int_ty_of it) m) (int (int_ty_of it) n)) result distinct has
+        (binary-typed-computed (Holds old.locals values) old step.2 op it a b step.0 m n step.3 is_int no_amount
+          small is_covered fits_m fits_n (int-operand-pushes old.locals values a it m small reads_a)
+          (int-operand-pushes old.locals values b it n small reads_b))
+        gives (sets-local (Rvalue-variants.Binary op ty a b) step)
+
+  -- The same on operands whose values are two booleans.
+  pub assigns-bool-binary : (op : BinaryOp) (ty : Ty) (a b : Operand) (p q : Bool) (result : Value)
+      (step : Sets old new target (Rvalue-variants.Binary op ty a b))
+      → step.3.0 ≡ Class.Bool
+      → takes_amount op ≡ false
+      → operand_value values a ≡ Some (bool p)
+      → operand_value values b ≡ Some (bool q)
+      → binary_value (binary_op_of op) (bool p) (bool q) ≡ Some result
+      → Updated values target result old new
+  assigns-bool-binary op ty a b p q result step is_bool no_amount reads_a reads_b gives =
+      computed-updated old step.2 new values target index (binary_value (binary_op_of op) (bool p) (bool q)) result
+        distinct has
+        (binary-typed-bool (Holds old.locals values) old step.2 op a b step.0 p q step.3 is_bool no_amount
+          (bool-operand-pushes old.locals values a p reads_a) (bool-operand-pushes old.locals values b q reads_b))
+        gives (sets-local (Rvalue-variants.Binary op ty a b) step)
+
+  -- A shift or a rotation of the number `m` of an integer type of at most 64 bits by the amount `n`, which is of
+  -- an integer type `found` of at most 64 bits. `Binary` has the class of the amount too.
+  pub assigns-shift : (op : BinaryOp) (ty : Ty) (a b : Operand) (it found : IntTy) (m n : ℤ) (result : Value)
+      (step : Sets old new target (Rvalue-variants.Binary op ty a b)) (is_amount : takes_amount op ≡ true)
+      → step.3.0 ≡ Class.Int it
+      → (step.3.3 is_amount).0 ≡ Class.Int found
+      → sized it ≡ true
+      → sized found ≡ true
+      → operand_value values a ≡ Some (int (int_ty_of it) m)
+      → fits (int_ty_of it) m ≡ true
+      → operand_value values b ≡ Some (int (int_ty_of found) n)
+      → binary_value (binary_op_of op) (int (int_ty_of it) m) (int (int_ty_of found) n) ≡ Some result
+      → Updated values target result old new
+  assigns-shift op ty a b it found m n result step is_amount is_int is_found small small_found reads_a fits_m
+      reads_b gives =
+      computed-updated old step.2 new values target index
+        (binary_value (binary_op_of op) (int (int_ty_of it) m) (int (int_ty_of found) n)) result distinct has
+        (binary-typed-shift (Holds old.locals values) old step.2 op it found a b step.0 m n step.3 is_amount is_int
+          is_found small fits_m (int-operand-pushes old.locals values a it m small reads_a)
+          (int-operand-pushes old.locals values b found n small_found reads_b))
+        gives (sets-local (Rvalue-variants.Binary op ty a b) step)
+
+-- ---- What `Updated` says
+
+-- In one sentence: the new code is the old code and a list. From any state whose locals hold the values, the list
+-- does not trap, and ends with the stack as it was and with locals that hold the values with `result` as the
+-- value of `target`.
+pub updated-runs : (old new : Lowering) (values : LocalValues) (target : ℕ) (result : Value)
+    → Updated values target result old new
+    → (st : State)
+    → Holds old.locals values st.locals
+    → (list : List Instruction) × (locals : Locals) × (new.code ≡ old.code ++ list)
+      × Holds old.locals (update values target result) locals
+      × (run list st ≡ Some (record { stack = st.stack; locals = locals }))
+updated-runs old new values target result updated st keep =
+    let ran = updated.2 st keep in
+    (updated.0, ran.0, updated.1.0, ran.1, ran.2)
+
+-- Locals that hold the values with `result` as the value of `target` have the value that stands for `result` in
+-- the WebAssembly local of `target`.
+pub held-target : (table : List (Option ℕ)) (values : LocalValues) (target index : ℕ) (result : Value)
+    (stood : Val) (locals : Locals)
+    → get_elem? table target ≡ Some (Some index)
+    → stand result ≡ Some stood
+    → Holds table (update values target result) locals
+    → locals index ≡ Some stood
+held-target table values target index result stood locals has stands_for keep =
+    let same : eqb target target ≡ true = grind in
+    let found =
+      keep target result stood (ap (λ test. cond test (Some result) (values target)) same) stands_for
+    in
+    subst (λ slot. locals slot ≡ Some stood)
+      (some-injective found.0 index (some-injective (Some found.0) (Some index) (sym found.1 ∙ has))) found.2
+
+-- Two assignments, one after the other. The second starts from the values that the first left, so the two lists
+-- together are such a list for both: the invariant goes from statement to statement.
+pub updated-twice : (old mid new : Lowering) (values : LocalValues) (first second : ℕ) (a b : Value)
+    → Updated values first a old mid
+    → Updated (update values first a) second b mid new
+    → (list : List Instruction) × Appends old new list
+      × Moves (Holds old.locals values) (Holds old.locals (update (update values first a) second b)) list
+updated-twice old mid new values first second a b one two =
+    (one.0 ++ two.0, appends-both old mid new one.0 two.0 one.1 two.1,
+      moves-append (Holds old.locals values) (Holds old.locals (update values first a))
+        (Holds old.locals (update (update values first a) second b)) one.0 two.0 one.2
+        (subst
+          (λ table.
+            Moves (Holds table (update values first a)) (Holds table (update (update values first a) second b))
+              two.0)
+          one.1.1 two.2))
+
+-- ---- An example
+
+-- The assignment of the wrapping sum of the MIR locals 0 and 1 to the MIR local 2, where the class of the
+-- operands' type was found to be the one of `U8`, and the locals 0 and 1 have the values 200 and 100. The new code
+-- is the old code and a list. From any state whose locals hold the values, the list ends with the stack as it
+-- was, with the `i32` 44 in the WebAssembly local of the MIR local 2, and with locals that hold the values with 44
+-- as the value of the MIR local 2. Nothing is asked of the code of the operands or of their WebAssembly locals.
+pub example-assignment : (old new : Lowering) (values : LocalValues) (ty : Ty) (index : ℕ)
+    (step :
+      Sets old new 2
+        (Rvalue-variants.Binary (BinaryOp.Add Mode.Wrapping) ty (Operand.Copy 0) (Operand.Copy 1)))
+    → step.3.0 ≡ Class.Int IntTy.U8
+    → Distinct old.locals
+    → get_elem? old.locals 2 ≡ Some (Some index)
+    → values 0 ≡ Some (int Syntax.u8 (pos 200))
+    → values 1 ≡ Some (int Syntax.u8 (pos 100))
+    → (st : State)
+    → Holds old.locals values st.locals
+    → (list : List Instruction) × (locals : Locals) × (new.code ≡ old.code ++ list)
+      × (run list st ≡ Some (record { stack = st.stack; locals = locals }))
+      × (locals index ≡ Some (w32 (pos 44)))
+      × Holds old.locals (update values 2 (int Syntax.u8 (pos 44))) locals
+example-assignment old new values ty index step is_int distinct has first second st keep =
+    let ran =
+      updated-runs old new values 2 (int Syntax.u8 (pos 44))
+        (assigns-int-binary old new values 2 index distinct has (BinaryOp.Add Mode.Wrapping) ty (Operand.Copy 0)
+          (Operand.Copy 1) IntTy.U8 (pos 200) (pos 100) (int Syntax.u8 (pos 44)) step is_int refl refl refl first
+          refl second refl refl)
+        st keep
+    in
+    (ran.0, ran.1, ran.2, ran.4,
+      held-target old.locals values 2 index (int Syntax.u8 (pos 44)) (w32 (pos 44)) ran.1 has refl ran.3, ran.3)

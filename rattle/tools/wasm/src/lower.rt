@@ -533,6 +533,7 @@ impl<'c, 't, 'a> Lowering<'c, 't, 'a> {
 
     fn local(&self, local: u32) -> Result<(Class, Option<u32>), String>
         ensures { (found : _) → result ≡ Ok found → get_elem? self.now.locals local ≡ Some found.1 }
+        ensures class { (found : _) → result ≡ Ok found → get_elem? self.now.types local ≡ Some (Ok found.0) }
     {
         let scalar = self.types.get(local as usize).cloned();
         let index = self.locals.get(local as usize).copied();
@@ -660,7 +661,9 @@ impl<'c, 't, 'a> Lowering<'c, 't, 'a> {
         Ok(())
     }
 
-    fn statement(&mut self, statement: Statement<'_>) -> Result<(), String> {
+    fn statement(&mut self, statement: Statement<'_>) -> Result<(), String>
+        ensures { result ≡ Ok tt → specs.Assigned self.old self.new statement }
+    {
         match statement {
             Statement::Assign(target, rvalue) => {
                 let (expected, index) = self.local(target)?;
@@ -793,7 +796,9 @@ impl<'c, 't, 'a> Lowering<'c, 't, 'a> {
     }
 
     /// Pushes an rvalue whose class has a value, or none, and gives its class.
-    fn rvalue(&mut self, rvalue: Rvalue<'_>) -> Result<Class, String> {
+    fn rvalue(&mut self, rvalue: Rvalue<'_>) -> Result<Class, String>
+        ensures { (out : _) → result ≡ Ok out → specs.Evaluates self.old self.new rvalue out }
+    {
         match rvalue {
             Rvalue::Operand(operand) => self.operand(operand),
             Rvalue::Unary(op, ty, a) => self.unary(op, ty, a),
