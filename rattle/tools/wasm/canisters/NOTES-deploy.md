@@ -183,13 +183,32 @@ It exits with status 0 when the answer is yes and 1 when it is no.
 
 ## Upgrades
 
-The ledger has no stable memory, so both upgrade hooks trap, and the Internet Computer then refuses the upgrade and
-keeps the old module and its state:
-- `canister_pre_upgrade` runs on the installed ledger: every upgrade of a ledger, to any module, is refused, with
-  "pre_upgrade: the ledger has no stable memory, so an upgrade would lose its state; reinstall it instead".
-- `canister_post_upgrade` runs on the incoming module: every upgrade of any canister to the ledger is refused, with
-  "post_upgrade: the ledger has no stable memory, so an upgrade to it would start from no state; install it instead".
+The ledger's module is a kept module (`../BACKEND.md`, 11.10; `ledger_core/NOTES.md`, "Upgrades that keep the
+state"): built with `--kept --keep icrc1_ledger::STATE`, which `bazel build
+//tools/wasm/canisters:icrc1_ledger_wasm` does. The checks D1 and D2 above were made on an earlier module, which had
+no kept memory and whose two upgrade hooks trapped.
 
-What stays possible for the controllers: an upgrade with `skip_pre_upgrade` (to a module whose `post_upgrade`
-doesn't trap), which loses the ledger's state; a reinstall (`dfx canister install --mode reinstall`), which starts a
-new ledger from the install argument, its balances and transfers gone; and an uninstall.
+- **An upgrade to a later module of the ledger** needs the option that keeps the memory (`dfx canister install
+  --mode upgrade --wasm-memory-persistence keep`). The later module finds the heap and the state as they were: the
+  balances, the supply, the count of the transactions and the recent transfers. It has to be built with the same
+  word, from a crate named `icrc1_ledger`, and with the state's type as it is: the name and the type are for good
+  once a ledger is installed.
+- **What is refused,** and the canister keeps its module and its memory: an upgrade without the option ("Missing
+  upgrade option") or with `replace` to a kept module ("kept: an upgrade to this module has to keep the memory of
+  a kept module"); an upgrade with `keep` to a module that is no kept module ("Invalid upgrade option"); an upgrade
+  to a kept module that neither has a static of this name nor drops it ("kept: the memory has a static that this
+  module neither has nor drops: icrc1_ledger::STATE"), or has it with another type; and an upgrade of another
+  canister to the ledger, by the tool's guard or start function, or by the ledger's `canister_post_upgrade`, which
+  traps with "post_upgrade: the memory has no ledger's state; install the ledger instead".
+- **What is not refused:** an upgrade with `replace` to a module that is no kept module, which starts from a new
+  memory; an upgrade with `keep` to a kept module of another canister whose command has `--drop
+  icrc1_ledger::STATE`, which is handed the memory and leaves the state out; and a reinstall. All three lose the
+  ledger's state. The ledger has no `canister_pre_upgrade` that could refuse the two upgrades, as it would refuse
+  the upgrades that keep the state too. A module of the ledger built with that `--drop` is refused by its own
+  `canister_post_upgrade`, and the tool refuses a command that has `--drop` and `--keep` for one name.
+- **A ledger that was installed from an earlier module,** without kept memory, can't become a kept ledger with
+  its state: its own `canister_pre_upgrade` refuses every upgrade, and its memory has no record that a kept module
+  could take. The first kept ledger is installed new.
+
+The spelling of the option in `dfx` was not run or checked here. The cases run on PocketIC through the runner,
+whose `upgrade ID MODULE ARGUMENT keep` sets `wasm_memory_persistence` in the call of `install_code`.

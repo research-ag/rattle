@@ -31,8 +31,9 @@ here=tools/wasm/canisters
 # negated comparison that only that pass folds (`bench/README.md`, on `collatz`); the features that the modules use;
 # and nothing that lets it assume that a trap never happens.
 WASM_OPT_FLAGS=(-O3 --optimize-instructions --enable-memory64 --enable-bulk-memory)
-# The canisters that the tool builds, in the order of cases.txt.
-canisters=(hello echo counter library chain buffer journal buffer_heap journal_heap pool sorts context candid_demo icrc1_ledger upgrade_trap upgrade_mark upgrade_guard)
+# The canisters that the tool builds, in the order of cases.txt. icrc1_ledger_unkept is the ledger's crate in a
+# module without `--kept`; the ledger's own modules are kept modules, below.
+canisters=(hello echo counter library chain buffer journal buffer_heap journal_heap pool sorts context candid_demo icrc1_ledger_unkept upgrade_trap upgrade_mark upgrade_guard)
 # The modules written by hand, as text: `handmade`, two that keep their memory across an upgrade, and one that
 # reads and changes the memory that a kept module of the tool left.
 handwritten=(handmade kept kept_b kept_peek)
@@ -41,12 +42,15 @@ handwritten=(handmade kept kept_b kept_peek)
 # `shapes`, of `visits` and of `till`, each one crate in a folder for each version. keeper_drops is a second module
 # of version two of `keeper`, as keeper_eight_drops is of version eight, and rooms_half and rooms_strict are two
 # more of version three of `rooms`: they differ in the names that they drop. counter_keep is `counter` once more,
-# with its static kept by the command's word.
+# with its static kept by the command's word. icrc1_ledger is the ledger, whose state the command's word keeps,
+# icrc1_ledger_two the same with one more method, and icrc1_ledger_wordless the ledger's crate without the word.
+# icrc1_ledger_drops is the ledger's crate, and counter_drops_ledger `counter`, with a word that drops that state.
 kept=(counter_kept hello_kept journal_heap_kept keeper_one keeper_two keeper_three keeper_four keeper_five keeper_six
   keeper_seven keeper_eight keeper_idle keeper_drops keeper_eight_drops rooms_one rooms_two rooms_three rooms_half
   rooms_strict locals_one locals_two shapes_one shapes_two shapes_three shapes_four shapes_five shapes_six
   shapes_seven shapes_eight shapes_nine shapes_ten counter_keep visits_one visits_two till_one till_two till_three
-  till_four till_five till_six)
+  till_four till_five till_six icrc1_ledger icrc1_ledger_two icrc1_ledger_wordless icrc1_ledger_drops
+  counter_drops_ledger)
 kept_folder() {
   case $1 in
     keeper_drops) echo keeper/two ;;
@@ -68,7 +72,9 @@ kept_crate() {
     shapes_*) echo "//$here/$(kept_folder "$1"):shapes" ;;
     visits_*) echo "//$here/$(kept_folder "$1"):visits" ;;
     till_*) echo "//$here/$(kept_folder "$1"):till" ;;
-    counter_keep) echo "//$here:counter" ;;
+    counter_keep | counter_drops_ledger) echo "//$here:counter" ;;
+    icrc1_ledger_two) echo "//$here:icrc1_ledger.two" ;;
+    icrc1_ledger_wordless | icrc1_ledger_drops) echo "//$here:icrc1_ledger" ;;
     *) echo "//$here:${1%_kept}" ;;
   esac
 }
@@ -97,6 +103,8 @@ kept_words() {
     till_two) echo "--kept --keep till::STATE::SLOT --keep till::UPGRADES::SLOT" ;;
     till_four) echo "--kept --drop till::UPGRADES::SLOT --keep till::MOVES::SLOT --keep till::STATE::SLOT" ;;
     till_six) echo "--kept --keep till::STATE" ;;
+    icrc1_ledger | icrc1_ledger_two) echo "--kept --keep icrc1_ledger::STATE" ;;
+    icrc1_ledger_drops | counter_drops_ledger) echo "--kept --drop icrc1_ledger::STATE" ;;
     *) echo "--kept" ;;
   esac
 }
@@ -197,6 +205,7 @@ mir_of() {
   local own label=$1
   case $label in
     //*) ;;
+    icrc1_ledger_unkept) label=//$here:icrc1_ledger ;;
     *) label=//$here:$label ;;
   esac
   own=$(crate_mir_files "$label")
@@ -301,9 +310,10 @@ else
 fi
 # The dump of a kept module. Its lines `kept: static` and `kept: thread local` are the kept statics in the order of
 # their slots: each group in the order of its names, and slot k at 1114112 + 8 k. hello_kept and counter_kept have
-# none: neither has a static that is `Kept`, and neither reaches one of the library's.
+# none: neither has a static that is `Kept`, and neither reaches one of the library's. counter_drops_ledger is
+# `counter` again.
 keeps_none() {
-  [ "$1" = hello_kept ] || [ "$1" = counter_kept ]
+  [ "$1" = hello_kept ] || [ "$1" = counter_kept ] || [ "$1" = counter_drops_ledger ]
 }
 for name in "${kept[@]}"; do
   "$tool" dump-canister $(kept_words "$name") $(kept_mir_of "$(kept_crate "$name")") > "$scratch/dump-$name" 2> /dev/null
@@ -651,6 +661,34 @@ t19 = alloc::vec::block::Slots<U8>, 16 bytes, aligned to 8: (NonNull at 0, U64 a
   echo "ok dump (till, the type of a kept thread local and its versions)"
 else
   echo "FAILED dump (till, the type of a kept thread local and its versions): $(grep -h '^kept: type of till::' "$scratch"/kept-till_* | sed 's/kept: type of till:://; s/, fingerprint / /' | tr '\n' '|')"
+  failed=1
+fi
+# The ledger (`ledger_core/NOTES.md`). Its modules keep the entry file's one static of state, `icrc1_ledger::STATE`,
+# by the command's word, and nothing else of the ledger's crates; version two keeps it with the same type. The build
+# without the word has it in the module area, and so has the one that drops it, which names the drop, as the
+# counter's module with that word does. The fingerprint is that of the type in the memory of an installed
+# ledger. Another one, by a field of the token or of the core's ledger, by the library's maps or by the compiler's
+# layout, makes every later module refuse that memory, so it is written here and changes only with intent.
+ledger_print=749f32155ac3b8e3
+if grep -qE "^kept: static icrc1_ledger::STATE, 312 bytes, aligned to 8, slot [0-9]+ at [0-9]+$word: 00( 00){311}\$" "$scratch/items-icrc1_ledger" \
+  && [ "$(grep -c "$word" "$scratch/items-icrc1_ledger")" = 1 ] \
+  && [ "$(grep -c -e 'icrc1_ledger::' -e 'ledger_canister::' -e 'ledger_shell::' -e 'ledger_core::' "$scratch/items-icrc1_ledger")" = 1 ] \
+  && [ "$(print_of icrc1_ledger icrc1_ledger::STATE)" = "$ledger_print" ] \
+  && [ "$(print_of icrc1_ledger_two icrc1_ledger::STATE)" = "$ledger_print" ] \
+  && [ "$(type_of icrc1_ledger icrc1_ledger::STATE)" = "$(type_of icrc1_ledger_two icrc1_ledger::STATE)" ] \
+  && [ "$(type_of icrc1_ledger icrc1_ledger::STATE | sed -n 1,3p)" = 't0 = ic0::State<t1>, 312 bytes, aligned to 8: (t31 at 0)
+t1 = core::option::Option<t2>, 304 bytes, aligned to 8, tag of 8 bytes at 0: 0 () | other (t2 at 0)
+t2 = ledger_shell::Token, 304 bytes, aligned to 8: (t3 at 0, t3 at 24, U64 at 48, t3 at 56, t6 at 80, t7 at 104)' ] \
+  && [ "$("$tool" dump-canister-plain $(kept_words icrc1_ledger) $(kept_mir_of "$(kept_crate icrc1_ledger)") 2> /dev/null \
+    | sed -n 's/^kept: type of icrc1_ledger::STATE, fingerprint //p')" = "$ledger_print" ] \
+  && ! grep -q 'icrc1_ledger::STATE' "$scratch/kept-icrc1_ledger_wordless" \
+  && grep -qE '^static icrc1_ledger::STATE at [0-9]+, 312 bytes: 00( 00){311}$' "$scratch/dump-icrc1_ledger_wordless" \
+  && [ "$(grep 'icrc1_ledger::STATE' "$scratch/kept-icrc1_ledger_drops")" = "kept: drops icrc1_ledger::STATE" ] \
+  && grep -qE '^static icrc1_ledger::STATE at [0-9]+, 312 bytes: 00( 00){311}$' "$scratch/dump-icrc1_ledger_drops" \
+  && [ "$(grep '^kept: drops ' "$scratch/kept-counter_drops_ledger")" = "kept: drops icrc1_ledger::STATE" ]; then
+  echo "ok dump (the ledger's state, kept by the command's word)"
+else
+  echo "FAILED dump (the ledger's state, kept by the command's word): $(grep -h -e 'icrc1_ledger::STATE' "$scratch"/kept-icrc1_ledger "$scratch"/kept-icrc1_ledger_two "$scratch"/kept-icrc1_ledger_wordless "$scratch"/kept-icrc1_ledger_drops "$scratch"/kept-counter_drops_ledger | cut -c 1-110 | tr '\n' '|')"
   failed=1
 fi
 dump=$("$tool" dump-canister --kept $(kept_mir_of "$(kept_crate keeper_one)") 2> /dev/null)

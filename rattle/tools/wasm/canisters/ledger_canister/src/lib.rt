@@ -33,8 +33,8 @@ ghost { from Rattle.ledger_shell.specs use NotMade };
 ghost { from Rattle.ledger_shell.types use Reject, Reply, Trap };
 
 /// What every method answers if the state holds no token. The canister doesn't get there: `canister_init` runs at
-/// the install, and no upgrade to this module succeeds, as its `canister_post_upgrade` traps, so it never runs
-/// without `canister_init` having run.
+/// the install, and the entry file's `canister_post_upgrade` traps where an upgrade would hand it a state without a
+/// token, so no call is handed one.
 const NOT_READY: &[u8] = b"the ledger is not initialized";
 
 /// `canister_init`: sets the ledger up from the install argument, or gives the text of why it can't. Where it

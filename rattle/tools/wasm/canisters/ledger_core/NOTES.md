@@ -690,6 +690,10 @@ it is by decision; this is what holds.
 
 ## Both upgrade hooks trap (pull request 15's review)
 
+This is how it was until "Upgrades that keep the state" at the end of these notes: the ledger's module is a kept
+module now, with no `canister_pre_upgrade`, and a `canister_post_upgrade` that traps only where the memory has no
+ledger's state.
+
 The first fix of the upgrade (F2 above) made the ledger's `canister_post_upgrade` trap. That hook runs from the
 incoming module, so it refuses every upgrade *to* the ledger, but not an upgrade of a ledger to another module, which
 succeeds and loses the state. The hook that runs on the installed ledger is `canister_pre_upgrade`, and the tool now
@@ -3234,3 +3238,269 @@ On the change (the minting account's step merged with `e99a80116`, then this): `
 ok, none failed. `canisters/check.sh`: 4533 ok, none failed. DFINITY's suite: 8/8 on the release module. Before
 the change, on that merge: the same counts, with 63 of the 343 run anew, and the modules of the steps before.
 `vectors-spec.sh` was not run.
+
+## Upgrades that keep the state (after H7)
+
+The ledger's part of the upgrades' step 6 (`../../NOTES-upgrades-step-6.md`, "What the ledger needs"), which tried
+it on a copy and left the ledger as it was. The ledger's module is a kept module (`../../BACKEND.md`, 11.10): an
+upgrade with `keep` hands the next module the memory, and the balances, the supply, the count of the transactions
+and the recent transfers are what they were. Three files carry it: the build file, the entry file and the cases.
+No code of a proved crate changed.
+
+### The module
+
+```
+LEDGER_KEEPS = ["icrc1_ledger::STATE"]
+canister_module(name = "icrc1_ledger_wasm", canister = ":icrc1_ledger", keeps = LEDGER_KEEPS, kept = True)
+```
+
+which is `mir_to_wasm canister --kept --keep icrc1_ledger::STATE`. The plain path's module and the two over the
+crates built without proofs are built the same way. The names of the targets are as they were, so
+`icrc1_ledger_wasm` is the kept module from here on.
+
+The word, not the mark `persist::Kept`: the state's type is `ledger_shell::Token`, of a proved crate, which
+can't name the mark's crate, and the entry file can't give another crate's type the mark. The static is the entry
+file's since the step before, so its name is `icrc1_ledger::STATE`, with no `::SLOT`: it is no thread local.
+
+The dump (`mir_to_wasm dump-canister` with the same words) lists what the module keeps: 16 statics and thread
+locals. Fifteen are the library's, of the heap and of the runtime. One is the ledger's:
+
+```
+kept: static icrc1_ledger::STATE, 312 bytes, aligned to 8, slot 12 at 1114208, by the command's word
+kept: type of icrc1_ledger::STATE, fingerprint 749f32155ac3b8e3
+kept:   t0 = ic0::State<t1>, 312 bytes, aligned to 8: (t31 at 0)
+kept:   t1 = core::option::Option<t2>, 304 bytes, aligned to 8, tag of 8 bytes at 0: 0 () | other (t2 at 0)
+kept:   t2 = ledger_shell::Token, 304 bytes, aligned to 8: (t3 at 0, t3 at 24, U64 at 48, t3 at 56, t6 at 80, t7 at 104)
+```
+
+and 31 lines more, down to the two maps of the core's `Ledger` and their nodes. The token is in the static
+itself, with no `Box`; what the maps and the texts point to is in the heap, which the module keeps too. No static
+of `ledger_canister`, `ledger_shell` or `ledger_core` is kept, as none holds state.
+
+**The name and the type are for good once a kept ledger is installed.** A later module finds the static by the
+name and takes it only with the same fingerprint. The fingerprint is of the whole type: a field more in `Token` or
+in the core's `Ledger`, another key or value in a map, the library's layout of a map's node, or the compiler's
+layout of any of them gives another one, and that module is refused the memory. `check.sh` has the fingerprint
+written out, so a change that moves it fails there and is seen before a module is deployed. There is no way yet to
+carry a state to another type: "What is not done" below.
+
+### The hooks
+
+```
+#[unsafe(export_name = "canister_post_upgrade")]
+pub extern "C" fn post_upgrade() {
+    if STATE.with(|state| state.is_none()) {
+        ic0::trap(b"post_upgrade: the memory has no ledger's state; install the ledger instead");
+    }
+}
+```
+
+`canister_pre_upgrade` is gone: it refused every upgrade of a ledger, and so the ones that keep the state.
+
+`canister_post_upgrade` runs on the incoming module, after its start function has taken the memory. The tool's
+start function takes the memory of any kept module that has no static in its way (`../../BACKEND.md`, R37), and an
+upgrade doesn't run `canister_init`. So a memory without the ledger's static would give a ledger whose state holds
+no token, which rejects every call from then on. The hook asks that one thing and traps, and the Internet Computer
+then keeps the canister as it was before the upgrade. It is the fourth place that names `STATE`, and it only reads
+it.
+
+### Five more builds, for the cases
+
+| Module | What it is |
+|---|---|
+| `icrc1_ledger_two` | The ledger with one more method, `version`, which replies `two`. Kept, with the word. Its source is the entry file with `../icrc1_ledger_two.part` appended by a `genrule`, so the two can't drift apart. Its crate is `icrc1_ledger` again, by the target's name up to the dot (`icrc1_ledger.two`): a kept static is found by its name, which starts with the crate's. |
+| `icrc1_ledger_wordless` | The ledger's crate in a kept module whose command lacks the word. Its state is in the module area, which every upgrade starts anew. |
+| `icrc1_ledger_unkept` | The ledger's crate in a module without `--kept`, as the ledger was built before. |
+| `icrc1_ledger_drops` | The ledger's crate in a kept module whose command has `--drop icrc1_ledger::STATE`: it takes a memory with that static and leaves the static out. |
+| `counter_drops_ledger` | `counter`, another canister, in a kept module with the same `--drop`. |
+
+### The cases
+
+105 more cases in the ledger's part of `../cases.txt` (272, from 167; 1240 in the file, from 1135). The three
+cases of the hooks that trapped are gone.
+
+- **`L`**, the first ledger, with its accounts and the transfers of the last minutes: to version two and back.
+  After each upgrade the balances and the supply are what they were, and a transfer with the time and the fields
+  of one before the upgrade is a duplicate of it.
+- **`L2`**: an upgrade to its own module, and the six cases that were there after the refused upgrades pass on
+  the upgraded ledger.
+- **`LU`**, a new ledger, through the sequence of step 6's trial: two transfers, an upgrade to the same module,
+  the five queries of the token, a duplicate found, a transfer and a mint, an upgrade to version two, the
+  duplicate found again, a burn, a day and two minutes (`advance 86520`), a transfer whose time is new again,
+  which drops the old one from the front of the map of recent transfers, an upgrade back, and the duplicate of the
+  new one found.
+- **What is refused**, below, on `LU` and on six more canisters.
+
+Who refuses what, as the cases show it. "The ledger" is the kept module with the word; the canister keeps its
+module and its memory in every row but the last two.
+
+| From | To | Option | Refused by | With |
+|---|---|---|---|---|
+| the ledger | the ledger | `replace` | the tool's guard | "kept: an upgrade to this module has to keep the memory of a kept module" |
+| the ledger | the ledger | none | the Internet Computer | "Missing upgrade option" |
+| the ledger | `icrc1_ledger_wordless`, `counter_kept` | `keep` | the tool's start function | "kept: the memory has a static that this module neither has nor drops: icrc1_ledger::STATE" |
+| the ledger | `icrc1_ledger_unkept`, `upgrade_mark` | `keep` | the Internet Computer | "Invalid upgrade option" |
+| the ledger | `upgrade_mark` | none | the Internet Computer | "Missing upgrade option" |
+| the ledger | `icrc1_ledger_unkept` | `replace` | the ledger's hook | "post_upgrade: the memory has no ledger's state; install the ledger instead" |
+| `upgrade_mark` | the ledger | `keep`, `replace`, none | the tool's guard | as above |
+| `counter_kept` | the ledger | `keep` | the ledger's hook | as above |
+| `icrc1_ledger_wordless` | itself, the ledger | `keep` | the ledger's hook | as above |
+| `icrc1_ledger_unkept` | itself | none | the ledger's hook | as above |
+| `icrc1_ledger_unkept` | the ledger | `keep` | the tool's start function | "kept: the memory has no record and is not new" |
+| `icrc1_ledger_unkept` | the ledger | `replace` | the tool's guard | as above |
+| the ledger | `icrc1_ledger_drops` | `keep` | the ledger's hook | as above |
+| the ledger | `upgrade_mark` | `replace` | nobody | taken: the state is gone with the memory |
+| the ledger | `counter_drops_ledger` | `keep` | nobody | taken: the memory is handed on, and the state is left out of it |
+
+### What the ledger gave up, and what a deployed ledger can't do
+
+- **The last two rows.** With `canister_pre_upgrade` trapping, no upgrade of a ledger succeeded without
+  `skip_pre_upgrade`. Now a controller puts another module in the ledger's place, and the state is lost, in two
+  ways: with `replace` and a module that is no kept module, whose own hook doesn't object; and with `keep` and a
+  kept module of another canister whose command has `--drop icrc1_ledger::STATE`. The second was missing from
+  these notes and from the entry file's comment until the review of pull request 52 named it; the last ten cases
+  are for it. After it the memory is a kept canister's without the ledger's state, and the ledger's module is
+  refused it by the hook. A module of the ledger with that `--drop` is refused by its own hook, and the tool
+  refuses a command with `--drop` and `--keep` for one name: "--keep icrc1_ledger::STATE: the command drops this
+  name too", run by hand on the ledger's crate. A reinstall lost the state before and does now. A
+  `canister_pre_upgrade` can't tell an upgrade that keeps the state from these: it is told nothing of the option
+  or of the next module.
+- **A ledger installed from a module before this step** can't become a kept ledger with its state. Its own
+  `canister_pre_upgrade` refuses every upgrade, and its memory has no record that a kept module takes
+  (`icrc1_ledger_unkept` in the table). The first kept ledger is installed new.
+
+### A life across an upgrade
+
+`Lived first arguments last` ("A canister's life" above) is of the calls of one module. Over an upgrade that
+keeps the memory, `ledger_canister/proofs/Life.antt` has one lemma more:
+
+```
+lived-then : Lived first before middle → Lived middle after last → Lived first (before ++ after) last
+```
+
+Two lives, one after the other, are one life. An upgrade with `keep` runs no function of the proved crates: the
+start function is the tool's, and the hook reads whether the state holds a token. If the module after the upgrade
+is handed the state that the last call before it left, the calls before and the calls after are one life, and
+`life`, `name-for-good` and the others hold of it as of any: after any number of upgrades the state holds a token
+with the invariant, named as the one install's argument. `canister_init` doesn't run at an upgrade, so "once in a
+life" stands.
+
+What that rests on, beyond "What this rests on" above, and none of it proved:
+
+- **The upgrade hands the state on.** The Internet Computer hands the memory to the next module, and the tool's
+  kept runtime finds the static and the heap in it. The cases test that; nothing models it.
+- **The module after the upgrade is of these crates as they are proved.** The lemma is about one set of
+  functions. A later version of the crates is another set, with its own proofs.
+- **The fingerprint has no contracts.** It is of names, sizes and fields. `Token`'s invariant is in ghost fields
+  and in the specs, which the module doesn't have. A later version whose `Token` has the same fields and another
+  invariant would be handed the kept token, and its proofs would assume of that token what the module that made
+  it never established. Nothing checks this. Whoever changes the invariant of `Token`, or of the core's `Ledger`
+  under it, has to show that every token of the old invariant has the new one, or refuse the old memory.
+
+### What it costs
+
+The module, in bytes:
+
+| | default path | plain path | release (`wasm-opt -O3`) |
+|---|---|---|---|
+| Before (no kept memory) | 438,127 | 452,687 | 176,115 |
+| Now, the ledger | 326,851 | 341,940 | 181,453 |
+| Now, `icrc1_ledger_unkept` | 438,189 | 452,821 | 176,116 |
+| `icrc1_ledger_two` | 326,923 | 342,069 | 181,503 |
+| `icrc1_ledger_wordless` | 326,988 | 342,085 | not made |
+
+The release module is 5,337 bytes larger than the build without `--kept`: 3 percent. Before `wasm-opt` the kept
+module is the smaller one. By the dump and not measured apart: the heap's statics, two of them of 82,432 and
+32,768 bytes of zeros, are not in a kept module's data segment, which is 4,145 bytes, and `wasm-opt` packs the
+zeros of the other.
+
+Instructions per transfer, release, PocketIC 15.0.0, measured as in "Numbers (H1)" with the same cases, on a
+scratch copy of the entry file built both ways:
+
+| | 5 accounts | 10,000 accounts |
+|---|---|---|
+| Without `--kept` | 253,864 / 255,427 / 255,939 / 255,939 / 255,427 | 261,503 / 260,174 / 260,860 / 260,860 / 260,174 |
+| Kept, with the word | 254,228 / 255,791 / 256,303 / 256,303 / 255,791 | 261,867 / 260,538 / 261,224 / 261,224 / 260,538 |
+
+| created_at_time, 5 accounts | 3 recorded: new / duplicate |
+|---|---|
+| Without `--kept` | 296,877 / 284,759 |
+| Kept, with the word | 297,303 / 285,203 |
+
+364 more for a transfer without a time, and 426 to 444 more with one: 0.14 to 0.16 percent. The first row is the
+"Now" row of the step before, to the instruction.
+
+The kept copy was then upgraded to itself, at 5 and at 10,000 accounts. Both upgrades were taken, and the transfer
+after it at 10,000 accounts cost 260,538, as the same transfer before. The scratch hook kept what
+`ic0.performance_counter(0)` read at its end: 358 both times, so the hook walks no account. Whether that count has
+the start function in it was not looked into, so it is not the cost of an upgrade, which was not measured.
+
+### The cases bite
+
+Eight mistakes were planted in the entry file or the build file, one at a time, and the ledger's cases run on
+the default path: the 262 that there were before the ten of the `--drop`. No proof refuses any: both files are
+unproved. `check.sh` was not run on them.
+
+| | Planted | What happens |
+|---|---|---|
+| P1 | The hook checks nothing. | The build passes. 13 cases fail. The first: the upgrade of `counter_kept` to the ledger is taken, and that canister is a ledger without a token. |
+| P2 | The hook's test the wrong way round. | 23 cases fail: every upgrade of a ledger is refused by the hook. |
+| P3 | A `canister_pre_upgrade` that traps, left in. | 27 cases fail: every upgrade of a ledger is refused by it. |
+| P4 | The word dropped from the build file. | 16 cases fail: the upgrade of `L` is refused by the hook, as no module keeps the state. |
+| P5 | The static renamed in the entry file, the word as it was. | The build fails: "--keep icrc1_ledger::STATE: the module has no static or thread local of this name". |
+| P6 | Version two has the static under another name, and its word names that. | 6 cases fail: the upgrade to version two is refused, "the memory has a static that this module neither has nor drops: icrc1_ledger::STATE". |
+| P7 | Version two has one more number beside the token in the state. | 6 cases fail: "kept: a static of the memory has another size or alignment in this module: icrc1_ledger::STATE". |
+| P8 | Version two has the state in a tuple of one, the same bytes under another type. | 6 cases fail: "kept: a static of the memory has another type in this module: icrc1_ledger::STATE". |
+
+### What is not done
+
+- **A state of another type.** A later ledger whose `Token` or `Ledger` has a field more, as one with allowances
+  would, is refused the memory of this one (P7, P8). Carrying the state over needs a step that this change doesn't
+  have: the old module writes the state out where the new one reads it, or the new one keeps the old static under
+  its old type beside the new. Neither is written or tried.
+- **The cost of an upgrade** in instructions, and an upgrade of a ledger larger than 10,000 accounts.
+- **Another system than PocketIC 15.0.0.** The option of `dfx` in `../NOTES-deploy.md` was not run.
+- **Balances over a life**, as before: no lemma adds the steps up, with or without an upgrade.
+- The section "What the ledger needs" of `../../NOTES-upgrades-step-6.md` describes the trial on a copy, with the
+  state in a thread local of `ledger_canister`. That file is the upgrades' and was left as it is.
+
+### Numbers (upgrades)
+
+| File | Lines added | Lines removed |
+|---|---|---|
+| `../icrc1_ledger.rt` | 23 | 19 |
+| `../icrc1_ledger_two.part` (new) | 12 | 0 |
+| `../BUILD.bazel` | 88 | 8 |
+| `../cases.txt` | 147 | 9 |
+| `../check.sh` | 45 | 7 |
+| `ledger_canister/src/lib.rt` | 2 | 2 |
+| `ledger_canister/proofs/Life.antt` | 15 | 1 |
+
+The two lines of `ledger_canister/src/lib.rt` are a comment, which said that no upgrade to the module succeeds.
+The lemma is in a commit of its own. In `check.sh` the ledger moved from the modules built without `--kept` to the
+kept ones, with version two, the build without the word and the two with the `--drop`; `icrc1_ledger_unkept` took
+its place among the first; and one check was added, of the kept static's line, its type's first three lines, the
+fingerprint on both paths, and the drop in the dumps of the two modules that have it.
+
+### Same bytes (upgrades)
+
+The modules over the crates built without proofs (`icrc1_ledger.unproved_core`) are the same bytes as the ledger's
+on both paths, compared with `cmp`. They are not the bytes of the steps before: the module is a kept module.
+
+### The checks (upgrades)
+
+On the commit with the cases of the `--drop` (`7b17157b0`), the third of the change's code, cut from the merge
+`3368ff8f0`: `bazel build //tools/wasm/canisters/...` passes. `bazel test //tools/wasm/...`: 353 pass, none run
+anew. `tests/check.sh`: 397 ok, none failed. `canisters/check.sh`: 5576 ok, none failed: 4960 of them are the 1240
+cases on four builds, and 616 the others. DFINITY's suite: 8/8 on the release module of the ledger, and 8/8 on that
+of `icrc1_ledger_unkept`, run two commits before; the two modules are the same bytes since, compared with `cmp`.
+
+On the two commits before the review, the same checks gave the same but for `canisters/check.sh`: 5515 ok, none
+failed. The 61 more are the ten cases on four builds, eleven lines of `icrc1_ledger_drops` and ten of
+`counter_drops_ledger`, which keeps no static and so has no line for the types.
+
+Before the change, on that merge, this session ran the build, which passed, and `bazel test`: 353 pass, 73 run
+anew. It did not run the two scripts or the suite there. The count of `canisters/check.sh` on that merge that was
+reported from the merge's own checks is 5101: 380 fewer than the 5515 for 95 cases on four builds, and 34 fewer for
+the eleven lines of each of the three kept modules and the one new check. `icrc1_ledger_unkept` has the five lines
+that `icrc1_ledger` had. `vectors-spec.sh` and `tests/machine.sh` were not run.
