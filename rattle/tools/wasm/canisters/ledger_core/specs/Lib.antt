@@ -3,6 +3,9 @@
 
 -- What the ledger's core promises. A contract speaks of the supply and of the balance of each key, never of the
 -- entries that the map holds.
+
+pub mod Lemmas
+
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
     Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,

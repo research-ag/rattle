@@ -1,0 +1,35 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- A transfer leaves the rules as they are: the fee and the minting account's key. `Transferred` says it in the one
+-- case that changes the ledger, and in the others the ledger is as it was.
+from RattleGenerated.Prelude use Bool, Err, None, Ok, Option, Result, Some, cond, false, ltb, true, ℕ, ◌-◌, ◌^◌, ◌≡◌
+from std.Path use ap
+from Rattle.ledger_core.specs use Counted, Decided, Deduped, Ledger, Request, Transferred, found, screen
+from Rattle.ledger_core.types use Kind, NoIndexLeft, Refused
+
+pub counted-rules : (old new : Ledger) (request : Request) (now : ℕ) (kind : Kind) (result : Result ℕ Refused)
+    (room : Bool)
+    → cond room (Counted old new request now kind result) ((result ≡ Err NoIndexLeft) × (new ≡ old))
+    → new.book.rules ≡ old.book.rules
+counted-rules old new request now kind result true c = c.2
+counted-rules old new request now kind result false c = ap (λ l. l.book.rules) c.1
+
+pub deduped-rules : (old new : Ledger) (request : Request) (now : ℕ) (kind : Kind) (seen : Option ℕ)
+    (result : Result ℕ Refused)
+    → Deduped old new request now kind seen result → new.book.rules ≡ old.book.rules
+deduped-rules old new request now kind (Some index) result d = ap (λ l. l.book.rules) d.1
+deduped-rules old new request now kind None result d =
+    counted-rules old new request now kind result (ltb old.count (2 ^ 64 - 1)) d
+
+pub decided-rules : (old new : Ledger) (request : Request) (now : ℕ) (screened : Result Kind Refused)
+    (result : Result ℕ Refused)
+    → Decided old new request now screened result → new.book.rules ≡ old.book.rules
+decided-rules old new request now (Err why) result d = ap (λ l. l.book.rules) d.1
+decided-rules old new request now (Ok kind) result d =
+    deduped-rules old new request now kind (found request.created_at_time request old.recent now) result d
+
+pub transferred-rules : (old new : Ledger) (request : Request) (now : ℕ) (result : Result ℕ Refused)
+    → Transferred old new request now result → new.book.rules ≡ old.book.rules
+transferred-rules old new request now result t =
+    decided-rules old new request now (screen old.book.rules request now) result t

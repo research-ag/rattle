@@ -45,6 +45,11 @@
 //! `received-typed`, so its texts are UTF-8 and its `nat8` is below 256. No code changes the three, which the
 //! prover checks wherever a token is changed. So whatever token a function here is handed, and wherever it was
 //! kept since `install` made it, these four queries are rejected only for their argument, as the other four are.
+//!
+//! The invariant also says which account mints: the key in the core's rules is the key of the minting account that
+//! the token has as it came (`minter_owner`, `minter_subaccount`). `open` makes the rules from that key, and a
+//! transfer leaves the rules as they are, which the prover checks wherever a token is changed. So the account that
+//! `icrc1_minting_account` replies with is that one, and its owner is never longer than a principal.
 
 #![total]
 
@@ -166,9 +171,11 @@ fn interface() -> Built
 // ---- The state and the answer
 
 /// The ledger's state: the token's name, symbol and decimals, the minting account as it came, and the core. Only
-/// `install` makes one. Its invariant is what Candid needs to carry the token's replies: the name and the symbol
-/// are UTF-8, and the decimals fit a `nat8`. Code that makes or changes a token proves it, and code that has one
-/// may assume it.
+/// `install` makes one. Its invariant has two parts. `sendable` is what Candid needs to carry the token's replies:
+/// the name and the symbol are UTF-8, and the decimals fit a `nat8`. `minter` says which account mints: the key in
+/// the core's rules, which the core mints from and burns to, is the key of the minting account as it came. So that
+/// account has a key: its owner has at most 29 bytes, and its subaccount, if it has one, has 32. Code that makes or
+/// changes a token proves both parts, and code that has one may assume them.
 #[derive(Drop)]
 pub struct Token {
     name: Vec<u8>,
@@ -178,6 +185,7 @@ pub struct Token {
     minter_subaccount: Option<Vec<u8>>,
     core: Ledger,
     ghost sendable: { (utf8 name ≡ true) × (utf8 symbol ≡ true) × (decimals < 256) },
+    ghost minter: { key_of minter_owner minter_subaccount ≡ Some core.book.rules.minter },
 }
 
 /// What a call is answered with: a reply of these bytes, a reject with this text, or a trap with this text. A trap
@@ -914,7 +922,9 @@ pub fn icrc1_total_supply(token: &Token, argument: Vec<u8>) -> Answer
 
 /// `icrc1_minting_account`: the minting account's owner and subaccount, as the core gives them back from its key.
 /// A receiver of an `opt Account` gets them from the reply, and only the argument is a reason for a reject: an owner
-/// that the core gives back is never longer than a principal.
+/// that the core gives back is never longer than a principal. By the token's invariant they are the token's own
+/// `minter_owner` and `minter_subaccount`, a missing subaccount being 32 zeros, which are sent as none
+/// (`as_it_came`).
 pub fn icrc1_minting_account(token: &Token, argument: Vec<u8>) -> Answer
     ensures replied {
         (bytes : _) → result ≡ types.Reply bytes
@@ -925,6 +935,11 @@ pub fn icrc1_minting_account(token: &Token, argument: Vec<u8>) -> Answer
     ensures received {
         (bytes : _) (fuel : ℕ) → 65 < fuel → result ≡ types.Reply bytes
           → specs.Received fuel bytes specs.maybe_account_type (specs.minter_tree token.now.core.book.rules.minter)
+    }
+    ensures as_it_came {
+        (bytes : _) (fuel : ℕ) → 65 < fuel → result ≡ types.Reply bytes
+          → specs.Received fuel bytes specs.maybe_account_type
+              (specs.minter_fields_tree token.now.minter_owner token.now.minter_subaccount)
     }
     ensures rejected {
         (text : _) (fuel : ℕ) → 65 < fuel → result ≡ types.Reject text → specs.Unaccepted fuel argument text.now
