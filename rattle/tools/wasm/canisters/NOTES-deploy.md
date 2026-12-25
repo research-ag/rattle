@@ -224,9 +224,9 @@ The section can be added without writing the module again, as one more custom se
   `icp:public candid:service`, then the bytes of `icrc1_ledger.did`. That is 1,517 bytes for the `.did`'s 1,488:
   the release module of 181,453 bytes becomes one of 182,970. The release module's SHA-256 is
   `53b24f2b0f6b1041f8a9dfb6ad00fb14b793d81b145459f3dde930e0a58541dc`.
-- The release module's last section is the empty `icp:private enhanced-orthogonal-persistence`, 47 bytes, which
+- The release module's last section is the empty `icp:private enhanced-orthogonal-persistence`, 46 bytes, which
   the Internet Computer asks of a module that keeps its memory. With the new section before it, the empty one
-  stays last, as the tool writes it: the first 181,406 bytes and the last 47 are the release module's, and the
+  stays last, as the tool writes it: the first 181,407 bytes and the last 46 are the release module's, and the
   SHA-256 is `f16f5cecded84dd39425c8833549fa27d801e7a15d3549d23d18a9820390e788`. With the new section after it,
   the first 181,453 bytes are the release module's.
 - `wasm-tools validate` accepts both, and `wasm-tools objdump` lists the two sections in either order.
