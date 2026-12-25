@@ -1,0 +1,329 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- What a step of the lowering computes: the clauses of `src/lower.rt` on what a function appends, together with
+-- the lemmas on what the appended lists compute. A theorem here takes what a clause gives, `Emits` or `Appends`
+-- with the description that the clause names, and concludes in values: the step appended a list, and the list
+-- leaves the value that stands for the language's result.
+
+from Prim.Native.Nat use ℕ, ◌<◌, ◌^◌
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], false, pos, true, ℤ, ⊤, ◌++◌, ◌∷◌
+from Rattle.mir.specs.Meaning use binary_op_of, int_ty_of, ty_of, unary_op_of
+from Rattle.mir.types use
+    operator-BinaryOp as BinaryOp, operator-Mode as Mode, operator-UnaryOp as UnaryOp, rvalue-Operand as Operand,
+    ty-IntTy as IntTy, ty-Ty as Ty
+from Rattle.mir_to_wasm_proved.specs.Computes use
+    Agrees, Computed, Pushes, Supplied, Supplies, sized, stand, stands
+from Rattle.mir_to_wasm_proved.specs.Lemmas.Bools use bool-binary-agrees
+from Rattle.mir_to_wasm_proved.specs.Lemmas.Constants use constant-pushes, local-pushes
+from Rattle.mir_to_wasm_proved.specs.Lemmas.Table use
+    bool-constant-supplies, bool-unary-agrees, constant-supplies, covered, covered_unary, int-unary-agrees,
+    int-values-agree
+from Rattle.mir_to_wasm_proved.specs.Lowered use
+    Appends, Binary, Emits, binary_code, constant_code, local_code, operand_code, scratch_of, takes_amount,
+    unary_code
+from Rattle.mir_to_wasm_proved.specs.Machine use Locals, State, Val, run, truth, w32
+from Rattle.mir_to_wasm_proved.types use lower-Lowering as Lowering, types-Class as Class
+from Rattle.wasm_encoder.specs.Instructions use Instruction, local_get
+from RattleLanguage.Operators use binary_value, constant_value, unary_value
+from RattleLanguage.Proofs.Value use fits-from_bits
+use RattleLanguage.Syntax
+from RattleLanguage.Value use Value, bool, fits, from_bits, int, width
+from native.List use get_elem?
+from std.Bool use true≢false
+from std.Option use some-injective
+from std.Path use refl, subst, sym, ◌≡◌
+
+-- ---- A description and a step
+
+-- A step that emitted a description has a list, since a step with no description has no result. If the
+-- description agrees with a result, the step computed the result.
+pub emitted-computed : (Keep : Locals → Type 0) (old new : Lowering) (code : Option (List Instruction))
+    (result : Option Value)
+    → Emits old new code
+    → Agrees Keep code result
+    → Computed Keep old new result
+emitted-computed Keep old new None result emits agrees = absurd (true≢false emits)
+emitted-computed Keep old new (Some list) result emits agrees = (list, emits, agrees)
+
+-- What `Computed` says, in one sentence. The new code is the old code and a list. From any state whose locals are
+-- as `Keep` asks, the list does not trap, and ends with the value that stands for the result above what was on
+-- the stack, and with locals that are as `Keep` asks.
+pub computed-runs : (Keep : Locals → Type 0) (old new : Lowering) (result : Value)
+    → Computed Keep old new (Some result)
+    → (st : State)
+    → Keep st.locals
+    → (list : List Instruction) × (value : Val) × (locals : Locals) × (new.code ≡ old.code ++ list)
+      × (stand result ≡ Some value) × Keep locals
+      × (run list st ≡ Some (record { stack = value ∷ st.stack; locals = locals }))
+computed-runs Keep old new result computed st keep =
+    let ran = computed.2.2 st keep in
+    (computed.0, computed.2.0, ran.0, computed.1.0, computed.2.1, ran.1, ran.2)
+
+-- ---- What an operand's code pushes
+
+-- A constant in the class of an integer type of at most 64 bits pushes the value that stands for the language's
+-- number of its bits.
+pub constant-operand-pushes : (Keep : Locals → Type 0) (locals : List (Option ℕ)) (it : IntTy) (ty : Ty)
+    (bits : ℕ)
+    → sized it ≡ true
+    → bits < 2 ^ width (int_ty_of it)
+    → Pushes Keep (operand_code locals (Operand.Constant ty bits) (Class.Int it))
+        (stands it (from_bits (int_ty_of it) bits))
+constant-operand-pushes Keep locals it ty bits small below = constant-pushes Keep it bits small below
+
+-- A MIR local that has a WebAssembly local pushes the value that `Keep` says the WebAssembly local has.
+pub copy-operand-pushes : (Keep : Locals → Type 0) (locals : List (Option ℕ)) (local index : ℕ) (scalar : Class)
+    (value : Val)
+    → get_elem? locals local ≡ Some (Some index)
+    → ((state : Locals) → Keep state → state index ≡ Some value)
+    → Pushes Keep (operand_code locals (Operand.Copy local) scalar) value
+copy-operand-pushes Keep locals local index scalar value has holds =
+    subst (λ found. Pushes Keep (local_code found) value) (sym has) (local-pushes Keep index value holds)
+
+mod _ (Keep : Locals → Type 0) (old new : Lowering) where
+  -- ---- Unary operators
+
+  -- `Lowering::unary_of`, and `Lowering::unary` with the class that it gives: both say `Emits` of `unary_code`.
+  -- On an integer type of at most 64 bits, for the rows that `covered_unary` lists: if the operand's code pushes
+  -- the value that stands for the number `m`, the step computed the language's operator on `m`.
+  pub unary-int-computed : (op : UnaryOp) (it : IntTy) (a : Operand) (m : ℤ)
+      → sized it ≡ true
+      → covered_unary op it ≡ true
+      → Pushes Keep (operand_code old.locals a (Class.Int it)) (stands it m)
+      → Emits old new (unary_code op (Class.Int it) (scratch_of old) (operand_code old.locals a (Class.Int it)))
+      → Computed Keep old new (unary_value (unary_op_of op) (int (int_ty_of it) m))
+  unary-int-computed op it a m small is_covered pushes emits =
+      emitted-computed Keep old new
+        (unary_code op (Class.Int it) (scratch_of old) (operand_code old.locals a (Class.Int it)))
+        (unary_value (unary_op_of op) (int (int_ty_of it) m)) emits
+        (int-unary-agrees Keep it (operand_code old.locals a (Class.Int it)) m small pushes op (scratch_of old)
+          is_covered)
+
+  -- The same on a boolean.
+  pub unary-bool-computed : (op : UnaryOp) (a : Operand) (p : Bool)
+      → Pushes Keep (operand_code old.locals a Class.Bool) (w32 (truth p))
+      → Emits old new (unary_code op Class.Bool (scratch_of old) (operand_code old.locals a Class.Bool))
+      → Computed Keep old new (unary_value (unary_op_of op) (bool p))
+  unary-bool-computed op a p pushes emits =
+      emitted-computed Keep old new
+        (unary_code op Class.Bool (scratch_of old) (operand_code old.locals a Class.Bool))
+        (unary_value (unary_op_of op) (bool p)) emits
+        (bool-unary-agrees Keep op (operand_code old.locals a Class.Bool) p pushes)
+
+  -- ---- Binary operators
+
+  -- `Lowering::binary_of`, for an operator that is no shift and no rotation: its first clause says `Emits` of
+  -- `binary_code`. On an integer type of at most 64 bits, for the rows that `covered` lists: if the operands' code
+  -- pushes the values that stand for two numbers `m` and `n` of the type, the step computed the language's
+  -- operator on them.
+  pub binary-int-computed : (op : BinaryOp) (it : IntTy) (a b : Operand) (m n : ℤ)
+      → sized it ≡ true
+      → covered op it ≡ true
+      → fits (int_ty_of it) m ≡ true
+      → fits (int_ty_of it) n ≡ true
+      → Pushes Keep (operand_code old.locals a (Class.Int it)) (stands it m)
+      → Pushes Keep (operand_code old.locals b (Class.Int it)) (stands it n)
+      → Emits old new
+          (binary_code op (Class.Int it) (scratch_of old) (operand_code old.locals a (Class.Int it))
+            (operand_code old.locals b (Class.Int it)))
+      → Computed Keep old new (binary_value (binary_op_of op) (int (int_ty_of it) m) (int (int_ty_of it) n))
+  binary-int-computed op it a b m n small is_covered fits_m fits_n pushes_m pushes_n emits =
+      emitted-computed Keep old new
+        (binary_code op (Class.Int it) (scratch_of old) (operand_code old.locals a (Class.Int it))
+          (operand_code old.locals b (Class.Int it)))
+        (binary_value (binary_op_of op) (int (int_ty_of it) m) (int (int_ty_of it) n)) emits
+        (int-values-agree Keep it (operand_code old.locals a (Class.Int it))
+          (operand_code old.locals b (Class.Int it)) m n small fits_m fits_n pushes_m pushes_n op (scratch_of old)
+          is_covered)
+
+  -- The same on two booleans.
+  pub binary-bool-computed : (op : BinaryOp) (a b : Operand) (p q : Bool)
+      → Pushes Keep (operand_code old.locals a Class.Bool) (w32 (truth p))
+      → Pushes Keep (operand_code old.locals b Class.Bool) (w32 (truth q))
+      → Emits old new
+          (binary_code op Class.Bool (scratch_of old) (operand_code old.locals a Class.Bool)
+            (operand_code old.locals b Class.Bool))
+      → Computed Keep old new (binary_value (binary_op_of op) (bool p) (bool q))
+  binary-bool-computed op a b p q pushes_p pushes_q emits =
+      emitted-computed Keep old new
+        (binary_code op Class.Bool (scratch_of old) (operand_code old.locals a Class.Bool)
+          (operand_code old.locals b Class.Bool))
+        (binary_value (binary_op_of op) (bool p) (bool q)) emits
+        (bool-binary-agrees Keep op (scratch_of old) (operand_code old.locals a Class.Bool)
+          (operand_code old.locals b Class.Bool) p q pushes_p pushes_q)
+
+  -- `Lowering::binary`, which takes the type of the operands: its clause is `Binary`, which has the class that the
+  -- type was found to have. If that class is the one of an integer type, the same holds.
+  pub binary-typed-computed : (op : BinaryOp) (it : IntTy) (a b : Operand) (out : Class) (m n : ℤ)
+      (step : Binary old new op a b out)
+      → step.0 ≡ Class.Int it
+      → takes_amount op ≡ false
+      → sized it ≡ true
+      → covered op it ≡ true
+      → fits (int_ty_of it) m ≡ true
+      → fits (int_ty_of it) n ≡ true
+      → Pushes Keep (operand_code old.locals a (Class.Int it)) (stands it m)
+      → Pushes Keep (operand_code old.locals b (Class.Int it)) (stands it n)
+      → Computed Keep old new (binary_value (binary_op_of op) (int (int_ty_of it) m) (int (int_ty_of it) n))
+  binary-typed-computed op it a b out m n step is_int no_amount small is_covered fits_m fits_n pushes_m pushes_n =
+      binary-int-computed op it a b m n small is_covered fits_m fits_n pushes_m pushes_n
+        (subst
+          (λ scalar.
+            Emits old new
+              (binary_code op scalar (scratch_of old) (operand_code old.locals a scalar)
+                (operand_code old.locals b scalar)))
+          is_int (step.2 no_amount))
+
+  -- The same if that class is the one of the booleans.
+  pub binary-typed-bool : (op : BinaryOp) (a b : Operand) (out : Class) (p q : Bool)
+      (step : Binary old new op a b out)
+      → step.0 ≡ Class.Bool
+      → takes_amount op ≡ false
+      → Pushes Keep (operand_code old.locals a Class.Bool) (w32 (truth p))
+      → Pushes Keep (operand_code old.locals b Class.Bool) (w32 (truth q))
+      → Computed Keep old new (binary_value (binary_op_of op) (bool p) (bool q))
+  binary-typed-bool op a b out p q step is_bool no_amount pushes_p pushes_q =
+      binary-bool-computed op a b p q pushes_p pushes_q
+        (subst
+          (λ scalar.
+            Emits old new
+              (binary_code op scalar (scratch_of old) (operand_code old.locals a scalar)
+                (operand_code old.locals b scalar)))
+          is_bool (step.2 no_amount))
+
+  -- ---- Operands
+
+  -- `Lowering::operand` and `Lowering::operand_of` say `Appends` of `operand_code`. For a constant whose type is
+  -- an integer type of the language, of at most 64 bits, and whose class was found to be the one of that type:
+  -- the step supplied the language's constant, where the language has one.
+  pub constant-supplied : (it : IntTy) (ty : Ty) (bits : ℕ)
+      → sized it ≡ true
+      → ty_of ty ≡ Syntax.int (int_ty_of it)
+      → Appends old new (operand_code old.locals (Operand.Constant ty bits) (Class.Int it))
+      → Supplied Keep old new (constant_value (ty_of ty) bits)
+  constant-supplied it ty bits small same appends =
+      (constant_code (Class.Int it) bits, appends,
+        subst (λ found. Supplies Keep (constant_code (Class.Int it) bits) (constant_value found bits)) (sym same)
+          (constant-supplies Keep it bits small))
+
+  -- The same for a constant boolean.
+  pub bool-constant-supplied : (ty : Ty) (bits : ℕ)
+      → ty_of ty ≡ Syntax.bool
+      → Appends old new (operand_code old.locals (Operand.Constant ty bits) Class.Bool)
+      → Supplied Keep old new (constant_value (ty_of ty) bits)
+  bool-constant-supplied ty bits same appends =
+      (constant_code Class.Bool bits, appends,
+        subst (λ found. Supplies Keep (constant_code Class.Bool bits) (constant_value found bits)) (sym same)
+          (bool-constant-supplies Keep bits))
+
+  -- For a MIR local that has a WebAssembly local: if `Keep` says that the WebAssembly local has the value that
+  -- stands for `result`, the step supplied `result`. That the local has the value of its MIR local is not proved
+  -- here; it is what `Keep` is for.
+  pub copy-supplied : (local index : ℕ) (scalar : Class) (result : Value) (value : Val)
+      → get_elem? old.locals local ≡ Some (Some index)
+      → stand result ≡ Some value
+      → ((locals : Locals) → Keep locals → locals index ≡ Some value)
+      → Appends old new (operand_code old.locals (Operand.Copy local) scalar)
+      → Supplied Keep old new (Some result)
+  copy-supplied local index scalar result value has stands_for holds appends =
+      ([ local_get index ], subst (λ found. Appends old new (local_code found)) has appends,
+        (value, stands_for, local-pushes Keep index value holds))
+
+  -- ---- Operators on constants
+
+  -- Two constants as operands: nothing is asked of the operands' code. `from_bits` of a constant's bits is the
+  -- language's number of the constant, where the bits are bits of the type.
+  pub binary-constants-computed : (op : BinaryOp) (it : IntTy) (ty_a ty_b : Ty) (bits_a bits_b : ℕ)
+      → sized it ≡ true
+      → covered op it ≡ true
+      → bits_a < 2 ^ width (int_ty_of it)
+      → bits_b < 2 ^ width (int_ty_of it)
+      → Emits old new
+          (binary_code op (Class.Int it) (scratch_of old)
+            (operand_code old.locals (Operand.Constant ty_a bits_a) (Class.Int it))
+            (operand_code old.locals (Operand.Constant ty_b bits_b) (Class.Int it)))
+      → Computed Keep old new
+          (binary_value (binary_op_of op) (int (int_ty_of it) (from_bits (int_ty_of it) bits_a))
+            (int (int_ty_of it) (from_bits (int_ty_of it) bits_b)))
+  binary-constants-computed op it ty_a ty_b bits_a bits_b small is_covered below_a below_b emits =
+      binary-int-computed op it (Operand.Constant ty_a bits_a) (Operand.Constant ty_b bits_b)
+        (from_bits (int_ty_of it) bits_a) (from_bits (int_ty_of it) bits_b) small is_covered
+        (fits-from_bits (int_ty_of it) bits_a below_a) (fits-from_bits (int_ty_of it) bits_b below_b)
+        (constant-operand-pushes Keep old.locals it ty_a bits_a small below_a)
+        (constant-operand-pushes Keep old.locals it ty_b bits_b small below_b) emits
+
+  -- A constant as the operand of a unary operator.
+  pub unary-constant-computed : (op : UnaryOp) (it : IntTy) (ty : Ty) (bits : ℕ)
+      → sized it ≡ true
+      → covered_unary op it ≡ true
+      → bits < 2 ^ width (int_ty_of it)
+      → Emits old new
+          (unary_code op (Class.Int it) (scratch_of old)
+            (operand_code old.locals (Operand.Constant ty bits) (Class.Int it)))
+      → Computed Keep old new (unary_value (unary_op_of op) (int (int_ty_of it) (from_bits (int_ty_of it) bits)))
+  unary-constant-computed op it ty bits small is_covered below emits =
+      unary-int-computed op it (Operand.Constant ty bits) (from_bits (int_ty_of it) bits) small is_covered
+        (constant-operand-pushes Keep old.locals it ty bits small below) emits
+
+  -- ---- Operators on locals
+
+  -- Two MIR locals as operands. If `Keep` says that their WebAssembly locals have the values that stand for two
+  -- numbers `m` and `n` of the type, the step computed the language's operator on them. `Computed` has `Keep` of
+  -- the locals afterwards, so the two locals still have those values.
+  pub binary-copies-computed : (op : BinaryOp) (it : IntTy) (local_a local_b index_a index_b : ℕ) (m n : ℤ)
+      → sized it ≡ true
+      → covered op it ≡ true
+      → fits (int_ty_of it) m ≡ true
+      → fits (int_ty_of it) n ≡ true
+      → get_elem? old.locals local_a ≡ Some (Some index_a)
+      → get_elem? old.locals local_b ≡ Some (Some index_b)
+      → ((state : Locals) → Keep state → state index_a ≡ Some (stands it m))
+      → ((state : Locals) → Keep state → state index_b ≡ Some (stands it n))
+      → Emits old new
+          (binary_code op (Class.Int it) (scratch_of old)
+            (operand_code old.locals (Operand.Copy local_a) (Class.Int it))
+            (operand_code old.locals (Operand.Copy local_b) (Class.Int it)))
+      → Computed Keep old new (binary_value (binary_op_of op) (int (int_ty_of it) m) (int (int_ty_of it) n))
+  binary-copies-computed op it local_a local_b index_a index_b m n small is_covered fits_m fits_n has_a has_b
+      holds_a holds_b emits =
+      binary-int-computed op it (Operand.Copy local_a) (Operand.Copy local_b) m n small is_covered fits_m fits_n
+        (copy-operand-pushes Keep old.locals local_a index_a (Class.Int it) (stands it m) has_a holds_a)
+        (copy-operand-pushes Keep old.locals local_b index_b (Class.Int it) (stands it n) has_b holds_b) emits
+
+  -- A MIR local as the operand of a unary operator.
+  pub unary-copy-computed : (op : UnaryOp) (it : IntTy) (local index : ℕ) (m : ℤ)
+      → sized it ≡ true
+      → covered_unary op it ≡ true
+      → get_elem? old.locals local ≡ Some (Some index)
+      → ((state : Locals) → Keep state → state index ≡ Some (stands it m))
+      → Emits old new
+          (unary_code op (Class.Int it) (scratch_of old) (operand_code old.locals (Operand.Copy local) (Class.Int it)))
+      → Computed Keep old new (unary_value (unary_op_of op) (int (int_ty_of it) m))
+  unary-copy-computed op it local index m small is_covered has holds emits =
+      unary-int-computed op it (Operand.Copy local) m small is_covered
+        (copy-operand-pushes Keep old.locals local index (Class.Int it) (stands it m) has holds) emits
+
+-- ---- An example
+
+-- Where `binary_of` returns for the wrapping sum of the constants 200 and 100 in a `U8`, the new code is the old
+-- code and a list, and from any state the list ends with the `i32` 44 above what was on the stack. The types of
+-- the two constants are not asked for: the lowering takes the class from its argument.
+pub example-wrapping-sum : (old new : Lowering) (ty_a ty_b : Ty)
+    → Emits old new
+        (binary_code (BinaryOp.Add Mode.Wrapping) (Class.Int IntTy.U8) (scratch_of old)
+          (operand_code old.locals (Operand.Constant ty_a 200) (Class.Int IntTy.U8))
+          (operand_code old.locals (Operand.Constant ty_b 100) (Class.Int IntTy.U8)))
+    → (st : State)
+    → (list : List Instruction) × (locals : Locals) × (new.code ≡ old.code ++ list)
+      × (run list st ≡ Some (record { stack = w32 (pos 44) ∷ st.stack; locals = locals }))
+example-wrapping-sum old new ty_a ty_b emits st =
+    let ran =
+      computed-runs (λ locals. ⊤) old new (int Syntax.u8 (pos 44))
+        (binary-constants-computed (λ locals. ⊤) old new (BinaryOp.Add Mode.Wrapping) IntTy.U8 ty_a ty_b 200 100
+          refl refl omega omega emits)
+        st tt
+    in
+    (ran.0, ran.2, ran.3,
+      subst (λ value. run ran.0 st ≡ Some (record { stack = value ∷ st.stack; locals = ran.2 }))
+        (sym (some-injective (w32 (pos 44)) ran.1 ran.4)) ran.6)
