@@ -70,13 +70,18 @@
 //! Internet Computer keeps a canister's memory from one message to the next, and undoes all that a message did to
 //! it if the message traps.
 //!
-//! The ledger keeps all of it in its heap, as this backend has no stable memory yet, so an upgrade would lose it. Both
-//! upgrade hooks trap, and a trap in either makes the Internet Computer refuse the upgrade and keep the old module
-//! and its state. `canister_pre_upgrade` runs on the installed ledger, so it refuses every upgrade of a ledger, to any
-//! module; `canister_post_upgrade` runs on the incoming module, so it refuses every upgrade of any canister to this
-//! one. The controllers can still upgrade with `skip_pre_upgrade`, which loses the state, reinstall, which starts a
-//! new ledger, or uninstall. The
-//! recent transfers are in a map in the order of their times, and dropped from the front once out of the window.
+//! The ledger keeps all of it in `STATE` and in the heap, and its module is a kept module (`../BACKEND.md`, 11.10),
+//! built with `--kept --keep icrc1_ledger::STATE`: an upgrade with `keep` to a module of this crate hands it the
+//! memory, and it finds the heap and `STATE` as the module before left them. The static is kept by its name and with
+//! its type, so a module that renames it, or whose state has another type, is refused the memory. There is no
+//! `canister_pre_upgrade`. `canister_post_upgrade` runs on the incoming module and traps if `STATE` holds no token,
+//! and the trap makes the Internet Computer refuse the upgrade and keep the module and the memory from before. That
+//! is so for the memory of another kept canister, and for a ledger whose module was built without `--kept` or
+//! without the word, whose state no upgrade keeps. The controllers can still put another canister in the ledger's
+//! place: an upgrade that says `replace`, to a module that is no kept module, starts from a new memory, as a
+//! reinstall does.
+//!
+//! The recent transfers are in a map in the order of their times, and dropped from the front once out of the window.
 
 use std::vec::Vec;
 use heap::Heap;
@@ -87,7 +92,9 @@ use ledger_shell::{Answer, Token};
 static HEAP: Heap = Heap;
 
 /// The canister's state between calls: no token until `canister_init` has made one, and that token from then on.
-/// Only `install`, `query` and `update` below name it, and each hands it to one function of `ledger_canister`.
+/// `install`, `query` and `update` below each hand it to one function of `ledger_canister`, and `post_upgrade` asks
+/// only whether it holds a token. Nothing else names it. The module's command keeps it by this name,
+/// `icrc1_ledger::STATE`, and with this type (`BUILD.bazel`): neither can change once a ledger is installed.
 static STATE: State<Option<Token>> = State::new(None);
 
 /// The argument's bytes.
@@ -144,19 +151,15 @@ pub extern "C" fn init() {
 
 // ---- Upgrade
 
-/// Traps, on the installed ledger, so that the Internet Computer refuses every upgrade of it, to any module, and the
-/// ledger keeps its module and its state: an upgrade replaces the memory, which holds all of the state, as this
-/// backend has no stable memory. An upgrade with `skip_pre_upgrade` doesn't run it.
-#[unsafe(export_name = "canister_pre_upgrade")]
-pub extern "C" fn pre_upgrade() {
-    ic0::trap(b"pre_upgrade: the ledger has no stable memory, so an upgrade would lose its state; reinstall it instead");
-}
-
-/// Traps, on the incoming module, so that every upgrade to the ledger is refused, `skip_pre_upgrade` or not: the new
-/// instance would have no state, as `canister_init` doesn't run then.
+/// Runs on the incoming module, once its start function has taken the memory of the module before. An upgrade
+/// doesn't run `canister_init`, so a memory without a ledger's state would give a ledger that rejects every call
+/// from then on. It traps then, and the upgrade is refused: the canister before keeps its module and its memory.
+/// A kept module takes the memory of any kept module that has no static in its way, so the tool can't refuse this.
 #[unsafe(export_name = "canister_post_upgrade")]
 pub extern "C" fn post_upgrade() {
-    ic0::trap(b"post_upgrade: the ledger has no stable memory, so an upgrade to it would start from no state; install it instead");
+    if STATE.with(|state| state.is_none()) {
+        ic0::trap(b"post_upgrade: the memory has no ledger's state; install the ledger instead");
+    }
 }
 
 // ---- Queries
