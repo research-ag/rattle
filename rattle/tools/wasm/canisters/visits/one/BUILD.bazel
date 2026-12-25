@@ -1,0 +1,35 @@
+# Copyright 2026 Anthropic PBC
+# SPDX-License-Identifier: Apache-2.0
+
+# Version one of the canister `visits`, as a kept module (`../one/visits.rt`). The versions are one crate, by its
+# name, in one folder each.
+
+load("//bazel:rules.bzl", "rattle_library")
+load("//tools/wasm:defs.bzl", "canister_module")
+
+rattle_library(
+    name = "visits",
+    srcs = ["visits.rt"],
+    const_eval = True,
+    proved = False,
+    root = "visits.rt",
+    deps = [
+        "//library/access",
+        "//library/os",
+        "//tools/wasm/canisters:ic0",
+        "//tools/wasm/canisters:persist",
+    ],
+)
+
+canister_module(
+    name = "visits_wasm",
+    canister = ":visits",
+    kept = True,
+)
+
+canister_module(
+    name = "visits_plain_wasm",
+    canister = ":visits",
+    kept = True,
+    optimized = False,
+)

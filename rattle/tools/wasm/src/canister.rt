@@ -224,23 +224,27 @@ pub fn kept_roots<'u>(
 
 /// The exports of a kept module, and where its two functions are: after the instances. The guard is exported as
 /// `canister_post_upgrade`, in the place of the canister's own, which it calls, or as one more export. The kept
-/// runtime's functions are the roots after the entry points. `drops` are the names that the module drops.
+/// runtime's functions are the roots after the entry points. `words` are the names that the command gives.
 pub fn kept_exports(
     plan: &Plan<'_>,
     linking: &Linking,
     reached: &Instances<'_>,
-    drops: &[String],
+    words: &kept::Words,
 ) -> (Vec<Export>, kept::Extra) {
     let mut exports = exports(plan, linking);
     let first = linking.offset() + reached.order.len() as u32;
     let runtime = linking.offset() + plan.roots.len() as u32;
-    let extra = kept::extra(&mut exports, first, runtime, drops);
+    let extra = kept::extra(&mut exports, first, runtime, words);
     (exports, extra)
 }
 
-/// `canister-plain`: the module of the canister's MIR as given, or every error. With `kept`, a kept module that
-/// drops those names.
-pub fn module_plain(units: &[Unit], limits: CompilationConfig, kept: Option<&[String]>) -> Result<Vec<u8>, String> {
+/// `canister-plain`: the module of the canister's MIR as given, or every error. With `kept`, a kept module with
+/// those names of its command.
+pub fn module_plain(
+    units: &[Unit],
+    limits: CompilationConfig,
+    kept: Option<&kept::Words>,
+) -> Result<Vec<u8>, String> {
     let functions = program::index(units);
     let items = types::items(units, limits);
     let mut table = Types::new(&items);
@@ -254,16 +258,16 @@ fn module_from(
     functions: &Functions<'_>,
     table: &mut Types<'_>,
     plan: &Plan<'_>,
-    kept: Option<&[String]>,
+    kept: Option<&kept::Words>,
     optimized: bool,
 ) -> Result<Vec<u8>, String> {
     let names = crate::dump::declared_names(units);
-    if let Some(drops) = kept {
-        let drops = kept::drops(drops)?;
+    if let Some(words) = kept {
+        let words = kept::words(words)?;
         let roots = kept_roots(plan, functions, optimized)?;
         let reached = program::walk(functions, &roots, &plan.imports, table, &names);
         let linking = linking(plan, &reached);
-        let (exports, extra) = kept_exports(plan, &linking, &reached, &drops);
+        let (exports, extra) = kept_exports(plan, &linking, &reached, &words);
         return lower::module_of(units, table, &reached, &linking, &exports, Some(&extra));
     }
     let reached = program::walk(functions, &plan.roots, &plan.imports, table, &names);
@@ -345,8 +349,8 @@ pub fn optimizer_roots(units: &[Unit], entries: &Entries, kept: bool) -> Result<
 }
 
 /// `canister`: the canister's module from its optimized MIR, or every error. It never falls back to the plain path.
-/// With `kept`, a kept module that drops those names.
-pub fn module(units: &[Unit], limits: CompilationConfig, kept: Option<&[String]>) -> Result<Vec<u8>, String> {
+/// With `kept`, a kept module with those names of its command.
+pub fn module(units: &[Unit], limits: CompilationConfig, kept: Option<&kept::Words>) -> Result<Vec<u8>, String> {
     let entries = entries(units, limits)?;
     let (roots, runtime) = optimizer_roots(units, &entries, kept.is_some())?;
     let optimized = crate::optimize::units(units, roots, limits)?;

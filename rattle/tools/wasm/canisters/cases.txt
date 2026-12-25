@@ -1068,6 +1068,151 @@ upgrade kp keeper_one - keep refused kept: the memory has no record and is not n
 install kh kept -
 upgrade kh keeper_one - keep refused kept: an upgrade to this module has to keep the memory of a kept module
 query kh get - reply 0a00000000000000
+# Step 6: thread locals of `access::thread_local!`, the command's word `--keep`, and the library's maps.
+# visits has two thread locals of `access::thread_local!` that are not kept, and a kept count of the calls. `visit`
+# replies the count, how many calls this module answered, and the argument of the call before. After an upgrade to
+# the same module the count goes on and the two start anew. Until this step every call after the upgrade failed:
+# the library's list of thread locals was kept, and led to where one of the two was.
+install ki visits_one -
+update ki visit 0500000000000000 reply 010000000000000001000000000000000000000000000000
+update ki visit 0600000000000000 reply 020000000000000002000000000000000500000000000000
+upgrade ki visits_one - keep
+update ki visit 0700000000000000 reply 030000000000000001000000000000000000000000000000
+update ki visit 0800000000000000 reply 040000000000000002000000000000000700000000000000
+# Version two has one more static, so the two thread locals are at other addresses.
+upgrade ki visits_two - keep
+query ki version - reply 74776f
+update ki visit 0900000000000000 reply 050000000000000001000000000000000000000000000000
+update ki visit 0a00000000000000 reply 060000000000000002000000000000000900000000000000
+upgrade ki visits_one - keep
+query ki version - reply 6f6e65
+update ki visit 0b00000000000000 reply 070000000000000001000000000000000000000000000000
+# counter's static has no mark, and counter_kept keeps nothing of it. counter_keep is the same crate in a module
+# whose command has `--keep counter::COUNT`: the count is kept. counter_kept is then refused on that memory, since
+# it neither has the kept static nor drops it.
+install kb counter_keep 0a00000000000000
+update kb inc - reply 0b00000000000000
+upgrade kb counter_keep - keep
+query kb get - reply 0b00000000000000
+update kb inc - reply 0c00000000000000
+upgrade kb counter_kept - keep refused kept: the memory has a static that this module neither has nor drops: counter::COUNT
+status kb module counter_keep
+query kb get - reply 0c00000000000000
+# till has its state as the ledger has its own: a `Box` of one struct in a thread local of
+# `access::thread_local!`, which the command's word keeps. The struct has a text, a map of 1,001 amounts, more than
+# one node holds, and a map whose keys are boxed slices. `sum` replies how many keys, the sum of the amounts, how
+# many notes, the sum of their lengths, and how many notes were taken. `TALLY` is a static with the mark and a
+# map in it. `calls` is a thread local without a word, and counts from 0 after an upgrade.
+install kq till_one 6f776e
+query kq owner - reply 6f776e
+query kq sum - reply 00000000000000000000000000000000000000000000000000000000000000000000000000000000
+update kq set 010203040a00000000000000 reply -
+query kq amount 01020304 reply 0a00000000000000
+query kq amount 01020305 reply -
+update kq fill e803000000000000 reply -
+query kq amount e7030000 reply b60b000000000000
+update kq note 68656c6c6f reply 0100000000000000
+update kq note 776f726c64 reply 0200000000000000
+update kq note 68656c6c6f reply 0100000000000000
+query kq sum - reply e90300000000000076e116000000000002000000000000000a000000000000000200000000000000
+query kq tally 0500000000000000 reply 0200000000000000
+query kq calls - reply 0500000000000000
+upgrade kq till_one - keep
+query kq owner - reply 6f776e
+query kq sum - reply e90300000000000076e116000000000002000000000000000a000000000000000200000000000000
+query kq amount e7030000 reply b60b000000000000
+query kq tally 0500000000000000 reply 0200000000000000
+query kq calls - reply 0000000000000000
+# The maps work on: a note that the till has gets its number, and a new one the next.
+update kq note 776f726c64 reply 0200000000000000
+update kq note 6e6577 reply 0300000000000000
+query kq sum - reply e90300000000000076e116000000000003000000000000000d000000000000000300000000000000
+query kq tally 0300000000000000 reply 0100000000000000
+query kq calls - reply 0200000000000000
+# Version five is version one without the word: it neither has the kept thread local nor drops it. Version three
+# has another type for an amount, behind the map's pointer. Both are refused, and version one runs on.
+upgrade kq till_five - keep refused kept: the memory has a static that this module neither has nor drops: till::STATE::SLOT
+status kq module till_one
+upgrade kq till_three - keep refused kept: a static of the memory has another type in this module: till::STATE::SLOT
+status kq module till_one
+query kq sum - reply e90300000000000076e116000000000003000000000000000d000000000000000300000000000000
+query kq calls - reply 0200000000000000
+# Version two has one more kept thread local, `UPGRADES`, which its `canister_post_upgrade` uses first, and 64
+# bytes more in the module area, which `pad` reads.
+upgrade kq till_two - keep
+query kq version - reply 74776f
+query kq upgrades - reply 0100000000000000
+query kq owner - reply 6f776e
+query kq sum - reply e90300000000000076e116000000000003000000000000000d000000000000000300000000000000
+query kq calls - reply 0000000000000000
+query kq pad - reply 0000000000000000
+update kq note 6e6577 reply 0300000000000000
+update kq set 0a0b0c0d0100000000000000 reply -
+query kq sum - reply ea0300000000000077e116000000000003000000000000000d000000000000000300000000000000
+query kq calls - reply 0200000000000000
+query kq pad - reply 0200000000000000
+upgrade kq till_two - keep
+query kq upgrades - reply 0200000000000000
+query kq sum - reply ea0300000000000077e116000000000003000000000000000d000000000000000300000000000000
+query kq pad - reply 0000000000000000
+upgrade kq till_one - keep refused kept: the memory has a static that this module neither has nor drops: till::UPGRADES::SLOT
+# Version four drops `UPGRADES`, a thread local that was used, and keeps a new one, `MOVES`.
+upgrade kq till_four - keep
+query kq version - reply 666f7572
+query kq moves - reply 0100000000000000
+query kq sum - reply ea0300000000000077e116000000000003000000000000000d000000000000000300000000000000
+update kq note 666f7572 reply 0400000000000000
+query kq tally 0400000000000000 reply 0100000000000000
+upgrade kq till_four - keep
+query kq moves - reply 0200000000000000
+upgrade kq till_two - keep refused kept: the memory has a static that this module neither has nor drops: till::MOVES::SLOT
+query kq sum - reply ea0300000000000077e1160000000000040000000000000011000000000000000400000000000000
+query kq amount 0a0b0c0d reply 0100000000000000
+# Version six has the state in a plain static with a cell, `till::STATE`, which the command's word keeps as it
+# keeps a thread local: `--keep till::STATE`. The static has no mark. By its name it is another static than
+# `till::STATE::SLOT`, so versions one and six refuse each other's memory.
+install ku till_six 6f776e
+update ku set 010203040a00000000000000 reply -
+update ku fill e803000000000000 reply -
+update ku note 68656c6c6f reply 0100000000000000
+update ku note 776f726c64 reply 0200000000000000
+update ku note 68656c6c6f reply 0100000000000000
+query ku sum - reply e90300000000000076e116000000000002000000000000000a000000000000000200000000000000
+query ku calls - reply 0500000000000000
+upgrade ku till_six - keep
+query ku version - reply 736978
+query ku owner - reply 6f776e
+query ku sum - reply e90300000000000076e116000000000002000000000000000a000000000000000200000000000000
+query ku amount e7030000 reply b60b000000000000
+query ku tally 0500000000000000 reply 0200000000000000
+query ku calls - reply 0000000000000000
+update ku note 776f726c64 reply 0200000000000000
+update ku note 6e6577 reply 0300000000000000
+query ku sum - reply e90300000000000076e116000000000003000000000000000d000000000000000300000000000000
+upgrade ku till_one - keep refused kept: the memory has a static that this module neither has nor drops: till::STATE
+status ku module till_six
+install km till_one 6f776e
+upgrade km till_six - keep refused kept: the memory has a static that this module neither has nor drops: till::STATE::SLOT
+status km module till_one
+# A kept module takes the memory of any kept module that has no kept static that it lacks: nothing in a memory of
+# counter_kept is the canister's own. till would then have no state, so its own canister_post_upgrade refuses
+# such a memory, with the state in a thread local and with it in a static. The counter stays, and counts on.
+install kg counter_kept 0a00000000000000
+update kg inc - reply 0b00000000000000
+upgrade kg till_one - keep refused post_upgrade: the memory has no till; install the till instead
+upgrade kg till_six - keep refused post_upgrade: the memory has no till; install the till instead
+status kg module counter_kept
+update kg inc - reply 0c00000000000000
+# Version five is version one in a module whose command lacks the word, so its state is not kept. Installed new, it
+# is a till. Its hook then refuses the upgrade to itself, which would start from no state, and the upgrade to
+# version one too, whose state the memory has not. It can't be upgraded, and loses nothing.
+install kf till_five 6f776e
+update kf set 010203040a00000000000000 reply -
+upgrade kf till_five - keep refused post_upgrade: the memory has no till; install the till instead
+upgrade kf till_one - keep refused post_upgrade: the memory has no till; install the till instead
+status kf module till_five
+query kf owner - reply 6f776e
+query kf amount 01020304 reply 0a00000000000000
 # context stays the last section: all cases share one PocketIC, and this section moves its clock on by more than a
 # day, so a section after it that writes times relative to the runner's start would find them out of date. A new
 # section goes before it.

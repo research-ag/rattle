@@ -1,0 +1,62 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! `visits`, version one: a canister with two thread locals of `access::thread_local!` that a kept module does not
+//! keep, and a kept counter (step 6 of the upgrades that keep state, `NOTES-upgrades-step-6.md`). Its module is
+//! built with `--kept`.
+//!
+//! A thread local of `access::thread_local!` has a node of a list in its own bytes: the list of the thread locals
+//! whose destructors a thread runs when it ends, which starts at the library's `os::thread_local::REGISTERED`. It
+//! joins the list at its first use, and walks the list for its place. `SEEN` says that its destructor uses `LAST`,
+//! so its place is before `LAST`, and `LAST`, which `visit` uses second, walks past it.
+//!
+//! Neither of the two is kept. Both are in the module area and are zeros after every upgrade, so both join the list
+//! again. A kept module does not keep the list either: it starts empty after an upgrade, as the two do. Until this
+//! step it was kept, as the library's other thread locals are. It then led to where `SEEN` was in the module before:
+//! in this version that is `SEEN` itself, which became its own next node, and `LAST` walked from it to it without
+//! an end. In version two (`../two`) other bytes are there.
+//!
+//! Arguments and replies are raw bytes, and a number is a `u64`, low byte first.
+
+use access::thread_local;
+use core::sync::atomic::{AtomicU64, Ordering};
+use persist::Kept;
+
+/// Kept: the calls of `visit` that the canister has answered.
+static TOTAL: Kept<AtomicU64> = Kept::new(AtomicU64::new(0));
+
+thread_local! {
+    /// Not kept: the argument of the last call of `visit` that this module answered.
+    static LAST: u64 = 0;
+
+    /// Not kept: the calls of `visit` that this module has answered.
+    #[uses(LAST)]
+    static SEEN: u64 = 0;
+}
+
+/// The argument as a number.
+fn number() -> u64 {
+    let mut bytes = [0u8; 8];
+    ic0::argument(&mut bytes);
+    ic0::from_le_bytes(&bytes)
+}
+
+/// Counts the call, and replies three numbers: the calls that the canister has answered, those that this module
+/// has, and the argument of the call before this one, or 0 for the module's first.
+#[unsafe(export_name = "canister_update_visit")]
+pub extern "C" fn visit() {
+    let seen = SEEN.replace(0) + 1;
+    let _ = SEEN.replace(seen);
+    let last = LAST.replace(number());
+    let total = TOTAL.fetch_add(1, Ordering::SeqCst) + 1;
+    let mut reply = [0u8; 24];
+    reply[..8].copy_from_slice(&ic0::le_bytes(total));
+    reply[8..16].copy_from_slice(&ic0::le_bytes(seen));
+    reply[16..].copy_from_slice(&ic0::le_bytes(last));
+    ic0::reply(&reply);
+}
+
+#[unsafe(export_name = "canister_query_version")]
+pub extern "C" fn version() {
+    ic0::reply(b"one");
+}
