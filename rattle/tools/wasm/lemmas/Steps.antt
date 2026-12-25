@@ -16,12 +16,13 @@ from Rattle.mir_to_wasm_proved.specs.Computes use
     Agrees, Computed, Pushes, Supplied, Supplies, sized, stand, stands
 from Rattle.mir_to_wasm_proved.specs.Lemmas.Bools use bool-binary-agrees
 from Rattle.mir_to_wasm_proved.specs.Lemmas.Constants use constant-pushes, local-pushes
+from Rattle.mir_to_wasm_proved.specs.Lemmas.Shifted use shift-agrees
 from Rattle.mir_to_wasm_proved.specs.Lemmas.Table use
     bool-constant-supplies, bool-unary-agrees, constant-supplies, covered, covered_unary, int-unary-agrees,
     int-values-agree
 from Rattle.mir_to_wasm_proved.specs.Lowered use
-    Appends, Binary, Emits, binary_code, constant_code, local_code, operand_code, scratch_of, takes_amount,
-    unary_code
+    Appends, Binary, Emits, Shifts, amount_code, binary_code, constant_code, is_int, local_code, operand_code,
+    scratch_of, shift_code, takes_amount, unary_code
 from Rattle.mir_to_wasm_proved.specs.Machine use Locals, State, Val, run, truth, w32
 from Rattle.mir_to_wasm_proved.types use lower-Lowering as Lowering, types-Class as Class
 from Rattle.wasm_encoder.specs.Instructions use Instruction, local_get
@@ -30,7 +31,7 @@ from RattleLanguage.Proofs.Value use fits-from_bits
 use RattleLanguage.Syntax
 from RattleLanguage.Value use Value, bool, fits, from_bits, int, width
 from native.List use get_elem?
-from std.Bool use true≢false
+from std.Bool use false≢true, true≢false
 from std.Option use some-injective
 from std.Path use refl, subst, sym, ◌≡◌
 
@@ -80,6 +81,17 @@ pub copy-operand-pushes : (Keep : Locals → Type 0) (locals : List (Option ℕ)
     → Pushes Keep (operand_code locals (Operand.Copy local) scalar) value
 copy-operand-pushes Keep locals local index scalar value has holds =
     subst (λ found. Pushes Keep (local_code found) value) (sym has) (local-pushes Keep index value holds)
+
+-- ---- The class of an amount
+
+-- `Shifts` says that the class of the amount is an integer's. Such a class is the one of some integer type.
+pub amount-class : (found : Class) → is_int found ≡ true → (it : IntTy) × (found ≡ Class.Int it)
+amount-class Class.Unit wrong = absurd (false≢true wrong)
+amount-class Class.Never wrong = absurd (false≢true wrong)
+amount-class Class.Bool wrong = absurd (false≢true wrong)
+amount-class (Class.Int it) _ = (it, refl)
+amount-class Class.Pointer wrong = absurd (false≢true wrong)
+amount-class (Class.Memory _) wrong = absurd (false≢true wrong)
 
 mod _ (Keep : Locals → Type 0) (old new : Lowering) where
   -- ---- Unary operators
@@ -304,6 +316,112 @@ mod _ (Keep : Locals → Type 0) (old new : Lowering) where
       unary-int-computed op it (Operand.Copy local) m small is_covered
         (copy-operand-pushes Keep old.locals local index (Class.Int it) (stands it m) has holds) emits
 
+  -- ---- Shifts and rotations
+
+  -- A shift or a rotation, on an integer type of at most 64 bits and with an amount of an integer type `found`,
+  -- which may be another one. If the code of the first operand pushes the value that stands for a number `m` of
+  -- the type, and the code of the second the value that stands for the amount `n`, the step computed the
+  -- language's operator on them. Every row of `shift_code` is covered, and nothing is asked of `n`.
+  pub shift-int-computed : (op : BinaryOp) (it found : IntTy) (a b : Operand) (m n : ℤ)
+      → sized it ≡ true
+      → fits (int_ty_of it) m ≡ true
+      → Pushes Keep (operand_code old.locals a (Class.Int it)) (stands it m)
+      → Pushes Keep (operand_code old.locals b (Class.Int found)) (stands found n)
+      → Emits old new
+          (shift_code op (Class.Int it) (operand_code old.locals a (Class.Int it))
+            (amount_code (Class.Int it) (Class.Int found) (operand_code old.locals b (Class.Int found))))
+      → Computed Keep old new (binary_value (binary_op_of op) (int (int_ty_of it) m) (int (int_ty_of found) n))
+  shift-int-computed op it found a b m n small fits_m pushes_m pushes_n emits =
+      emitted-computed Keep old new
+        (shift_code op (Class.Int it) (operand_code old.locals a (Class.Int it))
+          (amount_code (Class.Int it) (Class.Int found) (operand_code old.locals b (Class.Int found))))
+        (binary_value (binary_op_of op) (int (int_ty_of it) m) (int (int_ty_of found) n)) emits
+        (shift-agrees Keep it found (operand_code old.locals a (Class.Int it))
+          (operand_code old.locals b (Class.Int found)) m n small fits_m pushes_m pushes_n op)
+
+  -- `Lowering::binary_of`, for an operator that takes an amount: its clause `shifts` is `Shifts`, which has the
+  -- class that the amount was found to have. If that class is the one of the integer type `found`, the same
+  -- holds. `amount-class` above has that it is the one of some integer type.
+  pub shifts-computed : (op : BinaryOp) (it found : IntTy) (a b : Operand) (m n : ℤ)
+      (step : Shifts old new op (Class.Int it) a b)
+      → step.0 ≡ Class.Int found
+      → sized it ≡ true
+      → fits (int_ty_of it) m ≡ true
+      → Pushes Keep (operand_code old.locals a (Class.Int it)) (stands it m)
+      → Pushes Keep (operand_code old.locals b (Class.Int found)) (stands found n)
+      → Computed Keep old new (binary_value (binary_op_of op) (int (int_ty_of it) m) (int (int_ty_of found) n))
+  shifts-computed op it found a b m n step is_found small fits_m pushes_m pushes_n =
+      shift-int-computed op it found a b m n small fits_m pushes_m pushes_n
+        (subst
+          (λ class.
+            Emits old new
+              (shift_code op (Class.Int it) (operand_code old.locals a (Class.Int it))
+                (amount_code (Class.Int it) class (operand_code old.locals b class))))
+          is_found step.2)
+
+  -- `Lowering::binary`, which takes the type of the first operand: `Binary` has the class of that type, and for
+  -- an operator that takes an amount `Shifts` in that class.
+  pub binary-typed-shift : (op : BinaryOp) (it found : IntTy) (a b : Operand) (out : Class) (m n : ℤ)
+      (step : Binary old new op a b out) (is_amount : takes_amount op ≡ true)
+      → step.0 ≡ Class.Int it
+      → (step.3 is_amount).0 ≡ Class.Int found
+      → sized it ≡ true
+      → fits (int_ty_of it) m ≡ true
+      → Pushes Keep (operand_code old.locals a (Class.Int it)) (stands it m)
+      → Pushes Keep (operand_code old.locals b (Class.Int found)) (stands found n)
+      → Computed Keep old new (binary_value (binary_op_of op) (int (int_ty_of it) m) (int (int_ty_of found) n))
+  binary-typed-shift op it found a b out m n step is_amount is_int is_found small fits_m pushes_m pushes_n =
+      shift-int-computed op it found a b m n small fits_m pushes_m pushes_n
+        (subst
+          (λ scalar.
+            Emits old new
+              (shift_code op scalar (operand_code old.locals a scalar)
+                (amount_code scalar (Class.Int found) (operand_code old.locals b (Class.Int found)))))
+          is_int
+          (subst
+            (λ class.
+              Emits old new
+                (shift_code op step.0 (operand_code old.locals a step.0)
+                  (amount_code step.0 class (operand_code old.locals b class))))
+            is_found (step.3 is_amount).2))
+
+  -- A constant shifted by a constant: nothing is asked of the code.
+  pub shift-constants-computed : (op : BinaryOp) (it found : IntTy) (ty_a ty_b : Ty) (bits_a bits_b : ℕ)
+      (step : Shifts old new op (Class.Int it) (Operand.Constant ty_a bits_a) (Operand.Constant ty_b bits_b))
+      → step.0 ≡ Class.Int found
+      → sized it ≡ true
+      → sized found ≡ true
+      → bits_a < 2 ^ width (int_ty_of it)
+      → bits_b < 2 ^ width (int_ty_of found)
+      → Computed Keep old new
+          (binary_value (binary_op_of op) (int (int_ty_of it) (from_bits (int_ty_of it) bits_a))
+            (int (int_ty_of found) (from_bits (int_ty_of found) bits_b)))
+  shift-constants-computed op it found ty_a ty_b bits_a bits_b step is_found small small_found below_a below_b =
+      shifts-computed op it found (Operand.Constant ty_a bits_a) (Operand.Constant ty_b bits_b)
+        (from_bits (int_ty_of it) bits_a) (from_bits (int_ty_of found) bits_b) step is_found small
+        (fits-from_bits (int_ty_of it) bits_a below_a)
+        (constant-operand-pushes Keep old.locals it ty_a bits_a small below_a)
+        (constant-operand-pushes Keep old.locals found ty_b bits_b small_found below_b)
+
+  -- A MIR local shifted by a MIR local. If `Keep` says that their WebAssembly locals have the values that stand
+  -- for the number `m` and the amount `n`, the step computed the language's operator on them, and the two locals
+  -- still have those values.
+  pub shift-copies-computed : (op : BinaryOp) (it found : IntTy) (local_a local_b index_a index_b : ℕ) (m n : ℤ)
+      (step : Shifts old new op (Class.Int it) (Operand.Copy local_a) (Operand.Copy local_b))
+      → step.0 ≡ Class.Int found
+      → sized it ≡ true
+      → fits (int_ty_of it) m ≡ true
+      → get_elem? old.locals local_a ≡ Some (Some index_a)
+      → get_elem? old.locals local_b ≡ Some (Some index_b)
+      → ((state : Locals) → Keep state → state index_a ≡ Some (stands it m))
+      → ((state : Locals) → Keep state → state index_b ≡ Some (stands found n))
+      → Computed Keep old new (binary_value (binary_op_of op) (int (int_ty_of it) m) (int (int_ty_of found) n))
+  shift-copies-computed op it found local_a local_b index_a index_b m n step is_found small fits_m has_a has_b
+      holds_a holds_b =
+      shifts-computed op it found (Operand.Copy local_a) (Operand.Copy local_b) m n step is_found small fits_m
+        (copy-operand-pushes Keep old.locals local_a index_a (Class.Int it) (stands it m) has_a holds_a)
+        (copy-operand-pushes Keep old.locals local_b index_b (Class.Int found) (stands found n) has_b holds_b)
+
 -- ---- An example
 
 -- Where `binary_of` returns for the wrapping sum of the constants 200 and 100 in a `U8`, the new code is the old
@@ -327,3 +445,25 @@ example-wrapping-sum old new ty_a ty_b emits st =
     (ran.0, ran.2, ran.3,
       subst (λ value. run ran.0 st ≡ Some (record { stack = value ∷ st.stack; locals = ran.2 }))
         (sym (some-injective (w32 (pos 44)) ran.1 ran.4)) ran.6)
+
+-- Where `binary_of` returns for the rotation to the left of the constant 129 in a `U8` by the constant 9, and the
+-- class of the amount was found to be the one of `U32`: the new code is the old code and a list, and from any
+-- state the list ends with the `i32` 3 above what was on the stack. 129 is 1000 0001 in bits. Nine places to the
+-- left are one place in a `U8`, and the bit that leaves at the top comes back at the bottom: 0000 0011.
+pub example-rotation : (old new : Lowering) (ty_a ty_b : Ty)
+    (step :
+      Shifts old new BinaryOp.RotateLeft (Class.Int IntTy.U8) (Operand.Constant ty_a 129) (Operand.Constant ty_b 9))
+    → step.0 ≡ Class.Int IntTy.U32
+    → (st : State)
+    → (list : List Instruction) × (locals : Locals) × (new.code ≡ old.code ++ list)
+      × (run list st ≡ Some (record { stack = w32 (pos 3) ∷ st.stack; locals = locals }))
+example-rotation old new ty_a ty_b step is_found st =
+    let ran =
+      computed-runs (λ locals. ⊤) old new (int Syntax.u8 (pos 3))
+        (shift-constants-computed (λ locals. ⊤) old new BinaryOp.RotateLeft IntTy.U8 IntTy.U32 ty_a ty_b 129 9
+          step is_found refl refl omega omega)
+        st tt
+    in
+    (ran.0, ran.2, ran.3,
+      subst (λ value. run ran.0 st ≡ Some (record { stack = value ∷ st.stack; locals = ran.2 }))
+        (sym (some-injective (w32 (pos 3)) ran.1 ran.4)) ran.6)

@@ -28,9 +28,10 @@ from Rattle.mir_to_wasm_proved.crate.contracts use
     lower-impl-Lowering-c-t-a-unary_of-ensures-as-written as unary_of-ensures
 from Rattle.mir_to_wasm_proved.specs.Computes use Computed, Pushes, Supplied, sized, stand, stands
 from Rattle.mir_to_wasm_proved.specs.Lemmas.Steps use
-    binary-bool-computed, binary-constants-computed, binary-copies-computed, binary-int-computed,
-    binary-typed-bool, binary-typed-computed, bool-constant-supplied, constant-supplied, copy-supplied,
-    example-wrapping-sum, unary-bool-computed, unary-constant-computed, unary-copy-computed, unary-int-computed
+    amount-class, binary-bool-computed, binary-constants-computed, binary-copies-computed, binary-int-computed,
+    binary-typed-bool, binary-typed-computed, binary-typed-shift, bool-constant-supplied, constant-supplied,
+    copy-supplied, example-rotation, example-wrapping-sum, shift-constants-computed, shift-copies-computed,
+    shifts-computed, unary-bool-computed, unary-constant-computed, unary-copy-computed, unary-int-computed
 from Rattle.mir_to_wasm_proved.specs.Lemmas.Table use covered, covered_unary
 from Rattle.mir_to_wasm_proved.specs.Lowered use operand_code, takes_amount
 from Rattle.mir_to_wasm_proved.specs.Machine use Locals, State, Val, run, truth, w32
@@ -319,6 +320,110 @@ binary-typed-bool-computed Keep trivial call self op ty a b result out p q ensur
     binary-typed-bool Keep self.old self.new op a b out p q (ensures out returned) is_bool no_amount pushes_p
       pushes_q
 
+-- ---- Shifts and rotations
+
+-- `Lowering::binary_of`, for a shift or a rotation, on the class of an integer type of at most 64 bits. Its clause
+-- `shifts` has the class that the amount was found to have, and says that it is an integer's: it is the class of
+-- some integer type.
+pub binary_of-shift-amount-class {𝓁} : (trivial : Trivial {𝓁}) (call : ThisCall) (self : MutValue Lowering)
+    (op : BinaryOp) (scalar : Class) (a b : Operand) (result : Result Class String) (out : Class)
+    (ensures : binary_of-ensures trivial call self op scalar a b result)
+    (returned : result ≡ Ok out)
+    (is_amount : takes_amount op ≡ true)
+    → (found : IntTy) × ((ensures.shifts out returned is_amount).0 ≡ Class.Int found)
+binary_of-shift-amount-class trivial call self op scalar a b result out ensures returned is_amount =
+    amount-class (ensures.shifts out returned is_amount).0 (ensures.shifts out returned is_amount).1
+
+-- Where it returns, and that class is the one of the integer type `found`: if the code of the first operand
+-- pushes the value that stands for a number `m` of the type, and the code of the second the value that stands for
+-- the amount `n`, the call computed the language's operator on them. Every row is covered: `Shl` and `Shr` where
+-- they wrap and where they are strict, and the two rotations, on every type of at most 64 bits. Nothing is asked
+-- of `n`.
+pub binary_of-shift-computed {𝓁} : (Keep : Locals → Type 0) (trivial : Trivial {𝓁}) (call : ThisCall)
+    (self : MutValue Lowering) (op : BinaryOp) (it found : IntTy) (a b : Operand)
+    (result : Result Class String) (out : Class) (m n : ℤ)
+    (ensures : binary_of-ensures trivial call self op (Class.Int it) a b result)
+    (returned : result ≡ Ok out)
+    (is_amount : takes_amount op ≡ true)
+    → (ensures.shifts out returned is_amount).0 ≡ Class.Int found
+    → sized it ≡ true
+    → fits (int_ty_of it) m ≡ true
+    → Pushes Keep (operand_code self.old.locals a (Class.Int it)) (stands it m)
+    → Pushes Keep (operand_code self.old.locals b (Class.Int found)) (stands found n)
+    → Computed Keep self.old self.new
+        (binary_value (binary_op_of op) (int (int_ty_of it) m) (int (int_ty_of found) n))
+binary_of-shift-computed Keep trivial call self op it found a b result out m n ensures returned is_amount is_found
+    small fits_m pushes_m pushes_n =
+    shifts-computed Keep self.old self.new op it found a b m n (ensures.shifts out returned is_amount) is_found
+      small fits_m pushes_m pushes_n
+
+-- The same on two constants: nothing is asked of the operands' code. The amount's type has at most 64 bits too.
+pub binary_of-shift-constants-computed {𝓁} : (Keep : Locals → Type 0) (trivial : Trivial {𝓁}) (call : ThisCall)
+    (self : MutValue Lowering) (op : BinaryOp) (it found : IntTy) (ty_a ty_b : Ty) (bits_a bits_b : ℕ)
+    (result : Result Class String) (out : Class)
+    (ensures :
+      binary_of-ensures trivial call self op (Class.Int it) (Operand.Constant ty_a bits_a)
+        (Operand.Constant ty_b bits_b) result)
+    (returned : result ≡ Ok out)
+    (is_amount : takes_amount op ≡ true)
+    → (ensures.shifts out returned is_amount).0 ≡ Class.Int found
+    → sized it ≡ true
+    → sized found ≡ true
+    → bits_a < 2 ^ width (int_ty_of it)
+    → bits_b < 2 ^ width (int_ty_of found)
+    → Computed Keep self.old self.new
+        (binary_value (binary_op_of op) (int (int_ty_of it) (from_bits (int_ty_of it) bits_a))
+          (int (int_ty_of found) (from_bits (int_ty_of found) bits_b)))
+binary_of-shift-constants-computed Keep trivial call self op it found ty_a ty_b bits_a bits_b result out ensures
+    returned is_amount is_found small small_found below_a below_b =
+    shift-constants-computed Keep self.old self.new op it found ty_a ty_b bits_a bits_b
+      (ensures.shifts out returned is_amount) is_found small small_found below_a below_b
+
+-- The same on two MIR locals that have WebAssembly locals, where `Keep` says that those hold the values that
+-- stand for the number `m` and the amount `n`. The locals still have them afterwards.
+pub binary_of-shift-copies-computed {𝓁} : (Keep : Locals → Type 0) (trivial : Trivial {𝓁}) (call : ThisCall)
+    (self : MutValue Lowering) (op : BinaryOp) (it found : IntTy) (local_a local_b index_a index_b : ℕ)
+    (result : Result Class String) (out : Class) (m n : ℤ)
+    (ensures :
+      binary_of-ensures trivial call self op (Class.Int it) (Operand.Copy local_a) (Operand.Copy local_b) result)
+    (returned : result ≡ Ok out)
+    (is_amount : takes_amount op ≡ true)
+    → (ensures.shifts out returned is_amount).0 ≡ Class.Int found
+    → sized it ≡ true
+    → fits (int_ty_of it) m ≡ true
+    → get_elem? self.old.locals local_a ≡ Some (Some index_a)
+    → get_elem? self.old.locals local_b ≡ Some (Some index_b)
+    → ((state : Locals) → Keep state → state index_a ≡ Some (stands it m))
+    → ((state : Locals) → Keep state → state index_b ≡ Some (stands found n))
+    → Computed Keep self.old self.new
+        (binary_value (binary_op_of op) (int (int_ty_of it) m) (int (int_ty_of found) n))
+binary_of-shift-copies-computed Keep trivial call self op it found local_a local_b index_a index_b result out m n
+    ensures returned is_amount is_found small fits_m has_a has_b holds_a holds_b =
+    shift-copies-computed Keep self.old self.new op it found local_a local_b index_a index_b m n
+      (ensures.shifts out returned is_amount) is_found small fits_m has_a has_b holds_a holds_b
+
+-- `Lowering::binary`, which takes the type of the first operand. Its clause has the class of that type, and for a
+-- shift or a rotation the class of the amount. If the first is the one of the integer type `it` and the second
+-- the one of `found`, the same holds.
+pub binary-typed-shift-computed {𝓁} : (Keep : Locals → Type 0) (trivial : Trivial {𝓁}) (call : ThisCall)
+    (self : MutValue Lowering) (op : BinaryOp) (ty : Ty) (it found : IntTy) (a b : Operand)
+    (result : Result Class String) (out : Class) (m n : ℤ)
+    (ensures : binary-ensures trivial call self op ty a b result)
+    (returned : result ≡ Ok out)
+    (is_amount : takes_amount op ≡ true)
+    → (ensures out returned).0 ≡ Class.Int it
+    → ((ensures out returned).3 is_amount).0 ≡ Class.Int found
+    → sized it ≡ true
+    → fits (int_ty_of it) m ≡ true
+    → Pushes Keep (operand_code self.old.locals a (Class.Int it)) (stands it m)
+    → Pushes Keep (operand_code self.old.locals b (Class.Int found)) (stands found n)
+    → Computed Keep self.old self.new
+        (binary_value (binary_op_of op) (int (int_ty_of it) m) (int (int_ty_of found) n))
+binary-typed-shift-computed Keep trivial call self op ty it found a b result out m n ensures returned is_amount
+    is_int is_found small fits_m pushes_m pushes_n =
+    binary-typed-shift Keep self.old self.new op it found a b out m n (ensures out returned) is_amount is_int
+      is_found small fits_m pushes_m pushes_n
+
 -- ---- An example
 
 -- Every call of `Lowering::binary_of` for the wrapping sum of the constants 200 and 100 in the class of `U8`: where
@@ -335,3 +440,19 @@ pub binary_of-example {𝓁} : (trivial : Trivial {𝓁}) (call : ThisCall) (sel
       × (run list st ≡ Some (record { stack = w32 (pos 44) ∷ st.stack; locals = locals }))
 binary_of-example trivial call self ty_a ty_b result out ensures returned st =
     example-wrapping-sum self.old self.new ty_a ty_b (ensures.value out returned refl) st
+
+-- Every call of `Lowering::binary_of` for the rotation to the left of the constant 129 in the class of `U8` by the
+-- constant 9: where it returns and the class of the amount was found to be the one of `U32`, the new code is the
+-- old code and a list, and from any state the list ends with the `i32` 3 above what was on the stack.
+pub binary_of-shift-example {𝓁} : (trivial : Trivial {𝓁}) (call : ThisCall) (self : MutValue Lowering)
+    (ty_a ty_b : Ty) (result : Result Class String) (out : Class)
+    (ensures :
+      binary_of-ensures trivial call self BinaryOp.RotateLeft (Class.Int IntTy.U8) (Operand.Constant ty_a 129)
+        (Operand.Constant ty_b 9) result)
+    (returned : result ≡ Ok out)
+    → (ensures.shifts out returned refl).0 ≡ Class.Int IntTy.U32
+    → (st : State)
+    → (list : List Instruction) × (locals : Locals) × (self.new.code ≡ self.old.code ++ list)
+      × (run list st ≡ Some (record { stack = w32 (pos 3) ∷ st.stack; locals = locals }))
+binary_of-shift-example trivial call self ty_a ty_b result out ensures returned is_found st =
+    example-rotation self.old self.new ty_a ty_b (ensures.shifts out returned refl) is_found st
