@@ -226,13 +226,26 @@ The clause. Both changes are refused in the theorems of this step, at four and f
 elsewhere too. `binary` calls `binary_of`, and its own clause needs `Shifts` as it is, so its goal in
 `src/lower.rt` stays open; the written answer for the clause in `proofs/Lib.antt` no longer proves it; and with
 the operands the other way `binary_of` does not meet the clause. Those two files are not changed by this step,
-so the build will have refused both changes before it; I did not run them on the tree before this step. That
+and the trial refused both changes before it: "After the pull request was opened" below has the run. That
 differs from the clause of `unary_of` in step A10, which nothing had held. With this step the clause `shifts` is
 used by theorems; the notes of step A10 say that it is used by none.
 
 The last row shows less than its number, as in step A10. Each of the 11 is refused because the proof names the
 hypothesis that was taken out. That shows that the proof uses it, and not that the statement is false without
 it.
+
+### After the pull request was opened
+
+The planning session opened pull request 47 for this step and put one commit on the branch, `1067ae1cb`, which
+changes `BACKEND.md` alone. Two runs since, both on this machine:
+
+- **The seven checks on `1067ae1cb`** give what the table above has. The build of the proved tool came from
+  Bazel's cache, since none of its inputs changed.
+- **The two changes of the clause `shifts` on the tree before this step, `8b247e151`.** The trial passes on that
+  tree as it is. With the operands the other way it gives three errors: the written answer in `proofs/Lib.antt`,
+  and a goal each of `binary` and of `binary_of` in `src/lower.rt`. With one more hypothesis it gives two: the
+  written answer, and the goal of `binary`. So both were refused before this step, which the text above had
+  only inferred. `src/lower.rt` was restored after each.
 
 ## For `BACKEND.md`
 
