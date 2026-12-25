@@ -7,10 +7,10 @@ from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use [], ◌∷◌, List, Some, ltb, refl, true, ℕ, ◌<◌, ◌^◌, ◌≡◌
 from std.Path use ◌∙◌, ap
 from Rattle.candid.specs use utf8
-from Rattle.candid.specs.Lemmas.Received use TypedArgs, field-tree, fields-end, nat8-tree, record-tree, taken-typed, text-tree, tree-typed
+from Rattle.candid.specs.Lemmas.Received use TypedArgs, field-tree, fields-end, nat8-tree, received-typed, record-tree, taken-typed, text-tree, tree-typed
 from Rattle.candid.specs.Lemmas.Rest use Bytes
 from Rattle.candid.specs.Lemmas.Typed use Typed
-from Rattle.candid.specs.Message use Tree, Trees, taken, tree_at
+from Rattle.candid.specs.Message use Tree, Trees, received, taken, tree_at
 from Rattle.candid.types use Entry, Field, Types, «Type»
 
 -- `record { decimals : nat8; name : text }`.
@@ -53,3 +53,9 @@ example-name fuel vs h =
     let one = tree-typed has setup 0 0 2 1 (record { id = 1; ty = «Type».Text }) vs h (omega) refl in
     let p = text-tree one.0 one.2 in
     (p.0, one.1 ∙ ap (λ x. Some x) p.1, p.2)
+
+-- A whole message, with nothing known of its header: its text is UTF-8.
+example-message : (fuel : ℕ) (bs : List ℕ) (w : Tree) → Bytes bs
+  → received (suc fuel) bs setup [ «Type».Text ] ≡ Some (Trees.More w Trees.End) → (name : List ℕ) × (w ≡ Tree.Text name) × (utf8 name ≡ true)
+example-message fuel bs w b h =
+    text-tree w (received-typed (suc fuel) setup [ «Type».Text ] bs (Trees.More w Trees.End) b h).0
