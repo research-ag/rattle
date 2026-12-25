@@ -1,0 +1,79 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- What it is for a sequence to compute a value, and which WebAssembly value stands for a value of the language.
+-- `lemmas/` has what is proved with these words.
+
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, cond, leb, ℕ, ℤ, ⊤, ◌∷◌, ◌≡◌
+from Rattle.mir.specs.Meaning use int_ty_of
+from Rattle.mir.types use ty-IntTy as IntTy
+from Rattle.mir_to_wasm_proved.specs.Lowered use Scratch, long
+from Rattle.mir_to_wasm_proved.specs.Machine use Locals, State, Val, push, put, run, truth, w32, w64
+from Rattle.wasm_encoder.specs.Instructions use Instruction
+from RattleLanguage.Operators use wrap
+use RattleLanguage.Syntax
+from RattleLanguage.Syntax use i32, i64
+from RattleLanguage.Value use Value, bool, int, width
+
+-- ---- Which value stands for which
+
+-- The type of the numbers of a WebAssembly value.
+abbrev pub word : Bool → Syntax.IntTy
+word wide = cond wide i64 i32
+
+abbrev pub typed : Bool → ℤ → Val
+typed wide n = cond wide (w64 n) (w32 n)
+
+-- The WebAssembly value that stands for the number `n` of an integer type: the value with the bits of `n`. A type
+-- of 64 bits has an `i64` and a smaller one an `i32`. So an unsigned number above the largest signed one is
+-- stood for by a negative number.
+abbrev pub stands : IntTy → ℤ → Val
+stands it n = typed (long it) (wrap (word (long it)) n)
+
+-- Is the type of at most 64 bits? Only such a type has a value on the stack.
+abbrev pub sized : IntTy → Bool
+sized it = leb (width (int_ty_of it)) 64
+
+-- The same for a value of the language: a boolean is 1 or 0. Other values have none here.
+abbrev pub stand : Value → Option Val
+stand (bool b) = Some (w32 (truth b))
+stand (int ty n) =
+    cond (leb (width ty) 32) (Some (w32 (wrap i32 n))) (cond (leb (width ty) 64) (Some (w64 (wrap i64 n))) None)
+stand _ = None
+
+-- ---- What a sequence computes
+
+-- The code pushes the value, and changes no local, from every state whose locals are as `Keep` asks. What pushes
+-- an operand is such code.
+abbrev pub Pushes : (Locals → Type 0) → List Instruction → Val → Type 0
+Pushes Keep code value = (st : State) → Keep st.locals → run code st ≡ Some (push value st)
+
+-- The code does not trap, and leaves the value on the stack above what was there. It may have changed locals, and
+-- they are still as `Keep` asks.
+abbrev pub Leaves : (Locals → Type 0) → List Instruction → Val → Type 0
+Leaves Keep code value =
+    (st : State)
+      → Keep st.locals
+      → (locals : Locals) × Keep locals
+        × (run code st ≡ Some (record { stack = value ∷ st.stack; locals = locals }))
+
+-- Where the language gives an operand a value, the code pushes the value that stands for it.
+abbrev pub Supplies : (Locals → Type 0) → List Instruction → Option Value → Type 0
+Supplies Keep code None = ⊤
+Supplies Keep code (Some result) = (value : Val) × (stand result ≡ Some value) × Pushes Keep code value
+
+-- `Keep` does not speak of the scratch locals: it still holds when one of them is set.
+abbrev pub Stable : (Locals → Type 0) → Scratch → Type 0
+Stable Keep s =
+    (locals : Locals) (value : Val)
+      → Keep locals
+      → Keep (put locals s.t32 value) × Keep (put locals s.t64 value) × Keep (put locals s.x1 value)
+        × Keep (put locals s.x2 value)
+
+-- Where the lowering has code for an operator and the language gives the operator a result on its operands, the
+-- code leaves the value that stands for the result. Where the lowering refuses, and where the language gives no
+-- result, nothing is said: a program whose operator has no result has no meaning in the language.
+abbrev pub Agrees : (Locals → Type 0) → Option (List Instruction) → Option Value → Type 0
+Agrees Keep None result = ⊤
+Agrees Keep (Some code) None = ⊤
+Agrees Keep (Some code) (Some result) = (value : Val) × (stand result ≡ Some value) × Leaves Keep code value

@@ -1,0 +1,208 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Comparing two numbers through the values that stand for them. A signed number of at most 64 bits is the number
+-- of its value, and an unsigned one is its value's bits.
+
+from Prim.Native.Nat use ℕ, ◌<◌, ◌^◌
+from RattleGenerated.Prelude use Bool, List, Some, [], cond, false, leb, ltb, not, pos, true, ℤ, ◌∷◌
+from RattleIntegers.Integer use eqb_ℤ, leb_ℤ, ltb_ℤ, negsuc
+from Rattle.mir.specs.Meaning use int_ty_of
+from Rattle.mir.types use ty-IntTy as IntTy
+from Rattle.mir_to_wasm_proved.specs.Computes use Leaves, Pushes, sized, stands, typed, word
+from Rattle.mir_to_wasm_proved.specs.Lemmas.Arithmetic use applied-leaves
+from Rattle.mir_to_wasm_proved.specs.Lemmas.Normal use wrap-fits, wrap-narrow
+from Rattle.mir_to_wasm_proved.specs.Lowered use applied, long, pick, pick_signed
+from Rattle.mir_to_wasm_proved.types use types-Class as Class
+from Rattle.mir_to_wasm_proved.specs.Machine use Locals, State, Val, le_u, lt_u, push, run, truth, w32, w64
+from Rattle.mir_to_wasm_proved.specs.Opcodes use
+    i32_eq, i32_ge_s, i32_ge_u, i32_gt_s, i32_gt_u, i32_le_s, i32_le_u, i32_lt_s, i32_lt_u, i32_ne, i64_eq,
+    i64_ge_s, i64_ge_u, i64_gt_s, i64_gt_u, i64_le_s, i64_le_u, i64_lt_s, i64_lt_u, i64_ne
+from Rattle.wasm_encoder.specs.Instructions use Instruction
+from RattleLanguage.Operators use wrap
+use RattleLanguage.Syntax
+from RattleLanguage.Syntax use i16, i32, i64, i8, u16, u32, u64, u8
+from RattleLanguage.Value use fits, is_signed
+from std.Bool use false≢true
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- The numbers
+
+-- The three tests on the values agree with those on the numbers.
+abbrev pub Ordered : Bool → Syntax.IntTy → (x y a b : ℤ) → Type 0
+Ordered signed big x y a b =
+    (cond signed (ltb_ℤ x y) (lt_u big x y) ≡ ltb_ℤ a b) × (cond signed (leb_ℤ x y) (le_u big x y) ≡ leb_ℤ a b)
+      × (eqb_ℤ x y ≡ eqb_ℤ a b)
+
+-- A value that is its number.
+same-ordered : (big : Syntax.IntTy) (x y a b : ℤ) → x ≡ a → y ≡ b → Ordered true big x y a b
+same-ordered big x y a b same_a same_b = rw (same_a, same_b) (refl, refl, refl)
+
+ordered-u8 : (a b : ℤ) → fits u8 a ≡ true → fits u8 b ≡ true → Ordered false i32 (wrap i32 a) (wrap i32 b) a b
+ordered-u8 (pos n) (pos m) fits_a fits_b = (grind_qf, grind_qf, grind_qf)
+ordered-u8 (pos n) (negsuc m) fits_a fits_b = absurd grind
+ordered-u8 (negsuc n) b fits_a fits_b = absurd grind
+
+ordered-u16 : (a b : ℤ) → fits u16 a ≡ true → fits u16 b ≡ true → Ordered false i32 (wrap i32 a) (wrap i32 b) a b
+ordered-u16 (pos n) (pos m) fits_a fits_b = (grind_qf, grind_qf, grind_qf)
+ordered-u16 (pos n) (negsuc m) fits_a fits_b = absurd grind
+ordered-u16 (negsuc n) b fits_a fits_b = absurd grind
+
+ordered-u32 : (a b : ℤ) → fits u32 a ≡ true → fits u32 b ≡ true → Ordered false i32 (wrap i32 a) (wrap i32 b) a b
+ordered-u32 (pos n) (pos m) fits_a fits_b = (grind_qf, grind_qf, grind_qf)
+ordered-u32 (pos n) (negsuc m) fits_a fits_b = absurd grind
+ordered-u32 (negsuc n) b fits_a fits_b = absurd grind
+
+ordered-u64 : (a b : ℤ) → fits u64 a ≡ true → fits u64 b ≡ true → Ordered false i64 (wrap i64 a) (wrap i64 b) a b
+ordered-u64 (pos n) (pos m) fits_a fits_b = (grind_qf, grind_qf, grind_qf)
+ordered-u64 (pos n) (negsuc m) fits_a fits_b = absurd grind
+ordered-u64 (negsuc n) b fits_a fits_b = absurd grind
+
+pub ordered : (it : IntTy) (a b : ℤ)
+    → sized it ≡ true
+    → fits (int_ty_of it) a ≡ true
+    → fits (int_ty_of it) b ≡ true
+    → Ordered (is_signed (int_ty_of it)) (word (long it)) (wrap (word (long it)) a) (wrap (word (long it)) b) a b
+ordered IntTy.U8 a b _ fits_a fits_b = ordered-u8 a b fits_a fits_b
+ordered IntTy.U16 a b _ fits_a fits_b = ordered-u16 a b fits_a fits_b
+ordered IntTy.U32 a b _ fits_a fits_b = ordered-u32 a b fits_a fits_b
+ordered IntTy.U64 a b _ fits_a fits_b = ordered-u64 a b fits_a fits_b
+ordered IntTy.U128 a b large _ _ = absurd (false≢true large)
+ordered IntTy.I8 a b _ fits_a fits_b =
+    same-ordered i32 _ _ a b (wrap-narrow i8 omega a fits_a) (wrap-narrow i8 omega b fits_b)
+ordered IntTy.I16 a b _ fits_a fits_b =
+    same-ordered i32 _ _ a b (wrap-narrow i16 omega a fits_a) (wrap-narrow i16 omega b fits_b)
+ordered IntTy.I32 a b _ fits_a fits_b = same-ordered i32 _ _ a b (wrap-fits i32 a fits_a) (wrap-fits i32 b fits_b)
+ordered IntTy.I64 a b _ fits_a fits_b = same-ordered i64 _ _ a b (wrap-fits i64 a fits_a) (wrap-fits i64 b fits_b)
+ordered IntTy.I128 a b large _ _ = absurd (false≢true large)
+
+-- ---- The instructions
+
+-- A test of two numbers that there is at both widths. It gives an `i32`.
+abbrev pub Tests : Instruction → Instruction → (Syntax.IntTy → ℤ → ℤ → Bool) → Type 0
+Tests narrow long_one f =
+    ((a b : ℤ) (st : State)
+      → run [ narrow ] (push (w32 b) (push (w32 a) st)) ≡ Some (push (w32 (truth (f i32 a b))) st))
+      × ((a b : ℤ) (st : State)
+        → run [ long_one ] (push (w64 b) (push (w64 a) st)) ≡ Some (push (w32 (truth (f i64 a b))) st))
+
+pub tests-eq : Tests i32_eq i64_eq (λ _ a b. eqb_ℤ a b)
+tests-eq = (λ a b st. refl, λ a b st. refl)
+
+pub tests-ne : Tests i32_ne i64_ne (λ _ a b. not (eqb_ℤ a b))
+tests-ne = (λ a b st. refl, λ a b st. refl)
+
+pub tests-lt_s : Tests i32_lt_s i64_lt_s (λ _ a b. ltb_ℤ a b)
+tests-lt_s = (λ a b st. refl, λ a b st. refl)
+
+pub tests-lt_u : Tests i32_lt_u i64_lt_u (λ ty a b. lt_u ty a b)
+tests-lt_u = (λ a b st. refl, λ a b st. refl)
+
+pub tests-gt_s : Tests i32_gt_s i64_gt_s (λ _ a b. ltb_ℤ b a)
+tests-gt_s = (λ a b st. refl, λ a b st. refl)
+
+pub tests-gt_u : Tests i32_gt_u i64_gt_u (λ ty a b. lt_u ty b a)
+tests-gt_u = (λ a b st. refl, λ a b st. refl)
+
+pub tests-le_s : Tests i32_le_s i64_le_s (λ _ a b. leb_ℤ a b)
+tests-le_s = (λ a b st. refl, λ a b st. refl)
+
+pub tests-le_u : Tests i32_le_u i64_le_u (λ ty a b. le_u ty a b)
+tests-le_u = (λ a b st. refl, λ a b st. refl)
+
+pub tests-ge_s : Tests i32_ge_s i64_ge_s (λ _ a b. leb_ℤ b a)
+tests-ge_s = (λ a b st. refl, λ a b st. refl)
+
+pub tests-ge_u : Tests i32_ge_u i64_ge_u (λ ty a b. le_u ty b a)
+tests-ge_u = (λ a b st. refl, λ a b st. refl)
+
+pub tested-runs : (wide : Bool) (narrow long_one : Instruction) (f : Syntax.IntTy → ℤ → ℤ → Bool) (a b : ℤ)
+    → Tests narrow long_one f
+    → (st : State)
+    → run [ cond wide long_one narrow ] (push (typed wide b) (push (typed wide a) st))
+      ≡ Some (push (w32 (truth (f (word wide) a b))) st)
+tested-runs true narrow long_one f a b tests = tests.1 a b
+tested-runs false narrow long_one f a b tests = tests.0 a b
+
+pub signed-tested-runs : (wide signed : Bool) (narrow_s narrow_u long_s long_u : Instruction)
+    (f_s f_u : Syntax.IntTy → ℤ → ℤ → Bool) (a b : ℤ)
+    → Tests narrow_s long_s f_s
+    → Tests narrow_u long_u f_u
+    → (st : State)
+    → run [ cond wide (cond signed long_s long_u) (cond signed narrow_s narrow_u) ]
+        (push (typed wide b) (push (typed wide a) st))
+      ≡ Some (push (w32 (truth (cond signed (f_s (word wide) a b) (f_u (word wide) a b)))) st)
+signed-tested-runs true true narrow_s narrow_u long_s long_u f_s f_u a b tests_s tests_u = tests_s.1 a b
+signed-tested-runs true false narrow_s narrow_u long_s long_u f_s f_u a b tests_s tests_u = tests_u.1 a b
+signed-tested-runs false true narrow_s narrow_u long_s long_u f_s f_u a b tests_s tests_u = tests_s.0 a b
+signed-tested-runs false false narrow_s narrow_u long_s long_u f_s f_u a b tests_s tests_u = tests_u.0 a b
+
+-- ---- The six comparisons of two integers
+
+mod _ (Keep : Locals → Type 0) (it : IntTy) (x y : List Instruction) (a b : ℤ) (small : sized it ≡ true)
+    (fits_a : fits (int_ty_of it) a ≡ true) (fits_b : fits (int_ty_of it) b ≡ true)
+    (pushes_a : Pushes Keep x (stands it a)) (pushes_b : Pushes Keep y (stands it b)) where
+  -- A test that is the same for signed and unsigned numbers.
+  same-leaves : (narrow long_one : Instruction) (f : Syntax.IntTy → ℤ → ℤ → Bool) (answer : Bool)
+      → Tests narrow long_one f
+      → f (word (long it)) (wrap (word (long it)) a) (wrap (word (long it)) b) ≡ answer
+      → Leaves Keep (applied x y (pick (Class.Int it) narrow long_one)) (w32 (truth answer))
+  same-leaves narrow long_one f answer tests is_answer =
+      applied-leaves Keep x y (pick (Class.Int it) narrow long_one) (stands it a) (stands it b) (w32 (truth answer))
+        pushes_a pushes_b
+        (λ st. tested-runs (long it) narrow long_one f _ _ tests st
+          ∙ ap (λ c. Some (push (w32 (truth c)) st)) is_answer)
+
+  -- A test that has a signed and an unsigned instruction.
+  signed-leaves : (narrow_s narrow_u long_s long_u : Instruction) (f_s f_u : Syntax.IntTy → ℤ → ℤ → Bool)
+      (answer : Bool)
+      → Tests narrow_s long_s f_s
+      → Tests narrow_u long_u f_u
+      → cond (is_signed (int_ty_of it)) (f_s (word (long it)) (wrap (word (long it)) a) (wrap (word (long it)) b))
+          (f_u (word (long it)) (wrap (word (long it)) a) (wrap (word (long it)) b))
+        ≡ answer
+      → Leaves Keep (applied x y (pick_signed (Class.Int it) narrow_s narrow_u long_s long_u)) (w32 (truth answer))
+  signed-leaves narrow_s narrow_u long_s long_u f_s f_u answer tests_s tests_u is_answer =
+      applied-leaves Keep x y (pick_signed (Class.Int it) narrow_s narrow_u long_s long_u) (stands it a)
+        (stands it b) (w32 (truth answer)) pushes_a pushes_b
+        (λ st. signed-tested-runs (long it) (is_signed (int_ty_of it)) narrow_s narrow_u long_s long_u f_s f_u _ _
+            tests_s tests_u st
+          ∙ ap (λ c. Some (push (w32 (truth c)) st)) is_answer)
+
+  pub eq-leaves : Leaves Keep (applied x y (pick (Class.Int it) i32_eq i64_eq)) (w32 (truth (eqb_ℤ a b)))
+  eq-leaves = same-leaves i32_eq i64_eq (λ _ m n. eqb_ℤ m n) _ tests-eq (ordered it a b small fits_a fits_b).2
+
+  pub ne-leaves : Leaves Keep (applied x y (pick (Class.Int it) i32_ne i64_ne)) (w32 (truth (not (eqb_ℤ a b))))
+  ne-leaves = same-leaves i32_ne i64_ne (λ _ m n. not (eqb_ℤ m n)) _ tests-ne (ap not (ordered it a b small fits_a fits_b).2)
+
+  pub lt-leaves :
+      Leaves Keep (applied x y (pick_signed (Class.Int it) i32_lt_s i32_lt_u i64_lt_s i64_lt_u))
+        (w32 (truth (ltb_ℤ a b)))
+  lt-leaves =
+      signed-leaves i32_lt_s i32_lt_u i64_lt_s i64_lt_u (λ _ m n. ltb_ℤ m n) (λ ty m n. lt_u ty m n) _ tests-lt_s
+        tests-lt_u
+        (ordered it a b small fits_a fits_b).0
+
+  pub le-leaves :
+      Leaves Keep (applied x y (pick_signed (Class.Int it) i32_le_s i32_le_u i64_le_s i64_le_u))
+        (w32 (truth (leb_ℤ a b)))
+  le-leaves =
+      signed-leaves i32_le_s i32_le_u i64_le_s i64_le_u (λ _ m n. leb_ℤ m n) (λ ty m n. le_u ty m n) _ tests-le_s
+        tests-le_u
+        (ordered it a b small fits_a fits_b).1
+
+  pub gt-leaves :
+      Leaves Keep (applied x y (pick_signed (Class.Int it) i32_gt_s i32_gt_u i64_gt_s i64_gt_u))
+        (w32 (truth (ltb_ℤ b a)))
+  gt-leaves =
+      signed-leaves i32_gt_s i32_gt_u i64_gt_s i64_gt_u (λ _ m n. ltb_ℤ n m) (λ ty m n. lt_u ty n m) _ tests-gt_s
+        tests-gt_u
+        (ordered it b a small fits_b fits_a).0
+
+  pub ge-leaves :
+      Leaves Keep (applied x y (pick_signed (Class.Int it) i32_ge_s i32_ge_u i64_ge_s i64_ge_u))
+        (w32 (truth (leb_ℤ b a)))
+  ge-leaves =
+      signed-leaves i32_ge_s i32_ge_u i64_ge_s i64_ge_u (λ _ m n. leb_ℤ n m) (λ ty m n. le_u ty n m) _ tests-ge_s
+        tests-ge_u
+        (ordered it b a small fits_b fits_a).1
