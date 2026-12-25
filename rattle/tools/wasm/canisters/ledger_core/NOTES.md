@@ -2287,8 +2287,9 @@ has its two premises.
   gave are of a tree of the type). With the converse the premises would go. See "For the Candid session" below.
 - **One statement over a canister's life.** `Sendable` is said of the token that `install` gives, `Kept` of each
   transfer, and the lemmas put them together one step at a time. That every token that the canister ever holds is
-  `Sendable` is an induction over the calls, and the shell has no model of them: the state is kept by
-  `ledger_canister` and `icrc1_ledger.rt`, which are not proved.
+  `Sendable` is an induction over the calls, and nothing has a model of them. `ledger_canister`, which keeps the
+  state in a thread local, is proved total, but no contract of it says that the state put is the state taken next
+  time; and the entry file `icrc1_ledger.rt`, which calls it, is not proved.
 - **`typed` is of the code, not of the bytes alone.** `ReceivedTyped` is true of every message, but the answer
   needs that what the header leaves is a part of the bytes, and the shell has that only from `Decoder::new`'s
   contract, where the decoder accepted the header. So the clause is for `result ≡ Ok`.
