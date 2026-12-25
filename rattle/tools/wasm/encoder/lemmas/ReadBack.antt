@@ -1,0 +1,149 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The spec's reader reads whole instructions back from their bytes, so the bytes of a `Code` give its instructions.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    List, None, Option, Some, eqb, false, length, ltb, refl, true, ℕ, ⊤, ◌+◌, ◌++◌, ◌<◌, ◌^◌, ◌∷◌, ◌≡◌, ◌≤◌, []
+from RattleIntegers.Integer use negsuc, pos, ℤ
+from Rattle.wasm_encoder.specs.Instructions use
+    Access, AllWhole, Begin, Encoded, I32Const, I64Const, Indexed, Instruction, MemoryCopy, MemoryFill, MemoryGrow,
+    MemoryInit, MemorySize, Plain, Whole, accesses, after_fixed, begins, code, instruction, instructions, plain,
+    read_instruction, read_instructions, read_some, takes_index, within
+from Rattle.wasm_encoder.specs.Lemmas.Read use read-sleb, read-uleb
+from Rattle.wasm_encoder.specs.Lemmas.Whole use encoded-one, instructions-append, whole-append
+from native.List use length-append
+from std.List use append-nil
+from std.Path use ap, sym, ◌∙◌
+
+-- ---- One instruction
+
+pub after-fixed : (fixed rest : List ℕ) → after_fixed fixed (fixed ++ rest) ≡ Some rest
+after-fixed [] rest = refl
+after-fixed (b ∷ more) rest =
+    let same : eqb b b ≡ true = grind in
+    rw (same, after-fixed more rest) refl
+
+-- A number within its type passes the reader's test.
+pub within-32 : (n : ℤ) → Whole (I32Const n) → within (2 ^ 31) n ≡ true
+within-32 (pos n) is = grind
+within-32 (negsuc n) is = grind
+
+pub within-64 : (n : ℤ) → Whole (I64Const n) → within (2 ^ 63) n ≡ true
+within-64 (pos n) is = grind
+within-64 (negsuc n) is = grind
+
+-- The reader gives a whole instruction back, and what follows its bytes.
+pub read-instruction : (it : Instruction) (rest : List ℕ)
+    → Whole it → read_instruction (instruction it ++ rest) ≡ Some (it, rest)
+read-instruction (Plain opcode) rest is = rw is refl
+read-instruction (Indexed opcode index) rest is =
+    let other : plain opcode ≡ false = grind in
+    let below : ltb index (2 ^ 32) ≡ true = grind in
+    rw (other, is.0, read-uleb index rest, below) refl
+read-instruction (I32Const n) rest is = rw (read-sleb n rest, within-32 n is) refl
+read-instruction (I64Const n) rest is = rw (read-sleb n rest, within-64 n is) refl
+read-instruction (Begin opcode) rest is =
+    let other : plain opcode ≡ false = grind in
+    let index : takes_index opcode ≡ false = grind in
+    rw (other, index, is) refl
+read-instruction (Access opcode) rest is =
+    let other : plain opcode ≡ false = grind in
+    let index : takes_index opcode ≡ false = grind in
+    let block : begins opcode ≡ false = grind in
+    rw (other, index, block, is) refl
+read-instruction MemoryInit rest is = refl
+read-instruction MemoryCopy rest is = refl
+read-instruction MemoryFill rest is = refl
+read-instruction MemorySize rest is = refl
+read-instruction MemoryGrow rest is = refl
+
+-- ---- A list of instructions
+
+-- An instruction has a byte at least.
+instruction-length : (it : Instruction) → 1 ≤ length (instruction it)
+instruction-length (Plain opcode) = omega
+instruction-length (Indexed opcode index) = omega
+instruction-length (I32Const n) = omega
+instruction-length (I64Const n) = omega
+instruction-length (Begin opcode) = omega
+instruction-length (Access opcode) = omega
+instruction-length MemoryInit = omega
+instruction-length MemoryCopy = omega
+instruction-length MemoryFill = omega
+instruction-length MemorySize = omega
+instruction-length MemoryGrow = omega
+
+-- So a list has no more instructions than bytes.
+instructions-length : (list : List Instruction) → length list ≤ length (instructions list)
+instructions-length [] = omega
+instructions-length (it ∷ rest) =
+    omega (instruction-length it, instructions-length rest, length-append (instruction it) (instructions rest))
+
+-- With fuel for each of them, the reader gives a list of whole instructions back.
+read-some : (fuel : ℕ) (list : List Instruction)
+    → AllWhole list → length list ≤ fuel → read_some fuel (instructions list) ≡ Some list
+read-some zero [] are enough = refl
+read-some (suc fuel) [] are enough = refl
+read-some zero (it ∷ rest) are enough = absurd omega
+read-some (suc fuel) (it ∷ rest) are enough =
+    rw (read-instruction it (instructions rest) are.0, read-some fuel rest are.1 (omega enough)) refl
+
+pub read-instructions : (list : List Instruction)
+    → AllWhole list → read_instructions (instructions list) ≡ Some list
+read-instructions list are = read-some (length (instructions list)) list are (instructions-length list)
+
+pub code-instructions : (list : List Instruction) → AllWhole list → code (instructions list) ≡ list
+code-instructions list are = rw (read-instructions list are) refl
+
+-- Two lists of whole instructions with the same bytes are the same list.
+pub instructions-injective : (first second : List Instruction)
+    → AllWhole first → AllWhole second → instructions first ≡ instructions second → first ≡ second
+instructions-injective first second one other same =
+    sym (code-instructions first one) ∙ ap code same ∙ code-instructions second other
+
+-- ---- The bytes of a `Code`
+
+-- The list that the bytes of a `Code` are said to have is the one that the reader gives.
+pub code-encoded : {bytes : List ℕ} (was : Encoded bytes) → code bytes ≡ was.0
+code-encoded was = ap code was.2 ∙ code-instructions was.0 was.1
+
+-- What is read from them is whole, and has these bytes.
+pub code-whole : {bytes : List ℕ} → Encoded bytes → AllWhole (code bytes)
+code-whole was = rw (code-encoded was) was.1
+
+pub code-bytes : {bytes : List ℕ} → Encoded bytes → instructions (code bytes) ≡ bytes
+code-bytes was = rw (code-encoded was) (sym was.2)
+
+-- One instruction by itself.
+pub code-one : (it : Instruction) → Whole it → code (instruction it) ≡ [ it ]
+code-one it is = ap code (sym (append-nil (instruction it))) ∙ code-instructions (it ∷ []) (is, tt)
+
+-- Two `Code`s, joined.
+pub code-joined : {first second : List ℕ}
+    → Encoded first → Encoded second → code (first ++ second) ≡ code first ++ code second
+code-joined {first} {second} one other =
+    let bytes : first ++ second ≡ instructions (one.0 ++ other.0) =
+          grind (one.2, other.2, instructions-append one.0 other.0) in
+    ap code bytes ∙ code-instructions (one.0 ++ other.0) (whole-append one.0 other.0 one.1 other.1)
+      ∙ rw (code-encoded one, code-encoded other) refl
+
+-- One whole instruction more.
+pub code-more : {old : List ℕ} (it : Instruction)
+    → Whole it → Encoded old → code (old ++ instruction it) ≡ code old ++ [ it ]
+code-more {old} it is was = code-joined was (encoded-one it is) ∙ ap (λ l. code old ++ l) (code-one it is)
+
+-- ---- A method of `Code`
+
+-- What a method that writes one instruction has to show of the lists, from the bytes that it wrote.
+pub code-written : {old new : List ℕ} {before after : List Instruction} (it : Instruction)
+    → Whole it → Encoded old → before ≡ code old → after ≡ code new → new ≡ old ++ instruction it
+    → after ≡ before ++ [ it ]
+code-written it is was start end written = end ∙ ap code written ∙ code-more it is was ∙ rw start refl
+
+-- The same for a method that writes the bytes of another `Code`.
+pub code-appended : {first second new : List ℕ} {one other after : List Instruction}
+    → Encoded first → Encoded second → one ≡ code first → other ≡ code second → after ≡ code new
+    → new ≡ first ++ second → after ≡ one ++ other
+code-appended a b start added end written = end ∙ ap code written ∙ code-joined a b ∙ rw (start, added) refl

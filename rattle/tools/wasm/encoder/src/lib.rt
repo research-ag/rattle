@@ -17,6 +17,8 @@
 
 pub mod op;
 
+use std::marker::Model;
+
 #[cfg(test)]
 mod tests;
 
@@ -156,35 +158,49 @@ fn value_types(out: &mut Vec<u8>, types: &[ValType])
 #[derive(Clone, Debug)]
 pub struct Code {
     bytes: Vec<u8>,
+    /// The bytes are those of whole instructions, one after the other. Every method keeps this: it writes one
+    /// instruction, and the four that take an opcode ask for one of their form.
+    ghost encoded: { specs.Encoded bytes },
+}
+
+/// A clause sees a `Code` as the list of its instructions, which the spec reads back from the bytes. The bytes
+/// are those of that list, and the list is the one that the methods were called for (`lemmas/ReadBack.antt`).
+impl Model for Code {
+    ghost Value = { List specs.Instruction };
+    ghost Code = { λ bytes. specs.code bytes };
 }
 
 impl Code {
     #[total]
     pub fn new() -> Code
-        ensures { result.bytes ≡ [] }
+        ensures { result ≡ [] }
     {
         Code { bytes: Vec::new() }
     }
 
+    /// The bytes of the instructions. Each instruction is a whole one, which another crate learns here.
     #[total]
     pub fn bytes(&self) -> &[u8]
-        ensures { result.now ≡ self.now.bytes }
+        ensures { result.now ≡ specs.instructions self.now }
+        ensures whole { specs.AllWhole self.now }
     {
         &self.bytes
     }
 
-    /// An instruction without immediates.
+    /// An instruction of one byte, with nothing after it.
     #[total]
     pub fn op(&mut self, opcode: u8)
-        ensures { self.new.bytes ≡ self.old.bytes ++ [ opcode ] }
+        requires { specs.plain opcode ≡ true }
+        ensures { self.new ≡ self.old ++ [ specs.Plain opcode ] }
     {
         self.bytes.push(opcode);
     }
 
-    /// An instruction with one unsigned LEB128 index.
+    /// An instruction with one unsigned LEB128 index: of a label, a function, a local or a global.
     #[total]
     pub fn op_index(&mut self, opcode: u8, index: u32)
-        ensures { self.new.bytes ≡ self.old.bytes ++ specs.indexed opcode index }
+        requires { specs.takes_index opcode ≡ true }
+        ensures { self.new ≡ self.old ++ [ specs.Indexed opcode index ] }
     {
         self.bytes.push(opcode);
         unsigned(&mut self.bytes, index as u64);
@@ -192,7 +208,7 @@ impl Code {
 
     #[total]
     pub fn i32_const(&mut self, n: i32)
-        ensures { self.new.bytes ≡ self.old.bytes ++ specs.i32_const n }
+        ensures { self.new ≡ self.old ++ [ specs.I32Const n ] }
     {
         self.bytes.push(op::I32_CONST);
         signed(&mut self.bytes, n as i64);
@@ -200,7 +216,7 @@ impl Code {
 
     #[total]
     pub fn i64_const(&mut self, n: i64)
-        ensures { self.new.bytes ≡ self.old.bytes ++ specs.i64_const n }
+        ensures { self.new ≡ self.old ++ [ specs.I64Const n ] }
     {
         self.bytes.push(op::I64_CONST);
         signed(&mut self.bytes, n);
@@ -208,28 +224,28 @@ impl Code {
 
     #[total]
     pub fn local_get(&mut self, index: u32)
-        ensures { self.new.bytes ≡ self.old.bytes ++ specs.local_get index }
+        ensures { self.new ≡ self.old ++ [ specs.local_get index ] }
     {
         self.op_index(op::LOCAL_GET, index);
     }
 
     #[total]
     pub fn local_set(&mut self, index: u32)
-        ensures { self.new.bytes ≡ self.old.bytes ++ specs.local_set index }
+        ensures { self.new ≡ self.old ++ [ specs.local_set index ] }
     {
         self.op_index(op::LOCAL_SET, index);
     }
 
     #[total]
     pub fn call(&mut self, function: u32)
-        ensures { self.new.bytes ≡ self.old.bytes ++ specs.call function }
+        ensures { self.new ≡ self.old ++ [ specs.call function ] }
     {
         self.op_index(op::CALL, function);
     }
 
     #[total]
     pub fn br(&mut self, depth: u32)
-        ensures { self.new.bytes ≡ self.old.bytes ++ specs.br depth }
+        ensures { self.new ≡ self.old ++ [ specs.br depth ] }
     {
         self.op_index(op::BR, depth);
     }
@@ -237,7 +253,8 @@ impl Code {
     /// `block`, `loop` or `if`, with the empty block type.
     #[total]
     pub fn begin(&mut self, opcode: u8)
-        ensures { self.new.bytes ≡ self.old.bytes ++ specs.begin opcode }
+        requires { specs.begins opcode ≡ true }
+        ensures { self.new ≡ self.old ++ [ specs.Begin opcode ] }
     {
         self.bytes.push(opcode);
         self.bytes.push(op::EMPTY_BLOCK_TYPE);
@@ -245,28 +262,28 @@ impl Code {
 
     #[total]
     pub fn br_if(&mut self, depth: u32)
-        ensures { self.new.bytes ≡ self.old.bytes ++ specs.br_if depth }
+        ensures { self.new ≡ self.old ++ [ specs.br_if depth ] }
     {
         self.op_index(op::BR_IF, depth);
     }
 
     #[total]
     pub fn local_tee(&mut self, index: u32)
-        ensures { self.new.bytes ≡ self.old.bytes ++ specs.local_tee index }
+        ensures { self.new ≡ self.old ++ [ specs.local_tee index ] }
     {
         self.op_index(op::LOCAL_TEE, index);
     }
 
     #[total]
     pub fn global_get(&mut self, index: u32)
-        ensures { self.new.bytes ≡ self.old.bytes ++ specs.global_get index }
+        ensures { self.new ≡ self.old ++ [ specs.global_get index ] }
     {
         self.op_index(op::GLOBAL_GET, index);
     }
 
     #[total]
     pub fn global_set(&mut self, index: u32)
-        ensures { self.new.bytes ≡ self.old.bytes ++ specs.global_set index }
+        ensures { self.new ≡ self.old ++ [ specs.global_set index ] }
     {
         self.op_index(op::GLOBAL_SET, index);
     }
@@ -274,7 +291,8 @@ impl Code {
     /// A load or a store, with the alignment hint 0 and the offset 0. The hint is always correct.
     #[total]
     pub fn memory(&mut self, opcode: u8)
-        ensures { self.new.bytes ≡ self.old.bytes ++ specs.memory_access opcode }
+        requires { specs.accesses opcode ≡ true }
+        ensures { self.new ≡ self.old ++ [ specs.Access opcode ] }
     {
         self.bytes.push(opcode);
         self.bytes.push(0);
@@ -284,7 +302,7 @@ impl Code {
     /// `memory.copy` in memory 0: it takes the target, the source and the length.
     #[total]
     pub fn memory_copy(&mut self)
-        ensures { self.new.bytes ≡ self.old.bytes ++ specs.memory_copy }
+        ensures { self.new ≡ self.old ++ [ specs.MemoryCopy ] }
     {
         self.bytes.push(op::PREFIX_FC);
         self.bytes.push(op::MEMORY_COPY);
@@ -297,7 +315,7 @@ impl Code {
     /// [`Data::Passive`] is valid with it.
     #[total]
     pub fn memory_init(&mut self)
-        ensures { self.new.bytes ≡ self.old.bytes ++ specs.memory_init }
+        ensures { self.new ≡ self.old ++ [ specs.MemoryInit ] }
     {
         self.bytes.push(op::PREFIX_FC);
         self.bytes.push(op::MEMORY_INIT);
@@ -308,7 +326,7 @@ impl Code {
     /// `memory.size` of memory 0: it gives the size in pages.
     #[total]
     pub fn memory_size(&mut self)
-        ensures { self.new.bytes ≡ self.old.bytes ++ specs.memory_size }
+        ensures { self.new ≡ self.old ++ [ specs.MemorySize ] }
     {
         self.bytes.push(op::MEMORY_SIZE);
         self.bytes.push(0);
@@ -317,7 +335,7 @@ impl Code {
     /// `memory.grow` of memory 0: it takes a number of pages and gives the old size in pages, or -1.
     #[total]
     pub fn memory_grow(&mut self)
-        ensures { self.new.bytes ≡ self.old.bytes ++ specs.memory_grow }
+        ensures { self.new ≡ self.old ++ [ specs.MemoryGrow ] }
     {
         self.bytes.push(op::MEMORY_GROW);
         self.bytes.push(0);
@@ -326,7 +344,7 @@ impl Code {
     /// `memory.fill` in memory 0: it takes the target, the byte and the length.
     #[total]
     pub fn memory_fill(&mut self)
-        ensures { self.new.bytes ≡ self.old.bytes ++ specs.memory_fill }
+        ensures { self.new ≡ self.old ++ [ specs.MemoryFill ] }
     {
         self.bytes.push(op::PREFIX_FC);
         self.bytes.push(op::MEMORY_FILL);
@@ -336,7 +354,7 @@ impl Code {
     /// Appends the instructions of another `Code`.
     #[total]
     pub fn append(&mut self, other: &Code)
-        ensures { self.new.bytes ≡ self.old.bytes ++ other.now.bytes }
+        ensures { self.new ≡ self.old ++ other.now }
     {
         self.bytes.extend_from_slice(&other.bytes);
     }
@@ -378,6 +396,7 @@ impl Function {
     #[total]
     fn body(&self) -> Vec<u8>
         ensures { result ≡ specs.body self.now }
+        ensures whole { specs.AllWhole self.now.code }
     {
         let mut out = Vec::new();
         // Each local is declared on its own, with the count 1.
@@ -418,6 +437,12 @@ pub fn module(functions: &[Function], export: &str, memory: &Memory) -> Option<V
         result
             ≡ specs.binary [] functions.now [] [ specs.export_of export.now 0 ] memory.now None types.Active [] None
     }
+    ensures read {
+        (bytes : List ℕ) → result ≡ Some bytes
+        → specs.read_module bytes
+            ≡ specs.binary_sections [] functions.now [] [ specs.export_of export.now 0 ] memory.now None
+                types.Active [] None
+    }
 {
     let export = Export { name: String::from(export), function: 0 };
     module_with(&[], functions, &[export], memory)
@@ -428,6 +453,11 @@ pub fn module(functions: &[Function], export: &str, memory: &Memory) -> Option<V
 /// has type `K + j`: equal types are not merged. `None` as for [`module`].
 pub fn module_with(imports: &[Import], functions: &[Function], exports: &[Export], memory: &Memory) -> Option<Vec<u8>>
     ensures { result ≡ specs.binary imports.now functions.now [] exports.now memory.now None types.Active [] None }
+    ensures read {
+        (bytes : List ℕ) → result ≡ Some bytes
+        → specs.read_module bytes
+            ≡ specs.binary_sections imports.now functions.now [] exports.now memory.now None types.Active [] None
+    }
     total_if { ⊤ }
     panics_only_if { specs.too_many imports.now functions.now exports.now }
 {
@@ -447,6 +477,12 @@ pub fn module_with_table(
     ensures {
         result
             ≡ specs.binary imports.now functions.now table.now exports.now memory.now None types.Active [] None
+    }
+    ensures read {
+        (bytes : List ℕ) → result ≡ Some bytes
+        → specs.read_module bytes
+            ≡ specs.binary_sections imports.now functions.now table.now exports.now memory.now None types.Active []
+                None
     }
     total_if { ⊤ }
     panics_only_if { specs.too_many imports.now functions.now exports.now }
@@ -680,6 +716,7 @@ fn data_count_section(out: &mut Vec<u8>, kind: Data) -> Option<()>
 #[total]
 fn code_section(out: &mut Vec<u8>, functions: &[Function]) -> Option<()>
     ensures { specs.outcome result out.new ≡ specs.both (Some out.old) (specs.code_section functions.now) }
+    ensures whole { result ≡ Some tt → specs.EachWhole functions.now }
 {
     let mut code = Vec::new();
     count(&mut code, functions.len());
@@ -744,6 +781,9 @@ fn custom_sections(out: &mut Vec<u8>, custom: &[Custom]) -> Option<()>
 /// allow.
 pub fn encode(module: &Module) -> Option<Vec<u8>>
     ensures { result ≡ specs.module_binary module.now }
+    ensures read {
+        (bytes : List ℕ) → result ≡ Some bytes → specs.read_module bytes ≡ specs.module_sections module.now
+    }
     total_if { ⊤ }
     panics_only_if { specs.too_many module.now.imports.now module.now.functions.now module.now.exports.now }
 {

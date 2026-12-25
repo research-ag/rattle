@@ -1,7 +1,43 @@
 -- Copyright 2026 Anthropic PBC
 -- SPDX-License-Identifier: Apache-2.0
 
--- The tool has no contracts of its own yet. Its goals are those of safety, and the compiler's usual tactic answers
--- each of them.
+-- Most of the tool's goals are those of safety, and the compiler's usual tactic answers each of them. The goals of
+-- the clauses on what the lowering appends are about lists that are joined, and the tactic knows two laws of that.
 
-pub from Rattle.goal_lemmas.specs.Bridge use usual as default_tactic
+from RattleGenerated.Prelude use ThisTarget, inl, inr
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Rattle.goal_lemmas.specs.Bridge use usual
+from Rattle.mir_to_wasm_proved.crate.needs use
+    lower-impl-Lowering-c-t-a-binary_of-returns-then-matches-2-clause-shifts-goal,
+    lower-impl-Lowering-c-t-a-saturating-returns-2-goal, lower-impl-Lowering-c-t-a-shift_amount-returns-goal
+from Rattle.mir_to_wasm_proved.specs.Lemmas.Laid use laid-flat
+from std.List use append-nil, append_assoc
+
+pub ruleset default_tactic = (usual, append-nil, append_assoc, laid-flat)
+
+-- The amount's class is the one that `operand` found.
+pub lower-impl-Lowering-c-t-a-shift_amount-returns {𝓁} : lower-impl-Lowering-c-t-a-shift_amount-returns-goal {𝓁}
+lower-impl-Lowering-c-t-a-shift_amount-returns known _ =
+    (known.in_ok-found.field-0, grind default_tactic, grind default_tactic)
+
+-- A rotation of a narrow value: the amount's class is the one that `shift_amount` found.
+pub lower-impl-Lowering-c-t-a-binary_of-returns-then-matches-2-clause-shifts {𝓁}
+    : lower-impl-Lowering-c-t-a-binary_of-returns-then-matches-2-clause-shifts-goal {𝓁}
+lower-impl-Lowering-c-t-a-binary_of-returns-then-matches-2-clause-shifts known out _ _ =
+    let pushed = known.shift_amount-then-matches.ensures.value (grind default_tactic) in
+    (pushed.0, pushed.1, grind (pushed.2, default_tactic))
+
+-- One way through the match after another: the default tactic does not get through all eight at once.
+pub lower-impl-Lowering-c-t-a-saturating-returns-2 {𝓁} : lower-impl-Lowering-c-t-a-saturating-returns-2-goal {𝓁}
+lower-impl-Lowering-c-t-a-saturating-returns-2 known =
+    elim known.after-match.branch [
+      inl way ↦ grind laid-flat
+    | inr (inl way) ↦ grind laid-flat
+    | inr (inr (inl way)) ↦ grind laid-flat
+    | inr (inr (inr (inl way))) ↦ grind laid-flat
+    | inr (inr (inr (inr (inl way)))) ↦ grind laid-flat
+    | inr (inr (inr (inr (inr (inl way))))) ↦ grind laid-flat
+    | inr (inr (inr (inr (inr (inr (inl way)))))) ↦ grind laid-flat
+    | inr (inr (inr (inr (inr (inr (inr way)))))) ↦ grind laid-flat
+    ]

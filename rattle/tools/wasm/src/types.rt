@@ -33,7 +33,9 @@ pub enum Class {
 
 impl Class {
     /// The Wasm type of a value of this class, if it has one.
-    pub fn val(self) -> Option<ValType> {
+    pub fn val(self) -> Option<ValType>
+        ensures { result ≡ specs.val self }
+    {
         match self {
             Class::Unit | Class::Never | Class::Memory(_) => None,
             Class::Bool => Some(ValType::I32),
@@ -42,16 +44,55 @@ impl Class {
         }
     }
 
-    pub fn is_signed(self) -> bool {
+    pub fn is_signed(self) -> bool
+        ensures { result ≡ specs.is_signed self }
+    {
         match self {
             Class::Int(it) => it.is_signed(),
             _ => false,
         }
     }
 
-    pub fn is_wide(self) -> bool {
-        self.val() == Some(ValType::I64)
+    pub fn is_wide(self) -> bool
+        ensures { result ≡ specs.is_wide self }
+    {
+        matches!(self.val(), Some(ValType::I64))
     }
+
+    /// Whether the two are the same class. It is `==`, written out so that a proof can use the answer: in this
+    /// dialect a derived `==` promises nothing.
+    pub fn is(self, other: Class) -> bool
+        ensures { result ≡ true → specs.is_memory self ≡ false → self ≡ other }
+    {
+        match (self, other) {
+            (Class::Unit, Class::Unit)
+            | (Class::Never, Class::Never)
+            | (Class::Bool, Class::Bool)
+            | (Class::Pointer, Class::Pointer) => true,
+            (Class::Int(a), Class::Int(b)) => same_int(a, b),
+            (Class::Memory(a), Class::Memory(b)) => a == b,
+            _ => false,
+        }
+    }
+}
+
+/// Whether two integer types are the same.
+fn same_int(a: IntTy, b: IntTy) -> bool
+    ensures { result ≡ true → a ≡ b }
+{
+    matches!(
+        (a, b),
+        (IntTy::U8, IntTy::U8)
+            | (IntTy::U16, IntTy::U16)
+            | (IntTy::U32, IntTy::U32)
+            | (IntTy::U64, IntTy::U64)
+            | (IntTy::U128, IntTy::U128)
+            | (IntTy::I8, IntTy::I8)
+            | (IntTy::I16, IntTy::I16)
+            | (IntTy::I32, IntTy::I32)
+            | (IntTy::I64, IntTy::I64)
+            | (IntTy::I128, IntTy::I128)
+    )
 }
 
 /// A type that lives in memory, and its layout.
