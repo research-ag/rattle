@@ -13,10 +13,13 @@ rattle_library(
     const_eval = True,
     proved = False,
     root = "keeper.rt",
+    # A test of `..` gives this crate a name to drop that its module keeps.
+    visibility = ["//tools/wasm/canisters:__pkg__"],
     deps = [
         "//library/alloc",
         "//library/heap",
         "//tools/wasm/canisters:ic0",
+        "//tools/wasm/canisters:persist",
     ],
 )
 

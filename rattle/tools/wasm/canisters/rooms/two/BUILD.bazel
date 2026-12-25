@@ -13,7 +13,10 @@ rattle_library(
     const_eval = True,
     proved = False,
     root = "rooms.rt",
-    deps = ["//tools/wasm/canisters:ic0"],
+    deps = [
+        "//tools/wasm/canisters:ic0",
+        "//tools/wasm/canisters:persist",
+    ],
 )
 
 # The names to drop are out of order here, and one is there twice: the tool puts them in order, each once.
