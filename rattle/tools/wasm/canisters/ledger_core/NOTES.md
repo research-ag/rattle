@@ -3504,3 +3504,167 @@ anew. It did not run the two scripts or the suite there. The count of `canisters
 reported from the merge's own checks is 5101: 380 fewer than the 5515 for 95 cases on four builds, and 34 fewer for
 the eleven lines of each of the three kept modules and the one new check. `icrc1_ledger_unkept` has the five lines
 that `icrc1_ledger` had. `vectors-spec.sh` and `tests/machine.sh` were not run.
+
+## An upgrade that adds a kept static (version three)
+
+A trial before a ledger that runs is upgraded for the first time with something new in it: one more global beside
+the state, here a count of transfers. The ledger's own module is as it was. What is new is a third version of it,
+its cases and two builds, as version two was added for the upgrades that keep the state. No code of a proved crate
+changed.
+
+### Version three
+
+`icrc1_ledger_three.part` has what the entry file lacks:
+
+```
+static TRANSFERS: State<u64> = State::new(0);
+fn counted_transfer(state: &mut Option<Token>, argument: Vec<u8>) -> Answer
+#[unsafe(export_name = "canister_query_transfer_count")]
+```
+
+The build makes version three's source of the entry file, so that the two can't drift apart. It appends the part,
+as for version two, and it makes the entry point of `icrc1_transfer` call `counted_transfer`: one line of the entry
+file, `update(ledger_canister::icrc1_transfer);`, becomes `update(counted_transfer);`. The rule fails if the entry
+file doesn't have that line exactly once. The crate is `icrc1_ledger` again, by the target's name up to the dot
+(`icrc1_ledger.three`), so the static's name is `icrc1_ledger::TRANSFERS`.
+
+```
+LEDGER_COUNT = ["icrc1_ledger::TRANSFERS"]
+canister_module(name = "icrc1_ledger_three_wasm", canister = ":icrc1_ledger.three",
+    keeps = LEDGER_KEEPS + LEDGER_COUNT, kept = True)
+```
+
+which is `mir_to_wasm canister --kept --keep icrc1_ledger::STATE --keep icrc1_ledger::TRANSFERS`. A second rule
+writes version three's interface, `icrc1_ledger_three.did`: the ledger's with one line more,
+`transfer_count : () -> (nat64) query;`.
+
+`counted_transfer` calls the proved `ledger_canister::icrc1_transfer` and gives its answer on as it is. The reply
+of `transfer_count` is written by hand: `DIDL`, no types, one `nat64`, eight bytes. Its argument is not read.
+
+### What the count is
+
+**It starts at 0 and counts from the upgrade on.** A kept module gives a static that the memory doesn't have its
+first value (`../../BACKEND.md`, 11.10), and the ledger's memory has none of this name. So after an upgrade from
+the ledger the count is 0, whatever the ledger did before, and each transfer that succeeds from then on makes it
+one more. It is not the number of the token's transactions. That number is `count` in the core's `Ledger`, which
+the proved crates have no reader for, and a reader would be a change to them. Installed new, version three starts
+at 0 too: the initial balances are the core's mints and no calls of the method.
+
+**How it knows that a transfer succeeded.** The proved function answers with bytes. Every reply of
+`icrc1_transfer` starts with the same header, as it carries the whole table of the interface's types, 23 of them:
+273 bytes. The byte after it is the result's case, 0 for `Ok` and 1 for `Err`, the two in the order of their ids.
+`counted_transfer` reads that one byte. Nothing proves the number 273 of the shell's writer; the cases hold it. A
+change to the interface's table moves it, and the cases then fail, as the first planted mistake below shows.
+
+A transfer that is rejected, or that replies with `Err`, leaves the count. A mint and a burn count: they are
+transfers of the method that succeed.
+
+### The dump
+
+Version three keeps 17 statics and thread locals: the ledger's 16 with the fingerprints that they have there, and
+
+```
+kept: static icrc1_ledger::TRANSFERS, 16 bytes, aligned to 8, slot 13 at 1114216, by the command's word
+kept: type of icrc1_ledger::TRANSFERS, fingerprint f5a9be2c602ca97f
+kept:   t0 = ic0::State<U64>, 16 bytes, aligned to 8: (t1 at 0)
+kept:   t1 = core::cell::ref_cell::RefCell<U64>, 16 bytes, aligned to 8: (t2 at 0, t3 at 8)
+kept:   t2 = core::cell::UnsafeCell<U32>, 4 bytes, aligned to 4: (U32 at 0)
+kept:   t3 = core::cell::UnsafeCell<U64>, 8 bytes, aligned to 8: (U64 at 0)
+```
+
+`icrc1_ledger::STATE` is at slot 12 with the fingerprint `749f32155ac3b8e3`, as in the ledger. The slots go by the
+order of the names, so the library's `wasm_runtime::POOL` and the two thread locals are one slot further on than
+in the ledger's module: 14, 15 and 16, from 13, 14 and 15. The start function finds each by its name, not by its
+slot, and the cases show that the upgrade finds them.
+
+### The cases
+
+68 more in the ledger's part of `cases.txt` (340, from 272), on three canisters:
+
+- **`LT`**, the ledger with a balance and two transfers, one with a time. `transfer_count` is no method of it.
+  Upgraded with `keep` to version three: all ten queries of the ledger answer as before, and the count is 0. A
+  duplicate of the transfer from before the upgrade, a transfer for more than the balance and a transfer that is
+  rejected for its argument leave it at 0. A transfer, a mint and a burn make it 3, and the token's own indices go
+  on from before the upgrade: 3, 4 and 5.
+- **Version three onto itself:** the count is still 3, the balances and the supply are as they were, and the next
+  transfer makes it 4.
+- **The way back.** An upgrade with `keep` to the ledger, and to version two, is refused by the start function:
+  "kept: the memory has a static that this module neither has nor drops: icrc1_ledger::TRANSFERS". The canister
+  keeps version three, the state and the count. `icrc1_ledger_drops_count` is the ledger's crate in a module with
+  `--drop icrc1_ledger::TRANSFERS --keep icrc1_ledger::STATE`: it is handed the memory, has the state, and
+  `transfer_count` is no method again. From there version three once more starts the count at 0.
+- **`LN`**, version three installed new: the count is 0 after an install with an initial balance, 1 after a
+  transfer, and the reply's bytes are `4449444c000178` and the eight of the number.
+- **`lk`**, another kept canister: version three's hook is the ledger's and refuses its memory.
+
+### What this says for a ledger that runs
+
+- A later version can add a kept static: the upgrade is taken, the state is found, and the new static has its
+  first value. What it should hold of the time before the upgrade it has to work out in `canister_post_upgrade`,
+  from what it can read; this version reads nothing and starts at 0.
+- Once that version runs, the earlier module is refused the memory. The way back is a build of the earlier
+  version with `--drop` for the new static, and it loses the static's value.
+- This is an added static. A change to the type of one that is there, `STATE`'s above all, is still refused by
+  the fingerprint. The upgrades' step 7 has a way for that, through stable memory and a module with `--restores`
+  (`../../BACKEND.md`, 11.11); the ledger has no save and no such word, and nothing of it was tried here.
+
+### The cases bite (version three)
+
+Four mistakes, one at a time, with the 68 cases on the default build and the two files put back, compared with
+`cmp`. No proof refuses any of them: the entry file and the part are not proved.
+
+| | Planted | Cases that fail |
+|---|---|---|
+| P1 | The case byte read at 272, not 273 | 8: the count stays 0 |
+| P2 | Version three's module without `--keep icrc1_ledger::TRANSFERS` | 6: the count starts anew at each upgrade, and the ledger is not refused the memory |
+| P3 | The build leaves the entry point of `icrc1_transfer` as it is | 8: the count stays 0 |
+| P4 | Every reply counts, `Err` too | 6: the transfers that fail move the count |
+
+### The module for the trial
+
+Not in the tree: a built file. It is version three's release module with the interface section before the empty
+last section, as `../NOTES-deploy.md` describes for the ledger ("The interface section on the kept module").
+
+| | Bytes | SHA-256 |
+|---|---|---|
+| Release module, `wasm-opt -O3` of `icrc1_ledger_three_wasm` | 182,146 | `8410280ae2ed627c826527b439508356f590aab25a5a6aaae06937b2a1303ce0` |
+| `icrc1_ledger_three.did` | 1,528 | `fa05afd5e57c2133244e652710a1f37b9bb5f3249f464b4e0e3883181ed10825` |
+| The release module with the section `icp:public candid:service` of that `.did` | 183,703 | `eb43968c41f993c1ba3789b58a035362d3ba5d764649618a6212e5b07a7426c6` |
+
+The trial was run here on PocketIC 15.0.0 with the 68 cases: the ledger's release module with its interface
+section (SHA-256 `f16f5cecded84dd39425c8833549fa27d801e7a15d3549d23d18a9820390e788`) as `icrc1_ledger`, and the
+module of the last row as version three. All 68 pass. DFINITY's suite passes 8 of 8 on the module of the last row.
+Nothing was run on the Internet Computer itself.
+
+### What is not done (version three)
+
+- Nothing of version three is proved, and its test of a transfer's success rests on the layout of the reply.
+- The instructions of a transfer with the count were not measured.
+- No upgrade from version two to version three is among the cases.
+- `../../BACKEND.md` counts the kept modules that `canisters/check.sh` checks; that file is the backend's and was
+  not edited. The README's count is 51, from 49.
+
+### Numbers (version three)
+
+| Module | Default | Plain | Release |
+|---|---|---|---|
+| `icrc1_ledger` | 326,851 | 341,940 | 181,453 |
+| `icrc1_ledger_three` | 327,962 | 344,088 | 182,146 |
+| `icrc1_ledger_drops_count` | 326,891 | 341,980 | 181,630 |
+
+Version three's release module is 693 bytes more than the ledger's. `cases.txt` has 1,494 cases, from 1,426.
+`canisters/check.sh` has 51 kept modules, from 49, and one more check, of the two dumps.
+
+### The checks (version three)
+
+On the commit with version three, cut from the ledger branch at `7d3f5a9d7` with the commits of the deployment
+notes between, of which one came after the checks and changes two numbers of those notes: the build with every
+proof passes; `bazel test //tools/wasm/...` 355 pass, none run anew; `tools/wasm/tests/check.sh` 397 ok, none
+failed; `tools/wasm/canisters/check.sh` 6,673 ok, none failed. Of the 6,673, 5,976 are the 1,494 cases on four
+builds. On `7d3f5a9d7` the build passed and the three others gave 355, 397 and 6,378: the 295 more are the 68 cases
+on four builds, eleven lines for each of the two kept modules, and the one new check.
+
+The ledger's ten modules are the bytes that they were at the first push of the upgrades that keep the state,
+compared with `cmp`, and the modules built with and without the proofs are the same bytes on both paths. DFINITY's
+suite was not run again on the ledger's module, whose bytes are the same; it was run on version three's module
+with the interface section, above. `vectors-spec.sh` and `tests/machine.sh` were not run.
