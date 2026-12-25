@@ -9,9 +9,10 @@
 //! area, which every instance writes anew, and the kept area. Some of its statics and thread locals are kept
 //! (`NOTES-upgrades-step-4.md`): those whose type the canister marks with `MARK`, and of the library's crates the
 //! writable statics and the thread locals. Each kept one is found by its name in the record of the kept area, or
-//! gets room there, and the code reads its address from a slot. Every other static and thread local is in the
-//! module area, and so starts anew in every module. Its data is a passive segment, so that nothing is written
-//! unless the module's own code writes it.
+//! gets room there, and the code reads its address from a slot. The record also has the fingerprint of each one's
+//! type, and a module that has the static with another type is refused (`NOTES-upgrades-step-5.md`). Every other
+//! static and thread local is in the module area, and so starts anew in every module. Its data is a passive
+//! segment, so that nothing is written unless the module's own code writes it.
 //! It has a start function, which writes the module area and then, with the kept runtime (`runtime/kept.rt`),
 //! fills the slots. Its `canister_post_upgrade` goes through a guard, which traps when the memory was new. And its
 //! memory has the same first size in every version.
@@ -45,19 +46,22 @@ pub const PAGES: u64 = 64;
 /// | 24 | the length of the module area as the installed module wrote it |
 pub const HEAD: u64 = 32;
 
-/// An entry of the record: eight words, which the static's name follows, and then the static's bytes at the
+/// An entry of the record: nine words, which the static's name follows, and then the static's bytes at the
 /// static's alignment. The kept runtime writes and reads it.
-pub const ENTRY: u64 = 64;
+pub const ENTRY: u64 = 72;
 
 /// The bytes `ratlkept`.
 const MAGIC: u64 = 0x7470656b6c746172;
-const VERSION: u64 = 2;
+/// 3 since an entry has the fingerprint of its static's type (`NOTES-upgrades-step-5.md`). A change of the areas,
+/// of the record, or of how the library's allocators lay out the heap takes a new number: the fingerprints are of
+/// types, and don't see what code does with the memory behind a pointer.
+const VERSION: u64 = 3;
 /// The offset of the module area's length in the head.
 const LENGTH: u64 = 24;
 
-/// A descriptor, which the kept runtime reads: six words. The address of the name, its length, the static's size,
-/// its alignment, its flags, and the hash of the bytes that it starts with.
-const DESCRIPTOR: u64 = 48;
+/// A descriptor, which the kept runtime reads: seven words. The address of the name, its length, the static's
+/// size, its alignment, its flags, the hash of the bytes that it starts with, and the fingerprint of its type.
+const DESCRIPTOR: u64 = 56;
 
 /// The flags of a descriptor, and of an entry.
 const LIBRARY: u64 = 1;
@@ -124,6 +128,18 @@ pub fn start_hash(image: &[u8]) -> u64 {
         hash = hash.wrapping_mul(0x100000001b3);
     }
     hash
+}
+
+/// The fingerprint of a kept static's type: the same hash, of the lines that describe the type
+/// (`types::describe`), each with a line feed after it. A module whose static of a name has another fingerprint
+/// than the memory's is refused: it would read the memory's value as a value of another type.
+pub fn fingerprint(lines: &[String]) -> u64 {
+    let mut text = Vec::new();
+    for line in lines {
+        text.extend_from_slice(line.as_bytes());
+        text.push(b'\n');
+    }
+    start_hash(&text)
 }
 
 /// The address of the slot of the kept static with this number: the slots are first in the module area.
@@ -210,13 +226,14 @@ fn write_word(bytes: &mut Vec<u8>, offset: u64, word: u64) {
     }
 }
 
-/// The own data of a module with these kept statics, as `(name, size, alignment, flags, hash)`, and these drops.
-fn own(items: &[(&str, u64, u64, u64, u64)], drops: &[String]) -> Own {
+/// The own data of a module with these kept statics, as `(name, size, alignment, flags, hash, fingerprint)`, and
+/// these drops.
+fn own(items: &[(&str, u64, u64, u64, u64, u64)], drops: &[String]) -> Own {
     let count = items.len() as u64;
     let descriptors = 8 * count;
     let dropped = descriptors + DESCRIPTOR * count;
     let mut bytes = vec![0u8; (dropped + 16 * drops.len() as u64) as usize];
-    for (number, (name, size, align, flags, hash)) in items.iter().enumerate() {
+    for (number, (name, size, align, flags, hash, fingerprint)) in items.iter().enumerate() {
         let at = descriptors + DESCRIPTOR * number as u64;
         let text = place(&mut bytes, name);
         write_word(&mut bytes, at, text.address);
@@ -225,6 +242,7 @@ fn own(items: &[(&str, u64, u64, u64, u64)], drops: &[String]) -> Own {
         write_word(&mut bytes, at + 24, *align);
         write_word(&mut bytes, at + 32, *flags);
         write_word(&mut bytes, at + 40, *hash);
+        write_word(&mut bytes, at + 48, *fingerprint);
     }
     for (number, name) in drops.iter().enumerate() {
         let at = dropped + 16 * number as u64;
@@ -248,7 +266,7 @@ fn own(items: &[(&str, u64, u64, u64, u64)], drops: &[String]) -> Own {
 pub fn own_length(names: &[&str], drops: &[String]) -> u64 {
     let mut items = Vec::new();
     for name in names {
-        items.push((*name, 0, 0, 0, 0));
+        items.push((*name, 0, 0, 0, 0, 0));
     }
     own(&items, drops).bytes.len() as u64
 }
@@ -320,7 +338,8 @@ pub fn parts(statics: &Statics, extra: &Extra) -> Result<Parts, String> {
     // The module area: the tool's own data, then the statics that aren't kept.
     let mut described = Vec::new();
     for item in &kept.items {
-        described.push((item.name.as_str(), item.size, item.align, flags(item), start_hash(&item.image)));
+        let start = start_hash(&item.image);
+        described.push((item.name.as_str(), item.size, item.align, flags(item), start, fingerprint(&item.ty)));
     }
     let own = own(&described, &extra.drops);
     if STATICS_BASE + own.bytes.len() as u64 != statics.base {
