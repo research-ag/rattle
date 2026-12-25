@@ -791,6 +791,20 @@ has a float's value here, as no node holds one.
 `enc-sent` that it is sent and read back. Refused there: a text that isn't known to be UTF-8; a `nat8` below 2^9; another
 number received; one level of depth for a record, which takes two; ids that aren't known to rise.
 
+### The converse: what the encoder takes has its type
+
+`lemmas/Accepted.antt`: **`enc-typed`** takes a node that holds a tree and for which `enc` has bytes, and gives `Typed` and
+`Small` of the tree. So a canister whose reply was encoded knows that its texts are UTF-8, without being told.
+
+- **The table and the type hold no `reserved`** (`unreserved`, `is_reserved`), which `refl` proves of a table that is written
+  out, also of one that refers to itself. At `reserved` `enc` takes any node, and `Typed` only `Tree.Reserved`
+  (`example-reserved` in `proofs/Accepted.antt`). `WellFormed` isn't needed.
+- **One level more than the encoder's**: `enc` writes a blob at its last level, which `Typed` counts as a list, with one
+  more for its bytes (`example-level`).
+
+A crate of its own, not kept, proved it of a function's own text and number. Refused there: a `nat8` below 2^7; a `reserved`
+in the table; no encoding known.
+
 ## What a receiver gets has its type
 
 `lemmas/Received.antt`, for a canister that keeps what it was sent and sends it back later: it has the facts that
@@ -826,8 +840,8 @@ refuses 136 messages that Candid reads: with a float where one is expected (116)
 bits, or more bytes than those need (19); and one that reaches the depth limit before it fails to fit an `opt`. Before
 the types below were read it refused 188 more.
 
-On this branch, with `wasm-backend` at 4c6b8b97d and each stage's wall time: `bazel test //tools/wasm/...` 323 pass
-(13 s, most of them cached); then at the same time `tests/check.sh` 397 ok (24 s) and `canisters/check.sh` 3040 ok (191 s).
+On this branch, with `wasm-backend` at 98a2873d7 and each stage's wall time: `bazel test //tools/wasm/...` 323 pass
+(5 s, most of them cached); then at the same time `tests/check.sh` 397 ok (26 s) and `canisters/check.sh` 3040 ok (187 s).
 
 The demo's modules before `wasm-opt`, by the changes of the code:
 
@@ -843,5 +857,5 @@ The demo's modules before `wasm-opt`, by the changes of the code:
 
 It has what the decoder's proof needs, the lemmas for a caller that builds a value (`lemmas/Building.antt`), and
 `lemmas/Fuel.antt`, by which the specification gives one tree for every fuel that is enough,
-`lemmas/Sent.antt`, by which a value that has its type is sent and read back, and `lemmas/Received.antt`, by which what a
-receiver gets has its type. No code changed, and no canister in `wasm-backend` uses them yet.
+`lemmas/Sent.antt`, by which a value that has its type is sent and read back, `lemmas/Accepted.antt`, by which what the
+encoder takes has its type, and `lemmas/Received.antt`, by which what a receiver gets has its type. No code changed, and no canister in `wasm-backend` uses them yet.
