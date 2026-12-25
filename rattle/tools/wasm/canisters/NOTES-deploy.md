@@ -212,3 +212,27 @@ no kept memory and whose two upgrade hooks trapped.
 
 The spelling of the option in `dfx` was not run or checked here. The cases run on PocketIC through the runner,
 whose `upgrade ID MODULE ARGUMENT keep` sets `wasm_memory_persistence` in the call of `install_code`.
+
+### The interface section on the kept module
+
+D2's measurements are of the earlier module, and ic-wasm writes the whole module again (part 2 of D2), so they
+say nothing of the kept module. ic-wasm was not run on the kept module here: whether its output still upgrades
+with `keep` is not checked.
+
+The section can be added without writing the module again, as one more custom section after the last:
+- the byte 0, the section's length as LEB128, the length of the name and the name `icp:public candid:service`,
+  then the bytes of `icrc1_ledger.did`;
+- that is 1,517 bytes for the `.did`'s 1,488: the release module of 181,453 bytes becomes one of 182,970, whose
+  first 181,453 bytes are the release module's;
+- `wasm-tools validate` accepts it, and `wasm-tools objdump` lists the section after the empty
+  `icp:private enhanced-orthogonal-persistence`, which the Internet Computer asks of a module that keeps its
+  memory and which the tool writes last.
+
+With the section on the ledger and on version two (`icrc1_ledger_two`, 183,020 bytes with it), on the release
+build and PocketIC 15.0.0:
+- the ledger's 272 cases of `cases.txt` pass, the upgrades with `keep` from one to the other among them, as they
+  do without the section;
+- DFINITY's suite passes 8 of 8, by D1's route.
+
+Not checked with the section: reading it back, with ic-wasm or through a canister's state (part 4 of D2); the
+instructions of a transfer, though the code's bytes are the same; a deploy with `dfx`.
