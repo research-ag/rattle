@@ -1,0 +1,203 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! `shapes`, version three: version one (`../one`) whose `Item` has one more field. The static `HEAD` is a
+//! `Box` in an `Option`, 8 bytes in both versions, and the items are on the heap: what changed is what the static
+//! points to. An upgrade from version one is refused with the name `HEAD`.
+//!
+//! Arguments and replies are raw bytes, and a number is a `u64`, low byte first.
+
+use alloc::boxed::Box;
+use alloc::vec::Vec;
+use core::mem::MaybeUninit;
+use heap::Heap;
+use ic0::State;
+use persist::{Kept, Persist};
+
+#[global_allocator]
+static HEAP: Heap = Heap;
+
+/// Two numbers and the sum of all that were added.
+#[derive(Clone, Copy)]
+struct Pair {
+    low: u32,
+    high: u32,
+    total: u64,
+}
+
+impl Pair {
+    const fn new() -> Pair {
+        Pair { low: 0, high: 0, total: 0 }
+    }
+
+    fn add(&mut self, n: u64) {
+        self.low = n as u32;
+        self.high += 1;
+        self.total += n;
+    }
+
+    fn sum(&self) -> u64 {
+        self.total + self.high as u64
+    }
+}
+
+// Numbers, and no pointer.
+unsafe impl Persist for Pair {}
+
+/// An item of a list on the heap. Each owns the next one. `twice` is not in version one.
+#[derive(Drop)]
+struct Item {
+    value: u64,
+    twice: u64,
+    next: Option<Box<Item>>,
+}
+
+impl Item {
+    fn new(value: u64, next: Option<Box<Item>>) -> Item {
+        Item { value, twice: value * 2, next }
+    }
+}
+
+// A number, and a `Box`, which owns what it points to.
+unsafe impl Persist for Item {}
+
+#[derive(Clone, Copy)]
+struct Row {
+    key: u32,
+    value: u32,
+}
+
+impl Row {
+    fn new(n: u64, by: u64) -> Row {
+        Row { key: n as u32, value: (n * by) as u32 }
+    }
+
+    fn sum(&self) -> u64 {
+        self.key as u64 + self.value as u64
+    }
+}
+
+// Numbers, and no pointer.
+unsafe impl Persist for Row {}
+
+#[derive(Clone, Copy)]
+enum Mode {
+    Off,
+    On(u32),
+}
+
+fn mode_number(mode: &Mode) -> u64 {
+    match mode {
+        Mode::Off => 0,
+        Mode::On(n) => *n as u64,
+    }
+}
+
+// A number, and no pointer.
+unsafe impl Persist for Mode {}
+
+/// What a row's value is the argument's multiple by.
+struct Scale {
+    by: u64,
+}
+
+impl Scale {
+    const fn new() -> Scale {
+        Scale { by: 3 }
+    }
+
+    fn factor(&self) -> u64 {
+        self.by
+    }
+}
+
+// Numbers, and no pointer.
+unsafe impl Persist for Scale {}
+
+/// `N` cells, room for a number that may be unset, and two counts.
+#[derive(Clone, Copy)]
+struct Grid<const N: usize> {
+    cells: [u8; N],
+    spare: MaybeUninit<u32>,
+    counts: (u16, u16),
+}
+
+// Numbers, and no pointer.
+unsafe impl<const N: usize> Persist for Grid<N> {}
+
+static PAIR: Kept<State<Pair>> = Kept::new(State::new(Pair::new()));
+static HEAD: Kept<State<Option<Box<Item>>>> = Kept::new(State::new(None));
+static ROWS: Kept<State<Vec<Row>>> = Kept::new(State::new(Vec::new()));
+static MODE: Kept<State<Mode>> = Kept::new(State::new(Mode::Off));
+/// Without a cell: nothing writes it, and every module has to start it with the same bytes.
+static SCALE: Kept<Scale> = Kept::new(Scale::new());
+static GRID: Kept<State<Grid<3>>> =
+    Kept::new(State::new(Grid { cells: [0; 3], spare: MaybeUninit::uninit(), counts: (0, 0) }));
+
+/// The argument as a number.
+fn number() -> u64 {
+    let mut bytes = [0u8; 8];
+    ic0::argument(&mut bytes);
+    ic0::from_le_bytes(&bytes)
+}
+
+/// Adds the argument to each of the five that have a cell: to the pair, as a new first item of the list, as a new
+/// row, whose value is the argument times the scale, as the mode's number, and as the grid's first cell, with one
+/// more in the grid's second count.
+#[unsafe(export_name = "canister_update_add")]
+pub extern "C" fn add() {
+    let n = number();
+    PAIR.with(|pair| pair.add(n));
+    HEAD.with(|head| {
+        let next = head.take();
+        *head = Some(Box::new(Item::new(n, next)));
+    });
+    ROWS.with(|rows| rows.push(Row::new(n, SCALE.factor())));
+    MODE.with(|mode| *mode = Mode::On(n as u32));
+    GRID.with(|grid| {
+        grid.cells[0] = n as u8;
+        grid.counts.1 += 1;
+    });
+    ic0::reply(&[]);
+}
+
+/// The grid's three cells, and its second count as a byte.
+#[unsafe(export_name = "canister_query_grid")]
+pub extern "C" fn grid() {
+    let reply = GRID.with(|grid| [grid.cells[0], grid.cells[1], grid.cells[2], grid.counts.1 as u8]);
+    ic0::reply(&reply);
+}
+
+/// Four numbers: of the pair, the sum of the list's values, the sum of the rows, and the mode's.
+#[unsafe(export_name = "canister_query_all")]
+pub extern "C" fn all() {
+    let pair = PAIR.with(|pair| pair.sum());
+    let list = HEAD.with(|head| {
+        let mut sum = 0;
+        let mut at: &Option<Box<Item>> = head;
+        while let Some(item) = at {
+            sum += item.value;
+            at = &item.next;
+        }
+        sum
+    });
+    let rows = ROWS.with(|rows| {
+        let mut sum = 0;
+        for row in rows.iter() {
+            sum += row.sum();
+        }
+        sum
+    });
+    let mode = MODE.with(|mode| mode_number(mode));
+    let mut reply = [0u8; 32];
+    reply[..8].copy_from_slice(&ic0::le_bytes(pair));
+    reply[8..16].copy_from_slice(&ic0::le_bytes(list));
+    reply[16..24].copy_from_slice(&ic0::le_bytes(rows));
+    reply[24..].copy_from_slice(&ic0::le_bytes(mode));
+    ic0::reply(&reply);
+}
+
+#[unsafe(export_name = "canister_query_version")]
+pub extern "C" fn version() {
+    ic0::reply(b"three");
+}

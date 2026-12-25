@@ -5,11 +5,11 @@
 //! installed onto. The module's start function calls it, before any code of the canister runs.
 //!
 //! The kept area starts with the record's head, four words. After it come blocks that don't overlap, one for each
-//! kept static: an entry of eight words, the static's name, and then, at the static's alignment, the static's bytes.
+//! kept static: an entry of nine words, the static's name, and then, at the static's alignment, the static's bytes.
 //! The entries are a list in the order of their addresses, which starts at the head's word `FIRST`. A thread local
 //! is a kept static like any other: a canister has one thread.
 //!
-//! A module has a descriptor of six words for each of its kept statics, and a slot for the address of each. `begin`
+//! A module has a descriptor of seven words for each of its kept statics, and a slot for the address of each. `begin`
 //! checks the list. `find` looks one static up by its name: a static that the memory has keeps its address and its
 //! bytes. `sweep` deals with the entries that the module didn't name. `add` gives room to a static that the memory
 //! doesn't have.
@@ -45,7 +45,9 @@ const FLAGS: usize = 40;
 const START: usize = 48;
 /// The length of the name, which follows the entry.
 const LENGTH: usize = 56;
-const ENTRY: usize = 64;
+/// The fingerprint of the static's type, as the tool made it (`NOTES-upgrades-step-5.md`).
+const TYPE: usize = 64;
+const ENTRY: usize = 72;
 
 // A descriptor's words.
 /// The address of the name.
@@ -55,6 +57,7 @@ const D_SIZE: usize = 16;
 const D_ALIGN: usize = 24;
 const D_FLAGS: usize = 32;
 const D_START: usize = 40;
+const D_TYPE: usize = 48;
 
 // The flags.
 /// A static of the library or of the tool's runtime. It stays when a module doesn't name it.
@@ -67,6 +70,7 @@ const LINE: usize = 256;
 
 const DAMAGED: &[u8] = b"kept: the memory's record is damaged";
 const OTHER_SIZE: &[u8] = b"kept: a static of the memory has another size or alignment in this module: ";
+const OTHER_TYPE: &[u8] = b"kept: a static of the memory has another type in this module: ";
 const OTHER_START: &[u8] = b"kept: a static of the memory starts with another value in this module: ";
 const GONE: &[u8] = b"kept: the memory has a static that this module neither has nor drops: ";
 const NO_ROOM: &[u8] = b"kept: the kept area has no room for the static ";
@@ -150,8 +154,8 @@ pub unsafe fn begin(record: usize, limit: usize) {
 }
 
 /// Looks for the static of the descriptor at `descriptor` among the entries, and writes its address to the slot at
-/// `slot`, or 0 if the memory doesn't have it. It traps if the memory has it with another size or alignment, or if
-/// the descriptor is `CHECKED` and the static started with other bytes.
+/// `slot`, or 0 if the memory doesn't have it. It traps if the memory has it with another size or alignment or
+/// with another fingerprint of its type, or if the descriptor is `CHECKED` and the static started with other bytes.
 pub unsafe fn find(record: usize, descriptor: usize, slot: usize) {
     unsafe {
         let name = word(descriptor + D_NAME);
@@ -162,6 +166,9 @@ pub unsafe fn find(record: usize, descriptor: usize, slot: usize) {
             if word(at + LENGTH) == length && same(at + ENTRY, name, length) {
                 if word(at + SIZE) != word(descriptor + D_SIZE) || word(at + ALIGN) != word(descriptor + D_ALIGN) {
                     refuse(OTHER_SIZE, name, length);
+                }
+                if word(at + TYPE) != word(descriptor + D_TYPE) {
+                    refuse(OTHER_TYPE, name, length);
                 }
                 if flags & CHECKED != 0 && word(at + START) != word(descriptor + D_START) {
                     refuse(OTHER_START, name, length);
@@ -238,6 +245,7 @@ pub unsafe fn add(record: usize, limit: usize, descriptor: usize, slot: usize) {
                 set(at + FLAGS, word(descriptor + D_FLAGS));
                 set(at + START, word(descriptor + D_START));
                 set(at + LENGTH, length);
+                set(at + TYPE, word(descriptor + D_TYPE));
                 let mut i = 0;
                 while i < length {
                     *operations::with_addr(0 as *mut u8, at + ENTRY + i) = byte(name + i);

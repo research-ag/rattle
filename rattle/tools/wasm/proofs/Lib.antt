@@ -6,6 +6,7 @@
 
 from RattleGenerated.Prelude use ThisTarget, inl, inr
 mod proofs ⦃this_target : ThisTarget⦄ where
+pub mod Steps
 
 from Rattle.goal_lemmas.specs.Bridge use usual
 from Rattle.mir_to_wasm_proved.crate.needs use

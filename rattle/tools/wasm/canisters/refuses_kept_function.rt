@@ -1,0 +1,36 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! A crate that `canister --kept` refuses (step 5 of the upgrades that keep state): the type of the kept static
+//! `HOOK` holds a function pointer. A function's number is the module's, and another module has another function
+//! at it, or none. The static starts without one, so only its type says that it can hold one. Without `--kept` the
+//! tool refuses the crate too, for the indirect call.
+
+use ic0::State;
+use persist::{Kept, Persist};
+
+struct Hook(Option<fn() -> u64>);
+
+// Not so: a `Hook` can point to a function of the module.
+unsafe impl Persist for Hook {}
+
+static HOOK: Kept<State<Hook>> = Kept::new(State::new(Hook(None)));
+
+fn seven() -> u64 {
+    7
+}
+
+#[unsafe(export_name = "canister_update_set")]
+pub extern "C" fn set() {
+    HOOK.with(|hook| hook.0 = Some(seven));
+    ic0::reply(&[]);
+}
+
+#[unsafe(export_name = "canister_query_get")]
+pub extern "C" fn get() {
+    let value = HOOK.with(|hook| match hook.0 {
+        Some(function) => function(),
+        None => 0,
+    });
+    ic0::reply(&ic0::le_bytes(value));
+}

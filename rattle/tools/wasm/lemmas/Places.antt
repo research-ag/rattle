@@ -1,0 +1,97 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- A number written by its places, and the rotation of a number that repeats a shorter one. `doubled_bit` is
+-- also in the library's `library/core/proofs/Numbers/Integers/Moving.antt` and in the compiler's
+-- `compiler/backend/codegen/quick/rules/lemmas/Rotations.antt`, by the same proof. It is private in both.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
+from RattleLanguage.Bits use bit_at, from_places, rotated_right
+from RattleSep.Proofs.Operators use from_places-lt
+from native.Bits use
+    digit_laws, eq_of_test_bit-eq, mul-two-pow-bit_or, test_bit, test_bit-mod-two-pow,
+    test_bit-mul-two-pow-add_of_le, test_bit-mul-two-pow-add_of_lt, test_bit_def
+from native.Bool use ltb
+from native.Nat use mod-eq-sub-mod, mod-eq_of_lt, mod-lt
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- A place of a number that was written by its places
+
+scaled : (top : Bool) (n : ℕ) → cond top (2 ^ n) 0 ≡ cond top 1 0 * 2 ^ n
+scaled true n = omega
+scaled false n = omega
+
+pub test_bit-from_places : (count : ℕ) (is_set : ℕ → Bool) (i : ℕ)
+    → test_bit (from_places count is_set) i ≡ (ltb i count && is_set i)
+test_bit-from_places zero is_set i = simp digit_laws grind_qf
+test_bit-from_places (suc n) is_set i =
+    let rest = from_places n is_set in
+    let known = test_bit-from_places n is_set i in
+    ap (λ v. test_bit v i)
+        (ap (λ t. t + rest) (scaled (is_set n) n)
+          ∙ sym (mul-two-pow-bit_or n (cond (is_set n) 1 0) rest (from_places-lt n is_set)))
+      ∙ simp digit_laws (grind_qf only known)
+
+-- ---- A number written twice
+
+-- A place of a number of `count` bits that is written twice is a place of the number.
+doubled_bit : (count x place : ℕ) (is_low : Bool)
+    → ltb place count ≡ is_low
+    → x < 2 ^ count
+    → place < count + count
+    → test_bit (x * 2 ^ count + x) place ≡ test_bit x (place % count)
+doubled_bit count x place true is_low _ _ =
+    let below : place < count = grind_qf only is_low in
+    test_bit-mul-two-pow-add_of_lt count x x place below ∙ ap (test_bit x) (sym (mod-eq_of_lt below))
+doubled_bit count x place false is_high is_below is_near =
+    let past : count ≤ place = grind_qf only is_high in
+    test_bit-mul-two-pow-add_of_le count x x place is_below past
+      ∙ ap (test_bit x) (sym (mod-eq-sub-mod past ∙ mod-eq_of_lt (omega only (past, is_near))))
+
+within : (i count : ℕ) (set : Bool) → (ltb i count && (ltb i (count + count) && set)) ≡ (ltb i count && set)
+within i count set = grind_qf
+
+-- The low half of a rotation of the number written twice is the rotation of the number, by the amount's remainder.
+-- `wraps` is a fact about remainders that `omega` has for a `count` that is written out.
+mod _ (count x amount : ℕ) (is_below : x < 2 ^ count) (is_positive : 0 < count)
+    (wraps : (place : ℕ) → (place + amount) % (count + count) % count ≡ (place + amount % count) % count) where
+  pub halved :
+      rotated_right (count + count) (x * 2 ^ count + x) amount % 2 ^ count ≡ rotated_right count x (amount % count)
+  halved =
+      let doubled = x * 2 ^ count + x in
+      eq_of_test_bit-eq _ _ λ i.
+        let place = (i + amount) % (count + count) in
+        let same : bit_at doubled place ≡ bit_at x ((i + amount % count) % count) =
+          sym (test_bit_def doubled place)
+            ∙ doubled_bit count x place _ refl is_below (mod-lt (i + amount) (omega only is_positive))
+            ∙ ap (test_bit x) (wraps i) ∙ test_bit_def x ((i + amount % count) % count) in
+        test_bit-mod-two-pow count (rotated_right (count + count) doubled amount) i
+          ∙ ap (λ set. ltb i count && set)
+              (test_bit-from_places (count + count) (λ p. bit_at doubled ((p + amount) % (count + count))) i
+                ∙ ap (λ set. ltb i (count + count) && set) same)
+          ∙ within i count (bit_at x ((i + amount % count) % count))
+          ∙ sym (test_bit-from_places count (λ p. bit_at x ((p + amount % count) % count)) i)
+
+-- ---- A narrow number repeated across 32 bits
+
+-- A number of 16 bits, twice.
+pub narrowed16 : (m j : ℕ) → m < 2 ^ 16 → rotated_right 32 (m * 65537) j % 2 ^ 16 ≡ rotated_right 16 m (j % 16)
+narrowed16 m j below =
+    let twice : m * 65537 ≡ m * 2 ^ 16 + m = omega in
+    ap (λ bits. rotated_right 32 bits j % 2 ^ 16) twice ∙ halved 16 m j below omega (λ place. omega)
+
+-- A number of 8 bits, four times: twice, and that twice.
+pub narrowed8 : (m j : ℕ) → m < 2 ^ 8 → rotated_right 32 (m * 16843009) j % 2 ^ 8 ≡ rotated_right 8 m (j % 8)
+narrowed8 m j below =
+    let pair = m * 2 ^ 8 + m in
+    let twice : m * 16843009 ≡ pair * 2 ^ 16 + pair = omega in
+    let pair_below : pair < 2 ^ 16 = omega below in
+    let rotated = rotated_right 32 (m * 16843009) j in
+    let cut : rotated % 2 ^ 8 ≡ rotated % 2 ^ 16 % 2 ^ 8 = omega in
+    let less : j % 16 % 8 ≡ j % 8 = omega in
+    cut
+      ∙ ap (λ half. half % 2 ^ 8)
+          (ap (λ bits. rotated_right 32 bits j % 2 ^ 16) twice
+            ∙ halved 16 pair j pair_below omega (λ place. omega))
+      ∙ halved 8 m (j % 16) below omega (λ place. omega) ∙ ap (rotated_right 8 m) less

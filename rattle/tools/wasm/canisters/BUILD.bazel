@@ -356,7 +356,9 @@ KEPT = [
 
 # Crates that `canister --kept` refuses, on both paths, each with one whole line of its error: a static or a thread
 # local that doesn't fit its area of a kept module, a first value that holds an address which a later module would
-# not find the same, and what a crate says with `Kept` that a kept module can't do (step 4).
+# not find the same, what a crate says with `Kept` that a kept module can't do (step 4), and a kept static or
+# thread local whose type holds a pointer that no `Box` and no `Vec` owns, in the static or behind a `Vec`, and a
+# kept static that is one byte too long for its area (step 5).
 KEPT_REFUSED = [
     (
         "refuses_kept_room",
@@ -390,6 +392,34 @@ KEPT_REFUSED = [
         "refuses_kept_thread_inside",
         "error: refuses_kept_thread_inside::PAIR: unsupported MIR: `persist::Kept` inside another type keeps nothing: it has to be the static's whole type",
     ),
+    (
+        "refuses_kept_borrowed",
+        "error: refuses_kept_borrowed::TITLE: unsupported MIR: the type of what is kept holds a pointer that isn't a `Box`'s or a `Vec`'s, in `core::slice::RefSlice` in `core::str::RefStr` in `core::option::Option` in `refuses_kept_borrowed::Title` in `core::cell::UnsafeCell` in `core::cell::ref_cell::RefCell` in `ic0::State` in `persist::Kept`: an upgrade keeps the heap, and not a constant, a function or a static without the mark",
+    ),
+    (
+        "refuses_kept_raw",
+        "error: refuses_kept_raw::MARK: unsupported MIR: the type of what is kept holds a pointer that isn't a `Box`'s or a `Vec`'s, in `core::mem::maybe_uninit::MaybeUninit` in `refuses_kept_raw::Mark` in `persist::Kept`: an upgrade keeps the heap, and not a constant, a function or a static without the mark",
+    ),
+    (
+        "refuses_kept_function",
+        "error: refuses_kept_function::HOOK: unsupported MIR: the type of what is kept holds a pointer that isn't a `Box`'s or a `Vec`'s, in `core::option::Option` in `refuses_kept_function::Hook` in `core::cell::UnsafeCell` in `core::cell::ref_cell::RefCell` in `ic0::State` in `persist::Kept`: an upgrade keeps the heap, and not a constant, a function or a static without the mark",
+    ),
+    (
+        "refuses_kept_thread_pointer",
+        "error: refuses_kept_thread_pointer::LAST: unsupported MIR: the type of what is kept holds a pointer that isn't a `Box`'s or a `Vec`'s, in `core::cell::UnsafeCell` in `refuses_kept_thread_pointer::Last` in `persist::Kept`: an upgrade keeps the heap, and not a constant, a function or a static without the mark",
+    ),
+    (
+        "refuses_kept_behind",
+        "error: refuses_kept_behind::LINES: unsupported MIR: the type of what is kept holds a pointer that isn't a `Box`'s or a `Vec`'s, in `core::slice::RefSlice` in `core::str::RefStr` behind `alloc::vec::Header` in `alloc::vec::Vec` in `refuses_kept_behind::Lines` in `core::cell::UnsafeCell` in `core::cell::ref_cell::RefCell` in `ic0::State` in `persist::Kept`: an upgrade keeps the heap, and not a constant, a function or a static without the mark",
+    ),
+    (
+        "refuses_kept_nested",
+        "error: refuses_kept_nested::NEST: unsupported MIR: the type of what is kept names more than 1024 types; one that holds itself with a larger generic argument behind a `Box` or a `Vec` names no end of them",
+    ),
+    (
+        "refuses_kept_edge",
+        "error: refuses_kept_edge::EDGE: unsupported MIR: a static of 2097026 bytes ends beyond the room that a kept module has for its kept statics and their entries, 2097120 bytes",
+    ),
 ]
 
 [
@@ -402,7 +432,7 @@ KEPT_REFUSED = [
         deps = [
             ":ic0",
             ":persist",
-        ],
+        ] + (["//library/alloc"] if name in ("refuses_kept_behind", "refuses_kept_nested") else []),
     )
     for name, _ in KEPT_REFUSED
 ]

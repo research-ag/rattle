@@ -59,6 +59,8 @@ pub struct Item {
     pub checked: bool,
     /// The bytes that it starts with. A thread local's are zeros.
     pub image: Vec<u8>,
+    /// The lines that describe its type (`types::describe`). Their hash is the type's fingerprint.
+    pub ty: Vec<String>,
 }
 
 impl Statics {
@@ -154,6 +156,30 @@ fn is_kept(
         return Err(format!("`{}` inside another type keeps nothing: it has to be the static's whole type", kept::MARK));
     }
     Ok(false)
+}
+
+/// The end of the error for a kept static or thread local of the canister whose type has a pointer that is none
+/// of an owner's, at `place` (`types::holds_pointer`).
+fn unowned(place: &str) -> String {
+    format!(
+        "the type of what is kept holds a pointer that isn't a `Box`'s or a `Vec`'s, {place}: an upgrade keeps the heap, and not a constant, a function or a static without the mark"
+    )
+}
+
+/// The lines that describe the type of a kept static or thread local of this name, and for one of the canister the
+/// part of the type that holds a pointer which none of the library's owners holds, if there is one. The library's
+/// own statics hold such pointers: they are the allocator's.
+fn described(
+    table: &mut Types<'_>,
+    names: &BTreeMap<ItemId, String>,
+    name: &str,
+    environment: &Environment,
+    ty: Ty,
+) -> Result<(Vec<String>, Option<String>), String> {
+    let concrete = types::resolve(table, environment, ty)?;
+    let lines = types::describe(table, names, concrete)?;
+    let pointer = if kept::of_library(name) { None } else { types::holds_pointer(table, names, concrete)? };
+    Ok((lines, pointer))
 }
 
 /// By name, bytewise, and then by the number that came with it.
@@ -354,7 +380,11 @@ pub fn lay_out(
     }
 
     // A kept module's kept statics: a slot each, and no address. `block` is where the blocks of a new memory end,
-    // so that a module whose kept statics don't fit a new memory is refused here.
+    // so that a module whose kept statics don't fit a new memory is refused here. `unowned` are the errors for the
+    // types that hold a pointer, which come with those of the first values, further down: a static whose type
+    // holds a reference often starts with one.
+    let names = if kept { types::names(units) } else { BTreeMap::new() };
+    let mut unowned_pointers = Vec::new();
     let mut items = Vec::new();
     let mut slots = BTreeMap::new();
     let mut thread_slots = BTreeMap::new();
@@ -367,10 +397,14 @@ pub fn lay_out(
         let found = placed(table, &own, 0).and_then(|(environment, _, size, align, _)| {
             let concrete = types::resolve(table, &environment, own.ty)?;
             let checked = !types::holds_cell(table, concrete)?;
-            Ok((environment, size, align, checked))
+            let (lines, pointer) = described(table, &names, name, &environment, own.ty)?;
+            Ok((environment, size, align, checked, lines, pointer))
         });
         match found {
-            Ok((environment, size, align, checked)) => {
+            Ok((environment, size, align, checked, lines, pointer)) => {
+                if let Some(holder) = pointer {
+                    unowned_pointers.push(format!("error: {name}: unsupported MIR: {}", unowned(&holder)));
+                }
                 match block_end(block, name, size, align) {
                     Some(after) if after <= kept::HEAP_BASE => block = after,
                     _ => {
@@ -379,7 +413,8 @@ pub fn lay_out(
                     }
                 }
                 slots.insert(*id, kept::slot(items.len()));
-                items.push(Item { name: name.clone(), thread: false, size, align, checked, image: Vec::new() });
+                let image = Vec::new();
+                items.push(Item { name: name.clone(), thread: false, size, align, checked, image, ty: lines });
                 kept_environments.push((environment, *id));
             }
             Err(what) => errors.push(format!("error: {name}: unsupported MIR: {what}")),
@@ -396,10 +431,14 @@ pub fn lay_out(
         let generics = Generics { parameter_count: 0, terms: own.terms.clone() };
         let found = types::environment(table, &generics).and_then(|environment| {
             let class = types::class(table, &environment, own.ty)?;
-            Ok(frame::size_and_align(class))
+            let (lines, pointer) = described(table, &names, name, &environment, own.ty)?;
+            Ok((frame::size_and_align(class), lines, pointer))
         });
         match found {
-            Ok((size, align)) => {
+            Ok(((size, align), lines, pointer)) => {
+                if let Some(holder) = pointer {
+                    unowned_pointers.push(format!("error: {name}: unsupported MIR: {}", unowned(&holder)));
+                }
                 match block_end(block, name, size, align) {
                     Some(after) if after <= kept::HEAP_BASE => block = after,
                     _ => {
@@ -410,7 +449,8 @@ pub fn lay_out(
                 }
                 thread_slots.insert(*id, kept::slot(items.len()));
                 // It starts as zeros, so its image is empty.
-                items.push(Item { name: name.clone(), thread: true, size, align, checked: false, image: Vec::new() });
+                let image = Vec::new();
+                items.push(Item { name: name.clone(), thread: true, size, align, checked: false, image, ty: lines });
             }
             Err(what) => errors.push(format!("error: {name}: unsupported MIR: {what}")),
         }
@@ -490,6 +530,7 @@ pub fn lay_out(
             errors.push(format!("error: {name}: unsupported MIR: {what}"));
         }
     }
+    errors.append(&mut unowned_pointers);
     // A kept static's bytes are in a buffer of its own.
     for (index, (environment, id)) in kept_environments.iter().enumerate() {
         let (Some(own), Some(item)) = (declared.get(id).and_then(|found| static_of(found.1)), items.get_mut(index)) else {
