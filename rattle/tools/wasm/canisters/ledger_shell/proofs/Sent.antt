@@ -12,8 +12,10 @@ from RattleGenerated.Prelude use
     ◌<◌, ◌^◌, ◌≡◌, ◌≤◌, ◌∷◌, ◌⊎◌
 from Rattle.candid.specs use
     args_from, enc, header_bytes, join, nat_value, piece, text_of, uleb, utf8
+from Rattle.candid.specs.Lemmas.Accepted use enc-typed, is_reserved
 from Rattle.candid.specs.Lemmas.Leb use uleb-large, uleb-small
 from Rattle.candid.specs.Lemmas.Tables use piece-length
+from Rattle.candid.specs.Lemmas.Typed use Small, Typed
 from Rattle.candid.specs.Message use
     Fit, Holds, Tree, Trees, fit, read_header, read_text, read_uleb, read_value, received
 from Rattle.candid.types use Values, «Type»
@@ -94,6 +96,16 @@ reply-received ty headed fuel t bytes back r =
     let read = back r.0 r.1 one.0 one.1 r.2 one.2 in
     let whole : bytes ≡ header_of ty ++ one.0 = m.5 ∙ ap (λ h. h ++ m.1) same ∙ ap (λ v. header_of ty ++ v) one.3 in
     subst (λ b. Received fuel b ty t) (sym whole) (message-received ty headed fuel one.0 read.0 t read.1 read.2)
+
+-- A reply's tree has the reply's type, and its numbers are small: the encoder gave the value's bytes, and Candid's
+-- `enc-typed` says what it takes. The type is one level deeper than the encoder's 65. The table holds no `reserved`,
+-- which computes; that the reply's type isn't one is asked for, as the encoder takes any node there.
+pub reply-typed : (ty : «Type») (t : Tree) (bytes : List ℕ) → is_reserved ty ≡ false → Reply interface ty t bytes
+  → Typed 66 interface ty t × Small t
+reply-typed ty t bytes clear r =
+    let m = r.3 in
+    let one = one-value (enc 65 interface ty r.0 r.1) m.1 m.2 m.4 in
+    enc-typed 65 interface ty r.0 r.1 t one.0 one.1 refl clear r.2 one.2
 
 -- ---- A number and a text, read back
 --

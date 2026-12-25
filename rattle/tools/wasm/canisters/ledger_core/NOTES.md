@@ -2279,7 +2279,8 @@ decimals (`specs.Kept`, which is what a transfer's reply says, and a reject says
 `sendable-name`, `sendable-symbol`, `sendable-decimals` and `sendable-metadata`: for such a token,
 `TextRejected`, `DecimalsRejected` and `MetadataRejected` are `Unaccepted`. So of a token that an install made
 and transfers have changed since, every query is rejected for its argument only, and the metadata's `received`
-has its two premises.
+has its two premises. (The clause asks for neither since "The metadata without its premises (after H7)"
+below.)
 
 ### What the contracts don't say (H7, second part)
 
@@ -2287,6 +2288,7 @@ has its two premises.
   token, and a reply of a token that isn't `Sendable` doesn't exist. The second isn't proved as one statement:
   Candid has `enc-sent` (a tree of the type is encoded and read back) and not its converse (bytes that the encoder
   gave are of a tree of the type). With the converse the premises would go. See "For the Candid session" below.
+  (They are gone: "The metadata without its premises (after H7)".)
 - **One statement over a canister's life.** `Sendable` is said of the token that `install` gives, `Kept` of each
   transfer, and the lemmas put them together one step at a time. That every token that the canister ever holds is
   `Sendable` is an induction over the calls, and nothing has a model of them. `ledger_canister`, which keeps the
@@ -2317,6 +2319,9 @@ enc-typed : (d : ℕ) (T : Types) (ty : «Type») (V : Values) (n : ℕ) (t : Tr
 The shell would use it at `metadata_type` only, for the two texts: `metadata_reply`'s H5 clause gives `Holds` and
 the encoder's bytes, so `Typed` would follow, and with it `utf8 name ≡ true` and `utf8 symbol ≡ true` without
 asking for them.
+
+It is proved, as `enc-typed` of `candid/lemmas/Accepted.antt`: with `Typed (suc d)` in the conclusion, with two
+conditions on `reserved` where this has `WellFormed`, and with `Small t` as well. The shell uses it as said here.
 
 **What `read_header` leaves**, for `typed` without the code:
 
@@ -2450,7 +2455,7 @@ decoder. The prover's trial passed at the first run.
 One point less than at H7's second part: "`typed` is of the code, not of the bytes alone" no longer holds, as
 the statement is of every message. The others stand: the metadata's two UTF-8 premises, which wait for the
 converse of `enc-sent`; one statement over a canister's life; the minting account's owner as it was installed;
-and H7's own.
+and H7's own. The first of them went with the next step ("The metadata without its premises" below).
 
 ### The proofs bite (after H7)
 
@@ -2506,3 +2511,111 @@ On the ledger branch's tip `7b71b7124`, which has `wasm-backend` at `98a2873d7` 
 module. The same five were run on that tip before any change, with the same counts (43 of the 323 tests
 ran anew there). The counts of tests and of cases are larger than at H7's second part (311 and 2852): they are
 the new base's, the same before the change and after it.
+
+## The metadata without its premises (after H7)
+
+Candid's `enc-typed`, the converse of `enc-sent` that "For the Candid session (H7, second part)" asks for, is on
+the ledger branch since `4295fdf29` (`candid/lemmas/Accepted.antt`):
+
+```
+enc-typed : (d : ℕ) (T : Types) (ty : «Type») (V : Values) (n : ℕ) (t : Tree) (bs : List ℕ) (c : ℕ)
+  → unreserved T ≡ true → is_reserved ty ≡ false → Holds V n t → enc d T ty V n ≡ Some (bs, c)
+  → Typed (suc d) T ty t × Small t
+```
+
+A node that the encoder takes at a type holds a tree of that type. With it `icrc1_metadata`'s clause `received`
+loses its two premises, `specs.IsText token.now.name → specs.IsText token.now.symbol →`:
+
+```
+ensures received {
+    (bytes : _) (fuel : ℕ) → 65 < fuel → result ≡ types.Reply bytes
+      → specs.Received fuel bytes specs.metadata_type
+          (specs.metadata_tree token.now.name token.now.symbol token.now.decimals token.now.core.book.rules.fee)
+}
+```
+
+The clause is stronger: a caller gets the same conclusion and owes nothing for it. No code changed. The
+prover's trial passed at the first run.
+
+Three lemmas carry it. `reply-typed` (`proofs/Sent.antt`) is of any reply of the interface: `Reply interface ty
+t bytes` has the encoder's equation for a node that holds `t`, so by `enc-typed` at the encoder's 65 levels `t`
+is `Typed 66 interface ty t` and `Small`. The table's condition, `unreserved interface ≡ true`, is `refl` by
+computing; the type's, `is_reserved ty ≡ false`, is `refl` at a type that is written out. `metadata-texts`
+(`proofs/Replies.antt`) reads two leaves of that: a reply of the metadata means `utf8 name ≡ true` and `utf8
+symbol ≡ true`. And `metadata-received` hands `reply-typed`'s two parts to `typed-back`, which is Candid's
+`enc-sent`, where it had `metadata-typed` and `metadata-small` with the two premises and the two ranges.
+
+`typed-back` asks for `Typed 65` and is given `Typed 66`. The checker takes the two for one type at
+`metadata_type` and `metadata_tree name symbol decimals fee`: the type is less deep than either number and the
+tree is written out but for its four leaves, so both compute to the same statement about the leaves. That is
+what "The proofs bite (after H7)" found of `InitArgs`. It is not so for a type or a tree that is a variable,
+which is why `reply-typed` says 66 (Q10 below).
+
+`metadata_reply`'s clause `written` keeps its two premises, and there they are needed: a name that isn't UTF-8
+has no reply. `metadata-typed` and `metadata-small` stay for its answer.
+
+### What the contracts don't say (after H7, the metadata)
+
+One point less: "the metadata's `received` has two premises" of H7's second part is gone. What stands: one
+statement over a canister's life; the minting account's owner as it was installed; and H7's own.
+
+`reply-typed` is of any reply whose type isn't `reserved`, and no reply of the ledger has that type. Only the
+metadata's clause needs it: the minting account's, the standards' and a transfer's reply were proved typed from
+what the shell knows of them, without a premise.
+
+### The proofs bite (after H7, the metadata)
+
+Eleven mistakes were planted, one at a time, each run through the prover's trial and the tree put back with
+`git checkout`. All eleven are refused, and the tree is clean after the last.
+
+| # | Mistake | Refused at |
+|---|---|---|
+| C5 | code: `metadata_reply` writes the symbol where the name goes | `metadata_reply`: H5's answer and the answer of `written` |
+| F3 | the metadata is rejected for the argument only | `icrc1_metadata`, `rejected`, both returns |
+| F4 | the metadata is written whatever the symbol | `metadata_reply`, `written`, and `icrc1_metadata`, `rejected` |
+| F16 | the metadata is received by a receiver of the standards' type | `icrc1_metadata`, `received` |
+| F17 | the metadata is received at any fuel | `icrc1_metadata`, `received` |
+| F18 | the metadata is received even where the method rejected | `icrc1_metadata`, `received`: its answer, and the early return (a goal) |
+| F19 | spec: the metadata's tree has the fee under the key of the decimals | `metadata_reply`: H5's answer and the answer of `written` |
+| Q8 | the name's UTF-8 is read at the entry of the decimals | `metadata-texts` |
+| Q9 | Candid's lemma is called at 64 levels, where the encoder has 65 | `reply-typed` |
+| Q10 | a reply's tree is typed 67 levels deep | `reply-typed` |
+| Q11 | a reply's tree is typed whatever the type, `reserved` or not | `reply-typed`: `is_reserved ty ≡ false` is no `refl` for a variable |
+
+F3 and F4 are H7's, run again. H7's F1, the clause without its premises, was "may be true and has no proof
+here": it is the clause now. As before, an answer that no longer checks shows that the answer was of the
+clause as it stood; that a planted clause is false is by reading (F16: the header names another type; F17: at
+the fuel 0 nothing is received; F18: a reject has no such bytes; Q11: at `reserved` the encoder takes any
+node). Q10 may be true, as a deeper `Typed` asks no more of a tree, and has no proof here: it shows that the
+checker tells 66 from 67 where the type and the tree are variables, so the answer for the metadata stands on
+computing and not on a loose comparison. The other plants of H7 and of the step before are of text that this
+step leaves as it is, and were not run again.
+
+### Numbers (after H7, the metadata)
+
+| File | Lines added | Lines removed |
+|---|---|---|
+| `proofs/Sent.antt` | 12 | 0 |
+| `proofs/Replies.antt` | 15 | 5 |
+| `proofs/Lib.antt` | 3 | 5 |
+| `src/lib.rt` (one clause and comments) | 9 | 10 |
+| `../README.md` | 1 | 1 |
+
+Two lemmas are new (`reply-typed`, `metadata-texts`), one lost its four premises (`metadata-received`), and one
+answer is two lines shorter.
+
+### Same bytes (after H7, the metadata)
+
+Only a contract, proofs and comments changed. The ledger's module is the same 439,713 bytes on the default path
+and 447,278 on the plain path as at H7, H6 and H4, before `wasm-opt`, and the release module is the same 176,664
+bytes; all compared with `cmp`, before the change and after it.
+
+### The checks (after H7, the metadata)
+
+The step was written on the ledger branch's tip `4295fdf29`, and its commit was moved onto `096c0c268` when the
+branch took `wasm-backend` at `456e5d7ce`, which changes none of the ledger's files. On `096c0c268` with the
+change: `bazel build //tools/wasm/canisters/...` passes. `bazel test //tools/wasm/...`: 329 pass, none run anew.
+`tests/check.sh`: 397 ok. `canisters/check.sh`: 4098 ok, none failed. DFINITY's suite: 8/8 on the release
+module. The same five were run on `096c0c268` before the change, with the same counts (49 of the tests ran anew
+there), and on `4295fdf29` before the change, where there were 323 tests and 3713 cases. The planted mistakes
+were run on both tips, and are refused for the same reasons.

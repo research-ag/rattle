@@ -35,12 +35,12 @@
 //! is 64.
 //!
 //! A receiver of a reply's type gets the reply's value from the reply's bytes (the clauses `received`,
-//! `specs.BalanceReply` and `specs.Answered`): the number or the text of a query for one, the tree of the minting
-//! account, of the standards and of a transfer's result, and the metadata's tree where the token's name and symbol
-//! are UTF-8. And the encoder gives every reply that Candid can carry. The fee, the supply, a balance, the minting
-//! account and the standards are rejected only for the argument (`specs.Unaccepted`); the name, the symbol, the
-//! decimals and the metadata also where a text of the token isn't UTF-8 or its decimals don't fit a `nat8`; and a
-//! transfer that the core has answered always gets its reply, so `icrc1_transfer` never traps.
+//! `specs.BalanceReply` and `specs.Answered`): the number or the text of a query for one, and the tree of the
+//! minting account, of the metadata, of the standards and of a transfer's result. And the encoder gives every reply
+//! that Candid can carry. The fee, the supply, a balance, the minting account and the standards are rejected only
+//! for the argument (`specs.Unaccepted`); the name, the symbol, the decimals and the metadata also where a text of
+//! the token isn't UTF-8 or its decimals don't fit a `nat8`; and a transfer that the core has answered always gets
+//! its reply, so `icrc1_transfer` never traps.
 //!
 //! A token that `install` makes has no such text and no such decimals (`specs.Sendable`): what a receiver gets from
 //! the install argument has the argument's type, by Candid's `received-typed`, so its texts are UTF-8 and its `nat8`
@@ -934,8 +934,8 @@ pub fn icrc1_minting_account(token: &Token, argument: Vec<u8>) -> Answer
 }
 
 /// `icrc1_metadata`: the name, the symbol, the decimals and the fee, each under its name. A receiver of the
-/// metadata's type gets them from the reply where the name and the symbol are UTF-8; a reject that isn't for the
-/// argument says that one of the two isn't.
+/// metadata's type gets them from the reply: the encoder gave it, so the name and the symbol are UTF-8. A reject
+/// that isn't for the argument says that one of the two isn't.
 pub fn icrc1_metadata(token: &Token, argument: Vec<u8>) -> Answer
     ensures replied {
         (bytes : _) → result ≡ types.Reply bytes
@@ -945,8 +945,7 @@ pub fn icrc1_metadata(token: &Token, argument: Vec<u8>) -> Answer
     }
     ensures accepted { (bytes : _) (fuel : ℕ) → 65 < fuel → result ≡ types.Reply bytes → specs.Accepted fuel argument }
     ensures received {
-        (bytes : _) (fuel : ℕ) → 65 < fuel → specs.IsText token.now.name → specs.IsText token.now.symbol
-          → result ≡ types.Reply bytes
+        (bytes : _) (fuel : ℕ) → 65 < fuel → result ≡ types.Reply bytes
           → specs.Received fuel bytes specs.metadata_type
               (specs.metadata_tree token.now.name token.now.symbol token.now.decimals token.now.core.book.rules.fee)
     }
