@@ -4,40 +4,52 @@
 -- The table of the binary operators on integers, row by row against the language: what `int_code` has for an
 -- operator computes what `int_binary` says of it. `covered` lists the rows for which that is proved.
 
-from Prim.Native.Nat use bit_and, bit_or, bit_xor, ℕ, ◌+◌, ◌/◌, ◌≤◌
-from RattleGenerated.Prelude use Bool, List, None, Option, Some, cond, false, not, pos, true, ℤ
-from RattleIntegers.Integer use eqb_ℤ, leb_ℤ, ltb_ℤ, negative_part, positive_part, ◌%ℤ◌, ◌*ℤ◌, ◌+ℤ◌, ◌-ℤ◌, ◌/ℤ◌
+from Prim.Native.Nat use bit_and, bit_or, bit_xor, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, eqb, false, ltb, not, pos, true, ℤ, ◌&&◌, ◌||◌, ◌∷◌
+from RattleIntegers.Integer use
+    eqb_ℤ, leb_ℤ, ltb_ℤ, neg_ℤ, negative_part, positive_part, ◌%ℤ◌, ◌*ℤ◌, ◌+ℤ◌, ◌-ℤ◌, ◌/ℤ◌
 from RattleIntegers.Proofs.Integer use negative_part-div, one_part_zero, positive_part-div
-from Rattle.mir.specs.Meaning use binary_op_of, int_ty_of, mode_of
-from Rattle.mir.types use operator-BinaryOp as BinaryOp, operator-Mode as Mode, ty-IntTy as IntTy
-from Rattle.mir_to_wasm_proved.specs.Computes use Agrees, Leaves, Pushes, sized, stand, stands, word
+from Rattle.mir.specs.Meaning use binary_op_of, int_ty_of, mode_of, unary_op_of
+from Rattle.mir.types use
+    operator-BinaryOp as BinaryOp, operator-Mode as Mode, operator-UnaryOp as UnaryOp, ty-IntTy as IntTy
+from Rattle.mir_to_wasm_proved.specs.Computes use Agrees, Leaves, Pushes, Supplies, sized, stand, stands, word
 from Rattle.mir_to_wasm_proved.specs.Lemmas.Arithmetic use
     Congruent, Twice, add-congruent, adds, mul-congruent, muls, sub-congruent, subs, wrapping-leaves
 from Rattle.mir_to_wasm_proved.specs.Lemmas.Bitwise use
     and-bounded, ands, bitwise-leaves, or-bounded, ors, plain, xor-bounded, xors
 from Rattle.mir_to_wasm_proved.specs.Lemmas.Choice use max-leaves, min-leaves, three_way-leaves
+from Rattle.mir_to_wasm_proved.specs.Lemmas.Constants use bool-constant-pushes, constant-pushes
 from Rattle.mir_to_wasm_proved.specs.Lemmas.Compare use eq-leaves, ge-leaves, gt-leaves, le-leaves, lt-leaves, ne-leaves
 from Rattle.mir_to_wasm_proved.specs.Lemmas.Division use div-leaves, rem-leaves
 from Rattle.mir_to_wasm_proved.specs.Lemmas.Normal use fits-i32, wrap-fits
+from Rattle.mir_to_wasm_proved.specs.Lemmas.Unary use
+    bool-not-leaves, counts_leading, counts_ones, counts_trailing, cut-leaves, guarded-leaves, neg-leaves,
+    not-leaves, padded-leaves, whole
 from Rattle.mir_to_wasm_proved.specs.Lowered use
-    Adds, Muls, Scratch, Subs, applied, applied_narrowed, arithmetic, chosen, divides, int_code, is_signed_word,
-    is_strict, long, pick, pick_signed, plain_mode, saturating_code
-from Rattle.mir_to_wasm_proved.specs.Machine use Locals, truth, w32
+    Adds, Lit, Muls, Scratch, Sub, Subs, applied, applied_narrowed, arithmetic, binary_code, bool_unary, chosen,
+    constant_code, divides, flat, int_code, int_unary, is_signed_word, is_strict, is_wrapping, long, normalize_int,
+    number_code, pick, pick_signed, plain_mode, saturating_code
+from Rattle.mir_to_wasm_proved.specs.Machine use Locals, clz, ctz, popcnt, truth, w32
 from Rattle.mir_to_wasm_proved.specs.Opcodes use
-    i32_add, i32_and, i32_div_s, i32_div_u, i32_gt_s, i32_gt_u, i32_lt_s, i32_lt_u, i32_mul, i32_or, i32_rem_s,
-    i32_rem_u, i32_sub, i32_xor, i64_add, i64_and, i64_div_s, i64_div_u, i64_gt_s, i64_gt_u, i64_lt_s, i64_lt_u,
-    i64_mul, i64_or, i64_rem_s, i64_rem_u, i64_sub, i64_xor
+    i32_add, i32_and, i32_clz, i32_ctz, i32_div_s, i32_div_u, i32_gt_s, i32_gt_u, i32_lt_s, i32_lt_u, i32_mul,
+    i32_or, i32_popcnt, i32_rem_s, i32_rem_u, i32_sub, i32_xor, i64_add, i64_and, i64_clz, i64_ctz, i64_div_s,
+    i64_div_u, i64_gt_s, i64_gt_u, i64_lt_s, i64_lt_u, i64_mul, i64_or, i64_popcnt, i64_rem_s, i64_rem_u, i64_sub,
+    i64_xor
 from Rattle.mir_to_wasm_proved.types use types-Class as Class
 from Rattle.wasm_encoder.specs.Instructions use Instruction
-from RattleLanguage.Operators use bitwise, exact, int_binary, int_result, ordering, quotient, wrap
+from RattleLanguage.Bits use bit_at
+from RattleLanguage.Operators use
+    binary_value, bitwise, constant_value, exact, int_binary, int_result, is_shift, ordering, quotient, unary_value,
+    wrap
 from RattleLanguage.Options use bind
 from RattleLanguage.Proofs.Value use fits_iff
 use RattleLanguage.Syntax
 from RattleLanguage.Syntax use i16, i32, i8
-from RattleLanguage.Value use Value, bool, fits, int, is_signed
+from RattleLanguage.Value use Value, bool, eqb_IntTy, fits, from_bits, int, is_signed, to_bits, width
 from native.Nat use div-le_self
 from std.Bool use false≢true, true≢false
-from std.Path use refl, subst, ◌≡◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 -- ---- What is covered
 
@@ -154,6 +166,22 @@ wrapping-within IntTy.I16 a b _ _ fits_a =
 wrapping-within IntTy.I32 a b _ wrong _ = absurd (true≢false wrong)
 wrapping-within IntTy.I64 a b _ wrong _ = absurd (true≢false wrong)
 wrapping-within IntTy.I128 a b large _ _ = absurd (false≢true large)
+
+same_type : (it : IntTy) → eqb_IntTy (int_ty_of it) (int_ty_of it) ≡ true
+same_type IntTy.U8 = refl
+same_type IntTy.U16 = refl
+same_type IntTy.U32 = refl
+same_type IntTy.U64 = refl
+same_type IntTy.U128 = refl
+same_type IntTy.I8 = refl
+same_type IntTy.I16 = refl
+same_type IntTy.I32 = refl
+same_type IntTy.I64 = refl
+same_type IntTy.I128 = refl
+
+either : (first : Bool) → (first || true) ≡ true
+either true = refl
+either false = refl
 
 -- ---- The table
 
@@ -333,3 +361,127 @@ mod _ (Keep : Locals → Type 0) (it : IntTy) (x y : List Instruction) (a b : �
   int-binary-agrees BinaryOp.ThreeWay s _ =
       (w32 (wrap i32 (ordering a b)), refl,
         three_way-leaves Keep it x y a b small fits_a fits_b pushes_a pushes_b)
+
+  -- The same for the two values of the language: of one type, as a binary operator that is no shift has them.
+  pub int-values-agree : (op : BinaryOp) (s : Scratch)
+      → covered op it ≡ true
+      → Agrees Keep (binary_code op (Class.Int it) s x y)
+          (binary_value (binary_op_of op) (int (int_ty_of it) a) (int (int_ty_of it) b))
+  int-values-agree op s is_covered =
+      subst
+        (λ same.
+          Agrees Keep (int_code op it s x y) (cond same (int_binary (binary_op_of op) (int_ty_of it) a b) None))
+        (sym (ap (λ e. is_shift (binary_op_of op) || e) (same_type it) ∙ either (is_shift (binary_op_of op))))
+        (int-binary-agrees op s is_covered)
+
+-- ---- The unary operators
+
+-- The rows of `int_unary` for which the theorem below is proved. Not covered: `Abs` where the lowering has it (it
+-- wraps, on a signed type), the three counts of bits on `U8`, `U16`, `I8` and `I16`, and `SwapBytes` and
+-- `ReverseBits`.
+abbrev pub covered_unary : UnaryOp → IntTy → Bool
+covered_unary UnaryOp.Neg it = true
+covered_unary UnaryOp.Not it = true
+covered_unary (UnaryOp.Abs mode) it = not (is_wrapping mode && is_signed (int_ty_of it))
+covered_unary UnaryOp.LeadingZeros it = whole it
+covered_unary UnaryOp.TrailingZeros it = whole it
+covered_unary UnaryOp.CountOnes it = whole it
+covered_unary UnaryOp.SwapBytes it = false
+covered_unary UnaryOp.ReverseBits it = false
+covered_unary UnaryOp.IsNan it = true
+covered_unary UnaryOp.Canonical it = true
+covered_unary (UnaryOp.Sqrt _) it = true
+covered_unary (UnaryOp.ToWhole _ _) it = true
+
+refused : (Keep : Locals → Type 0) (has : Bool) (code : List Instruction) (result : Option Value)
+    → not has ≡ true
+    → Agrees Keep (cond has (Some code) None) result
+refused Keep true code result wrong = absurd (false≢true wrong)
+refused Keep false code result _ = tt
+
+mod _ (Keep : Locals → Type 0) (it : IntTy) (x : List Instruction) (a : ℤ) (small : sized it ≡ true)
+    (pushes_a : Pushes Keep x (stands it a)) where
+  neg-code : List Instruction
+  neg-code =
+      flat
+        [ Sub (number_code (Class.Int it) (pos 0)), Sub x, Lit [ pick (Class.Int it) i32_sub i64_sub ],
+          Sub (normalize_int it) ]
+
+  -- What `int_unary` has for a unary operator on an integer computes what the language says of the operator, for
+  -- the rows that `covered_unary` lists. `Neg` has a result only where it fits its type.
+  pub int-unary-agrees : (op : UnaryOp) (s : Scratch)
+      → covered_unary op it ≡ true
+      → Agrees Keep (int_unary op it s x) (unary_value (unary_op_of op) (int (int_ty_of it) a))
+  unfolding neg-code
+  int-unary-agrees UnaryOp.Neg s _ =
+      agrees-exact Keep it neg-code (neg_ℤ a) small
+        (λ fitting. subst (λ v. Leaves Keep neg-code (stands it v)) (wrap-fits (int_ty_of it) (neg_ℤ a) fitting)
+          (neg-leaves Keep it x a small pushes_a))
+  int-unary-agrees UnaryOp.Not s _ =
+      (stands it (from_bits (int_ty_of it) (2 ^ width (int_ty_of it) - 1 - to_bits (int_ty_of it) a)),
+        stand-int it _ small, not-leaves Keep it x a small pushes_a)
+  int-unary-agrees (UnaryOp.Abs mode) s is_covered =
+      refused Keep (is_wrapping mode && is_signed (int_ty_of it)) _ _ is_covered
+  int-unary-agrees UnaryOp.LeadingZeros s is_whole =
+      (stands it (clz (int_ty_of it) a), stand-int it (clz (int_ty_of it) a) small,
+        padded-leaves Keep x a i32_clz i64_clz clz (λ bits place. eqb (bits / 2 ^ place) 0) counts_leading
+          (λ ty v. refl) it is_whole pushes_a)
+  int-unary-agrees UnaryOp.TrailingZeros s is_whole =
+      (stands it (ctz (int_ty_of it) a), stand-int it (ctz (int_ty_of it) a) small,
+        guarded-leaves Keep x a i32_ctz i64_ctz ctz (λ bits place. eqb (bits % 2 ^ (place + 1)) 0) counts_trailing
+          (λ ty v. refl) it is_whole pushes_a)
+  int-unary-agrees UnaryOp.CountOnes s is_whole =
+      (stands it (popcnt (int_ty_of it) a), stand-int it (popcnt (int_ty_of it) a) small,
+        cut-leaves Keep x a i32_popcnt i64_popcnt popcnt bit_at counts_ones (λ ty v. refl) it is_whole pushes_a)
+  int-unary-agrees UnaryOp.SwapBytes s is_covered = absurd (false≢true is_covered)
+  int-unary-agrees UnaryOp.ReverseBits s is_covered = absurd (false≢true is_covered)
+  int-unary-agrees UnaryOp.IsNan s _ = tt
+  int-unary-agrees UnaryOp.Canonical s _ = tt
+  int-unary-agrees (UnaryOp.Sqrt _) s _ = tt
+  int-unary-agrees (UnaryOp.ToWhole _ _) s _ = tt
+
+-- What `bool_unary` has for a unary operator on a boolean computes what the language says of the operator.
+pub bool-unary-agrees : (Keep : Locals → Type 0) (op : UnaryOp) (x : List Instruction) (p : Bool)
+    → Pushes Keep x (w32 (truth p))
+    → Agrees Keep (bool_unary op x) (unary_value (unary_op_of op) (bool p))
+bool-unary-agrees Keep UnaryOp.Neg x p pushes = tt
+bool-unary-agrees Keep UnaryOp.Not x p pushes = (w32 (truth (not p)), refl, bool-not-leaves Keep x p pushes)
+bool-unary-agrees Keep (UnaryOp.Abs _) x p pushes = tt
+bool-unary-agrees Keep UnaryOp.LeadingZeros x p pushes = tt
+bool-unary-agrees Keep UnaryOp.TrailingZeros x p pushes = tt
+bool-unary-agrees Keep UnaryOp.CountOnes x p pushes = tt
+bool-unary-agrees Keep UnaryOp.SwapBytes x p pushes = tt
+bool-unary-agrees Keep UnaryOp.ReverseBits x p pushes = tt
+bool-unary-agrees Keep UnaryOp.IsNan x p pushes = tt
+bool-unary-agrees Keep UnaryOp.Canonical x p pushes = tt
+bool-unary-agrees Keep (UnaryOp.Sqrt _) x p pushes = tt
+bool-unary-agrees Keep (UnaryOp.ToWhole _ _) x p pushes = tt
+
+-- ---- The operands
+
+-- A constant of an integer type against the language's constant: the language has one where the bits are bits of
+-- the type.
+pub constant-supplies : (Keep : Locals → Type 0) (it : IntTy) (bits : ℕ)
+    → sized it ≡ true
+    → Supplies Keep (constant_code (Class.Int it) bits) (constant_value (Syntax.int (int_ty_of it)) bits)
+constant-supplies Keep it bits small = go (ltb bits (2 ^ width (int_ty_of it))) refl
+  where
+    go : (below : Bool)
+        → ltb bits (2 ^ width (int_ty_of it)) ≡ below
+        → Supplies Keep (constant_code (Class.Int it) bits)
+            (cond below (Some (int (int_ty_of it) (from_bits (int_ty_of it) bits))) None)
+    go true is_below =
+        (stands it (from_bits (int_ty_of it) bits), stand-int it (from_bits (int_ty_of it) bits) small,
+          constant-pushes Keep it bits small grind)
+    go false _ = tt
+
+-- A constant boolean: the language has one where the bits are 0 or 1.
+pub bool-constant-supplies : (Keep : Locals → Type 0) (bits : ℕ)
+    → Supplies Keep (constant_code Class.Bool bits) (constant_value Syntax.bool bits)
+bool-constant-supplies Keep bits = go (ltb bits 2) refl
+  where
+    go : (below : Bool)
+        → ltb bits 2 ≡ below
+        → Supplies Keep (constant_code Class.Bool bits) (cond below (Some (bool (eqb bits 1))) None)
+    go true is_below = (w32 (truth (eqb bits 1)), refl, bool-constant-pushes Keep bits grind)
+    go false _ = tt

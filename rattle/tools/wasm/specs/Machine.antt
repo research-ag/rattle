@@ -218,12 +218,16 @@ on_stack st (Some stack) = Some (record { stack = stack; locals = st.locals })
 abbrev pub push : Val → State → State
 push value st = record { stack = value ∷ st.stack; locals = st.locals }
 
+-- What `local.get` does with what the local has.
+abbrev pub read : State → Option Val → Option State
+read st None = None
+read st (Some value) = Some (push value st)
+
 -- `local.get`, `local.set` and `local.tee`. A local without a value cannot be read. The machine does not ask that
 -- a local keeps its type.
 abbrev pub local_step : ℕ → ℕ → State → Option State
 local_step opcode index st =
-    cond (eqb opcode 0x20)
-      (elim (st.locals index) [ None ↦ None | Some value ↦ Some (push value st) ])
+    cond (eqb opcode 0x20) (read st (st.locals index))
       (elim st.stack [
         [] ↦ None
       | value ∷ rest ↦

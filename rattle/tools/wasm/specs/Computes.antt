@@ -57,6 +57,11 @@ Leaves Keep code value =
       → (locals : Locals) × Keep locals
         × (run code st ≡ Some (record { stack = value ∷ st.stack; locals = locals }))
 
+-- Where the language gives an operand a value, the code pushes the value that stands for it.
+abbrev pub Supplies : (Locals → Type 0) → List Instruction → Option Value → Type 0
+Supplies Keep code None = ⊤
+Supplies Keep code (Some result) = (value : Val) × (stand result ≡ Some value) × Pushes Keep code value
+
 -- `Keep` does not speak of the scratch locals: it still holds when one of them is set.
 abbrev pub Stable : (Locals → Type 0) → Scratch → Type 0
 Stable Keep s =
