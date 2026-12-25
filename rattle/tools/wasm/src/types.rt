@@ -6,6 +6,7 @@
 //! Every question about a type goes through a function's `Environment` and the program's one `Types` table.
 //! Only handles that the table owns are passed to it, as `requires` asks.
 
+use base::ItemId;
 use codegen::Unit;
 use layout::{Concrete, Environment, ItemMap, Types, View};
 use limits::CompilationConfig;
@@ -246,6 +247,27 @@ pub fn constant(types: &Types<'_>, concrete: Concrete) -> Option<u64> {
 /// and `MaybeUninit`, and not through a pointer, whose type hides its niche. The compiler marks `UnsafeCell` so,
 /// and the state of a coroutine. A static of such a type is one that the program can write (`kept.rt`).
 pub fn holds_cell(types: &mut Types<'_>, concrete: Concrete) -> Result<bool, String> {
+    holds(types, concrete, None)
+}
+
+/// Whether a value of the type holds a value of one of the `marks`, which are types' ids: the value itself, or a
+/// part of it, reached as `holds_cell` reaches a part.
+pub fn holds_one_of(types: &mut Types<'_>, concrete: Concrete, marks: &[ItemId]) -> Result<bool, String> {
+    holds(types, concrete, Some(marks))
+}
+
+/// Whether the type is an instance of one of the `marks`.
+pub fn is_one_of(types: &Types<'_>, concrete: Concrete, marks: &[ItemId]) -> bool {
+    match types.try_view(concrete) {
+        Some(View::Instance(id)) => marks.contains(&id),
+        _ => false,
+    }
+}
+
+/// Whether the type or a part of it, reached through fields, the elements of an array that has any and
+/// `MaybeUninit`, and not through a pointer, is an instance of one of the `marks`, or without `marks` a type that
+/// hides its niche.
+fn holds(types: &mut Types<'_>, concrete: Concrete, marks: Option<&[ItemId]>) -> Result<bool, String> {
     let mut work = vec![concrete];
     let mut seen: Vec<Concrete> = Vec::new();
     while let Some(it) = work.pop() {
@@ -258,7 +280,7 @@ pub fn holds_cell(types: &mut Types<'_>, concrete: Concrete) -> Result<bool, Str
         }
         match types.try_view(it) {
             Some(View::Scalar(_)) | Some(View::Const(_)) | Some(View::Witness(_)) => {}
-            // An array of no elements has no part, so a cell as its element's type is in no value.
+            // An array of no elements has no part, so its element's type is the type of no part.
             Some(View::Array(_, 0)) => {}
             Some(View::Array(inner, _)) | Some(View::Simd(inner, _)) | Some(View::MaybeUninit(inner)) => {
                 work.push(inner);
@@ -267,7 +289,11 @@ pub fn holds_cell(types: &mut Types<'_>, concrete: Concrete) -> Result<bool, Str
                 let Some(Declaration::Type(definition)) = types.declaration(id) else {
                     return Err(String::from("a type without a definition"));
                 };
-                if definition.hides_niche {
+                let found = match marks {
+                    Some(marks) => marks.contains(&id),
+                    None => definition.hides_niche,
+                };
+                if found {
                     return Ok(true);
                 }
                 // An empty type has no value, and so no part.

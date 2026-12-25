@@ -11,13 +11,14 @@ use alloc::vec::Vec;
 use core::sync::atomic::{AtomicU64, Ordering};
 use heap::Heap;
 use ic0::State;
+use persist::Kept;
 
 #[global_allocator]
 static HEAP: Heap = Heap;
 
-static COUNT: AtomicU64 = AtomicU64::new(0);
-static UPGRADES: AtomicU64 = AtomicU64::new(100);
-static LOG: State<Vec<u8>> = State::new(Vec::new());
+static COUNT: Kept<AtomicU64> = Kept::new(AtomicU64::new(0));
+static UPGRADES: Kept<AtomicU64> = Kept::new(AtomicU64::new(100));
+static LOG: Kept<State<Vec<u8>>> = Kept::new(State::new(Vec::new()));
 
 /// The argument as a number.
 fn number() -> u64 {

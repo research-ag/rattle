@@ -1,0 +1,33 @@
+# Copyright 2026 Anthropic PBC
+# SPDX-License-Identifier: Apache-2.0
+
+# Version one of the canister `locals`, as a kept module (`../one/locals.rt`). The versions are one crate, by its name,
+# in one folder each.
+
+load("//bazel:rules.bzl", "rattle_library")
+load("//tools/wasm:defs.bzl", "canister_module")
+
+rattle_library(
+    name = "locals",
+    srcs = ["locals.rt"],
+    const_eval = True,
+    proved = False,
+    root = "locals.rt",
+    deps = [
+        "//tools/wasm/canisters:ic0",
+        "//tools/wasm/canisters:persist",
+    ],
+)
+
+canister_module(
+    name = "locals_wasm",
+    canister = ":locals",
+    kept = True,
+)
+
+canister_module(
+    name = "locals_plain_wasm",
+    canister = ":locals",
+    kept = True,
+    optimized = False,
+)

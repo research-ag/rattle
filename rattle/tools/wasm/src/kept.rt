@@ -6,9 +6,12 @@
 //! the memory on when the upgrade asks for it and the new module has the custom section `SECTION`.
 //!
 //! Such a module differs from another canister's in six things. Its memory has two areas for statics: the module
-//! area, which every instance writes anew, and the kept area. Its writable statics and its thread locals are kept:
-//! each is found by its name in the record of the kept area, or gets room there, and the code reads its address
-//! from a slot. Its data is a passive segment, so that nothing is written unless the module's own code writes it.
+//! area, which every instance writes anew, and the kept area. Some of its statics and thread locals are kept
+//! (`NOTES-upgrades-step-4.md`): those whose type the canister marks with `MARK`, and of the library's crates the
+//! writable statics and the thread locals. Each kept one is found by its name in the record of the kept area, or
+//! gets room there, and the code reads its address from a slot. Every other static and thread local is in the
+//! module area, and so starts anew in every module. Its data is a passive segment, so that nothing is written
+//! unless the module's own code writes it.
 //! It has a start function, which writes the module area and then, with the kept runtime (`runtime/kept.rt`),
 //! fills the slots. Its `canister_post_upgrade` goes through a guard, which traps when the memory was new. And its
 //! memory has the same first size in every version.
@@ -60,11 +63,15 @@ const DESCRIPTOR: u64 = 48;
 const LIBRARY: u64 = 1;
 const CHECKED: u64 = 2;
 
-/// The crates whose statics stay in the memory when a module doesn't name them: the library's, and the page
-/// runtime's. Whether a module reaches one of them changes with what the canister calls, and the kept heap can't be
-/// read without the allocator's.
+/// The crates whose writable statics and thread locals a kept module keeps without a mark, and whose statics stay
+/// in the memory when a module doesn't name them: the library's, and the page runtime's. Whether a module reaches
+/// one of them changes with what the canister calls, and the kept heap can't be read without the allocator's.
 const LIBRARY_CRATES: [&str; 10] =
     ["access", "alloc", "arena", "bump", "core", "global", "heap", "os", "std", "wasm_runtime"];
+
+/// The type that a canister marks a static with that a kept module keeps (`canisters/persist.rt`). The tool knows
+/// the type by this name, as it knows a system function by the name `ic0_...` of its import.
+pub const MARK: &str = "persist::Kept";
 
 /// The texts that the two functions trap with. The kept runtime has its own.
 const FORMAT: &str = "kept: the memory's record has another format than this module's";
@@ -105,11 +112,11 @@ pub fn drops(names: &[String]) -> Result<Vec<String>, String> {
 
 /// The hash of the bytes that a static starts with: FNV-1a, 64 bits.
 ///
-/// The compiler calls a static writable unless its type is plain data. One whose type holds a cell is written by
-/// the program, so its bytes in a kept memory are the canister's state, and what it starts with in a new module
-/// doesn't matter. One without a cell, such as a struct of a raw pointer, an array of more than 2^20 elements or a
-/// `static mut`, may be written or not; the tool can't tell. Its bytes are kept, and a module in which it starts
-/// with other bytes is refused: if nothing ever wrote it, the memory would hold a value that isn't the module's.
+/// A kept static whose type holds a cell is written by the program, so its bytes in a kept memory are the
+/// canister's state, and what it starts with in a new module doesn't matter. One without a cell, such as a struct
+/// of a raw pointer, an array of bytes or a type with an `impl Owns` of its own, may be written or not; the tool
+/// can't tell. Its bytes are kept, and a module in which it starts with other bytes is refused: if nothing ever
+/// wrote it, the memory would hold a value that isn't the module's.
 pub fn start_hash(image: &[u8]) -> u64 {
     let mut hash: u64 = 0xcbf29ce484222325;
     for byte in image.iter() {

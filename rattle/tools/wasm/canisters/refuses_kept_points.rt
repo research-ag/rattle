@@ -6,9 +6,10 @@
 //! static's address is not known yet.
 
 use core::sync::atomic::{AtomicU64, Ordering};
+use persist::Kept;
 
-static COUNT: AtomicU64 = AtomicU64::new(0);
-static AT: &AtomicU64 = &COUNT;
+static COUNT: Kept<AtomicU64> = Kept::new(AtomicU64::new(0));
+static AT: &Kept<AtomicU64> = &COUNT;
 
 #[unsafe(export_name = "canister_update_inc")]
 pub extern "C" fn inc() {
