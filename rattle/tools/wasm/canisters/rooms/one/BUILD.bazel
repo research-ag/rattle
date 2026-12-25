@@ -13,7 +13,10 @@ rattle_library(
     const_eval = True,
     proved = False,
     root = "rooms.rt",
-    deps = ["//tools/wasm/canisters:ic0"],
+    deps = [
+        "//tools/wasm/canisters:ic0",
+        "//tools/wasm/canisters:persist",
+    ],
 )
 
 canister_module(

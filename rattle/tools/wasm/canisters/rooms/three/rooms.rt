@@ -8,6 +8,7 @@
 //! upgrade from version one to either is refused.
 
 use ic0::State;
+use persist::{Kept, Persist};
 
 struct Fit {
     head: u64,
@@ -15,8 +16,11 @@ struct Fit {
     tail: u64,
 }
 
-static B_MID: State<[u8; 64]> = State::new([0; 64]);
-static A_B: State<Fit> = State::new(Fit { head: 17, body: [0; 1000], tail: 34 });
+// Numbers and bytes, and no pointer.
+unsafe impl Persist for Fit {}
+
+static B_MID: Kept<State<[u8; 64]>> = Kept::new(State::new([0; 64]));
+static A_B: Kept<State<Fit>> = Kept::new(State::new(Fit { head: 17, body: [0; 1000], tail: 34 }));
 
 /// `B_MID`.
 #[unsafe(export_name = "canister_query_b")]

@@ -36,38 +36,45 @@ canisters=(hello echo counter library chain buffer journal buffer_heap journal_h
 # The modules written by hand, as text: `handmade`, two that keep their memory across an upgrade, and one that
 # reads and changes the memory that a kept module of the tool left.
 handwritten=(handmade kept kept_b kept_peek)
-# The kept modules (steps 2 and 3 of the upgrades), each with its crate, its built module without the suffix, and
-# the words of its command: three of the canisters above, and the versions of `keeper` and of `rooms`, each one crate
-# in a folder for each version. keeper_drops is a second module of version two of `keeper`, and rooms_half and
-# rooms_strict are two more of version three of `rooms`: they differ in the names that they drop.
+# The kept modules (steps 2 to 4 of the upgrades), each with its crate, its built module without the suffix, and
+# the words of its command: three of the canisters above, and the versions of `keeper`, of `rooms` and of `locals`,
+# each one crate in a folder for each version. keeper_drops is a second module of version two of `keeper`, as
+# keeper_eight_drops is of version eight, and rooms_half and rooms_strict are two more of version three of `rooms`:
+# they differ in the names that they drop.
 kept=(counter_kept hello_kept journal_heap_kept keeper_one keeper_two keeper_three keeper_four keeper_five keeper_six
-  keeper_seven keeper_idle keeper_drops rooms_one rooms_two rooms_three rooms_half rooms_strict)
+  keeper_seven keeper_eight keeper_idle keeper_drops keeper_eight_drops rooms_one rooms_two rooms_three rooms_half
+  rooms_strict locals_one locals_two)
 kept_folder() {
   case $1 in
     keeper_drops) echo keeper/two ;;
+    keeper_eight_drops) echo keeper/eight ;;
     keeper_*) echo "keeper/${1#keeper_}" ;;
     rooms_half | rooms_strict) echo rooms/three ;;
     rooms_*) echo "rooms/${1#rooms_}" ;;
+    locals_*) echo "locals/${1#locals_}" ;;
   esac
 }
 kept_crate() {
   case $1 in
     keeper_*) echo "//$here/$(kept_folder "$1"):keeper" ;;
     rooms_*) echo "//$here/$(kept_folder "$1"):rooms" ;;
+    locals_*) echo "//$here/$(kept_folder "$1"):locals" ;;
     *) echo "//$here:${1%_kept}" ;;
   esac
 }
 kept_built() {
   case $1 in
-    keeper_drops | rooms_half | rooms_strict) echo "$(kept_folder "$1")/$1" ;;
+    keeper_drops | keeper_eight_drops | rooms_half | rooms_strict) echo "$(kept_folder "$1")/$1" ;;
     keeper_*) echo "$(kept_folder "$1")/keeper" ;;
     rooms_*) echo "$(kept_folder "$1")/rooms" ;;
+    locals_*) echo "$(kept_folder "$1")/locals" ;;
     *) echo "$1" ;;
   esac
 }
 kept_words() {
   case $1 in
     keeper_drops) echo "--kept --drop keeper::EXTRA" ;;
+    keeper_eight_drops) echo "--kept --drop keeper::COUNT" ;;
     rooms_two) echo "--kept --drop rooms::C_BIG --drop rooms::A_BIG --drop rooms::C_BIG" ;;
     rooms_three) echo "--kept --drop rooms::A_BIG --drop rooms::C_BIG" ;;
     rooms_half) echo "--kept --drop rooms::A_BIG" ;;
@@ -76,7 +83,7 @@ kept_words() {
 }
 export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$HOME/.cache/rattle-wasm-runner}
 bazel build //tools/wasm:mir_to_wasm //tools/wasm/canisters:all //tools/wasm/canisters/keeper/... \
-  //tools/wasm/canisters/rooms/... || exit 1
+  //tools/wasm/canisters/rooms/... //tools/wasm/canisters/locals/... || exit 1
 cargo build --quiet --release --manifest-path "$here/runner/Cargo.toml" || exit 1
 # The runner's own unit tests, in the profile just built, so that its dependencies are built once.
 cargo test --quiet --release --manifest-path "$here/runner/Cargo.toml" > /dev/null || exit 1
@@ -269,13 +276,17 @@ else
   failed=1
 fi
 # The dump of a kept module. Its lines `kept: static` and `kept: thread local` are the kept statics in the order of
-# their slots: each group in the order of its names, and slot k at 1114112 + 8 k. hello_kept has none.
+# their slots: each group in the order of its names, and slot k at 1114112 + 8 k. hello_kept and counter_kept have
+# none: neither has a static that is `Kept`, and neither reaches one of the library's.
+keeps_none() {
+  [ "$1" = hello_kept ] || [ "$1" = counter_kept ]
+}
 for name in "${kept[@]}"; do
-  "$tool" dump-canister $(kept_words "$name") $(kept_mir_of "$(kept_crate "$name")") 2> /dev/null \
-    | grep '^kept: ' > "$scratch/kept-$name"
+  "$tool" dump-canister $(kept_words "$name") $(kept_mir_of "$(kept_crate "$name")") > "$scratch/dump-$name" 2> /dev/null
+  grep '^kept: ' "$scratch/dump-$name" > "$scratch/kept-$name"
   grep -e '^kept: static ' -e '^kept: thread local ' "$scratch/kept-$name" > "$scratch/items-$name"
-  if { [ "$(grep -c '' "$scratch/items-$name")" -ge 1 ] || [ "$name" = hello_kept ]; } \
-    && { [ "$(grep -c '' "$scratch/items-$name")" = 0 ] || [ "$name" != hello_kept ]; } \
+  if { [ "$(grep -c '' "$scratch/items-$name")" -ge 1 ] || keeps_none "$name"; } \
+    && { [ "$(grep -c '' "$scratch/items-$name")" = 0 ] || ! keeps_none "$name"; } \
     && grep -qE '^kept: a data segment of [0-9]+ bytes$' "$scratch/kept-$name" \
     && sed -n 's/^kept: static \([^ ,]*\), .*/\1/p' "$scratch/kept-$name" | LC_ALL=C sort -c 2> /dev/null \
     && sed -n 's/^kept: thread local \([^ ,]*\), .*/\1/p' "$scratch/kept-$name" | LC_ALL=C sort -c 2> /dev/null \
@@ -339,6 +350,46 @@ else
   echo "FAILED dump (rooms, versions): $(grep -h -e 'drops' -e 'rooms::' "$scratch"/kept-rooms_* | cut -c 1-100 | tr '\n' '|')"
   failed=1
 fi
+# Step 4: a kept module keeps the canister's statics and thread locals that are `Kept`, and the library's. The other
+# ones are in the module area, with the bytes that they start with. `own_of` gives the names of the kept ones that
+# aren't the library's. journal_heap_kept keeps nothing of its own, and its log is in the module area. keeper keeps
+# three statics, and `CALLS` and `DRAFT` are in the module area; version eight keeps two, and its `COUNT` is there
+# too. locals keeps one of its two thread locals, and the other one follows the statics of the module area, at the
+# same address in both versions; it keeps `PAIR` too, whose cells are an array's elements, so its line has no hash,
+# and other first bytes in version two. What is kept has no address in the module area.
+own_of() {
+  grep -v ', of the library' "$scratch/items-$1" | sed 's/^kept: [a-z ]* \([^ ,]*\), .*/\1/' | tr '\n' ' '
+}
+if [ -n "$(items_of journal_heap_kept)" ] && [ -z "$(own_of journal_heap_kept)" ] \
+  && grep -qE '^static journal_heap::LOG at [0-9]+, 32 bytes: ' "$scratch/dump-journal_heap_kept" \
+  && [ "$(own_of keeper_one)" = "keeper::COUNT keeper::LOG keeper::UPGRADES " ] \
+  && ! grep -q -e '^static keeper::COUNT at ' -e '^static keeper::LOG at ' "$scratch/dump-keeper_one" \
+  && grep -qE '^static keeper::CALLS at [0-9]+, 8 bytes: f4 01( 00){6}$' "$scratch/dump-keeper_one" \
+  && grep -qE '^static keeper::CALLS at [0-9]+, 8 bytes: bc 02( 00){6}$' "$scratch/dump-keeper_two" \
+  && grep -qE '^static keeper::DRAFT at [0-9]+, 32 bytes: ' "$scratch/dump-keeper_one" \
+  && [ "$(own_of keeper_eight)" = "keeper::LOG keeper::UPGRADES " ] \
+  && [ "$(items_of keeper_eight)" = "$(items_of keeper_eight_drops)" ] \
+  && grep -qE '^static keeper::COUNT at [0-9]+, 8 bytes: 28( 00){7}$' "$scratch/dump-keeper_eight" \
+  && [ "$(grep '^kept: drops ' "$scratch/kept-keeper_eight_drops")" = "kept: drops keeper::COUNT" ] \
+  && ! grep -q '^kept: drops ' "$scratch/kept-keeper_eight" \
+  && [ "$(items_of locals_one)" = "kept: static locals::PAIR, 16 bytes, aligned to 8, slot 0 at 1114112: 01 00 00 00 00 00 00 00 02 00 00 00 00 00 00 00
+kept: thread local locals::KEPT_TICKS, 8 bytes, aligned to 8, slot 1 at 1114120" ] \
+  && [ "$(items_of locals_two)" = "kept: static locals::PAIR, 16 bytes, aligned to 8, slot 0 at 1114112: 05 00 00 00 00 00 00 00 06 00 00 00 00 00 00 00
+kept: thread local locals::KEPT_TICKS, 8 bytes, aligned to 8, slot 1 at 1114120" ] \
+  && ! grep -q '^thread local locals::KEPT_TICKS at ' "$scratch/dump-locals_one" \
+  && grep -qE '^static locals::SEVEN at [0-9]+, 8 bytes: 07( 00){7}$' "$scratch/dump-locals_one" \
+  && grep -qE '^thread local locals::TICKS at [0-9]+, 8 bytes: 00( 00){7}$' "$scratch/dump-locals_one" \
+  && [ "$(grep -e '^static locals::SEVEN at ' -e '^thread local locals::TICKS at ' "$scratch/dump-locals_one")" \
+  = "$(grep -e '^static locals::SEVEN at ' -e '^thread local locals::TICKS at ' "$scratch/dump-locals_two")" ] \
+  && [ "$(grep -e '^static ' -e '^thread local ' "$scratch/dump-locals_one" | tail -n 1 | cut -d ' ' -f 1-3)" \
+  = "thread local locals::TICKS" ]; then
+  echo "ok dump (what is kept, and what is not)"
+else
+  lines=$(grep -h -e '^static [a-z_]*::[A-Z_]* at ' -e '^thread local ' -e '^kept: [a-z ]* [a-z_]*::[A-Z_]*,' \
+    "$scratch/dump-keeper_one" "$scratch/dump-keeper_eight" "$scratch/dump-locals_one" | cut -c 1-90 | tr '\n' '|')
+  echo "FAILED dump (what is kept, and what is not): $lines"
+  failed=1
+fi
 dump=$("$tool" dump-canister --kept $(kept_mir_of "$(kept_crate keeper_one)") 2> /dev/null)
 guard='export canister_post_upgrade = fn [0-9]+, the guard of a kept module'
 if grep -qE "^  $guard, which calls fn 1 keeper::post_upgrade\$" <<< "$dump" \
@@ -358,7 +409,8 @@ fi
 dump=$("$tool" dump-canister-plain --kept $(kept_mir_of "$(kept_crate counter_kept)") 2> /dev/null)
 if grep -qE "^  $guard\$" <<< "$dump" \
   && grep -qx 'exports: 9' <<< "$dump" \
-  && grep -qE '^kept: static counter::COUNT, 8 bytes, aligned to 8, slot 0 at 1114112: 00( 00){7}$' <<< "$dump"; then
+  && grep -qE '^static counter::COUNT at [0-9]+, 8 bytes: 00( 00){7}$' <<< "$dump" \
+  && ! grep -q -e '^kept: static ' -e '^kept: thread local ' <<< "$dump"; then
   echo "ok dump (counter_kept, plain)"
 else
   lines=$(grep -e '^kept' -e '^exports' -e 'canister_post_upgrade' <<< "$dump" | head -n 6 | tr '\n' '|')

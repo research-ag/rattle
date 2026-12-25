@@ -1,0 +1,86 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! What a canister says to a kept module (`NOTES-upgrades-step-4.md`): which of its statics the module keeps across
+//! an upgrade. A static whose type is `Kept<T>` is kept. Any other static of the canister starts with its first value
+//! in every module, and so after every upgrade.
+//!
+//! This is a crate of its own, and not part of `ic0`, because it names `Box` and `Vec`: a canister that has the
+//! library's `alloc` among its crates is another input to the compiler's optimizer, and two canisters that existed
+//! came out with other bytes when `ic0` had it.
+
+use alloc::boxed::Box;
+use alloc::vec::Vec;
+use core::cell::{Cell, RefCell, UnsafeCell};
+use core::mem::MaybeUninit;
+use core::ops::Deref;
+use core::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, AtomicU8, AtomicU16, AtomicU32, AtomicU64, AtomicUsize};
+use ic0::State;
+
+/// A type whose values a kept module may keep across an upgrade. The memory that an upgrade keeps is the heap and
+/// the statics that are `Kept`. The module's constants, its other statics and its functions are the new module's.
+/// So a value that is kept must hold nothing that points to those: no `&'static` to a constant or to a static that
+/// is not kept, no function pointer, no `dyn` value. What it points to, it owns, on the heap.
+///
+/// # Safety
+///
+/// The type's values hold no such pointer, in any version of the canister that keeps them. Nothing checks an
+/// `unsafe impl` of the canister's own.
+pub unsafe trait Persist {}
+
+unsafe impl Persist for () {}
+unsafe impl Persist for bool {}
+unsafe impl Persist for char {}
+unsafe impl Persist for u8 {}
+unsafe impl Persist for u16 {}
+unsafe impl Persist for u32 {}
+unsafe impl Persist for u64 {}
+unsafe impl Persist for usize {}
+unsafe impl Persist for i8 {}
+unsafe impl Persist for i16 {}
+unsafe impl Persist for i32 {}
+unsafe impl Persist for i64 {}
+unsafe impl Persist for isize {}
+unsafe impl Persist for AtomicBool {}
+unsafe impl Persist for AtomicU8 {}
+unsafe impl Persist for AtomicU16 {}
+unsafe impl Persist for AtomicU32 {}
+unsafe impl Persist for AtomicU64 {}
+unsafe impl Persist for AtomicUsize {}
+unsafe impl Persist for AtomicI32 {}
+unsafe impl Persist for AtomicI64 {}
+unsafe impl<T: Persist, const N: usize> Persist for [T; N] {}
+unsafe impl<A: Persist, B: Persist> Persist for (A, B) {}
+unsafe impl<A: Persist, B: Persist, C: Persist> Persist for (A, B, C) {}
+unsafe impl<T: Persist> Persist for Option<T> {}
+unsafe impl<T: Persist, E: Persist> Persist for Result<T, E> {}
+unsafe impl<T: Persist> Persist for Cell<T> {}
+unsafe impl<T: Persist> Persist for RefCell<T> {}
+unsafe impl<T: Persist> Persist for UnsafeCell<T> {}
+unsafe impl<T: Persist> Persist for MaybeUninit<T> {}
+unsafe impl<T: Persist> Persist for State<T> {}
+unsafe impl<T: Persist> Persist for Box<T> {}
+unsafe impl<T: Persist> Persist for Vec<T> {}
+
+/// A static that a kept module keeps across an upgrade:
+/// `static COUNT: Kept<AtomicU64> = Kept::new(AtomicU64::new(0));`. The tool knows the static by this type, and the
+/// memory finds it by the static's name. In a module that is not kept, a `Kept` is its value and nothing more.
+///
+/// Only a static's whole type counts. A `Kept` inside another type keeps nothing, and the tool refuses a static of
+/// such a type in a kept module.
+#[derive(Drop)]
+pub struct Kept<T: Persist>(T);
+
+impl<T: Persist> Kept<T> {
+    pub const fn new(value: T) -> Kept<T> {
+        Kept(value)
+    }
+}
+
+impl<T: Persist> Deref for Kept<T> {
+    type Target = T;
+
+    fn deref(&self) -> &T {
+        &self.0
+    }
+}

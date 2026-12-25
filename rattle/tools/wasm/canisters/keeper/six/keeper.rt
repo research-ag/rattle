@@ -12,17 +12,18 @@ use core::cell::UnsafeCell;
 use core::sync::atomic::{AtomicU64, Ordering};
 use heap::Heap;
 use ic0::State;
+use persist::{Kept, Persist};
 
 #[global_allocator]
 static HEAP: Heap = Heap;
 
-static COUNT: AtomicU64 = AtomicU64::new(0);
-static UPGRADES: AtomicU64 = AtomicU64::new(0);
-static LOG: State<Vec<u8>> = State::new(Vec::new());
+static COUNT: Kept<AtomicU64> = Kept::new(AtomicU64::new(0));
+static UPGRADES: Kept<AtomicU64> = Kept::new(AtomicU64::new(0));
+static LOG: Kept<State<Vec<u8>>> = Kept::new(State::new(Vec::new()));
 
-/// A value without a cell that holds a raw pointer. The compiler calls a static of such a type writable, so the
-/// tool keeps it, and can't tell whether the program writes it. `cells` is an array of no elements: its element's
-/// type is a cell, and no value of it is in a `Mark`.
+/// A value without a cell that holds a raw pointer. `MARK` is `Kept`, and the tool can't tell whether the program
+/// writes a kept static without a cell. `cells` is an array of no elements: its element's type is a cell, and no
+/// value of it is in a `Mark`.
 struct Mark {
     at: *const u8,
     value: u64,
@@ -31,7 +32,10 @@ struct Mark {
 
 unsafe impl Sync for Mark {}
 
-static MARK: Mark = Mark { at: core::ptr::null(), value: 7, cells: [] };
+// It holds a raw pointer, which is null in every version, and no element of the array.
+unsafe impl Persist for Mark {}
+
+static MARK: Kept<Mark> = Kept::new(Mark { at: core::ptr::null(), value: 7, cells: [] });
 
 /// The argument as a number.
 fn number() -> u64 {

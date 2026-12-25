@@ -24,6 +24,20 @@ rattle_library(
     visibility = ["//tools/wasm/canisters:__subpackages__"],
 )
 
+# Step 4 of the upgrades: `Kept` and `Persist`, for the canisters that a kept module keeps statics of.
+rattle_library(
+    name = "persist",
+    srcs = ["persist.rt"],
+    proved = False,
+    root = "persist.rt",
+    rust_deps = [],
+    visibility = ["//tools/wasm/canisters:__subpackages__"],
+    deps = [
+        ":ic0",
+        "//library/alloc",
+    ],
+)
+
 rattle_library(
     name = "echo",
     srcs = ["echo.rt"],
@@ -311,9 +325,10 @@ crate_mir(
     crate = ":hello",
 )
 
-# Steps 2 and 3 of the upgrades that keep state (`NOTES-upgrades-step-3.md`): three of the canisters as kept
-# modules, which `canister --kept` builds. `hello` has no kept static. `keeper/` and `rooms/` have canisters in
-# several versions that are built that way only.
+# Steps 2 to 4 of the upgrades that keep state (`NOTES-upgrades-step-4.md`): three of the canisters as kept
+# modules, which `canister --kept` builds. None of them has a static that is `Kept`, so each keeps the library's
+# statics and nothing of its own; `hello` keeps nothing. `keeper/`, `rooms/` and `locals/` have canisters in several
+# versions that are built that way only, with statics that are `Kept`.
 KEPT = [
     "counter",
     "hello",
@@ -340,8 +355,8 @@ KEPT = [
 ]
 
 # Crates that `canister --kept` refuses, on both paths, each with one whole line of its error: a static or a thread
-# local that doesn't fit its area of a kept module, and a first value that holds an address which a later module
-# would not find the same.
+# local that doesn't fit its area of a kept module, a first value that holds an address which a later module would
+# not find the same, and what a crate says with `Kept` that a kept module can't do (step 4).
 KEPT_REFUSED = [
     (
         "refuses_kept_room",
@@ -353,7 +368,11 @@ KEPT_REFUSED = [
     ),
     (
         "refuses_kept_constants",
-        "error: refuses_kept_constants::TABLE: unsupported MIR: a static of 1000000 bytes ends beyond the room that this kept module has for the statics that aren't kept, 982848 bytes",
+        "error: refuses_kept_constants::TABLE: unsupported MIR: a static of 1000000 bytes ends beyond the room that this kept module has for what it doesn't keep, 982848 bytes",
+    ),
+    (
+        "refuses_kept_thread_plain",
+        "error: refuses_kept_thread_plain::BIG: unsupported MIR: a thread local of 1000000 bytes ends beyond the room that this kept module has for what it doesn't keep, 982848 bytes",
     ),
     (
         "refuses_kept_points",
@@ -362,6 +381,14 @@ KEPT_REFUSED = [
     (
         "refuses_kept_pointer",
         "error: refuses_kept_pointer::NAME: unsupported MIR: a kept static that starts with a pointer to a static",
+    ),
+    (
+        "refuses_kept_inside",
+        "error: refuses_kept_inside::INNER: unsupported MIR: `persist::Kept` inside another type keeps nothing: it has to be the static's whole type",
+    ),
+    (
+        "refuses_kept_thread_inside",
+        "error: refuses_kept_thread_inside::PAIR: unsupported MIR: `persist::Kept` inside another type keeps nothing: it has to be the static's whole type",
     ),
 ]
 
@@ -372,7 +399,10 @@ KEPT_REFUSED = [
         const_eval = True,
         proved = False,
         root = name + ".rt",
-        deps = [":ic0"],
+        deps = [
+            ":ic0",
+            ":persist",
+        ],
     )
     for name, _ in KEPT_REFUSED
 ]
@@ -399,18 +429,19 @@ KEPT_REFUSED = [
 ]
 
 # What `canister --kept` refuses of a crate that it takes: a name to drop that the module keeps, a name to drop that
-# is the library's, and a kept module without the kept runtime among the MIR files. On both paths.
+# is the library's, a kept module without the kept runtime among the MIR files, and names that take more room than
+# the module area has. On both paths.
 KEPT_WORDS_REFUSED = [
     (
         "refuses_kept_drop_own",
-        "counter",
-        ["counter::COUNT"],
+        "//tools/wasm/canisters/keeper/one:keeper",
+        ["keeper::COUNT"],
         True,
-        "error: --drop counter::COUNT: the module keeps a static of this name",
+        "error: --drop keeper::COUNT: the module keeps a static of this name",
     ),
     (
         "refuses_kept_drop_library",
-        "counter",
+        ":counter",
         [
             "counter::OLD",
             "heap::HEAPS",
@@ -420,7 +451,7 @@ KEPT_WORDS_REFUSED = [
     ),
     (
         "refuses_kept_no_runtime",
-        "counter",
+        ":counter",
         [],
         False,
         "error: a kept module without the kept runtime among the MIR files",
@@ -428,17 +459,17 @@ KEPT_WORDS_REFUSED = [
     # Eight names of 125,001 bytes: with the tool's words for each, more than the module area has.
     (
         "refuses_kept_names",
-        "counter",
+        ":counter",
         ["a::" + 124997 * "x" + str(number) for number in range(8)],
         True,
-        "error: the names of the kept statics and of the statics to drop, with what the tool writes for each, take 1000400 bytes, beyond the 983040 bytes that a kept module has for them",
+        "error: the names of the kept statics and of the statics to drop, with what the tool writes for each, take 1000328 bytes, beyond the 983040 bytes that a kept module has for them",
     ),
 ]
 
 [
     canister_refusal_test(
         name = name + ("_test" if optimized else "_plain"),
-        canister = ":" + canister,
+        canister = canister,
         drops = drops,
         error = error,
         kept = True,

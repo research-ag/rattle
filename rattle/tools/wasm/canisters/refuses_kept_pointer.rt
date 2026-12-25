@@ -3,13 +3,20 @@
 
 //! A crate that `canister --kept` refuses (step 3 of the upgrades that keep state): the static `NAME` is kept, and
 //! starts with the address of a text. The text is the module's, and has another address in another module, while
-//! the static's bytes stay.
+//! the static's bytes stay. `Persist` is not implemented for `&'static [u8]`, so the crate says it of a type of its
+//! own, which nothing checks.
 
 use ic0::State;
+use persist::{Kept, Persist};
 
-static NAME: State<&'static [u8]> = State::new(b"a name");
+struct Name(&'static [u8]);
+
+// Not so: a `Name` points to a constant of the module.
+unsafe impl Persist for Name {}
+
+static NAME: Kept<State<Name>> = Kept::new(State::new(Name(b"a name")));
 
 #[unsafe(export_name = "canister_query_name")]
 pub extern "C" fn name() {
-    NAME.with(|name| ic0::reply(*name));
+    NAME.with(|name| ic0::reply(name.0));
 }

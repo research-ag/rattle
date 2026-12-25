@@ -8,10 +8,11 @@
 //! a new memory.
 
 use ic0::State;
+use persist::Kept;
 
-static A_BIG: State<[u8; 900000]> = State::new([0; 900000]);
-static B_MID: State<[u8; 64]> = State::new([0; 64]);
-static C_BIG: State<[u8; 900000]> = State::new([0; 900000]);
+static A_BIG: Kept<State<[u8; 900000]>> = Kept::new(State::new([0; 900000]));
+static B_MID: Kept<State<[u8; 64]>> = Kept::new(State::new([0; 64]));
+static C_BIG: Kept<State<[u8; 900000]>> = Kept::new(State::new([0; 900000]));
 
 /// Writes each static: `A_BIG` starts with 4096 bytes of 255, the byte at `k` of `B_MID` is `k + 1`, and the last
 /// byte of `C_BIG` is 204.

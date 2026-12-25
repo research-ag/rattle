@@ -17,6 +17,7 @@ rattle_library(
         "//library/alloc",
         "//library/heap",
         "//tools/wasm/canisters:ic0",
+        "//tools/wasm/canisters:persist",
     ],
 )
 

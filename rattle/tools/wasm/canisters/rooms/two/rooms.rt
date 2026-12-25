@@ -6,9 +6,10 @@
 //! nor the room after it holds `D_WIDE`: the kept runtime moves no static, and the upgrade is refused.
 
 use ic0::State;
+use persist::Kept;
 
-static B_MID: State<[u8; 64]> = State::new([0; 64]);
-static D_WIDE: State<[u8; 1500000]> = State::new([0; 1500000]);
+static B_MID: Kept<State<[u8; 64]>> = Kept::new(State::new([0; 64]));
+static D_WIDE: Kept<State<[u8; 1500000]>> = Kept::new(State::new([0; 1500000]));
 
 /// `B_MID`.
 #[unsafe(export_name = "canister_query_b")]
