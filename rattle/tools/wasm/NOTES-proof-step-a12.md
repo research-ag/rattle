@@ -9,10 +9,13 @@ locals. It proves that an assignment to a MIR local keeps it. So a statement `lo
 asks for the values of `a` and `b` in the language, and for nothing about their code.
 
 For that `Lowering::statement` gets its first clause, on what an assignment appends, and `Lowering::rvalue` and
-`Lowering::local` one each. No line of a body changes: the 270 modules of the tests and the canisters are the
-same bytes as before.
+`Lowering::local` one each. No line of a body changes: the modules of the tests and the canisters are the same
+bytes as before.
 
 The work is on the branch `wasm-backend-proof-a12`, which began at `0da467936`, `wasm-backend` with step A11.
+When the step was finished, `wasm-backend` had moved to `54a5fbe7b`, with step 5 of the upgrades. That was
+merged in at `542038502`, with no conflict: it changes five files of `src/`, none of them `src/lower.rt`, and no
+file of `specs/`, `lemmas/` or `proofs/`.
 
 ## What is claimed
 
@@ -250,7 +253,7 @@ language's own proofs about its trees removes it; `finish_with` writes the value
 
 | File | What |
 |---|---|
-| `src/lower.rt` | Three clauses, on `local`, `rvalue` and `statement`: seven lines more, and the opening brace of two functions moves to a line of its own. No line of a body |
+| `src/lower.rt` | Three clauses, on `local`, `rvalue` and `statement`, a line each. The opening brace of `rvalue` and of `statement` moves to a line of its own. No line of a body |
 | `specs/Lowered.antt` | 43 lines more: `Evaluates`, `set_code`, `Sets`, `Assigns`, `Assigned` |
 | `specs/Computes.antt` | 51 lines more: `Holds`, `Distinct`, `operand_value`, `Moves`, `Updated` |
 | `proofs/Lib.antt` | 38 lines more: the answer for the one goal of `statement` that the default tactic leaves |
@@ -278,21 +281,24 @@ language's own proofs about its trees removes it; `finish_with` writes the value
 
 ## The checks
 
-On 4 cores and 15 GiB, from `rattle/`. The base is `wasm-backend` at `0da467936`. The 270 modules are compared
-with those of `wasm-backend` at `456e5d7ce`, which every step since has left as they were.
+On 4 cores and 15 GiB, from `rattle/`. The base is `wasm-backend` at `54a5fbe7b`, and the step is the merge
+`542038502`. Both were built here, one after the other.
 
-| Check | With this step |
-|---|---|
-| `bazel run //tools/wasm:mir_to_wasm_proved.dev` | passes, 9 s |
-| `bazel build //tools/wasm:mir_to_wasm_proved` after an edit | passes, 64 s |
-| `bazel build //tools/wasm/...` | passes, exit 0, no error |
-| The sha256 of each module | 270 of 270 the same |
-| `bazel test //tools/wasm/...` | 329 of 329 pass; 49 ran, the others from the cache |
-| `tools/wasm/tests/check.sh` | 397 `ok`, no `FAILED`, the same lines as before |
-| `tools/wasm/tests/machine.sh` | 3 `ok`: Cranelift, Winch and Pulley, 10,372 vectors each |
+| Check | `54a5fbe7b` | With this step, `542038502` |
+|---|---|---|
+| `bazel run //tools/wasm:mir_to_wasm_proved.dev` | passes, 24 s | passes, 19 s |
+| `bazel build //tools/wasm:mir_to_wasm_proved` after an edit | passes, 58 s | passes, 59 s |
+| `bazel build //tools/wasm/...` | passes, exit 0, no error | passes, exit 0, no error |
+| The sha256 of each module | 290 modules | 290 of 290 the same as on the base |
+| `bazel test //tools/wasm/...` | 343 of 343 pass | 343 of 343 pass; 63 ran, the others from the cache |
+| `tools/wasm/tests/check.sh` | 397 `ok`, no `FAILED` | 397 `ok`, no `FAILED`, the same lines |
+| `tools/wasm/tests/machine.sh` | 3 `ok` | 3 `ok`: Cranelift, Winch and Pulley, 10,372 vectors each |
 
-All seven were run on `52f635a0d`, which has the last edit of a file that a build reads. The commits after it add
-and change this file alone.
+Before the merge the seven were run twice on the step alone, on `52f635a0d` and on `95c30aecf`, against the
+modules of `wasm-backend` at `456e5d7ce`, which the proof steps up to A11 had left as they were: 270 of 270 the
+same, 329 of 329 tests, 397 `ok`, 3 `ok`. Step 5 of the upgrades changes 42 of those 270 modules and adds 20.
+
+The commits after `542038502` change this file alone.
 
 **Not run:** `canisters/check.sh`, `canisters/measure.sh`, `canisters/vectors.sh` and `canisters/vectors-spec.sh`.
 This machine has no PocketIC. The modules that they would install are the same bytes as before.
@@ -301,8 +307,11 @@ This machine has no PocketIC. The modules that they would install are the same b
 
 79 changes, one at a time, each to one file, and the file restored after its run. `bazel run
 //tools/wasm:mir_to_wasm_proved.dev` refuses all 79. A change that is no mistake, the example of
-`lemmas/Meant.antt` with its two values the other way, which also sum to 44, passes the trial and the build (60
-s).
+`lemmas/Meant.antt` with its two values the other way, which also sum to 44, passes the trial and the build.
+
+The list was run twice: on `52f635a0d`, before the merge, and on the merge `542038502`. Both runs refuse the
+same 79, each with the same number of errors in the same files, and the control passes both (its build took 60
+and 72 s).
 
 | What was changed | Changes | Refused in |
 |---|---|---|
@@ -330,7 +339,7 @@ What the table does and does not show:
 
 ## For `BACKEND.md`
 
-What the document says at `0da467936` that this step makes out of date. The mark for the step would be
+What the document says at `54a5fbe7b` that this step makes out of date. The mark for the step would be
 "(proof A12)".
 
 | Where | What it says | What is true now |
@@ -349,7 +358,7 @@ What the document says at `0da467936` that this step makes out of date. The mark
 | Section 19, the table of steps | Has no row for this step | A row "proof A12": the invariant on the locals, and an assignment to a local keeps it; `statement`, `rvalue` and `local` get a clause each. No line of a body and no module changes; this file |
 
 Section 2.5, the cost of the proved crates, needs no change: a build of `mir_to_wasm_proved` after an edit took
-64 to 69 seconds and a trial 7 to 26.
+58 to 69 seconds and a trial 7 to 26.
 
 ## What comes next
 
