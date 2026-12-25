@@ -105,7 +105,8 @@ pub fn module_of(
         return Err(reached.errors.join("\n"));
     }
     let mut errors = reached.errors.clone();
-    let laid_out = statics::lay_out(units, &reached.functions(), types, extra.map(|it| it.drops.as_slice()));
+    let words = extra.map(|it| (it.drops.as_slice(), it.keeps.as_slice()));
+    let laid_out = statics::lay_out(units, &reached.functions(), types, words);
     let statics = match laid_out {
         Ok(statics) => statics,
         Err(found) => {

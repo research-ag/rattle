@@ -1,0 +1,63 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! `visits`, version two (`../one/visits.rt`): the static `PAD`, which is not kept, is new. It is 64 bytes of the
+//! module area, so the two thread locals, which follow the statics there, are 64 bytes further on than in version
+//! one, and where `SEEN` was are other bytes: of `PAD`, or of the statics after it.
+
+use access::thread_local;
+use core::sync::atomic::{AtomicU64, Ordering};
+use persist::Kept;
+
+/// Kept: the calls of `visit` that the canister has answered.
+static TOTAL: Kept<AtomicU64> = Kept::new(AtomicU64::new(0));
+
+/// Not kept: eight numbers that are no address and no small number, and the calls of `visit` in the first.
+static PAD: [AtomicU64; 8] = [
+    AtomicU64::new(0xffff_ffff_ffff_ff00),
+    AtomicU64::new(0xffff_ffff_ffff_ff01),
+    AtomicU64::new(0xffff_ffff_ffff_ff02),
+    AtomicU64::new(0xffff_ffff_ffff_ff03),
+    AtomicU64::new(0xffff_ffff_ffff_ff04),
+    AtomicU64::new(0xffff_ffff_ffff_ff05),
+    AtomicU64::new(0xffff_ffff_ffff_ff06),
+    AtomicU64::new(0xffff_ffff_ffff_ff07),
+];
+
+thread_local! {
+    /// Not kept: the argument of the last call of `visit` that this module answered.
+    static LAST: u64 = 0;
+
+    /// Not kept: the calls of `visit` that this module has answered.
+    #[uses(LAST)]
+    static SEEN: u64 = 0;
+}
+
+/// The argument as a number.
+fn number() -> u64 {
+    let mut bytes = [0u8; 8];
+    ic0::argument(&mut bytes);
+    ic0::from_le_bytes(&bytes)
+}
+
+/// Counts the call, and replies three numbers: the calls that the canister has answered, those that this module
+/// has, and the argument of the call before this one, or 0 for the module's first.
+#[unsafe(export_name = "canister_update_visit")]
+pub extern "C" fn visit() {
+    let seen = SEEN.replace(0) + 1;
+    let _ = SEEN.replace(seen);
+    let last = LAST.replace(number());
+    let total = TOTAL.fetch_add(1, Ordering::SeqCst) + 1;
+    let pad: &[AtomicU64; 8] = &PAD;
+    pad[0].fetch_add(1, Ordering::SeqCst);
+    let mut reply = [0u8; 24];
+    reply[..8].copy_from_slice(&ic0::le_bytes(total));
+    reply[8..16].copy_from_slice(&ic0::le_bytes(seen));
+    reply[16..].copy_from_slice(&ic0::le_bytes(last));
+    ic0::reply(&reply);
+}
+
+#[unsafe(export_name = "canister_query_version")]
+pub extern "C" fn version() {
+    ic0::reply(b"two");
+}

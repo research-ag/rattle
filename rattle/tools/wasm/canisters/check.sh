@@ -36,15 +36,17 @@ canisters=(hello echo counter library chain buffer journal buffer_heap journal_h
 # The modules written by hand, as text: `handmade`, two that keep their memory across an upgrade, and one that
 # reads and changes the memory that a kept module of the tool left.
 handwritten=(handmade kept kept_b kept_peek)
-# The kept modules (steps 2 to 5 of the upgrades), each with its crate, its built module without the suffix, and
-# the words of its command: three of the canisters above, and the versions of `keeper`, of `rooms`, of `locals` and
-# of `shapes`, each one crate in a folder for each version. keeper_drops is a second module of version two of `keeper`, as
-# keeper_eight_drops is of version eight, and rooms_half and rooms_strict are two more of version three of `rooms`:
-# they differ in the names that they drop.
+# The kept modules (steps 2 to 6 of the upgrades), each with its crate, its built module without the suffix, and
+# the words of its command: three of the canisters above, and the versions of `keeper`, of `rooms`, of `locals`, of
+# `shapes`, of `visits` and of `till`, each one crate in a folder for each version. keeper_drops is a second module
+# of version two of `keeper`, as keeper_eight_drops is of version eight, and rooms_half and rooms_strict are two
+# more of version three of `rooms`: they differ in the names that they drop. counter_keep is `counter` once more,
+# with its static kept by the command's word.
 kept=(counter_kept hello_kept journal_heap_kept keeper_one keeper_two keeper_three keeper_four keeper_five keeper_six
   keeper_seven keeper_eight keeper_idle keeper_drops keeper_eight_drops rooms_one rooms_two rooms_three rooms_half
   rooms_strict locals_one locals_two shapes_one shapes_two shapes_three shapes_four shapes_five shapes_six
-  shapes_seven shapes_eight shapes_nine shapes_ten)
+  shapes_seven shapes_eight shapes_nine shapes_ten counter_keep visits_one visits_two till_one till_two till_three
+  till_four till_five till_six)
 kept_folder() {
   case $1 in
     keeper_drops) echo keeper/two ;;
@@ -54,6 +56,8 @@ kept_folder() {
     rooms_*) echo "rooms/${1#rooms_}" ;;
     locals_*) echo "locals/${1#locals_}" ;;
     shapes_*) echo "shapes/${1#shapes_}" ;;
+    visits_*) echo "visits/${1#visits_}" ;;
+    till_*) echo "till/${1#till_}" ;;
   esac
 }
 kept_crate() {
@@ -62,6 +66,9 @@ kept_crate() {
     rooms_*) echo "//$here/$(kept_folder "$1"):rooms" ;;
     locals_*) echo "//$here/$(kept_folder "$1"):locals" ;;
     shapes_*) echo "//$here/$(kept_folder "$1"):shapes" ;;
+    visits_*) echo "//$here/$(kept_folder "$1"):visits" ;;
+    till_*) echo "//$here/$(kept_folder "$1"):till" ;;
+    counter_keep) echo "//$here:counter" ;;
     *) echo "//$here:${1%_kept}" ;;
   esac
 }
@@ -72,6 +79,8 @@ kept_built() {
     rooms_*) echo "$(kept_folder "$1")/rooms" ;;
     locals_*) echo "$(kept_folder "$1")/locals" ;;
     shapes_*) echo "$(kept_folder "$1")/shapes" ;;
+    visits_*) echo "$(kept_folder "$1")/visits" ;;
+    till_*) echo "$(kept_folder "$1")/till" ;;
     *) echo "$1" ;;
   esac
 }
@@ -83,12 +92,18 @@ kept_words() {
     rooms_two) echo "--kept --drop rooms::C_BIG --drop rooms::A_BIG --drop rooms::C_BIG" ;;
     rooms_three) echo "--kept --drop rooms::A_BIG --drop rooms::C_BIG" ;;
     rooms_half) echo "--kept --drop rooms::A_BIG" ;;
+    counter_keep) echo "--kept --keep counter::COUNT" ;;
+    till_one | till_three) echo "--kept --keep till::STATE::SLOT" ;;
+    till_two) echo "--kept --keep till::STATE::SLOT --keep till::UPGRADES::SLOT" ;;
+    till_four) echo "--kept --drop till::UPGRADES::SLOT --keep till::MOVES::SLOT --keep till::STATE::SLOT" ;;
+    till_six) echo "--kept --keep till::STATE" ;;
     *) echo "--kept" ;;
   esac
 }
 export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$HOME/.cache/rattle-wasm-runner}
 bazel build //tools/wasm:mir_to_wasm //tools/wasm/canisters:all //tools/wasm/canisters/keeper/... \
-  //tools/wasm/canisters/rooms/... //tools/wasm/canisters/locals/... //tools/wasm/canisters/shapes/... || exit 1
+  //tools/wasm/canisters/rooms/... //tools/wasm/canisters/locals/... //tools/wasm/canisters/shapes/... \
+  //tools/wasm/canisters/visits/... //tools/wasm/canisters/till/... || exit 1
 cargo build --quiet --release --manifest-path "$here/runner/Cargo.toml" || exit 1
 # The runner's own unit tests, in the profile just built, so that its dependencies are built once.
 cargo test --quiet --release --manifest-path "$here/runner/Cargo.toml" > /dev/null || exit 1
@@ -238,7 +253,9 @@ fi
 # `canister-plain --kept` the plain path's.
 # The module has the parts that the system and the tool's own start function go by: the custom section, which is
 # empty and comes last, a start function, one passive data segment with its count, and a memory of 64 pages. wasm-opt
-# keeps them.
+# keeps them, but for the segment, which it may cut into several: where the module area ends with the zeros of
+# thread locals, as in `till`, it fills those and leaves them out. Each segment is passive then too, so the system
+# still writes nothing into the memory.
 for name in "${kept[@]}"; do
   mir=$(kept_mir_of "$(kept_crate "$name")")
   words=$(kept_words "$name")
@@ -258,8 +275,10 @@ for name in "${kept[@]}"; do
   for build in default release plain plain-opt; do
     text=$(wasm-tools print "$scratch/$build/$name.wasm" 2> /dev/null)
     sections=$(wasm-tools objdump "$scratch/$build/$name.wasm" 2> /dev/null)
+    segments=$(grep -cE '^ *\(data ' <<< "$text")
     if grep -qE '^ *\(memory \(;0;\) i64 64\)$' <<< "$text" && grep -qE '^ *\(start [0-9]+\)$' <<< "$text" \
-      && [ "$(grep -cE '^ *\(data ' <<< "$text")" = 1 ] && grep -qE '^ *\(data \(;0;\) "' <<< "$text" \
+      && { [ "$segments" = 1 ] || { [ "$segments" -ge 1 ] && [ "$build" != default ] && [ "$build" != plain ]; }; } \
+      && [ "$(grep -cE '^ *\(data \(;[0-9]+;\) "' <<< "$text")" = "$segments" ] \
       && grep -qE '^ *data count .* 1 count$' <<< "$sections" \
       && tail -n 1 <<< "$sections" \
       | grep -qE '^ *custom "icp:private enhanced-orthogonal-persistence" .* 0 bytes \| 1 count$'; then
@@ -538,6 +557,102 @@ else
   echo "FAILED dump (shapes_one, the plain path's types): $(grep '^kept: type of ' <<< "$plain" | tr '\n' '|')"
   failed=1
 fi
+# Step 6 (`NOTES-upgrades-step-6.md`). No module keeps the library's list of the thread locals that were used,
+# `os::thread_local::REGISTERED`: its nodes are in the thread locals, and one that is not kept is new after an
+# upgrade. A module that names the list has it in the module area, as zeros: the versions of `visits` and of
+# `till` do.
+kept_list=""
+for name in "${kept[@]}"; do
+  if grep -q '^kept: thread local os::thread_local::REGISTERED' "$scratch/kept-$name"; then
+    kept_list="$kept_list $name"
+  fi
+done
+unlisted=""
+for name in visits_one visits_two till_one till_two till_three till_four till_five till_six; do
+  if ! grep -qE '^thread local os::thread_local::REGISTERED at [0-9]+, 8 bytes: 00( 00){7}$' "$scratch/dump-$name"; then
+    unlisted="$unlisted $name"
+  fi
+done
+if [ -z "$kept_list" ] && [ -z "$unlisted" ]; then
+  echo "ok dump (the list of thread locals is kept by no module)"
+else
+  echo "FAILED dump (the list of thread locals is kept by no module): kept by:$kept_list; not in the module area of:$unlisted"
+  failed=1
+fi
+# What the command's word keeps: `--keep NAME` keeps a static or a thread local of the canister whose source has
+# no mark, and the dump says so in its line. `counter_keep` is `counter` with `--keep counter::COUNT`, and
+# `counter_kept`, without the word, keeps nothing. `till` has its state in a thread local of
+# `access::thread_local!`, `till::STATE::SLOT`, which versions one to four keep by the word; version five has no
+# word, and has it in the module area. `TALLY` is kept by the mark, and `CALLS`, a thread local without a word, is
+# in the module area in every version. Two keeps `UPGRADES` too; four drops that name and keeps `MOVES`. Six has
+# the state in a plain static with a cell, `till::STATE`, which the word keeps as it keeps a thread local.
+word=", by the command's word"
+if grep -qE "^kept: static counter::COUNT, 8 bytes, aligned to 8, slot 0 at 1114112$word: 00( 00){7}\$" "$scratch/items-counter_keep" \
+  && [ "$(grep -c '' "$scratch/items-counter_keep")" = 1 ] \
+  && [ "$(grep -c "$word" "$scratch"/items-till_one)" = 1 ] && [ "$(grep -c "$word" "$scratch"/items-till_two)" = 2 ] \
+  && [ "$(grep -c "$word" "$scratch"/items-till_three)" = 1 ] && [ "$(grep -c "$word" "$scratch"/items-till_four)" = 2 ] \
+  && [ "$(grep -c "$word" "$scratch"/items-till_five)" = 0 ] && [ "$(grep -c "$word" "$scratch"/items-till_six)" = 1 ] \
+  && grep -qE "^kept: static till::STATE, 16 bytes, aligned to 8, slot [0-9]+ at [0-9]+$word: 00( 00){15}\$" "$scratch/items-till_six" \
+  && ! grep -q 'till::STATE::SLOT' "$scratch/dump-till_six" \
+  && (for name in till_one till_two till_three till_four; do
+    grep -qE "^kept: thread local till::STATE::SLOT, 72 bytes, aligned to 8, slot [0-9]+ at [0-9]+$word\$" "$scratch/items-$name" \
+      || exit 1
+  done) \
+  && ! grep -q 'till::STATE::SLOT' "$scratch/items-till_five" \
+  && grep -qE '^thread local till::STATE::SLOT at [0-9]+, 72 bytes: 00( 00){71}$' "$scratch/dump-till_five" \
+  && grep -qE "^kept: thread local till::UPGRADES::SLOT, 72 bytes, aligned to 8, slot [0-9]+ at [0-9]+$word\$" "$scratch/items-till_two" \
+  && grep -qE "^kept: thread local till::MOVES::SLOT, 72 bytes, aligned to 8, slot [0-9]+ at [0-9]+$word\$" "$scratch/items-till_four" \
+  && [ "$(grep '^kept: drops ' "$scratch/kept-till_four")" = "kept: drops till::UPGRADES::SLOT" ] \
+  && ! grep -q 'till::UPGRADES::SLOT' "$scratch/items-till_four" \
+  && (for name in till_one till_two till_three till_four till_five till_six; do
+    grep -qE '^kept: static till::TALLY, 64 bytes, aligned to 8, slot [0-9]+ at [0-9]+: 00( 00){63}$' "$scratch/items-$name" \
+      && grep -qE '^thread local till::CALLS::SLOT at [0-9]+, 72 bytes: 00( 00){71}$' "$scratch/dump-$name" \
+      && ! grep -q 'till::CALLS::SLOT' "$scratch/items-$name" || exit 1
+  done); then
+  echo "ok dump (what the command's word keeps)"
+else
+  echo "FAILED dump (what the command's word keeps): $(grep -h -e 'counter::COUNT' -e 'till::' "$scratch"/items-counter_keep "$scratch"/items-till_* | cut -c 1-100 | tr '\n' '|')"
+  failed=1
+fi
+# The type of a kept thread local of `access::thread_local!` is the library's `ThreadLocal` of the value's type,
+# and its lines have the value's types: the state's struct, its `Vec`, its two maps, each with the block that has
+# the map's pointer, and the boxed slice that is one map's key, with the `Slots` that have its pointer. Versions
+# one, two and four have the state with one fingerprint. Three, whose amounts are `u32`, has another: the block of
+# its map of amounts names `U32`. `TALLY` has one fingerprint in all six. Six, whose state is a static in a cell,
+# has the state's struct in the lines of `till::STATE`, under another fingerprint than the thread local's. The
+# plain path has the lines of the default path.
+till_types() {
+  awk '/^kept: type of / { on = index($4, "till::") == 1 } /^kept: (static|thread local) / { on = 0 }
+    on && /^kept: (type of |  t[0-9]+ = )/'
+}
+plain=$("$tool" dump-canister-plain $(kept_words till_one) $(kept_mir_of "$(kept_crate till_one)") 2> /dev/null | till_types)
+if [ -n "$(print_of till_one till::STATE::SLOT)" ] \
+  && [ "$(print_of till_one till::STATE::SLOT)" = "$(print_of till_two till::STATE::SLOT)" ] \
+  && [ "$(print_of till_one till::STATE::SLOT)" = "$(print_of till_four till::STATE::SLOT)" ] \
+  && [ -n "$(print_of till_three till::STATE::SLOT)" ] \
+  && [ "$(print_of till_one till::STATE::SLOT)" != "$(print_of till_three till::STATE::SLOT)" ] \
+  && [ -z "$(print_of till_five till::STATE::SLOT)" ] \
+  && [ -n "$(print_of till_one till::TALLY)" ] \
+  && (for name in till_two till_three till_four till_five till_six; do
+    [ "$(print_of till_one till::TALLY)" = "$(print_of "$name" till::TALLY)" ] || exit 1
+  done) \
+  && [ "$(type_of till_one till::STATE::SLOT | sed -n 1p)" = 't0 = os::thread_local::ThreadLocal<t1>, 72 bytes, aligned to 8: (t28 at 0)' ] \
+  && [ "$(type_of till_one till::STATE::SLOT | sed -n 4p)" = 't3 = till::Till, 144 bytes, aligned to 8: (t4 at 0, t7 at 24, t17 at 80, U64 at 136)' ] \
+  && [ "$(type_of till_one till::STATE::SLOT | sed -n 14p)" = 't13 = std::collections::btree_map::block::Block<t8, U64>, 8 bytes, aligned to 8: (NonNull at 0)' ] \
+  && [ "$(type_of till_three till::STATE::SLOT | sed -n 14p)" = 't13 = std::collections::btree_map::block::Block<t8, U32>, 8 bytes, aligned to 8: (NonNull at 0)' ] \
+  && [ "$(type_of till_one till::STATE::SLOT | sed -n 19,20p)" = 't18 = alloc::boxed::slice::BoxSlice<U8>, 16 bytes, aligned to 8: (t19 at 0)
+t19 = alloc::vec::block::Slots<U8>, 16 bytes, aligned to 8: (NonNull at 0, U64 at 8)' ] \
+  && [ "$(type_of till_one till::STATE::SLOT | sed -n 31p)" = 't30 = os::thread_local::Node, 32 bytes, aligned to 8: (RawPointer at 0, RawPointer at 8, RawPointer at 16, U64 at 24)' ] \
+  && [ "$(type_of till_one till::STATE::SLOT | grep -c '')" = 34 ] \
+  && [ -n "$(print_of till_six till::STATE)" ] && [ "$(print_of till_six till::STATE)" != "$(print_of till_one till::STATE::SLOT)" ] \
+  && [ "$(type_of till_six till::STATE | sed -n 1p)" = 't0 = ic0::State<t1>, 16 bytes, aligned to 8: (t28 at 0)' ] \
+  && [ "$(type_of till_six till::STATE | sed -n 4p)" = 't3 = till::Till, 144 bytes, aligned to 8: (t4 at 0, t7 at 24, t17 at 80, U64 at 136)' ] \
+  && [ "$(grep -c '^kept: type of ' <<< "$plain")" = 2 ] && [ "$plain" = "$(till_types < "$scratch/kept-till_one")" ]; then
+  echo "ok dump (till, the type of a kept thread local and its versions)"
+else
+  echo "FAILED dump (till, the type of a kept thread local and its versions): $(grep -h '^kept: type of till::' "$scratch"/kept-till_* | sed 's/kept: type of till:://; s/, fingerprint / /' | tr '\n' '|')"
+  failed=1
+fi
 dump=$("$tool" dump-canister --kept $(kept_mir_of "$(kept_crate keeper_one)") 2> /dev/null)
 guard='export canister_post_upgrade = fn [0-9]+, the guard of a kept module'
 if grep -qE "^  $guard, which calls fn 1 keeper::post_upgrade\$" <<< "$dump" \
@@ -590,6 +705,27 @@ elif grep -qx 'error: --drop third.wasm: not the name of a static, which is as t
   echo "ok words (--drop without a name)"
 else
   echo "FAILED words (--drop without a name): $(head -n 1 "$scratch/errors")"
+  failed=1
+fi
+# The same for `--keep`, and `--keep` without `--kept` before it is taken for a file as `--drop` is.
+if (cd "$scratch" && "$OLDPWD/$tool" canister --kept --keep third.wasm $(for path in $mir; do basename "$path"; done)) \
+  > /dev/null 2> "$scratch/errors"; then
+  echo "FAILED words (--keep without a name): the tool took it"
+  failed=1
+elif grep -qx 'error: --keep third.wasm: not the name of a static, which is as the dump prints it' "$scratch/errors" \
+  && [ ! -e "$scratch/third.wasm" ] && [ "$(cat "$scratch"/*.rtm | sha256sum)" = "$before" ]; then
+  echo "ok words (--keep without a name)"
+else
+  echo "FAILED words (--keep without a name): $(head -n 1 "$scratch/errors")"
+  failed=1
+fi
+if "$tool" canister --keep counter::COUNT "$scratch/first.wasm" $mir > /dev/null 2> "$scratch/errors"; then
+  echo "FAILED words (--keep without --kept): the tool took it"
+  failed=1
+elif grep -q "^error: can't read counter::COUNT" "$scratch/errors"; then
+  echo "ok words (--keep without --kept)"
+else
+  echo "FAILED words (--keep without --kept): $(head -n 1 "$scratch/errors")"
   failed=1
 fi
 rm -f "$scratch"/*.rtm

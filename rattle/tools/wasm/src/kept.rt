@@ -77,6 +77,19 @@ const LIBRARY_CRATES: [&str; 10] =
 /// the type by this name, as it knows a system function by the name `ic0_...` of its import.
 pub const MARK: &str = "persist::Kept";
 
+/// The type of a thread local that `access::thread_local!` declares, `ThreadLocal<T>` with the value's type `T`
+/// (`library/os/src/thread_local.rt`). A kept module keeps one of the canister's that its command names
+/// (`NOTES-upgrades-step-6.md`).
+pub const LOCAL: &str = "os::thread_local::ThreadLocal";
+
+/// The one thread local of the library that a kept module does not keep: the list of the thread locals whose
+/// destructors a thread runs when it ends. Each `ThreadLocal` has a node of the list in its own bytes, and joins
+/// the list at its first use. A canister's thread does not end, so nothing reads the list but the next one that
+/// joins it, and that one walks it. Kept, the list would lead through the thread locals that the module before
+/// had and this one does not keep, or has dropped: through bytes that are no node any more. So it starts empty in
+/// every module, as it does in a new thread.
+const LIST: &str = "os::thread_local::REGISTERED";
+
 /// The texts that the two functions trap with. The kept runtime has its own.
 const FORMAT: &str = "kept: the memory's record has another format than this module's";
 const NONE: &str = "kept: the memory has no record and is not new";
@@ -96,22 +109,57 @@ pub fn of_library(name: &str) -> bool {
         .any(|it| name.strip_prefix(*it).is_some_and(|rest| rest.starts_with("::")))
 }
 
-/// The names that a module drops, in the order of their bytes and each once, or the error for one that can't be
-/// dropped. A static's name has its crate's before `::`, so a word without `::` is none: a file's name that
-/// follows `--drop` by mistake is refused, and not taken for a name while the next word is taken for the output.
-pub fn drops(names: &[String]) -> Result<Vec<String>, String> {
+/// Whether a thread local of this name is the library's `LIST`, which no module keeps.
+pub fn is_list(name: &str) -> bool {
+    name == LIST
+}
+
+/// The names that the command of a kept module gives: those of the statics that the module drops, each after
+/// `--drop`, and those of the canister's statics and thread locals that it keeps without the mark, each after
+/// `--keep` (`NOTES-upgrades-step-6.md`). A crate that can't name the mark's crate has its state kept so: a
+/// proved crate can't, since `persist` is not proved.
+#[derive(Clone, Debug)]
+pub struct Words {
+    pub drops: Vec<String>,
+    pub keeps: Vec<String>,
+}
+
+/// The names of one of the two words, in the order of their bytes and each once, or the error for one that is no
+/// name. A static's name has its crate's before `::`, so a word without `::` is none: a file's name that follows
+/// the word by mistake is refused, and not taken for a name while the next word is taken for the output.
+fn names(word: &str, names: &[String]) -> Result<Vec<String>, String> {
     let mut sorted = names.to_vec();
     sorted.sort_by(|a, b| a.as_bytes().cmp(b.as_bytes()));
     sorted.dedup();
     for name in &sorted {
         if !name.contains("::") {
-            return Err(format!("error: --drop {name}: not the name of a static, which is as the dump prints it"));
+            return Err(format!("error: {word} {name}: not the name of a static, which is as the dump prints it"));
         }
+    }
+    Ok(sorted)
+}
+
+/// The command's names, each list in the order of its bytes and each name once, or the error for a name that the
+/// command can't give. The library's statics are kept or not by the tool's rule, so neither word takes one.
+pub fn words(given: &Words) -> Result<Words, String> {
+    let drops = names("--drop", &given.drops)?;
+    let keeps = names("--keep", &given.keeps)?;
+    for name in &drops {
         if of_library(name) {
             return Err(format!("error: --drop {name}: a static of the library stays, and can't be dropped"));
         }
     }
-    Ok(sorted)
+    for name in &keeps {
+        if of_library(name) {
+            return Err(format!(
+                "error: --keep {name}: a static of the library is kept or not by the tool's rule, and not by a word"
+            ));
+        }
+        if drops.contains(name) {
+            return Err(format!("error: --keep {name}: the command drops this name too"));
+        }
+    }
+    Ok(Words { drops, keeps })
 }
 
 /// The hash of the bytes that a static starts with: FNV-1a, 64 bits.
@@ -149,7 +197,7 @@ pub fn slot(number: usize) -> u64 {
 
 /// The Wasm function indices of a kept module's two functions, which follow its instances, of the entry point that
 /// the guard calls, if the canister has one, and of the kept runtime's four functions; and the names that the
-/// module drops.
+/// module drops, and those that it keeps by the command's word.
 #[derive(Clone, Debug)]
 pub struct Extra {
     pub guard: u32,
@@ -158,12 +206,13 @@ pub struct Extra {
     /// `begin`, `find`, `sweep` and `add`.
     pub runtime: [u32; 4],
     pub drops: Vec<String>,
+    pub keeps: Vec<String>,
 }
 
 /// Puts the guard in the place of `canister_post_upgrade` among the exports, or adds that export where the order of
 /// the names has it. `first` is the function index after the last instance, and `runtime` that of the kept
 /// runtime's first function.
-pub fn extra(exports: &mut Vec<Export>, first: u32, runtime: u32, drops: &[String]) -> Extra {
+pub fn extra(exports: &mut Vec<Export>, first: u32, runtime: u32, words: &Words) -> Extra {
     let (guard, start) = (first, first + 1);
     let mut hook = None;
     for it in exports.iter_mut() {
@@ -176,7 +225,8 @@ pub fn extra(exports: &mut Vec<Export>, first: u32, runtime: u32, drops: &[Strin
         let place = exports.iter().position(|it| it.name.as_bytes() > HOOK.as_bytes()).unwrap_or(exports.len());
         exports.insert(place, Export { name: String::from(HOOK), function: guard });
     }
-    Extra { guard, start, hook, runtime: [runtime, runtime + 1, runtime + 2, runtime + 3], drops: drops.to_vec() }
+    let runtime = [runtime, runtime + 1, runtime + 2, runtime + 3];
+    Extra { guard, start, hook, runtime, drops: words.drops.clone(), keeps: words.keeps.clone() }
 }
 
 /// What a kept module has beyond its instances.
