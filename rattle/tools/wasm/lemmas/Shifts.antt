@@ -1,0 +1,286 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The shifts. The amount of a shift or a rotation may have another type than the shifted value: the lowering takes
+-- it to the value's WebAssembly type and, for a narrow value, to the value's width. `Shl` cuts its result to the
+-- type; `Shr` shifts the canonical value, with the sign for a signed type.
+
+from Prim.Native.Nat use bit_and, ℕ, ◌%◌, ◌*◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, false, ltb, pos, true, ℤ, ◌∷◌
+from RattleIntegers.Integer use floor_div, modulo, negsuc, ◌*ℤ◌
+from RattleIntegers.Proofs.Modulo use modulo-lt
+from Rattle.mir.specs.Meaning use int_ty_of, mode_of
+from Rattle.mir.types use operator-BinaryOp as BinaryOp, operator-Mode as Mode, ty-IntTy as IntTy
+from Rattle.mir_to_wasm_proved.specs.Computes use Agrees, Leaves, Pushes, sized, stand, stands, typed, word
+from Rattle.mir_to_wasm_proved.specs.Lemmas.Arithmetic use
+    Congruent, Twice, applied-leaves, mul-congruent, narrowed-leaves, picked-runs, within_word, wrapping-value
+from Rattle.mir_to_wasm_proved.specs.Lemmas.Division use signed-exact, unsigned-bits, unsigned-nonnegative
+from Rattle.mir_to_wasm_proved.specs.Lemmas.Normal use normal, wrap-fits
+from Rattle.mir_to_wasm_proved.specs.Lemmas.Runs use runs-nil, runs-piece
+from Rattle.mir_to_wasm_proved.specs.Lemmas.Words use modulo-mod, to_bits-wrap-narrow
+from Rattle.mir_to_wasm_proved.specs.Lowered use
+    Lit, Sub, amount_cast, amount_code, amount_mask, applied, applied_narrowed, int_shift, long, pick, pick_signed
+from Rattle.mir_to_wasm_proved.specs.Machine use Locals, State, Val, amount, push, run, shl, shr_s, shr_u, w32, w64
+from Rattle.mir_to_wasm_proved.specs.Opcodes use
+    i32_shl, i32_shr_s, i32_shr_u, i32_wrap_i64, i64_extend_i32_u, i64_shl, i64_shr_s, i64_shr_u
+from Rattle.mir_to_wasm_proved.types use types-Class as Class
+from Rattle.wasm_encoder.specs.Instructions use Instruction
+from RattleLanguage.Operators use bitwise, int_binary, wrap
+from RattleLanguage.Proofs.Value use to_bits-lt
+use RattleLanguage.Syntax
+from RattleLanguage.Syntax use i32, i64
+from RattleLanguage.Value use fits, from_bits, int, is_signed, to_bits, width
+from RattleSep.Proofs.Operators use fits-floor_div, fits-wrap, to_bits-wrap
+from native.Bits use bit_and-two-pow-sub-one, two-pow-pos
+from native.Nat use div-le_self, mod-eq_of_lt
+from std.Bool use false≢true, true≢false
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- The instructions
+
+pub shls : Twice i32_shl i64_shl shl
+shls = (λ a b st. refl, λ a b st. refl)
+
+pub shrs_s : Twice i32_shr_s i64_shr_s shr_s
+shrs_s = (λ a b st. refl, λ a b st. refl)
+
+pub shrs_u : Twice i32_shr_u i64_shr_u shr_u
+shrs_u = (λ a b st. refl, λ a b st. refl)
+
+-- An instruction that there is for signed and for unsigned numbers, at both widths.
+pub signed-runs : (wide signed : Bool) (narrow_s narrow_u long_s long_u : Instruction)
+    (f_s f_u : Syntax.IntTy → ℤ → ℤ → ℤ) (a b : ℤ)
+    → Twice narrow_s long_s f_s
+    → Twice narrow_u long_u f_u
+    → (st : State)
+    → run [ cond wide (cond signed long_s long_u) (cond signed narrow_s narrow_u) ]
+        (push (typed wide b) (push (typed wide a) st))
+      ≡ Some (push (typed wide (cond signed (f_s (word wide) a b) (f_u (word wide) a b))) st)
+signed-runs true true narrow_s narrow_u long_s long_u f_s f_u a b twice_s twice_u = twice_s.1 a b
+signed-runs true false narrow_s narrow_u long_s long_u f_s f_u a b twice_s twice_u = twice_u.1 a b
+signed-runs false true narrow_s narrow_u long_s long_u f_s f_u a b twice_s twice_u = twice_s.0 a b
+signed-runs false false narrow_s narrow_u long_s long_u f_s f_u a b twice_s twice_u = twice_u.0 a b
+
+-- ---- The amount
+
+-- The number that the cast of an amount leaves: `wide` is the width of the shifted value's WebAssembly type, and
+-- `found` that of the amount's.
+abbrev pub cast : Bool → Bool → ℤ → ℤ
+cast true true v = v
+cast true false v = pos (to_bits i32 v)
+cast false true v = wrap i32 v
+cast false false v = v
+
+pub cast-runs : (wide found : Bool) (v : ℤ) (st : State)
+    → run (cond wide (cond found [] [ i64_extend_i32_u ]) (cond found [ i32_wrap_i64 ] [])) (push (typed found v) st)
+      ≡ Some (push (typed wide (cast wide found v)) st)
+cast-runs true true v st = refl
+cast-runs true false v st = refl
+cast-runs false true v st = refl
+cast-runs false false v st = refl
+
+-- The number that the mask of an amount leaves. Only a narrow value has a mask.
+abbrev pub masked : IntTy → ℤ → ℤ
+masked IntTy.U8 v = bitwise bit_and i32 v (pos 7)
+masked IntTy.U16 v = bitwise bit_and i32 v (pos 15)
+masked IntTy.U32 v = v
+masked IntTy.U64 v = v
+masked IntTy.U128 v = v
+masked IntTy.I8 v = bitwise bit_and i32 v (pos 7)
+masked IntTy.I16 v = bitwise bit_and i32 v (pos 15)
+masked IntTy.I32 v = v
+masked IntTy.I64 v = v
+masked IntTy.I128 v = v
+
+pub mask-runs : (it : IntTy) (v : ℤ) (st : State)
+    → run (amount_mask (Class.Int it)) (push (typed (long it) v) st)
+      ≡ Some (push (typed (long it) (masked it v)) st)
+mask-runs IntTy.U8 v st = refl
+mask-runs IntTy.U16 v st = refl
+mask-runs IntTy.U32 v st = refl
+mask-runs IntTy.U64 v st = refl
+mask-runs IntTy.U128 v st = refl
+mask-runs IntTy.I8 v st = refl
+mask-runs IntTy.I16 v st = refl
+mask-runs IntTy.I32 v st = refl
+mask-runs IntTy.I64 v st = refl
+mask-runs IntTy.I128 v st = refl
+
+-- The number that `amount_code` leaves for the amount `b` of the type `found`, where the shifted value has the
+-- type `it`.
+abbrev pub amount_number : IntTy → IntTy → ℤ → ℤ
+amount_number it found b = masked it (cast (long it) (long found) (wrap (word (long found)) b))
+
+-- The code of an amount pushes that number, at the WebAssembly type of the shifted value.
+pub amount-pushes : (Keep : Locals → Type 0) (it found : IntTy) (y : List Instruction) (b : ℤ)
+    → Pushes Keep y (stands found b)
+    → Pushes Keep (amount_code (Class.Int it) (Class.Int found) y) (typed (long it) (amount_number it found b))
+amount-pushes Keep it found y b pushes st keep =
+    let v = wrap (word (long found)) b in
+    let c = cast (long it) (long found) v in
+    runs-piece (Sub y) _ st (push (stands found b) st) _ (pushes st keep)
+      (runs-piece (Lit (amount_cast (Class.Int it) (Class.Int found))) _ (push (stands found b) st)
+        (push (typed (long it) c) st) _ (cast-runs (long it) (long found) v st)
+        (runs-piece (Lit (amount_mask (Class.Int it))) [] (push (typed (long it) c) st)
+          (push (typed (long it) (masked it c)) st) _ (mask-runs it c st)
+          (runs-nil (push (typed (long it) (masked it c)) st))))
+
+-- The low 32 bits of the cast are those of the amount.
+cast-bits : (wide found : Bool) (b : ℤ) → to_bits i32 (cast wide found (wrap (word found) b)) ≡ to_bits i32 b
+cast-bits true true b = to_bits-wrap-narrow i32 i64 omega b
+cast-bits true false b = mod-eq_of_lt (to_bits-lt i32 (wrap i32 b)) ∙ to_bits-wrap i32 b
+cast-bits false true b = to_bits-wrap i32 (wrap i64 b) ∙ to_bits-wrap-narrow i32 i64 omega b
+cast-bits false false b = to_bits-wrap i32 b
+
+-- So the cast has the amount's remainder by a divisor of 2 ^ 32.
+cast-modulo : (wide found : Bool) (b : ℤ) (d k : ℕ)
+    → 0 < d
+    → 0 < k
+    → d * k ≡ 2 ^ 32
+    → modulo (cast wide found (wrap (word found) b)) d ≡ modulo b d
+cast-modulo wide found b d k d_positive k_positive whole =
+    let n = cast wide found (wrap (word found) b) in
+    sym (modulo-mod d k d_positive k_positive n) ∙ ap (λ m. modulo n m % d) whole
+      ∙ ap (λ m. m % d) (cast-bits wide found b) ∙ ap (λ m. modulo b m % d) (sym whole)
+      ∙ modulo-mod d k d_positive k_positive b
+
+-- A number below 32 is what the machine takes as the amount of an `i32`.
+small-amount : (m : ℕ) → m < 32 → modulo (from_bits i32 m) 32 ≡ m
+small-amount m small = grind_qf
+
+-- An amount that was masked to 3 or to 4 bits.
+low3 : (v : ℤ) → modulo (bitwise bit_and i32 v (pos 7)) 32 ≡ modulo v 8
+low3 v =
+    ap (λ m. modulo (from_bits i32 m) 32) (bit_and-two-pow-sub-one 3 (to_bits i32 v))
+      ∙ small-amount (to_bits i32 v % 8) (omega (to_bits-lt i32 v)) ∙ modulo-mod 8 (2 ^ 29) omega omega v
+
+low4 : (v : ℤ) → modulo (bitwise bit_and i32 v (pos 15)) 32 ≡ modulo v 16
+low4 v =
+    ap (λ m. modulo (from_bits i32 m) 32) (bit_and-two-pow-sub-one 4 (to_bits i32 v))
+      ∙ small-amount (to_bits i32 v % 16) (omega (to_bits-lt i32 v)) ∙ modulo-mod 16 (2 ^ 28) omega omega v
+
+-- What the machine takes as the amount, from the number that the code leaves: the amount's remainder by the width
+-- of the shifted value's type. A narrow value has it from the mask, and a value of 32 or of 64 bits from the
+-- instruction.
+pub amount-reduced : (it found : IntTy) (b : ℤ)
+    → sized it ≡ true
+    → amount (word (long it)) (amount_number it found b) ≡ modulo b (width (int_ty_of it))
+amount-reduced IntTy.U8 found b _ =
+    low3 (cast false (long found) (wrap (word (long found)) b))
+      ∙ cast-modulo false (long found) b 8 (2 ^ 29) omega omega refl
+amount-reduced IntTy.U16 found b _ =
+    low4 (cast false (long found) (wrap (word (long found)) b))
+      ∙ cast-modulo false (long found) b 16 (2 ^ 28) omega omega refl
+amount-reduced IntTy.U32 found b _ = cast-modulo false (long found) b 32 (2 ^ 27) omega omega refl
+amount-reduced IntTy.U64 found b _ = cast-modulo true (long found) b 64 (2 ^ 26) omega omega refl
+amount-reduced IntTy.U128 found b large = absurd (false≢true large)
+amount-reduced IntTy.I8 found b _ =
+    low3 (cast false (long found) (wrap (word (long found)) b))
+      ∙ cast-modulo false (long found) b 8 (2 ^ 29) omega omega refl
+amount-reduced IntTy.I16 found b _ =
+    low4 (cast false (long found) (wrap (word (long found)) b))
+      ∙ cast-modulo false (long found) b 16 (2 ^ 28) omega omega refl
+amount-reduced IntTy.I32 found b _ = cast-modulo false (long found) b 32 (2 ^ 27) omega omega refl
+amount-reduced IntTy.I64 found b _ = cast-modulo true (long found) b 64 (2 ^ 26) omega omega refl
+amount-reduced IntTy.I128 found b large = absurd (false≢true large)
+
+-- ---- The rows
+
+-- The low bits of a number times a power of two are those of its low bits times it.
+shl-congruent : (k : ℕ) → Congruent (λ m n. m *ℤ pos (2 ^ k))
+shl-congruent k ty a a' b b' same_a same_b = mul-congruent ty a a' (pos (2 ^ k)) (pos (2 ^ k)) same_a refl
+
+-- A shift to the right of the canonical value of a signed number: the sign comes in, as in the language.
+shr-signed : (it : IntTy) (a amt : ℤ) (k : ℕ)
+    → sized it ≡ true
+    → is_signed (int_ty_of it) ≡ true
+    → fits (int_ty_of it) a ≡ true
+    → amount (word (long it)) amt ≡ k
+    → shr_s (word (long it)) (wrap (word (long it)) a) amt ≡ wrap (word (long it)) (floor_div a (2 ^ k))
+shr-signed it a amt k small signed fits_a reduced =
+    let big = word (long it) in
+    let exact = signed-exact it a small signed fits_a in
+    let in_word : fits big a ≡ true = subst (λ v. fits big v ≡ true) exact (fits-wrap big a) in
+    ap (λ v. floor_div v (2 ^ amount big amt)) exact ∙ ap (λ e. floor_div a (2 ^ e)) reduced
+      ∙ sym (wrap-fits big (floor_div a (2 ^ k)) (fits-floor_div big a (2 ^ k) in_word))
+
+-- Of an unsigned number: zeros come in, and the value has the number's bits.
+shr-unsigned : (it : IntTy) (a amt : ℤ) (k : ℕ)
+    → sized it ≡ true
+    → is_signed (int_ty_of it) ≡ false
+    → fits (int_ty_of it) a ≡ true
+    → amount (word (long it)) amt ≡ k
+    → shr_u (word (long it)) (wrap (word (long it)) a) amt ≡ wrap (word (long it)) (floor_div a (2 ^ k))
+shr-unsigned it (pos n) amt k small unsigned fits_a reduced =
+    let big = word (long it) in
+    let bits = unsigned-bits it n small unsigned fits_a in
+    let below : n / 2 ^ k < 2 ^ width big = omega (bits, to_bits-lt big (wrap big (pos n)), div-le_self n (2 ^ k)) in
+    ap (λ m. from_bits big (m / 2 ^ amount big amt)) bits ∙ ap (λ e. from_bits big (n / 2 ^ e)) reduced
+      ∙ ap (from_bits big) (sym (mod-eq_of_lt below))
+shr-unsigned it (negsuc n) amt k small unsigned fits_a reduced = unsigned-nonnegative it n unsigned fits_a _
+
+-- What the instruction of `Shr` leaves, by the type.
+pub shr-machine : (it : IntTy) (a amt : ℤ) (k : ℕ)
+    → sized it ≡ true
+    → fits (int_ty_of it) a ≡ true
+    → amount (word (long it)) amt ≡ k
+    → cond (is_signed (int_ty_of it)) (shr_s (word (long it)) (wrap (word (long it)) a) amt)
+        (shr_u (word (long it)) (wrap (word (long it)) a) amt)
+      ≡ wrap (word (long it)) (floor_div a (2 ^ k))
+shr-machine IntTy.U8 a amt k small fits_a reduced = shr-unsigned IntTy.U8 a amt k small refl fits_a reduced
+shr-machine IntTy.U16 a amt k small fits_a reduced = shr-unsigned IntTy.U16 a amt k small refl fits_a reduced
+shr-machine IntTy.U32 a amt k small fits_a reduced = shr-unsigned IntTy.U32 a amt k small refl fits_a reduced
+shr-machine IntTy.U64 a amt k small fits_a reduced = shr-unsigned IntTy.U64 a amt k small refl fits_a reduced
+shr-machine IntTy.U128 a amt k small fits_a reduced = absurd (false≢true small)
+shr-machine IntTy.I8 a amt k small fits_a reduced = shr-signed IntTy.I8 a amt k small refl fits_a reduced
+shr-machine IntTy.I16 a amt k small fits_a reduced = shr-signed IntTy.I16 a amt k small refl fits_a reduced
+shr-machine IntTy.I32 a amt k small fits_a reduced = shr-signed IntTy.I32 a amt k small refl fits_a reduced
+shr-machine IntTy.I64 a amt k small fits_a reduced = shr-signed IntTy.I64 a amt k small refl fits_a reduced
+shr-machine IntTy.I128 a amt k small fits_a reduced = absurd (false≢true small)
+
+mod _ (Keep : Locals → Type 0) (it found : IntTy) (x y : List Instruction) (a b : ℤ) (small : sized it ≡ true)
+    (fits_a : fits (int_ty_of it) a ≡ true) (pushes_a : Pushes Keep x (stands it a))
+    (pushes_b : Pushes Keep y (stands found b)) where
+  -- `Shl`: the number times two to the amount's remainder by the width, wrapped at the type.
+  pub shl-leaves :
+      Leaves Keep
+        (applied_narrowed it x (amount_code (Class.Int it) (Class.Int found) y) (pick (Class.Int it) i32_shl i64_shl))
+        (stands it (wrap (int_ty_of it) (a *ℤ pos (2 ^ modulo b (width (int_ty_of it))))))
+  shl-leaves =
+      let ty = int_ty_of it in
+      let big = word (long it) in
+      let k = modulo b (width ty) in
+      let amt = amount_number it found b in
+      let code =
+        applied_narrowed it x (amount_code (Class.Int it) (Class.Int found) y) (pick (Class.Int it) i32_shl i64_shl)
+      in
+      subst (λ v. Leaves Keep code (typed (long it) v))
+        (ap (λ e. normal it (wrap big (wrap big a *ℤ pos (2 ^ e)))) (amount-reduced it found b small)
+          ∙ wrapping-value it (λ m n. m *ℤ pos (2 ^ k)) a a (shl-congruent k) small)
+        (narrowed-leaves Keep it x (amount_code (Class.Int it) (Class.Int found) y)
+          (pick (Class.Int it) i32_shl i64_shl) (stands it a) (typed (long it) amt) (shl big (wrap big a) amt)
+          pushes_a (amount-pushes Keep it found y b pushes_b)
+          (picked-runs (long it) i32_shl i64_shl shl (wrap big a) amt shls))
+
+  -- `Shr`: the number divided by two to the amount's remainder by the width, rounded down.
+  pub shr-leaves :
+      Leaves Keep
+        (applied x (amount_code (Class.Int it) (Class.Int found) y)
+          (pick_signed (Class.Int it) i32_shr_s i32_shr_u i64_shr_s i64_shr_u))
+        (stands it (floor_div a (2 ^ modulo b (width (int_ty_of it)))))
+  shr-leaves =
+      let ty = int_ty_of it in
+      let big = word (long it) in
+      let amt = amount_number it found b in
+      let code =
+        applied x (amount_code (Class.Int it) (Class.Int found) y)
+          (pick_signed (Class.Int it) i32_shr_s i32_shr_u i64_shr_s i64_shr_u)
+      in
+      subst (λ v. Leaves Keep code (typed (long it) v))
+        (shr-machine it a amt (modulo b (width ty)) small fits_a (amount-reduced it found b small))
+        (applied-leaves Keep x (amount_code (Class.Int it) (Class.Int found) y)
+          (pick_signed (Class.Int it) i32_shr_s i32_shr_u i64_shr_s i64_shr_u) (stands it a) (typed (long it) amt)
+          (typed (long it) (cond (is_signed ty) (shr_s big (wrap big a) amt) (shr_u big (wrap big a) amt))) pushes_a
+          (amount-pushes Keep it found y b pushes_b)
+          (signed-runs (long it) (is_signed ty) i32_shr_s i32_shr_u i64_shr_s i64_shr_u shr_s shr_u (wrap big a) amt
+            shrs_s shrs_u))

@@ -1,0 +1,173 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The rotations. A value of 32 or of 64 bits is rotated by the instruction. A narrow value is repeated across the
+-- `i32` first, so that the instruction's rotation of 32 bits leaves the right bits at the bottom.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, false, pos, true, ℤ, ◌∷◌
+from RattleIntegers.Integer use modulo, neg_ℤ
+from RattleIntegers.Proofs.Modulo use modulo-neg
+from Rattle.mir.specs.Meaning use int_ty_of
+from Rattle.mir.types use ty-IntTy as IntTy
+from Rattle.mir_to_wasm_proved.specs.Computes use Leaves, Pushes, sized, stands, typed, word
+from Rattle.mir_to_wasm_proved.specs.Lemmas.Arithmetic use Twice, picked-leaves
+from Rattle.mir_to_wasm_proved.specs.Lemmas.Shifts use amount-pushes, amount-reduced, amount_number
+from Rattle.mir_to_wasm_proved.specs.Lemmas.Unary use whole
+from Rattle.mir_to_wasm_proved.specs.Lemmas.Words use to_bits-from_bits-narrow
+from Rattle.mir_to_wasm_proved.specs.Lowered use amount_code, applied, long, rotate_code
+from Rattle.mir_to_wasm_proved.specs.Machine use Locals, State, amount, push, rotl, rotr, run
+from Rattle.mir_to_wasm_proved.specs.Opcodes use i32_rotl, i32_rotr, i64_rotl, i64_rotr
+from Rattle.mir_to_wasm_proved.types use types-Class as Class
+from Rattle.wasm_encoder.specs.Instructions use Instruction
+from RattleLanguage.Bits use bit_at, rotated_right
+from RattleLanguage.Operators use wrap
+use RattleLanguage.Syntax
+from RattleLanguage.Syntax use i32, i64, u32, u64
+from RattleLanguage.Value use fits, from_bits, to_bits, width
+from RattleSep.Proofs.Operators use from_places-lt, to_bits-wrap
+from native.Nat use mod-eq_of_lt
+from std.Bool use false≢true
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- The instructions
+
+pub rotls : Twice i32_rotl i64_rotl rotl
+rotls = (λ a b st. refl, λ a b st. refl)
+
+pub rotrs : Twice i32_rotr i64_rotr rotr
+rotrs = (λ a b st. refl, λ a b st. refl)
+
+-- ---- The numbers
+
+-- Rotated bits are bits of the width.
+pub rotated-lt : (count bits by : ℕ) → rotated_right count bits by < 2 ^ count
+rotated-lt count bits by = from_places-lt count (λ place. bit_at bits ((place + by) % count))
+
+-- A rotation to the left is one to the right by the negated amount, and the remainders agree.
+negated : (count : ℕ) → 0 < count → (amt b : ℤ)
+    → modulo amt count ≡ modulo b count
+    → modulo (neg_ℤ amt) count ≡ modulo (neg_ℤ b) count
+negated count positive amt b same =
+    modulo-neg count positive amt ∙ ap (λ m. (count - m) % count) same ∙ sym (modulo-neg count positive b)
+
+-- The instruction on the value that stands for a number: the bits of the number, rotated.
+rotr-word : (big : Syntax.IntTy) (a amt : ℤ) (k : ℕ)
+    → amount big amt ≡ k
+    → rotr big (wrap big a) amt ≡ from_bits big (rotated_right (width big) (to_bits big a) k)
+rotr-word big a amt k reduced =
+    ap (λ m. from_bits big (rotated_right (width big) m (amount big amt))) (to_bits-wrap big a)
+      ∙ ap (λ e. from_bits big (rotated_right (width big) (to_bits big a) e)) reduced
+
+-- The number of a type with those bits is stood for by the number of the WebAssembly type with them.
+restand : (big ty : Syntax.IntTy) (bits : ℕ)
+    → width big ≤ width ty
+    → bits < 2 ^ width ty
+    → bits < 2 ^ width big
+    → wrap big (from_bits ty bits) ≡ from_bits big bits
+restand big ty bits narrower below_ty below =
+    ap (from_bits big) (to_bits-from_bits-narrow big ty narrower bits below_ty ∙ mod-eq_of_lt below)
+
+-- A value of 32 or of 64 bits: what the instruction leaves stands for the number with the rotated bits.
+pub rotr-machine : (it : IntTy) (a amt : ℤ) (k : ℕ)
+    → whole it ≡ true
+    → amount (word (long it)) amt ≡ k
+    → rotr (word (long it)) (wrap (word (long it)) a) amt
+      ≡ wrap (word (long it))
+          (from_bits (int_ty_of it) (rotated_right (width (int_ty_of it)) (to_bits (int_ty_of it) a) k))
+rotr-machine IntTy.U8 a amt k wrong _ = absurd (false≢true wrong)
+rotr-machine IntTy.U16 a amt k wrong _ = absurd (false≢true wrong)
+rotr-machine IntTy.U32 a amt k _ reduced =
+    rotr-word i32 a amt k reduced
+      ∙ sym
+          (restand i32 u32 (rotated_right 32 (to_bits i32 a) k) omega (rotated-lt 32 (to_bits i32 a) k)
+            (rotated-lt 32 (to_bits i32 a) k))
+rotr-machine IntTy.U64 a amt k _ reduced =
+    rotr-word i64 a amt k reduced
+      ∙ sym
+          (restand i64 u64 (rotated_right 64 (to_bits i64 a) k) omega (rotated-lt 64 (to_bits i64 a) k)
+            (rotated-lt 64 (to_bits i64 a) k))
+rotr-machine IntTy.U128 a amt k wrong _ = absurd (false≢true wrong)
+rotr-machine IntTy.I8 a amt k wrong _ = absurd (false≢true wrong)
+rotr-machine IntTy.I16 a amt k wrong _ = absurd (false≢true wrong)
+rotr-machine IntTy.I32 a amt k _ reduced =
+    rotr-word i32 a amt k reduced
+      ∙ sym
+          (restand i32 i32 (rotated_right 32 (to_bits i32 a) k) omega (rotated-lt 32 (to_bits i32 a) k)
+            (rotated-lt 32 (to_bits i32 a) k))
+rotr-machine IntTy.I64 a amt k _ reduced =
+    rotr-word i64 a amt k reduced
+      ∙ sym
+          (restand i64 i64 (rotated_right 64 (to_bits i64 a) k) omega (rotated-lt 64 (to_bits i64 a) k)
+            (rotated-lt 64 (to_bits i64 a) k))
+rotr-machine IntTy.I128 a amt k wrong _ = absurd (false≢true wrong)
+
+-- The amount of a rotation to the left, for such a value.
+pub whole-negated : (it : IntTy) (amt b : ℤ)
+    → whole it ≡ true
+    → amount (word (long it)) amt ≡ modulo b (width (int_ty_of it))
+    → amount (word (long it)) (neg_ℤ amt) ≡ modulo (neg_ℤ b) (width (int_ty_of it))
+whole-negated IntTy.U8 amt b wrong _ = absurd (false≢true wrong)
+whole-negated IntTy.U16 amt b wrong _ = absurd (false≢true wrong)
+whole-negated IntTy.U32 amt b _ same = negated 32 omega amt b same
+whole-negated IntTy.U64 amt b _ same = negated 64 omega amt b same
+whole-negated IntTy.U128 amt b wrong _ = absurd (false≢true wrong)
+whole-negated IntTy.I8 amt b wrong _ = absurd (false≢true wrong)
+whole-negated IntTy.I16 amt b wrong _ = absurd (false≢true wrong)
+whole-negated IntTy.I32 amt b _ same = negated 32 omega amt b same
+whole-negated IntTy.I64 amt b _ same = negated 64 omega amt b same
+whole-negated IntTy.I128 amt b wrong _ = absurd (false≢true wrong)
+
+-- What `rotate_code` has for such a value: the operands and the instruction.
+pub rotate_code-whole : (it : IntTy) (narrow long_one : Instruction) (x amount_of : List Instruction)
+    → whole it ≡ true
+    → rotate_code it narrow long_one x amount_of ≡ Some (applied x amount_of (cond (long it) long_one narrow))
+rotate_code-whole IntTy.U8 narrow long_one x amount_of wrong = absurd (false≢true wrong)
+rotate_code-whole IntTy.U16 narrow long_one x amount_of wrong = absurd (false≢true wrong)
+rotate_code-whole IntTy.U32 narrow long_one x amount_of _ = refl
+rotate_code-whole IntTy.U64 narrow long_one x amount_of _ = refl
+rotate_code-whole IntTy.U128 narrow long_one x amount_of wrong = absurd (false≢true wrong)
+rotate_code-whole IntTy.I8 narrow long_one x amount_of wrong = absurd (false≢true wrong)
+rotate_code-whole IntTy.I16 narrow long_one x amount_of wrong = absurd (false≢true wrong)
+rotate_code-whole IntTy.I32 narrow long_one x amount_of _ = refl
+rotate_code-whole IntTy.I64 narrow long_one x amount_of _ = refl
+rotate_code-whole IntTy.I128 narrow long_one x amount_of wrong = absurd (false≢true wrong)
+
+-- ---- The rows, for a value of 32 or of 64 bits
+
+mod _ (Keep : Locals → Type 0) (it found : IntTy) (x y : List Instruction) (a b : ℤ) (small : sized it ≡ true)
+    (is_whole : whole it ≡ true) (pushes_a : Pushes Keep x (stands it a))
+    (pushes_b : Pushes Keep y (stands found b)) where
+  -- `RotateRight`: the bits of the number, rotated by the amount's remainder by the width.
+  pub rotr-leaves :
+      Leaves Keep
+        (applied x (amount_code (Class.Int it) (Class.Int found) y) (cond (long it) i64_rotr i32_rotr))
+        (stands it
+          (from_bits (int_ty_of it)
+            (rotated_right (width (int_ty_of it)) (to_bits (int_ty_of it) a) (modulo b (width (int_ty_of it))))))
+  rotr-leaves =
+      let big = word (long it) in
+      let amt = amount_number it found b in
+      let code = applied x (amount_code (Class.Int it) (Class.Int found) y) (cond (long it) i64_rotr i32_rotr) in
+      subst (λ v. Leaves Keep code (typed (long it) v))
+        (rotr-machine it a amt (modulo b (width (int_ty_of it))) is_whole (amount-reduced it found b small))
+        (picked-leaves Keep (long it) x (amount_code (Class.Int it) (Class.Int found) y) i32_rotr i64_rotr rotr
+          (wrap big a) amt rotrs pushes_a (amount-pushes Keep it found y b pushes_b))
+
+  -- `RotateLeft`: the same by the remainder of the negated amount.
+  pub rotl-leaves :
+      Leaves Keep
+        (applied x (amount_code (Class.Int it) (Class.Int found) y) (cond (long it) i64_rotl i32_rotl))
+        (stands it
+          (from_bits (int_ty_of it)
+            (rotated_right (width (int_ty_of it)) (to_bits (int_ty_of it) a)
+              (modulo (neg_ℤ b) (width (int_ty_of it))))))
+  rotl-leaves =
+      let big = word (long it) in
+      let amt = amount_number it found b in
+      let code = applied x (amount_code (Class.Int it) (Class.Int found) y) (cond (long it) i64_rotl i32_rotl) in
+      subst (λ v. Leaves Keep code (typed (long it) v))
+        (rotr-machine it a (neg_ℤ amt) (modulo (neg_ℤ b) (width (int_ty_of it))) is_whole
+          (whole-negated it amt b is_whole (amount-reduced it found b small)))
+        (picked-leaves Keep (long it) x (amount_code (Class.Int it) (Class.Int found) y) i32_rotl i64_rotl rotl
+          (wrap big a) amt rotls pushes_a (amount-pushes Keep it found y b pushes_b))
