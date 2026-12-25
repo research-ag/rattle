@@ -7,6 +7,10 @@
 //! `canister_post_upgrade` moves the pair's numbers to `WIDE`, once, and the methods read and write `WIDE` alone.
 //! Version ten (`../ten`) is this one without `PAIR`, in a module that drops it.
 //!
+//! `WIDE` says whether it has the numbers that count: after the move, and after a call added to it. So the move
+//! is not done over what a call wrote, when this version was installed new, or when it comes to a memory in which
+//! version ten wrote `WIDE`: there `PAIR` is new and has nothing to move.
+//!
 //! Arguments and replies are raw bytes, and a number is a `u64`, low byte first.
 
 use alloc::boxed::Box;
@@ -36,7 +40,8 @@ impl Pair {
 // Numbers, and no pointer.
 unsafe impl Persist for Pair {}
 
-/// A count and the sum of all that were added, and whether version one's pair was moved here.
+/// A count and the sum of all that were added, and whether they are the numbers that count: version one's pair was
+/// moved here, or a call added to them.
 #[derive(Clone, Copy)]
 struct Wide {
     count: u64,
@@ -49,9 +54,12 @@ impl Wide {
         Wide { count: 0, total: 0, moved: false }
     }
 
+    /// Adds to the count and the sum, and says that they are the ones that count from now on: a pair that an
+    /// upgrade finds after this was added to is not moved here.
     fn add(&mut self, n: u64) {
         self.count += 1;
         self.total += n;
+        self.moved = true;
     }
 
     fn sum(&self) -> u64 {
@@ -153,8 +161,8 @@ static SCALE: Kept<Scale> = Kept::new(Scale::new());
 static GRID: Kept<State<Grid<3>>> =
     Kept::new(State::new(Grid { cells: [0; 3], spare: MaybeUninit::uninit(), counts: (0, 0) }));
 
-/// Moves the pair's numbers to `WIDE`, unless an upgrade before this one did. The tool's guard calls it, and only
-/// in an upgrade that kept the memory.
+/// Moves the pair's numbers to `WIDE`, unless an upgrade before this one did or a call has added to `WIDE`. The
+/// tool's guard calls it, and only in an upgrade that kept the memory.
 #[unsafe(export_name = "canister_post_upgrade")]
 pub extern "C" fn post_upgrade() {
     let (count, total) = PAIR.with(|pair| (pair.high as u64, pair.total));

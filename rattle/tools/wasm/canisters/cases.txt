@@ -986,6 +986,32 @@ update kx add 0500000000000000 reply -
 query kx all - reply 0600000000000000050000000000000014000000000000000500000000000000
 upgrade kx shapes_ten - keep
 query kx all - reply 0000000000000000050000000000000014000000000000000500000000000000
+# What a call adds to `WIDE` in version ten counts in version nine after it: its `PAIR` is new, since version ten
+# dropped the memory's, and `canister_post_upgrade` moves no pair over numbers that a call wrote.
+update kx add 0300000000000000 reply -
+query kx all - reply 0400000000000000080000000000000020000000000000000300000000000000
+upgrade kx shapes_nine - keep
+query kx version - reply 6e696e65
+query kx all - reply 0400000000000000080000000000000020000000000000000300000000000000
+# The same for version nine installed new, which has no pair of version one's: an upgrade to it keeps what `add`
+# wrote to `WIDE`, the first time and the second.
+install ky shapes_nine -
+update ky add 0500000000000000 reply -
+query ky all - reply 0600000000000000050000000000000014000000000000000500000000000000
+upgrade ky shapes_nine - keep
+query ky version - reply 6e696e65
+query ky all - reply 0600000000000000050000000000000014000000000000000500000000000000
+update ky add 0200000000000000 reply -
+query ky all - reply 090000000000000007000000000000001c000000000000000200000000000000
+upgrade ky shapes_nine - keep
+query ky all - reply 090000000000000007000000000000001c000000000000000200000000000000
+# And for version ten installed new, and version nine after it.
+install kz shapes_ten -
+update kz add 0500000000000000 reply -
+query kz all - reply 0600000000000000050000000000000014000000000000000500000000000000
+upgrade kz shapes_nine - keep
+query kz version - reply 6e696e65
+query kz all - reply 0600000000000000050000000000000014000000000000000500000000000000
 # The other way: version one is refused on a memory that version two made, and version two takes it.
 install kv shapes_two -
 update kv add 0500000000000000 reply -

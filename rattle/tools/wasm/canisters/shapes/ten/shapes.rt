@@ -17,7 +17,8 @@ use persist::{Kept, Persist};
 #[global_allocator]
 static HEAP: Heap = Heap;
 
-/// A count and the sum of all that were added, and whether version one's pair was moved here.
+/// A count and the sum of all that were added, and whether they are the numbers that count, which version nine
+/// (`../nine`) goes by: version one's pair was moved here, or a call added to them.
 #[derive(Clone, Copy)]
 struct Wide {
     count: u64,
@@ -30,9 +31,12 @@ impl Wide {
         Wide { count: 0, total: 0, moved: false }
     }
 
+    /// Adds to the count and the sum, and says that they are the ones that count from now on: a pair that an
+    /// upgrade finds after this was added to is not moved here.
     fn add(&mut self, n: u64) {
         self.count += 1;
         self.total += n;
+        self.moved = true;
     }
 
     fn sum(&self) -> u64 {
