@@ -3634,7 +3634,36 @@ last section, as `../NOTES-deploy.md` describes for the ledger ("The interface s
 The trial was run here on PocketIC 15.0.0 with the 68 cases: the ledger's release module with its interface
 section (SHA-256 `f16f5cecded84dd39425c8833549fa27d801e7a15d3549d23d18a9820390e788`) as `icrc1_ledger`, and the
 module of the last row as version three. All 68 pass. DFINITY's suite passes 8 of 8 on the module of the last row.
-Nothing was run on the Internet Computer itself.
+This session ran nothing on the Internet Computer itself; what another session reports of it is next.
+
+### The trial on a network, as reported
+
+Not run by this session: the session that plans the work ran it and reported it, with the three files of the
+folder `deploy/three` of the branch `wasm-backend-icrc1-shell-counter-artifact`, which had the hashes above, and
+the Candid section of each module equal to its `.did`.
+
+On the Internet Computer, with icp-cli 1.11.0, on a throwaway canister that ran the kept ledger's module
+(`f16f5cec…e788`) with two balances from its install:
+
+- before the upgrade `transfer_count` is refused, as no method of the module;
+- an upgrade with `--mode upgrade --wasm-memory-persistence keep` to version three is taken: the ledger's queries
+  answer as before, and `transfer_count` answers 0;
+- a transfer that fails for its funds leaves the count at 0;
+- version three onto itself with `keep`: all as before, the count 0;
+- back to the kept ledger's module with `keep`: refused with "kept: the memory has a static that this module
+  neither has nor drops: icrc1_ledger::TRANSFERS", the module and the state as before;
+- version three with `replace`: refused with "kept: an upgrade to this module has to keep the memory of a kept
+  module";
+- `icrc1_ledger_drops_count` with `keep`: taken, the queries as before and no `transfer_count`; version three
+  again with `keep`: the count 0.
+
+**No transfer that succeeds was made there**, so the count was not seen to move on the Internet Computer.
+
+On a local network, with dfx 0.32.0 and the PocketIC that it brings, which is not 15.0.0: a transfer on the kept
+ledger before the upgrade; after it the queries as before and the count 0; a transfer, a burn and a transfer with
+a time each add one, to 3; a transfer short of funds and a duplicate add nothing; version three onto itself keeps
+3; the way back is refused with the same words; the module that drops the count keeps the state, and version
+three after it counts from 0. A mint was not in that run.
 
 ### What is not done (version three)
 
