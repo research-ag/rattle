@@ -54,7 +54,7 @@ from Rattle.ledger_shell.crate.proofs.Replies use
 from Rattle.ledger_shell.crate.proofs.Sent use headed-account, headed-metadata, headed-result, headed-standards
 from Rattle.ledger_shell.crate.proofs.Writers use back-ok, case-found, straight-ok
 from Rattle.ledger_shell.specs use Within, result_type, standards_type
-from RattleGenerated.Prelude use leb, ◌^◌
+from RattleGenerated.Prelude use leb
 from Rattle.ledger_shell.specs use
     maybe_account_type, metadata_tree, metadata_type, minter_tree, standards_tree
 from Rattle.ledger_shell.crate.needs use
@@ -1294,16 +1294,14 @@ icrc1_minting_account-returns-clause-received known bytes fuel hf is =
     account-received fuel (account_of_key key).0 (account_of_key key).1 bytes hf (owner-short key) reply
 
 pub icrc1_metadata-returns-clause-received {𝓁} : icrc1_metadata-returns-clause-received-goal {𝓁}
-icrc1_metadata-returns-clause-received known bytes fuel hf name symbol is =
+icrc1_metadata-returns-clause-received known bytes fuel hf is =
     let hb = known.interface-built.ensures.value in
     let token = known.args.token.now in
     let fee = token.core.book.rules.fee in
     let reply : Reply interface metadata_type (metadata_tree token.name token.symbol token.decimals fee) bytes =
         grind (known.metadata_reply.ensures.value bytes hb (known.answer.ensures.replied bytes is),
                known.as_slice.ensures.value, known.as_slice-2.ensures.value, known.fee_in-fee.ensures.value, hb) in
-    let small : fee < 2 ^ 64 = subst (λ x. x < 2 ^ 64) known.fee_in-fee.ensures.value known.fee_in-fee.range in
-    metadata-received fuel token.name token.symbol token.decimals fee bytes hf name symbol
-      known.ranges.token-decimals small reply
+    metadata-received fuel token.name token.symbol token.decimals fee bytes hf reply
 
 pub icrc1_supported_standards-returns-clause-received {𝓁} :
     icrc1_supported_standards-returns-clause-received-goal {𝓁}

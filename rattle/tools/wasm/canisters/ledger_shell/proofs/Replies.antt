@@ -17,7 +17,7 @@ from Rattle.ledger_core.specs use account_of, first_or_zero
 from Rattle.ledger_core.types use Refused
 from Rattle.ledger_shell.crate.proofs.Readers use interface-sound
 from Rattle.ledger_shell.crate.proofs.Sent use
-    Back, headed-account, headed-metadata, headed-result, headed-standards, reply-received
+    Back, headed-account, headed-metadata, headed-result, headed-standards, reply-received, reply-typed
 from Rattle.ledger_shell.specs use
     Bounded, Received, Reply, Within, account_tree, all_zero, error_tree, error_type, interface, maybe_account_type,
     metadata_tree, metadata_type, outcome_tree, result_type, standards_tree, standards_type, subaccount_type
@@ -130,14 +130,24 @@ standards-received fuel bytes hf r =
     reply-received standards_type headed-standards fuel standards_tree bytes
       (typed-back fuel standards_type standards_tree (omega) standards-typed standards-small) r
 
+-- A reply of the metadata means that the name and the symbol are UTF-8: the two leaves of the tree's type.
+pub metadata-texts : (name symbol : List ℕ) (decimals fee : ℕ) (bytes : List ℕ)
+  → Reply interface metadata_type (metadata_tree name symbol decimals fee) bytes
+  → (utf8 name ≡ true) × (utf8 symbol ≡ true)
+metadata-texts name symbol decimals fee bytes r =
+    let t = reply-typed metadata_type (metadata_tree name symbol decimals fee) bytes refl r in
+    (t.0.1.0.1.0.1, t.0.1.1.0.1.0.1)
+
+-- So the metadata is received whatever the token's name and symbol are: the reply's tree has the type by Candid's
+-- `enc-typed`, one level deeper than `enc-sent` asks, and at this type and this tree the two levels are one
+-- statement, of the leaves.
 pub metadata-received : (fuel : ℕ) (name symbol : List ℕ) (decimals fee : ℕ) (bytes : List ℕ) → 65 < fuel
-  → utf8 name ≡ true → utf8 symbol ≡ true → decimals < 2 ^ 64 → fee < 2 ^ 64
   → Reply interface metadata_type (metadata_tree name symbol decimals fee) bytes
   → Received fuel bytes metadata_type (metadata_tree name symbol decimals fee)
-metadata-received fuel name symbol decimals fee bytes hf n s d f r =
+metadata-received fuel name symbol decimals fee bytes hf r =
+    let t = reply-typed metadata_type (metadata_tree name symbol decimals fee) bytes refl r in
     reply-received metadata_type headed-metadata fuel (metadata_tree name symbol decimals fee) bytes
-      (typed-back fuel metadata_type (metadata_tree name symbol decimals fee) (omega)
-        (metadata-typed name symbol decimals fee n s) (metadata-small name symbol decimals fee d f)) r
+      (typed-back fuel metadata_type (metadata_tree name symbol decimals fee) (omega) t.0 t.1) r
 
 pub account-received : (fuel : ℕ) (owner sub bytes : List ℕ) → 65 < fuel → leb (length owner) 29 ≡ true
   → Reply interface maybe_account_type (Tree.Present (account_tree owner sub)) bytes
