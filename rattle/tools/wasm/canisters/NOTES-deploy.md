@@ -219,17 +219,20 @@ D2's measurements are of the earlier module, and ic-wasm writes the whole module
 say nothing of the kept module. ic-wasm was not run on the kept module here: whether its output still upgrades
 with `keep` is not checked.
 
-The section can be added without writing the module again, as one more custom section after the last:
-- the byte 0, the section's length as LEB128, the length of the name and the name `icp:public candid:service`,
-  then the bytes of `icrc1_ledger.did`;
-- that is 1,517 bytes for the `.did`'s 1,488: the release module of 181,453 bytes becomes one of 182,970, whose
-  first 181,453 bytes are the release module's;
-- `wasm-tools validate` accepts it, and `wasm-tools objdump` lists the section after the empty
-  `icp:private enhanced-orthogonal-persistence`, which the Internet Computer asks of a module that keeps its
-  memory and which the tool writes last.
+The section can be added without writing the module again, as one more custom section:
+- It is the byte 0, the section's length as LEB128, the length of the name and the name
+  `icp:public candid:service`, then the bytes of `icrc1_ledger.did`. That is 1,517 bytes for the `.did`'s 1,488:
+  the release module of 181,453 bytes becomes one of 182,970. The release module's SHA-256 is
+  `53b24f2b0f6b1041f8a9dfb6ad00fb14b793d81b145459f3dde930e0a58541dc`.
+- The release module's last section is the empty `icp:private enhanced-orthogonal-persistence`, 47 bytes, which
+  the Internet Computer asks of a module that keeps its memory. With the new section before it, the empty one
+  stays last, as the tool writes it: the first 181,406 bytes and the last 47 are the release module's, and the
+  SHA-256 is `f16f5cecded84dd39425c8833549fa27d801e7a15d3549d23d18a9820390e788`. With the new section after it,
+  the first 181,453 bytes are the release module's.
+- `wasm-tools validate` accepts both, and `wasm-tools objdump` lists the two sections in either order.
 
-With the section on the ledger and on version two (`icrc1_ledger_two`, 183,020 bytes with it), on the release
-build and PocketIC 15.0.0:
+Both were tried, each with the section on the ledger and on version two (`icrc1_ledger_two`, 183,020 bytes with
+it), on the release build and PocketIC 15.0.0:
 - the ledger's 272 cases of `cases.txt` pass, the upgrades with `keep` from one to the other among them, as they
   do without the section;
 - DFINITY's suite passes 8 of 8, by D1's route.
