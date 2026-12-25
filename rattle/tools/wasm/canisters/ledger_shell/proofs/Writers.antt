@@ -100,6 +100,18 @@ cased T ty name k a b n case item t found r miss at c through ok e held =
     let same : case ≡ k = grind (f, through, ok) in
     rw (sym same) (variant-holds a b n case item t e held)
 
+-- `Types::case` finds the case at the place `k`, so `ok_or` gives it: `c` and `r` as in `cased`.
+pub case-found : (T : Types) (ty : «Type») (name : List ℕ) (k : ℕ) (found : Option ℕ) (r : Result ℕ Error)
+  (miss : Error)
+  → CaseAt T ty name k
+  → ((first count k : ℕ) (f : Field) → shape T ty ≡ variant_shape first count → k < count
+      → Increasing T first count → field_at T first k ≡ Ok f → hash_of name ≡ f.id → found ≡ Some k)
+  → r ≡ elim found [ Some value ↦ Ok value | None ↦ Err miss ]
+  → r ≡ Ok k
+case-found T ty name k found r miss at c through =
+    let f = c at.0 at.1 k at.2 at.3 at.4 at.5 at.6 at.7 in
+    through ∙ ap (λ o. elim o [ Some value ↦ Ok value | None ↦ Err miss ]) f
+
 -- `Values::record` and `Values::list` of nodes that hold their trees.
 pub record-step : (a b : Values) (n : ℕ) (ns : List ℕ) (ts : Trees)
   → (n ≡ length a.nodes) × (b.nodes ≡ a.nodes ++ (record_of (length a.items) (length ns) ∷ []))
@@ -399,6 +411,37 @@ named-back id value T ty nx ny x y a b r t u two ix iy sx sy fills hx hy =
       (fills-swap id value T two.0 2 x y
         (fills-two id value T two.0 two.1 two.2 x y two.4 two.5 two.6 (ix ∙ two.7) (iy ∙ two.8) sx sy))
       fills hx hy
+
+-- `Values::record_named` gives a node whenever its two entries name the two fields: with no word of what the
+-- values hold. The entry of the place 0 first, and the other way round.
+pub straight-ok : {A : Type 0} (id value : A → ℕ) (T : Types) (ty : «Type») (nx ny : List ℕ) (x y : A)
+  (a b : Values) (r : Result ℕ Error)
+  → TwoFields T ty nx ny → id x ≡ hash_of nx → id y ≡ hash_of ny
+  → value x < 18446744073709551615 → value y < 18446744073709551615
+  → ((first count : ℕ) → shape T ty ≡ record_shape first count → Fills (x ∷ y ∷ []) id value T first count
+      → (slots : List ℕ) × (r ≡ Ok (length a.nodes))
+        × (b.nodes ≡ a.nodes ++ (record_of (length a.items) count ∷ [])) × (b.items ≡ a.items ++ slots)
+        × (b.bytes ≡ a.bytes) × (length slots ≡ count)
+        × Filled (x ∷ y ∷ []) id value T first count (length (x ∷ y ∷ [])) slots)
+  → r ≡ Ok (length a.nodes)
+straight-ok id value T ty nx ny x y a b r two ix iy sx sy fills =
+    (fills two.0 2 two.3
+      (fills-two id value T two.0 two.1 two.2 x y two.4 two.5 two.6 (ix ∙ two.7) (iy ∙ two.8) sx sy)).1
+
+pub back-ok : {A : Type 0} (id value : A → ℕ) (T : Types) (ty : «Type») (nx ny : List ℕ) (x y : A)
+  (a b : Values) (r : Result ℕ Error)
+  → TwoFields T ty nx ny → id x ≡ hash_of nx → id y ≡ hash_of ny
+  → value x < 18446744073709551615 → value y < 18446744073709551615
+  → ((first count : ℕ) → shape T ty ≡ record_shape first count → Fills (y ∷ x ∷ []) id value T first count
+      → (slots : List ℕ) × (r ≡ Ok (length a.nodes))
+        × (b.nodes ≡ a.nodes ++ (record_of (length a.items) count ∷ [])) × (b.items ≡ a.items ++ slots)
+        × (b.bytes ≡ a.bytes) × (length slots ≡ count)
+        × Filled (y ∷ x ∷ []) id value T first count (length (y ∷ x ∷ [])) slots)
+  → r ≡ Ok (length a.nodes)
+back-ok id value T ty nx ny x y a b r two ix iy sx sy fills =
+    (fills two.0 2 two.3
+      (fills-swap id value T two.0 2 x y
+        (fills-two id value T two.0 two.1 two.2 x y two.4 two.5 two.6 (ix ∙ two.7) (iy ∙ two.8) sx sy))).1
 
 -- ---- The interface's records, for a table that is the interface's
 

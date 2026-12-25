@@ -7,8 +7,9 @@
 -- under that table.
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
-    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, eqb, false, length, ltb, true, ℕ, ⊤, ◌&&◌, ◌++◌, ◌-◌,
-    ◌<◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌⊎◌
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, eqb, false, leb, length, ltb, true, ℕ, ⊤, ◌&&◌, ◌++◌,
+    ◌-◌,
+    ◌<◌, ◌^◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌⊎◌
 from Rattle.candid.specs use
     Grows, Increasing, KnownTypes, Sound, args_from, at_type, blob_entry, bytes_of, count_of, error_text, field_at,
     hash_of, header_bytes, item_of, named, nat_of, nat_value, node_at, opt_entry, opt_of, piece, record_entry,
@@ -816,6 +817,20 @@ abbrev pub outcome_tree : Result ℕ Refused → Tree
 outcome_tree (Ok index) = case_tree result_cases name_Ok (Tree.Nat index)
 outcome_tree (Err refused) = case_tree result_cases name_Err (error_tree refused)
 
+-- The numbers of a refusal are a program's `u64`: below `2 ^ 64`.
+abbrev pub Bounded : Refused → Type 0
+Bounded (Refused.BadFee expected) = expected < 2 ^ 64
+Bounded (Refused.BadBurn least) = least < 2 ^ 64
+Bounded (Refused.InsufficientFunds balance) = balance < 2 ^ 64
+Bounded (Refused.CreatedInFuture now) = now < 2 ^ 64
+Bounded (Refused.Duplicate index) = index < 2 ^ 64
+Bounded _ = ⊤
+
+-- The same of the core's answer to a transfer: the index, or the refusal's numbers.
+abbrev pub Within : Result ℕ Refused → Type 0
+Within (Ok index) = index < 2 ^ 64
+Within (Err refused) = Bounded refused
+
 -- A Candid message of one argument of the type `ty`: the header under the table `types`, then the value at `node`.
 abbrev pub Message : Types → «Type» → Values → ℕ → List ℕ → Type 0
 Message types ty values node bytes =
@@ -906,13 +921,15 @@ TransferRejected caller fuel argument text =
 
 -- A transfer that got a reply: its argument's bytes are received as a tree, whose fields are a `TransferArg`; the
 -- core answered the request of this caller with it, at this time; nothing else of the token changed; and the reply
--- is that answer as the interface's result: `Ok` with the index, or `Err` with the error of the refusal.
+-- is that answer as the interface's result: `Ok` with the index, or `Err` with the error of the refusal. A receiver
+-- of that result's type gets the answer's tree from the reply.
 abbrev pub Answered : Token → Token → List ℕ → ℕ → ℕ → List ℕ → List ℕ → Type 0
 Answered old new caller now fuel argument bytes =
     (w : Tree) × (arg : TransferArg) × (outcome : Result ℕ Refused)
     × Received fuel argument transfer_arg_type w × (transfer_arg_in w ≡ Some arg)
     × Handled old.core new.core (request caller arg) now (Some outcome) × Kept old new
     × Reply interface result_type (outcome_tree outcome) bytes
+    × Received fuel bytes result_type (outcome_tree outcome)
 
 -- What an install makes: the token of the `InitArgs` that the argument's bytes are received as, with all its
 -- initial balances minted.
@@ -947,6 +964,10 @@ TextReply types text bytes =
 abbrev pub IsText : List ℕ → Type 0
 IsText bytes = utf8 bytes ≡ true
 
+-- An owner as Candid takes it, as a principal: at most 29 bytes.
+abbrev pub Short : List ℕ → Type 0
+Short owner = leb (length owner) 29 ≡ true
+
 abbrev pub nat_type : «Type»
 nat_type = «Type».Nat
 
@@ -973,17 +994,18 @@ abbrev pub Unaccepted : ℕ → List ℕ → List ℕ → Type 0
 Unaccepted fuel argument text =
     (e : Error) × (text ≡ error_text e) × ((received fuel argument interface [] ≡ None) ⊎ (limit e ≡ true))
 
--- Why a query without arguments is rejected, with this text: the decoder refused the bytes; or they are a Candid
--- message, and the reply couldn't be encoded, with an error of Candid's.
-abbrev pub QueryRejected : ℕ → List ℕ → List ℕ → Type 0
-QueryRejected fuel argument text = Unaccepted fuel argument text ⊎ (Accepted fuel argument × OfError text)
-
 -- Why a query that replies with a text is rejected, with this text: the decoder refused the bytes; or they are a
 -- Candid message, the text `reply` that the reply would be of isn't UTF-8, and the encoder refused it with an error
 -- of Candid's.
 abbrev pub TextRejected : List ℕ → ℕ → List ℕ → List ℕ → Type 0
 TextRejected reply fuel argument text =
     Unaccepted fuel argument text ⊎ (Accepted fuel argument × OfError text × (utf8 reply ≡ false))
+
+-- The same for `icrc1_metadata`, whose reply has two texts: the name or the symbol isn't UTF-8.
+abbrev pub MetadataRejected : List ℕ → List ℕ → ℕ → List ℕ → List ℕ → Type 0
+MetadataRejected name symbol fuel argument text =
+    Unaccepted fuel argument text
+    ⊎ (Accepted fuel argument × OfError text × ((utf8 name ≡ false) ⊎ (utf8 symbol ≡ false)))
 
 -- The same for `icrc1_decimals`: the decimals don't fit the reply's `nat8`.
 abbrev pub DecimalsRejected : ℕ → ℕ → List ℕ → List ℕ → Type 0

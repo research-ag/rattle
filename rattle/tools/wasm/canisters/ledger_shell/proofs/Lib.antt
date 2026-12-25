@@ -34,6 +34,29 @@ from Rattle.ledger_shell.crate.needs use
     icrc1_total_supply-returns-clause-received-goal
 from Rattle.candid.specs use uleb, utf8
 from Rattle.ledger_shell.specs use nat8_type, nat_type, text_type
+from Rattle.ledger_core.specs use account_of as account_of_key
+from Rattle.ledger_shell.crate.needs use
+    account_reply-returns-clause-written-goal, account_value-returns-clause-done-goal,
+    error_value-returns-clause-done-goal, error_value-returns-in_err-record-6-clause-done-goal,
+    metadata_reply-returns-clause-written-goal, metadata_reply-returns-in_err-decimals-clause-written-goal,
+    metadata_reply-returns-in_err-fee-clause-written-goal, metadata_reply-returns-in_err-name-clause-written-goal,
+    metadata_reply-returns-in_err-symbol-clause-written-goal, standards_reply-returns-clause-written-goal,
+    standards_reply-returns-in_err-standard-clause-written-goal, transfer_reply-returns-clause-written-goal,
+    transfer_reply-returns-in_err-case-2-clause-written-goal, transfer_reply-returns-in_err-case-clause-written-goal
+from Rattle.ledger_shell.crate.proofs.Replies use
+    account-small, account-typed, metadata-small, metadata-typed, outcome-small, outcome-typed, standards-small,
+    standards-typed, typed-written
+from Rattle.ledger_shell.crate.proofs.Sent use headed-account, headed-metadata, headed-result, headed-standards
+from Rattle.ledger_shell.crate.proofs.Writers use back-ok, case-found, straight-ok
+from Rattle.ledger_shell.specs use Within, result_type, standards_type
+from RattleGenerated.Prelude use leb, ◌^◌
+from Rattle.ledger_shell.specs use
+    maybe_account_type, metadata_tree, metadata_type, minter_tree, standards_tree
+from Rattle.ledger_shell.crate.needs use
+    icrc1_metadata-returns-clause-received-goal, icrc1_minting_account-returns-clause-received-goal,
+    icrc1_supported_standards-returns-clause-received-goal
+from Rattle.ledger_shell.crate.proofs.Replies use
+    account-received, metadata-received, outcome-received, owner-short, standards-received
 from Rattle.ledger_shell.crate.proofs.Readers use
     accepted, decoded, init-places, read-end, read-step, read-stop, reads-account, reads-init, reads-transfer,
     transfer-places, unaccepted, undecoded
@@ -110,6 +133,7 @@ from std.Path use ap, subst, sym, ◌∙◌
 pub mod Held
 pub mod Interface
 pub mod Readers
+pub mod Replies
 pub mod Sent
 pub mod Writers
 
@@ -649,6 +673,20 @@ account_value-returns known n hb ok =
     let same : length c.nodes ≡ n = cc (made.0, ok) in
     rw (sym same) (made.1, grows-trans a m b owner.1 (grows-trans m c b second.1 made.2))
 
+-- The record of an account is always written: its two entries name the two fields of `Account`.
+pub account_value-returns-clause-done {𝓁} : account_value-returns-clause-done-goal {𝓁}
+account_value-returns-clause-done known hb =
+    let c = known.if-zero.values in
+    let small : known.if-zero.subaccount < 18446744073709551615 =
+        elim known.if-zero.branch [
+          inl way ↦ rw way.subaccount-is way.none-subaccount.ensures.value.4
+        | inr way ↦ rw way.subaccount-is way.some-subaccount.ensures.value.4
+        ] in
+    ( length c.nodes
+    , straight-ok _ _ known.args.built.now.types known.args.built.now.account name_owner name_subaccount _ _ c
+        known.args.values.new known.record_named.result (account-two known.args.built.now hb) refl refl
+        known.principal-owner.ensures.value.4 small known.record_named.ensures.fills )
+
 pub account_reply-returns {𝓁} : account_reply-returns-goal {𝓁}
 account_reply-returns known bytes hb ok =
     let made = known.encode.ensures.only bytes ok in
@@ -657,6 +695,21 @@ account_reply-returns known bytes hb ok =
         known.in_ok-account.field-0 (account_tree known.args.owner known.args.sub) known.some-node.ensures.value
         account.0 in
     (known.borrow-some.new, known.some-node.result, node.0, (made.0, made.1, made.2, made.4, made.5, made.6))
+
+-- An account whose owner is short enough for a principal is written: its tree has the type, so the encoder has its
+-- bytes (`typed-written`, by Candid's `enc-sent`), and the header by computing.
+pub account_reply-returns-clause-written {𝓁} : account_reply-returns-clause-written-goal {𝓁}
+account_reply-returns-clause-written known hb short =
+    let owner = known.args.owner in
+    let sub = known.args.sub in
+    let account = known.account_value-account.ensures.value known.in_ok-account.field-0 hb known.in_ok-account.is in
+    let node = present-holds known.borrow-account_value.new known.borrow-some.new known.some-node.result
+        known.in_ok-account.field-0 (account_tree owner sub) known.some-node.ensures.value account.0 in
+    let sent = typed-written maybe_account_type known.borrow-some.new known.some-node.result
+        (Tree.Present (account_tree owner sub)) node.0 (account-typed owner sub short) (account-small owner sub) in
+    ( header_of maybe_account_type ++ (sent.0 ++ [])
+    , known.encode.ensures.message (header_of maybe_account_type) (sent.0 ++ []) (sent.1 + 0) refl
+        (rw hb headed-account.0) (rw hb sent.2) )
 
 pub entry-returns {𝓁} : entry-returns-goal {𝓁}
 entry-returns known n k tree at held ok =
@@ -731,6 +784,92 @@ metadata_reply-returns known bytes hb ok =
           (holds-grows v7 v8 n3 t3 e4.1 e3.0, (e4.0, tt)))) in
     (v9, known.list-node.result, list.0, (made.0, made.1, made.2, made.4, made.5, made.6))
 
+-- The metadata is written whenever the name and the symbol are UTF-8. Each entry is written, as `Text` and `Nat`
+-- are cases of `Value`.
+pub metadata_reply-returns-in_err-name-clause-written {𝓁} : metadata_reply-returns-in_err-name-clause-written-goal {𝓁}
+metadata_reply-returns-in_err-name-clause-written known hb name symbol =
+    let ok = known.entry-name.ensures.done 3 (value-at known.args.built.now name_Text 3 _ hb (omega) refl refl) in
+    absurd (cc (ok.1, known.in_err-name.is))
+
+pub metadata_reply-returns-in_err-symbol-clause-written {𝓁} :
+    metadata_reply-returns-in_err-symbol-clause-written-goal {𝓁}
+metadata_reply-returns-in_err-symbol-clause-written known hb name symbol =
+    let ok = known.entry-symbol.ensures.done 3 (value-at known.args.built.now name_Text 3 _ hb (omega) refl refl) in
+    absurd (cc (ok.1, known.in_err-symbol.is))
+
+pub metadata_reply-returns-in_err-decimals-clause-written {𝓁} :
+    metadata_reply-returns-in_err-decimals-clause-written-goal {𝓁}
+metadata_reply-returns-in_err-decimals-clause-written known hb name symbol =
+    let ok = known.entry-decimals.ensures.done 1 (value-at known.args.built.now name_Nat 1 _ hb (omega) refl refl) in
+    absurd (cc (ok.1, known.in_err-decimals.is))
+
+pub metadata_reply-returns-in_err-fee-clause-written {𝓁} : metadata_reply-returns-in_err-fee-clause-written-goal {𝓁}
+metadata_reply-returns-in_err-fee-clause-written known hb name symbol =
+    let ok = known.entry-fee.ensures.done 1 (value-at known.args.built.now name_Nat 1 _ hb (omega) refl refl) in
+    absurd (cc (ok.1, known.in_err-fee.is))
+
+pub metadata_reply-returns-clause-written {𝓁} : metadata_reply-returns-clause-written-goal {𝓁}
+metadata_reply-returns-clause-written known hb good_name good_symbol =
+    let B = known.args.built.now in
+    let v0 = known.new-values.result in
+    let v1 = known.borrow-text.new in
+    let v2 = known.borrow-text-2.new in
+    let v3 = known.borrow-nat.new in
+    let v4 = known.borrow-nat-2.new in
+    let v5 = known.borrow-entry.new in
+    let v6 = known.borrow-entry-2.new in
+    let v7 = known.borrow-entry-3.new in
+    let v8 = known.borrow-entry-4.new in
+    let v9 = known.borrow-list.new in
+    let n1 = known.in_ok-name.field-0 in
+    let n2 = known.in_ok-symbol.field-0 in
+    let n3 = known.in_ok-decimals.field-0 in
+    let n4 = known.in_ok-fee.field-0 in
+    let tn = Tree.Text known.args.name.now in
+    let ts = Tree.Text known.args.symbol.now in
+    let td = Tree.Nat known.args.decimals in
+    let tf = Tree.Nat known.args.fee in
+    let name = text-holds v0 v1 known.text-name.result known.args.name.now known.text-name.ensures.value in
+    let symbol = text-holds v1 v2 known.text-symbol.result known.args.symbol.now known.text-symbol.ensures.value in
+    let decimals = nat-holds v2 v3 known.nat-decimals.result known.args.decimals known.nat-decimals.ensures.value in
+    let fee = nat-holds v3 v4 known.nat-fee.result known.args.fee known.nat-fee.ensures.value in
+    let text = value-at B name_Text 3 _ hb (omega) refl refl in
+    let nat = value-at B name_Nat 1 _ hb (omega) refl refl in
+    let e1 = known.entry-name.ensures.value n1 3 tn text
+        (holds-grows v1 v4 known.text-name.result tn
+          (grows-trans v1 v2 v4 symbol.1 (grows-trans v2 v3 v4 decimals.1 fee.1)) name.0)
+        known.in_ok-name.is in
+    let e2 = known.entry-symbol.ensures.value n2 3 ts text
+        (holds-grows v2 v5 known.text-symbol.result ts
+          (grows-trans v2 v3 v5 decimals.1 (grows-trans v3 v4 v5 fee.1 e1.1)) symbol.0)
+        known.in_ok-symbol.is in
+    let e3 = known.entry-decimals.ensures.value n3 1 td nat
+        (holds-grows v3 v6 known.nat-decimals.result td
+          (grows-trans v3 v4 v6 fee.1 (grows-trans v4 v5 v6 e1.1 e2.1)) decimals.0)
+        known.in_ok-decimals.is in
+    let e4 = known.entry-fee.ensures.value n4 1 tf nat
+        (holds-grows v4 v7 known.nat-fee.result tf
+          (grows-trans v4 v5 v7 e1.1 (grows-trans v5 v6 v7 e2.1 e3.1)) fee.0)
+        known.in_ok-fee.is in
+    let t1 = entry_tree key_name name_Text tn in
+    let t2 = entry_tree key_symbol name_Text ts in
+    let t3 = entry_tree key_decimals name_Nat td in
+    let t4 = entry_tree key_fee name_Nat tf in
+    let list = list-step v8 v9 known.list-node.result (n1 ∷ n2 ∷ n3 ∷ n4 ∷ [])
+        (Trees.More t1 (Trees.More t2 (Trees.More t3 (Trees.More t4 Trees.End)))) known.list-node.ensures.value
+        (holds-grows v5 v8 n1 t1 (grows-trans v5 v6 v8 e2.1 (grows-trans v6 v7 v8 e3.1 e4.1)) e1.0,
+         (holds-grows v6 v8 n2 t2 (grows-trans v6 v7 v8 e3.1 e4.1) e2.0,
+          (holds-grows v7 v8 n3 t3 e4.1 e3.0, (e4.0, tt)))) in
+    let tree = metadata_tree known.args.name.now known.args.symbol.now known.args.decimals known.args.fee in
+    let sent = typed-written metadata_type v9 known.list-node.result tree list.0
+        (metadata-typed known.args.name.now known.args.symbol.now known.args.decimals known.args.fee good_name
+          good_symbol)
+        (metadata-small known.args.name.now known.args.symbol.now known.args.decimals known.args.fee
+          known.ranges.decimals known.ranges.fee) in
+    ( header_of metadata_type ++ (sent.0 ++ [])
+    , known.encode.ensures.message (header_of metadata_type) (sent.0 ++ []) (sent.1 + 0) refl
+        (rw hb headed-metadata.0) (rw hb sent.2) )
+
 pub standards_reply-returns {𝓁} : standards_reply-returns-goal {𝓁}
 standards_reply-returns known bytes hb ok =
     let made = known.encode.ensures.only bytes ok in
@@ -755,6 +894,45 @@ standards_reply-returns known bytes hb ok =
         (Trees.More standard Trees.End) known.list-node.ensures.value
         (subst (λ x. Holds v3 x standard) node made2.1, tt) in
     (v4, known.list-node.result, list.0, (made.0, made.1, made.2, made.4, made.5, made.6))
+
+-- The standards are always written. The record's two entries name the two fields of a standard, so
+-- `record_named` gives a node.
+pub standards_reply-returns-in_err-standard-clause-written {𝓁} :
+    standards_reply-returns-in_err-standard-clause-written-goal {𝓁}
+standards_reply-returns-in_err-standard-clause-written known hb =
+    let B = known.args.built.now in
+    let ok = back-ok _ _ B.types B.standard name_url name_name _ _ known.borrow-text-2.new
+        known.borrow-record_named.new known.record_named-standard.result (standard-two B hb) refl refl
+        known.text-url.ensures.value.4 known.text-name.ensures.value.4 known.record_named-standard.ensures.fills in
+    absurd (cc (ok, known.in_err-standard.is))
+
+pub standards_reply-returns-clause-written {𝓁} : standards_reply-returns-clause-written-goal {𝓁}
+standards_reply-returns-clause-written known hb =
+    let B = known.args.built.now in
+    let v0 = known.new-values.result in
+    let v1 = known.borrow-text.new in
+    let v2 = known.borrow-text-2.new in
+    let v3 = known.borrow-record_named.new in
+    let v4 = known.borrow-list.new in
+    let tn = Tree.Text text_standard in
+    let tu = Tree.Text text_standard_url in
+    let en = known.text-name.ensures.value in
+    let eu = known.text-url.ensures.value in
+    let name = text-holds v0 v1 known.text-name.result text_standard en in
+    let url = text-holds v1 v2 known.text-url.result text_standard_url eu in
+    let made2 = named-back _ _ B.types B.standard name_url name_name _ _ v2 v3 known.record_named-standard.result
+        tu tn (standard-two B hb) refl refl eu.4 en.4 known.record_named-standard.ensures.fills url.0
+        (holds-grows v1 v2 known.text-name.result tn url.1 name.0) in
+    let node : length v2.nodes ≡ known.in_ok-standard.field-0 = cc (made2.0, known.in_ok-standard.is) in
+    let standard = Tree.Record (Trees.More tu (Trees.More tn Trees.End)) in
+    let list = list-step v3 v4 known.list-node.result (known.in_ok-standard.field-0 ∷ [])
+        (Trees.More standard Trees.End) known.list-node.ensures.value
+        (subst (λ x. Holds v3 x standard) node made2.1, tt) in
+    let sent = typed-written standards_type v4 known.list-node.result standards_tree list.0 standards-typed
+        standards-small in
+    ( header_of standards_type ++ (sent.0 ++ [])
+    , known.encode.ensures.message (header_of standards_type) (sent.0 ++ []) (sent.1 + 0) refl
+        (rw hb headed-standards.0) (rw hb sent.2) )
 
 pub error_value-returns {𝓁} : error_value-returns-goal {𝓁}
 error_value-returns known n hb ok =
@@ -837,6 +1015,46 @@ error_value-returns known n hb ok =
           (v.0, grows-trans a v1 b code.1 (grows-trans v1 v2 b message.1 (grows-trans v2 v3 b made.2 v.1)))
     ]
 
+-- The error of a refusal is always written: each case is one of `TransferError`, and the record of a
+-- `GenericError` has its two fields named.
+pub error_value-returns-in_err-record-6-clause-done {𝓁} : error_value-returns-in_err-record-6-clause-done-goal {𝓁}
+error_value-returns-in_err-record-6-clause-done known hb =
+    let B = known.args.built.now in
+    let ok = back-ok _ _ B.types B.generic name_message name_error_code _ _ known.borrow-text.new
+        known.borrow-record_named.new known.record_named-record.result (generic-two B hb) refl refl
+        known.text-message.ensures.value.4 known.nat-code.ensures.value.4 known.record_named-record.ensures.fills in
+    absurd (cc (ok, known.in_err-record-6.is))
+
+pub error_value-returns-clause-done {𝓁} : error_value-returns-clause-done-goal {𝓁}
+error_value-returns-clause-done known hb =
+    let B = known.args.built.now in
+    elim known.match-refusal.branch [
+      inl way ↦
+        let d = way.error_case.ensures.done 4 (error-at B name_BadFee 4 _ hb (omega) refl refl) in
+        (d.0, way.value-is ∙ d.1)
+    | inr (inl way) ↦
+        let d = way.error_case-in-BadBurn.ensures.done 2 (error-at B name_BadBurn 2 _ hb (omega) refl refl) in
+        (d.0, way.value-is ∙ d.1)
+    | inr (inr (inl way)) ↦
+        let d = way.error_case-in-InsufficientFunds.ensures.done 7
+            (error-at B name_InsufficientFunds 7 _ hb (omega) refl refl) in
+        (d.0, way.value-is ∙ d.1)
+    | inr (inr (inr (inl way))) ↦
+        let d = way.error_case-in-TooOld.ensures.done 6 (error-at B name_TooOld 6 _ hb (omega) refl refl) in
+        (d.0, way.value-is ∙ d.1)
+    | inr (inr (inr (inr (inl way)))) ↦
+        let d = way.error_case-in-CreatedInFuture.ensures.done 5
+            (error-at B name_CreatedInFuture 5 _ hb (omega) refl refl) in
+        (d.0, way.value-is ∙ d.1)
+    | inr (inr (inr (inr (inr (inl way))))) ↦
+        let d = way.error_case-in-Duplicate.ensures.done 3 (error-at B name_Duplicate 3 _ hb (omega) refl refl) in
+        (d.0, way.value-is ∙ d.1)
+    | inr (inr (inr (inr (inr (inr way))))) ↦
+        let d = way.error_case-in-Generic.ensures.done 0
+            (error-at B name_GenericError 0 _ hb (omega) refl refl) in
+        (d.0, way.value-is ∙ d.1)
+    ]
+
 pub transfer_reply-returns {𝓁} : transfer_reply-returns-goal {𝓁}
 transfer_reply-returns known bytes hb ok =
     let made = known.encode.ensures.only bytes ok in
@@ -866,6 +1084,62 @@ transfer_reply-returns known bytes hb ok =
         ] in
     (known.match-outcome.values, known.match-outcome.node, held, (made.0, made.1, made.2, made.4, made.5, made.6))
 
+-- A transfer's result is always written: `Ok` and `Err` are the cases of the result's type, and the outcome's tree
+-- has that type with numbers that are a program's.
+pub transfer_reply-returns-in_err-case-clause-written {𝓁} : transfer_reply-returns-in_err-case-clause-written-goal {𝓁}
+transfer_reply-returns-in_err-case-clause-written known hb =
+    let B = known.args.built.now in
+    let found = case-found B.types B.result name_Ok 0 known.case.result known.ok_or-case.result _
+        (result-at B name_Ok 0 _ hb (omega) refl refl) known.case.ensures.named known.ok_or-case.ensures.value in
+    absurd (cc (found, known.in_err-case.is))
+
+pub transfer_reply-returns-in_err-case-2-clause-written {𝓁} :
+    transfer_reply-returns-in_err-case-2-clause-written-goal {𝓁}
+transfer_reply-returns-in_err-case-2-clause-written known hb =
+    let B = known.args.built.now in
+    let found = case-found B.types B.result name_Err 1 known.case-in-Err.result known.ok_or-case-in-Err.result _
+        (result-at B name_Err 1 _ hb (omega) refl refl) known.case-in-Err.ensures.named
+        known.ok_or-case-in-Err.ensures.value in
+    absurd (cc (found, known.in_err-case-2.is))
+
+pub transfer_reply-returns-clause-written {𝓁} : transfer_reply-returns-clause-written-goal {𝓁}
+transfer_reply-returns-clause-written known hb =
+    let B = known.args.built.now in
+    let v0 = known.new-values.result in
+    let outcome = known.args.outcome in
+    let held : Holds known.match-outcome.values known.match-outcome.node (outcome_tree outcome) =
+        elim known.match-outcome.branch [
+          inl way ↦
+            let v1 = way.borrow-nat.new in
+            let index = nat-holds v0 v1 way.nat-index.result way.in-Ok.field-0 way.nat-index.ensures.value in
+            let v = cased B.types B.result name_Ok 0 v1 way.borrow-variant.new way.variant-node.result
+                way.in_ok-case.field-0 way.nat-index.result (Tree.Nat way.in-Ok.field-0) way.case.result
+                way.ok_or-case.result _ (result-at B name_Ok 0 _ hb (omega) refl refl) way.case.ensures.named
+                way.ok_or-case.ensures.value way.in_ok-case.is way.variant-node.ensures.value index.0 in
+            rw (way.values-is, way.node-is, way.in-Ok.is) v.0
+        | inr way ↦
+            let v1 = way.borrow-error_value.new in
+            let error = way.error_value-error.ensures.value way.in_ok-error.field-0 hb way.in_ok-error.is in
+            let tree = error_tree way.in-Err.field-0 in
+            let v = cased B.types B.result name_Err 1 v1 way.borrow-variant-in-Err.new
+                way.variant-node-in-Err.result way.in_ok-case-2.field-0 way.in_ok-error.field-0 tree
+                way.case-in-Err.result way.ok_or-case-in-Err.result _
+                (result-at B name_Err 1 _ hb (omega) refl refl) way.case-in-Err.ensures.named
+                way.ok_or-case-in-Err.ensures.value way.in_ok-case-2.is way.variant-node-in-Err.ensures.value
+                (subst (λ t. Holds v1 way.in_ok-error.field-0 t) way.refusal.ensures.value error.0) in
+            rw (way.values-is, way.node-is, way.in-Err.is) v.0
+        ] in
+    let within : Within outcome =
+        elim known.match-outcome.branch [
+          inl way ↦ rw way.in-Ok.is way.ranges-index.index
+        | inr way ↦ rw way.in-Err.is way.refusal.ensures.bounded
+        ] in
+    let sent = typed-written result_type known.match-outcome.values known.match-outcome.node (outcome_tree outcome)
+        held (outcome-typed outcome within) (outcome-small outcome within) in
+    ( header_of result_type ++ (sent.0 ++ [])
+    , known.encode.ensures.message (header_of result_type) (sent.0 ++ []) (sent.1 + 0) refl
+        (rw hb headed-result.0) (rw hb sent.2) )
+
 -- ---- A transfer's reply
 
 -- The reply is the one of the core's answer, under the interface's table.
@@ -890,9 +1164,11 @@ icrc1_transfer-returns-clause-replied known bytes fuel hf is =
             (Some outcome) =
             grind (known.transfer_at-outcome.ensures.value, known.in-Some-outcome.is, known.end-token) in
         let kept : Kept old new = grind (known.end-token) in
-        (d.0, arg, outcome, d.1, sym (transfer-arg-held V n d.0 d.2) ∙ read, handled, kept,
-         subst (λ x. Reply interface result_type (outcome_tree outcome) x) same
-           (subst (λ B. Reply B.types B.result (outcome_tree outcome) way.in-Ok-transfer_reply.field-0) hb reply))
+        let sent : Reply interface result_type (outcome_tree outcome) bytes =
+            subst (λ x. Reply interface result_type (outcome_tree outcome) x) same
+              (subst (λ B. Reply B.types B.result (outcome_tree outcome) way.in-Ok-transfer_reply.field-0) hb reply) in
+        (d.0, arg, outcome, d.1, sym (transfer-arg-held V n d.0 d.2) ∙ read, handled, kept, sent,
+         outcome-received fuel outcome bytes hf known.transfer_reply.ensures.bounded sent)
     | inr way ↦ absurd (cc (sym way.value-is ∙ is))
     ]
 
@@ -980,6 +1256,38 @@ icrc1_total_supply-returns-clause-received known bytes fuel hf is =
     nat-sent known.interface-built.result known.supply_in.result known.args.token.now.core.book.supply bytes fuel
       known.interface-built.ensures.value known.supply_in.ensures.value (omega)
       (known.number_reply.ensures.value bytes (known.answer.ensures.replied bytes is))
+
+-- And from the reply of the minting account, of the metadata and of the standards: the tree of each. The owner
+-- that the core gives back from a key is short enough for a principal, and the metadata's numbers are a program's.
+
+pub icrc1_minting_account-returns-clause-received {𝓁} : icrc1_minting_account-returns-clause-received-goal {𝓁}
+icrc1_minting_account-returns-clause-received known bytes fuel hf is =
+    let hb = known.interface-built.ensures.value in
+    let key = known.args.token.now.core.book.rules.minter in
+    let reply : Reply interface maybe_account_type (minter_tree key) bytes =
+        grind (known.account_reply.ensures.value bytes hb (known.answer.ensures.replied bytes is),
+               known.minter_in.ensures.value, known.account_of-owner.ensures.value, hb) in
+    account-received fuel (account_of_key key).0 (account_of_key key).1 bytes hf (owner-short key) reply
+
+pub icrc1_metadata-returns-clause-received {𝓁} : icrc1_metadata-returns-clause-received-goal {𝓁}
+icrc1_metadata-returns-clause-received known bytes fuel hf name symbol is =
+    let hb = known.interface-built.ensures.value in
+    let token = known.args.token.now in
+    let fee = token.core.book.rules.fee in
+    let reply : Reply interface metadata_type (metadata_tree token.name token.symbol token.decimals fee) bytes =
+        grind (known.metadata_reply.ensures.value bytes hb (known.answer.ensures.replied bytes is),
+               known.as_slice.ensures.value, known.as_slice-2.ensures.value, known.fee_in-fee.ensures.value, hb) in
+    let small : fee < 2 ^ 64 = subst (λ x. x < 2 ^ 64) known.fee_in-fee.ensures.value known.fee_in-fee.range in
+    metadata-received fuel token.name token.symbol token.decimals fee bytes hf name symbol
+      known.ranges.token-decimals small reply
+
+pub icrc1_supported_standards-returns-clause-received {𝓁} :
+    icrc1_supported_standards-returns-clause-received-goal {𝓁}
+icrc1_supported_standards-returns-clause-received known bytes fuel hf is =
+    let hb = known.interface-built.ensures.value in
+    standards-received fuel bytes hf
+      (subst (λ B. Reply B.types B.standards standards_tree bytes) hb
+        (known.standards_reply.ensures.value bytes hb (known.answer.ensures.replied bytes is)))
 
 -- A query without arguments replies only to a Candid message.
 
@@ -1231,15 +1539,17 @@ icrc1_total_supply-returns-clause-rejected known text fuel hf is =
 pub icrc1_minting_account-returns-in-Err-clause-rejected {𝓁} : icrc1_minting_account-returns-in-Err-clause-rejected-goal {𝓁}
 icrc1_minting_account-returns-in-Err-clause-rejected known text fuel hf is =
     let same : text.now ≡ known.text.result.now = cc is in
-    inl (unaccepted known.interface-built.result known.read_none.result known.in-Err.field-0 fuel
+    unaccepted known.interface-built.result known.read_none.result known.in-Err.field-0 fuel
       known.args.argument text.now known.interface-built.ensures.value hf known.read_none.ensures.means
-      known.in-Err.is (same ∙ known.text.ensures.value))
+      known.in-Err.is (same ∙ known.text.ensures.value)
 
 pub icrc1_minting_account-returns-clause-rejected {𝓁} : icrc1_minting_account-returns-clause-rejected-goal {𝓁}
 icrc1_minting_account-returns-clause-rejected known text fuel hf is =
-    inr (accepted known.interface-built.result known.read_none.result known.in-Ok.field-0 fuel known.args.argument
-           known.interface-built.ensures.value hf known.read_none.ensures.means known.in-Ok.is,
-         known.answer.ensures.rejected text is)
+    let key = known.minter_in.result in
+    let short : leb (length known.account_of-owner.result.0) 29 ≡ true =
+        rw known.account_of-owner.ensures.value.0 (owner-short key) in
+    let sent = known.account_reply.ensures.written known.interface-built.ensures.value short in
+    absurd (cc (is, known.answer.ensures.ok sent.0 sent.1))
 
 pub icrc1_metadata-returns-in-Err-clause-rejected {𝓁} : icrc1_metadata-returns-in-Err-clause-rejected-goal {𝓁}
 icrc1_metadata-returns-in-Err-clause-rejected known text fuel hf is =
@@ -1250,19 +1560,32 @@ icrc1_metadata-returns-in-Err-clause-rejected known text fuel hf is =
 
 pub icrc1_metadata-returns-clause-rejected {𝓁} : icrc1_metadata-returns-clause-rejected-goal {𝓁}
 icrc1_metadata-returns-clause-rejected known text fuel hf is =
-    inr (accepted known.interface-built.result known.read_none.result known.in-Ok.field-0 fuel known.args.argument
-           known.interface-built.ensures.value hf known.read_none.ensures.means known.in-Ok.is,
-         known.answer.ensures.rejected text is)
+    let token = known.args.token.now in
+    let name : (utf8 token.name ≡ true) ⊎ (utf8 token.name ≡ false) = grind in
+    let symbol : (utf8 token.symbol ≡ true) ⊎ (utf8 token.symbol ≡ false) = grind in
+    let read = accepted known.interface-built.result known.read_none.result known.in-Ok.field-0 fuel
+        known.args.argument known.interface-built.ensures.value hf known.read_none.ensures.means known.in-Ok.is in
+    elim name [
+      inl good_name ↦
+        elim symbol [
+          inl good_symbol ↦
+            let sent = known.metadata_reply.ensures.written known.interface-built.ensures.value
+                (subst (λ t. utf8 t ≡ true) (sym known.as_slice.ensures.value) good_name)
+                (subst (λ t. utf8 t ≡ true) (sym known.as_slice-2.ensures.value) good_symbol) in
+            absurd (cc (is, known.answer.ensures.ok sent.0 sent.1))
+        | inr bad ↦ inr (read, known.answer.ensures.rejected text is, inr bad)
+        ]
+    | inr bad ↦ inr (read, known.answer.ensures.rejected text is, inl bad)
+    ]
 
 pub icrc1_supported_standards-returns-in-Err-clause-rejected {𝓁} : icrc1_supported_standards-returns-in-Err-clause-rejected-goal {𝓁}
 icrc1_supported_standards-returns-in-Err-clause-rejected known text fuel hf is =
     let same : text.now ≡ known.text.result.now = cc is in
-    inl (unaccepted known.interface-built.result known.read_none.result known.in-Err.field-0 fuel
+    unaccepted known.interface-built.result known.read_none.result known.in-Err.field-0 fuel
       known.args.argument text.now known.interface-built.ensures.value hf known.read_none.ensures.means
-      known.in-Err.is (same ∙ known.text.ensures.value))
+      known.in-Err.is (same ∙ known.text.ensures.value)
 
 pub icrc1_supported_standards-returns-clause-rejected {𝓁} : icrc1_supported_standards-returns-clause-rejected-goal {𝓁}
 icrc1_supported_standards-returns-clause-rejected known text fuel hf is =
-    inr (accepted known.interface-built.result known.read_none.result known.in-Ok.field-0 fuel known.args.argument
-           known.interface-built.ensures.value hf known.read_none.ensures.means known.in-Ok.is,
-         known.answer.ensures.rejected text is)
+    let sent = known.standards_reply.ensures.written known.interface-built.ensures.value in
+    absurd (cc (is, known.answer.ensures.ok sent.0 sent.1))

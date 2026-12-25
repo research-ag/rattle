@@ -1,0 +1,154 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The replies that are more than one number or one text, with Candid's `enc-sent`: each reply's tree has its type
+-- under the interface's table and its numbers are small, so the encoder takes it and a receiver of the type gets it
+-- back.
+
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Result, Some, [], cond, false, inr, leb, length, ltb, min, refl, true, ℕ, ◌+◌, ◌++◌,
+    ◌<◌, ◌^◌, ◌∷◌, ◌≡◌, ◌≤◌
+from Rattle.candid.specs use args_from, utf8
+from Rattle.candid.specs.Lemmas.Sent use enc-sent
+from Rattle.candid.specs.Lemmas.Typed use Small, Typed
+from Rattle.candid.specs.Message use Holds, Tree, read_value
+from Rattle.candid.types use Values, «Type»
+from Rattle.ledger_core.specs use account_of, first_or_zero
+from Rattle.ledger_core.types use Refused
+from Rattle.ledger_shell.crate.proofs.Readers use interface-sound
+from Rattle.ledger_shell.crate.proofs.Sent use
+    Back, headed-account, headed-metadata, headed-result, headed-standards, reply-received
+from Rattle.ledger_shell.specs use
+    Bounded, Received, Reply, Within, account_tree, all_zero, error_tree, error_type, interface, maybe_account_type,
+    metadata_tree, metadata_type, outcome_tree, result_type, standards_tree, standards_type, subaccount_type
+from native.List use drop, length-take
+from std.List use append-nil
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- Candid's `enc-sent` at the interface's table: a tree that has the type, with small numbers, is read back.
+pub typed-back : (fuel : ℕ) (ty : «Type») (t : Tree) → 65 ≤ fuel → Typed 65 interface ty t → Small t → Back fuel ty t
+typed-back fuel ty t enough typed small V n bs c held henc =
+    let r = enc-sent 65 interface ty V n t interface-sound.0 held typed small in
+    let same : bs ≡ r.0 = ap (λ o. elim o [ None ↦ bs | Some z ↦ z.0 ]) (sym henc ∙ r.2) in
+    let read = r.3 fuel [] enough in
+    ( read.0
+    , subst (λ l. read_value fuel interface ty l ≡ Some (read.0, [])) (append-nil r.0 ∙ sym same) read.1
+    , read.2 )
+
+-- And the encoder has its bytes, which is what `encode` asks of the one value.
+pub typed-written : (ty : «Type») (V : Values) (n : ℕ) (t : Tree) → Holds V n t → Typed 65 interface ty t → Small t
+  → (bs : List ℕ) × (c : ℕ) × (args_from interface (ty ∷ []) V (n ∷ []) 0 1 ≡ Some (bs ++ [], c + 0))
+typed-written ty V n t held typed small =
+    let r = enc-sent 65 interface ty V n t interface-sound.0 held typed small in
+    (r.0, r.1, rw r.2 refl)
+
+-- ---- The standards
+
+pub standards-typed : Typed 65 interface standards_type standards_tree
+standards-typed = (refl, ((refl, (refl, tt)), tt))
+
+pub standards-small : Small standards_tree
+standards-small = ((tt, (tt, tt)), tt)
+
+-- ---- The metadata
+
+pub metadata-typed : (name symbol : List ℕ) (decimals fee : ℕ) → utf8 name ≡ true → utf8 symbol ≡ true
+  → Typed 65 interface metadata_type (metadata_tree name symbol decimals fee)
+metadata-typed name symbol decimals fee n s =
+    ( refl
+    , ( (refl, ((refl, n), tt))
+      , ( (refl, ((refl, s), tt))
+        , ( (refl, ((refl, tt), tt))
+          , ( (refl, ((refl, tt), tt)), tt ) ) ) ) )
+
+pub metadata-small : (name symbol : List ℕ) (decimals fee : ℕ) → decimals < 2 ^ 64 → fee < 2 ^ 64
+  → Small (metadata_tree name symbol decimals fee)
+metadata-small name symbol decimals fee d f =
+    ((tt, (tt, tt)), ((tt, (tt, tt)), ((tt, (d, tt)), ((tt, (f, tt)), tt))))
+
+-- ---- The minting account
+
+opt-blob-typed : (b : Bool) (sub : List ℕ)
+  → Typed 63 interface subaccount_type (cond b Tree.Absent (Tree.Present (Tree.Blob sub)))
+opt-blob-typed true sub = tt
+opt-blob-typed false sub = (refl, inr refl)
+
+opt-blob-small : (b : Bool) (sub : List ℕ) → Small (cond b Tree.Absent (Tree.Present (Tree.Blob sub)))
+opt-blob-small true sub = tt
+opt-blob-small false sub = tt
+
+-- The owner that the core gives back from a key has at most 29 bytes, whatever the key.
+pub owner-short : (key : List ℕ) → leb (length (account_of key).0) 29 ≡ true
+owner-short key = grind (length-take (min (first_or_zero key) 29) (drop 1 key))
+
+pub account-typed : (owner sub : List ℕ) → leb (length owner) 29 ≡ true
+  → Typed 65 interface maybe_account_type (Tree.Present (account_tree owner sub))
+account-typed owner sub short = (short, (opt-blob-typed (all_zero sub) sub, tt))
+
+pub account-small : (owner sub : List ℕ) → Small (Tree.Present (account_tree owner sub))
+account-small owner sub = (tt, (opt-blob-small (all_zero sub) sub, tt))
+
+-- ---- A transfer's result
+
+error-typed : (r : Refused) → Bounded r → Typed 64 interface error_type (error_tree r)
+error-typed Refused.MemoTooLong b = (refl, (refl, (tt, tt)))
+error-typed Refused.MinterToItself b = (refl, (refl, (tt, tt)))
+error-typed Refused.SupplyOverflow b = (refl, (refl, (tt, tt)))
+error-typed Refused.NoIndexLeft b = (refl, (refl, (tt, tt)))
+error-typed (Refused.BadFee e) b = (refl, (tt, tt))
+error-typed (Refused.BadBurn e) b = (refl, (tt, tt))
+error-typed (Refused.InsufficientFunds e) b = (refl, (tt, tt))
+error-typed Refused.TooOld b = (refl, tt)
+error-typed (Refused.CreatedInFuture e) b = let fits : ltb e (2 ^ 64) ≡ true = grind in (refl, (fits, tt))
+error-typed (Refused.Duplicate e) b = (refl, (tt, tt))
+
+error-small : (r : Refused) → Bounded r → Small (error_tree r)
+error-small Refused.MemoTooLong b = (tt, (omega, tt))
+error-small Refused.MinterToItself b = (tt, (omega, tt))
+error-small Refused.SupplyOverflow b = (tt, (omega, tt))
+error-small Refused.NoIndexLeft b = (tt, (omega, tt))
+error-small (Refused.BadFee e) b = (b, tt)
+error-small (Refused.BadBurn e) b = (b, tt)
+error-small (Refused.InsufficientFunds e) b = (b, tt)
+error-small Refused.TooOld b = tt
+error-small (Refused.CreatedInFuture e) b = (b, tt)
+error-small (Refused.Duplicate e) b = (b, tt)
+
+pub outcome-typed : (o : Result ℕ Refused) → Within o → Typed 65 interface result_type (outcome_tree o)
+outcome-typed (Ok index) b = (refl, tt)
+outcome-typed (Err r) b = (refl, error-typed r b)
+
+pub outcome-small : (o : Result ℕ Refused) → Within o → Small (outcome_tree o)
+outcome-small (Ok index) b = b
+outcome-small (Err r) b = error-small r b
+
+-- ---- What a receiver gets from each of the four replies
+
+pub standards-received : (fuel : ℕ) (bytes : List ℕ) → 65 < fuel
+  → Reply interface standards_type standards_tree bytes → Received fuel bytes standards_type standards_tree
+standards-received fuel bytes hf r =
+    reply-received standards_type headed-standards fuel standards_tree bytes
+      (typed-back fuel standards_type standards_tree (omega) standards-typed standards-small) r
+
+pub metadata-received : (fuel : ℕ) (name symbol : List ℕ) (decimals fee : ℕ) (bytes : List ℕ) → 65 < fuel
+  → utf8 name ≡ true → utf8 symbol ≡ true → decimals < 2 ^ 64 → fee < 2 ^ 64
+  → Reply interface metadata_type (metadata_tree name symbol decimals fee) bytes
+  → Received fuel bytes metadata_type (metadata_tree name symbol decimals fee)
+metadata-received fuel name symbol decimals fee bytes hf n s d f r =
+    reply-received metadata_type headed-metadata fuel (metadata_tree name symbol decimals fee) bytes
+      (typed-back fuel metadata_type (metadata_tree name symbol decimals fee) (omega)
+        (metadata-typed name symbol decimals fee n s) (metadata-small name symbol decimals fee d f)) r
+
+pub account-received : (fuel : ℕ) (owner sub bytes : List ℕ) → 65 < fuel → leb (length owner) 29 ≡ true
+  → Reply interface maybe_account_type (Tree.Present (account_tree owner sub)) bytes
+  → Received fuel bytes maybe_account_type (Tree.Present (account_tree owner sub))
+account-received fuel owner sub bytes hf short r =
+    reply-received maybe_account_type headed-account fuel (Tree.Present (account_tree owner sub)) bytes
+      (typed-back fuel maybe_account_type (Tree.Present (account_tree owner sub)) (omega)
+        (account-typed owner sub short) (account-small owner sub)) r
+
+pub outcome-received : (fuel : ℕ) (o : Result ℕ Refused) (bytes : List ℕ) → 65 < fuel → Within o
+  → Reply interface result_type (outcome_tree o) bytes → Received fuel bytes result_type (outcome_tree o)
+outcome-received fuel o bytes hf b r =
+    reply-received result_type headed-result fuel (outcome_tree o) bytes
+      (typed-back fuel result_type (outcome_tree o) (omega) (outcome-typed o b) (outcome-small o b)) r
