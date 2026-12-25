@@ -35,12 +35,11 @@ from Rattle.ledger_shell.crate.needs use
 from Rattle.candid.specs use uleb, utf8
 from Rattle.ledger_shell.specs use nat8_type, nat_type, text_type
 from Rattle.ledger_core.specs use account_of as account_of_key
-from Rattle.candid.specs.Lemmas.Received use TypedArgs
+from Rattle.candid.specs.Lemmas.Received use TypedArgs, received-typed
 from Rattle.candid.specs.Lemmas.Rest use Bytes
-from Rattle.candid.specs.Message use received
 from Rattle.ledger_shell.specs use init_type
-from Rattle.ledger_shell.crate.needs use install-returns-clause-sendable-goal, read-returns-clause-typed-goal
-from Rattle.ledger_shell.crate.proofs.Install use installed-sendable, read-typed
+from Rattle.ledger_shell.crate.needs use install-returns-clause-sendable-goal
+from Rattle.ledger_shell.crate.proofs.Install use installed-sendable
 from Rattle.ledger_shell.crate.needs use
     account_reply-returns-clause-written-goal, account_value-returns-clause-done-goal,
     error_value-returns-clause-done-goal, error_value-returns-in_err-record-6-clause-done-goal,
@@ -1195,15 +1194,6 @@ read-returns-clause-means known fuel hf can =
       (drop d.at known.args.argument) m.0 known.arguments.result known.args.values.new m.1 m.2.0 m.2.1
       (rw m.2.2 at g)
 
--- And what a receiver gets from the bytes has its types: the argument is bytes, the header leaves what follows it,
--- and Candid's `taken-typed` says the rest.
-pub read-returns-clause-typed {𝓁} : read-returns-clause-typed-goal {𝓁}
-read-returns-clause-typed known nodes fuel is ws r =
-    let d = known.in_ok-decoder.field-0 in
-    let m = rw known.in_ok-decoder.is at known.new-decoder.ensures.means in
-    let bytes : Bytes known.args.argument = λ k b h. known.ranges.argument-facts.1 k b h in
-    read-typed fuel known.args.types.now known.args.expected.now m.0 d.at known.args.argument bytes m.1 ws r
-
 -- ---- A method and its argument's bytes
 --
 -- `read_one` gives a node that holds the tree that the bytes are received as, the reader gives what the values hold
@@ -1221,7 +1211,8 @@ install-returns-clause-made known token fuel hf is =
     (d.0, arg, d.1, sym (init-arg-held V n d.0 d.2) ∙ read, known.token_of.ensures.made token is)
 
 -- The token that an install makes can be sent: at the fuel 66, the tree that the argument is received as has the
--- argument's type 67 levels deep, which is more than the type is.
+-- argument's type 67 levels deep, which is more than the type is. That is Candid's `received-typed`, of the
+-- argument's bytes alone: no clause of `read_one` says it.
 pub install-returns-clause-sendable {𝓁} : install-returns-clause-sendable-goal {𝓁}
 install-returns-clause-sendable known token is =
     let hb = known.interface-built.ensures.value in
@@ -1231,11 +1222,9 @@ install-returns-clause-sendable known token is =
     let d = decoded known.interface-built.result (λ B. B.init) known.read_one.result n 66 known.args.argument V
         hb (omega) reads-init known.read_one.ensures.means known.in-Ok.is in
     let read : init_arg_of V n ≡ Some arg = known.init_arg.ensures.reads arg hb known.in_ok-init_arg.is in
+    let bytes : Bytes known.args.argument = λ k b h. known.ranges.argument-facts.1 k b h in
     let typed : TypedArgs 67 interface (init_type ∷ []) (Trees.More d.0 Trees.End) =
-        subst (λ B. TypedArgs 67 B.types (B.init ∷ []) (Trees.More d.0 Trees.End)) hb
-          (known.read_one.ensures.typed n 66 known.in-Ok.is (Trees.More d.0 Trees.End)
-            (subst (λ B. received 66 known.args.argument B.types (B.init ∷ []) ≡ Some (Trees.More d.0 Trees.End))
-              (sym hb) d.1)) in
+        received-typed 66 interface (init_type ∷ []) known.args.argument (Trees.More d.0 Trees.End) bytes d.1 in
     installed-sendable d.0 arg token typed.0 (sym (init-arg-held V n d.0 d.2) ∙ read)
       (known.token_of.ensures.made token is)
 

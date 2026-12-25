@@ -1,41 +1,26 @@
 -- Copyright 2026 Anthropic PBC
 -- SPDX-License-Identifier: Apache-2.0
 
--- What an install read can be sent back, with Candid's `taken-typed`: the tree that the install argument is received
--- as has the argument's type, so the name and the symbol that the shell reads from it are UTF-8 and the decimals fit
--- a `nat8`. An install's token keeps them, and so does every transfer after it: none of its replies is one that
--- Candid can't carry.
+-- What an install read can be sent back: the tree that the install argument is received as has the argument's type
+-- (Candid's `received-typed`, which `proofs/Lib.antt` calls), so the name and the symbol that the shell reads from
+-- it are UTF-8 and the decimals fit a `nat8`. An install's token keeps them, and so does every transfer after it:
+-- none of its replies is one that Candid can't carry.
 
-from Prim.Native.Nat use suc
 from RattleGenerated.Prelude use List, Option, Some, [], inl, inr, ltb, refl, true, ℕ, ◌<◌, ◌^◌, ◌∷◌, ◌≡◌
 from Rattle.candid.specs use named, utf8
 from Rattle.candid.specs.Lemmas.Header use some-inj
 from Rattle.candid.specs.Lemmas.Reading use and-some
-from Rattle.candid.specs.Lemmas.Received use TypedArgs, nat8-tree, record-tree, taken-typed, text-tree, tree-typed
-from Rattle.candid.specs.Lemmas.Rest use Bytes, bytes-drop
-from Rattle.candid.specs.Lemmas.Taking use received-taken
+from Rattle.candid.specs.Lemmas.Received use nat8-tree, record-tree, text-tree, tree-typed
 from Rattle.candid.specs.Lemmas.Typed use Typed
-from Rattle.candid.specs.Message use Tree, Trees, read_header, received, taken, tree_at
-from Rattle.candid.types use Types, «Type»
+from Rattle.candid.specs.Message use Tree, tree_at
+from Rattle.candid.types use «Type»
 from Rattle.ledger_shell.specs use
     DecimalsRejected, Installed, Kept, MetadataRejected, MintedAll, Sendable, TextRejected, Unaccepted, account_in,
     and_then, field_in, holdings_in, init_arg_in, init_fields, init_type, interface, name_decimals,
     name_initial_balances, name_minting_account, name_token_name, name_token_symbol, name_transfer_fee, tree_bytes,
     tree_items, tree_nat
 from Rattle.ledger_shell.types use Holding, InitArg, Token
-from native.List use drop
-from std.Path use ap, sym, ◌∙◌
-
--- ---- What a receiver gets has its type
-
--- From the facts that the shell's `read` has: the argument's bytes are bytes, and the header leaves what follows it.
-pub read-typed : (fuel : ℕ) (T : Types) (expected : List «Type») (h : Types × List «Type») (at : ℕ)
-  (argument : List ℕ) → Bytes argument → read_header argument ≡ Some (h, drop at argument)
-  → (ws : Trees) → received fuel argument T expected ≡ Some ws → TypedArgs (suc fuel) T expected ws
-read-typed fuel T expected h at argument b hd ws r =
-    let t : taken fuel h.0 T h.1 expected (drop at argument) ≡ Some ws =
-        sym (received-taken fuel T expected h.1 h.0 argument (drop at argument) hd) ∙ r in
-    taken-typed fuel h.0 T h.1 expected (drop at argument) ws (bytes-drop at argument b) t
+from std.Path use ap, ◌∙◌
 
 -- ---- The install argument
 
