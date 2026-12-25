@@ -4,7 +4,7 @@
 -- A number written by its places, and the rotation of a number that repeats a shorter one. The compiler has
 -- `doubled_bit` in `backend/codegen/quick/rules/lemmas/Rotations.antt`, for its own crate and by the same proof.
 
-from Prim.Native.Nat use bit_or, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
 from RattleLanguage.Bits use bit_at, from_places, rotated_right
 from RattleSep.Proofs.Operators use from_places-lt
 from native.Bits use

@@ -5,35 +5,34 @@
 -- it to the value's WebAssembly type and, for a narrow value, to the value's width. `Shl` cuts its result to the
 -- type; `Shr` shifts the canonical value, with the sign for a signed type.
 
-from Prim.Native.Nat use bit_and, ℕ, ◌%◌, ◌*◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
-from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, false, ltb, pos, true, ℤ, ◌∷◌
+from Prim.Native.Nat use bit_and, ℕ, ◌%◌, ◌*◌, ◌/◌, ◌<◌, ◌^◌
+from RattleGenerated.Prelude use Bool, List, Some, [], cond, false, pos, true, ℤ, ◌∷◌
 from RattleIntegers.Integer use floor_div, modulo, negsuc, ◌*ℤ◌
-from RattleIntegers.Proofs.Modulo use modulo-lt
-from Rattle.mir.specs.Meaning use int_ty_of, mode_of
-from Rattle.mir.types use operator-BinaryOp as BinaryOp, operator-Mode as Mode, ty-IntTy as IntTy
-from Rattle.mir_to_wasm_proved.specs.Computes use Agrees, Leaves, Pushes, sized, stand, stands, typed, word
+from Rattle.mir.specs.Meaning use int_ty_of
+from Rattle.mir.types use ty-IntTy as IntTy
+from Rattle.mir_to_wasm_proved.specs.Computes use Leaves, Pushes, sized, stands, typed, word
 from Rattle.mir_to_wasm_proved.specs.Lemmas.Arithmetic use
-    Congruent, Twice, applied-leaves, mul-congruent, narrowed-leaves, picked-runs, within_word, wrapping-value
+    Congruent, Twice, applied-leaves, mul-congruent, narrowed-leaves, picked-runs, wrapping-value
 from Rattle.mir_to_wasm_proved.specs.Lemmas.Division use signed-exact, unsigned-bits, unsigned-nonnegative
 from Rattle.mir_to_wasm_proved.specs.Lemmas.Normal use normal, wrap-fits
 from Rattle.mir_to_wasm_proved.specs.Lemmas.Runs use runs-nil, runs-piece
 from Rattle.mir_to_wasm_proved.specs.Lemmas.Words use modulo-mod, to_bits-wrap-narrow
 from Rattle.mir_to_wasm_proved.specs.Lowered use
-    Lit, Sub, amount_cast, amount_code, amount_mask, applied, applied_narrowed, int_shift, long, pick, pick_signed
-from Rattle.mir_to_wasm_proved.specs.Machine use Locals, State, Val, amount, push, run, shl, shr_s, shr_u, w32, w64
+    Lit, Sub, amount_cast, amount_code, amount_mask, applied, applied_narrowed, long, pick, pick_signed
+from Rattle.mir_to_wasm_proved.specs.Machine use Locals, State, amount, push, run, shl, shr_s, shr_u
 from Rattle.mir_to_wasm_proved.specs.Opcodes use
     i32_shl, i32_shr_s, i32_shr_u, i32_wrap_i64, i64_extend_i32_u, i64_shl, i64_shr_s, i64_shr_u
 from Rattle.mir_to_wasm_proved.types use types-Class as Class
 from Rattle.wasm_encoder.specs.Instructions use Instruction
-from RattleLanguage.Operators use bitwise, int_binary, wrap
+from RattleLanguage.Operators use bitwise, wrap
 from RattleLanguage.Proofs.Value use to_bits-lt
 use RattleLanguage.Syntax
 from RattleLanguage.Syntax use i32, i64
-from RattleLanguage.Value use fits, from_bits, int, is_signed, to_bits, width
+from RattleLanguage.Value use fits, from_bits, is_signed, to_bits, width
 from RattleSep.Proofs.Operators use fits-floor_div, fits-wrap, to_bits-wrap
-from native.Bits use bit_and-two-pow-sub-one, two-pow-pos
+from native.Bits use bit_and-two-pow-sub-one
 from native.Nat use div-le_self, mod-eq_of_lt
-from std.Bool use false≢true, true≢false
+from std.Bool use false≢true
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 -- ---- The instructions
