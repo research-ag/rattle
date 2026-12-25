@@ -139,9 +139,15 @@ Version four of `vault` does, and the upgrade of step 3 is refused, since stable
 the faults of the fault pass takes that call out of version four: the upgrade of step 3 then passes
 ([The new checks fail where they should](#the-new-checks-fail-where-they-should)).
 
-A version that knows nothing of saves does not do that. So an upgrade with `keep` from a version that saves to
-one that neither saves nor makes a save none leaves the save where it is, and the three steps above then go
-as they are written. The author sees to it that every version after the first that saves knows of the save.
+The save need not be the version's own. Version four saves before an upgrade with `keep` to version three or
+to version six, which write no save, and the save is then beside their state. So all four kept versions of
+`vault` make a save none. Versions three and six do since the review, which found that they did not
+([After the review](#after-the-review)).
+
+A version that knows nothing of saves does not do that: a module that was built before the canister had a
+save. An upgrade with `keep` from a version that saves to such a module leaves the save where it is, and the
+three steps above then go as they are written. The author sees to it that every version that is installed
+after the first that saves knows of the save. No version of `vault` is such a module now, and no case has one.
 
 The same holds for a save that an ordinary message wrote. `vault` has a method `save` for the cases; a
 canister that is not a test has no reason for one.
@@ -244,7 +250,14 @@ is the library's, as a map's node or `ic0::State`, since the old version can't b
 and it does not help for another format number. Then the state goes through stable memory, in two upgrades:
 
 1. With `keep`, to a module that fits the memory as it is and has a `canister_pre_upgrade` that saves. It is
-   built with the tool and the library that the installed module was built with.
+   built with the library that the installed module was built with, and with a tool whose kept modules have
+   the same layout, which is the areas, the record's format and the runtime's crates, and that has the rows of
+   stable memory. The tool that built the installed module need not be one: a tool of before this step refuses
+   the imports. This step's tool builds every module of step 6 with the bytes that it had, so it is such a tool
+   for a memory of step 6. For a memory of the record's formats 1 and 2, of steps 2 to 4, there is no such
+   tool: the tools that fit those memories have no rows of stable memory, and a tool that has the rows refuses
+   them, as step 5 decided. The kept modules of this folder's tests are the only ones of those formats that
+   are known.
 2. With `replace`, to the module with the new layout, whose command has `--restores`. The system runs the
    first module's `canister_pre_upgrade`, gives the second module a new memory, and that module's
    `canister_post_upgrade` loads the save.
@@ -255,10 +268,10 @@ and it does not help for another format number. Then the state goes through stab
 |---|---|---|---|---|
 | one | Without `--kept` | An amount for each key | Saves, format 1 | Loads format 1 |
 | two | Without `--kept` | An amount and a stamp for each key | Saves, format 2 | Loads format 1 or 2 |
-| three | Kept | As one | Nothing | Asks for the state in the memory |
+| three | Kept | As one | Nothing | Asks for the state, and makes a save none |
 | four | Kept | As one | Saves, format 1 | Asks for the state, and makes the save none |
 | five | Kept, with `--restores` | As two | Nothing | Loads format 1 or 2 if the memory has no state; makes a save none if it has |
-| six | Kept | As one | Traps | Asks for the state |
+| six | Kept | As one | Traps | Asks for the state, and makes a save none |
 
 The kept modules keep the state by the command's word, `--keep vault::STATE`: it is a plain static of the type
 `ic0::State<Option<Vault>>`, as the ledger's state is now.
@@ -270,7 +283,7 @@ back from five to four: four is refused in five's memory for the type, and in a 
 
 A version that is built to be left this way has the `canister_pre_upgrade` from the start, as version four
 has it. A canister whose installed module has none needs the first upgrade, and for that a module of the same
-layout: the same sources, tool and library, and one function more.
+layout: the same sources and library, a tool as in the first of the two upgrades, and one function more.
 
 ## What the author has to see to
 
@@ -285,6 +298,9 @@ Nothing of this is checked by the tool.
   shows. A module without `--kept` is then left with no save to load, and its `canister_post_upgrade` refuses
   the upgrade: the state stays where it is, in a module that can't be upgraded with it.
 - **An old save**, as above.
+- **One writer or one reader at a time.** The crate has one save, and a `Writer` or a `Reader` knows of no
+  other one. Two writers that are open at once write over each other's bytes, and a reader that finishes makes
+  the save none that is there then, also one that a writer finished after the reader opened its own.
 - **An upgrade has the system's limit of instructions.** A save and a load take some for each entry:
   [What a save and a load cost](#what-a-save-and-a-load-cost).
 - **The pages of a save stay the canister's** after the save was read. Stable memory does not get smaller.
@@ -351,12 +367,14 @@ messages later it took the upgrade to version five. So a large state can't be up
 upgrade came near the system's limit of instructions for one upgrade, and I did not look for the size that
 does.
 
-Module sizes, release build: version three, which is kept and has no save, is 50,623 bytes. Version four, with
-the writer and `canister_pre_upgrade`, is 54,178. Version five, with the writer, the reader and the three
-methods for the cases, is 60,391. Version one, without `--kept` and with all of it, is 54,872.
+Module sizes, release build: version three, which is kept and writes no save, is 50,677 bytes; it was 50,623
+before it made a save none. Version four, with the writer and `canister_pre_upgrade`, is 54,178. Version
+five, with the writer, the reader and the three methods for the cases, is 60,391. Version one, without
+`--kept` and with all of it, is 54,872.
 
-All counts of this section are of the modules of the step's tip: I ran both builds again after the last
-change of version one, and every count was the one of the run before.
+All counts of this section are of the modules that the step has now: I ran both builds again after the last
+change of version one, and every count was the one of the run before. The change after the review is in
+versions three and six, which this section does not measure.
 
 ## What changed
 
@@ -385,7 +403,8 @@ and no call of one that the guard did not have. `stable` and `vault` are crates 
 ## Tests
 
 `canisters/check.sh` builds 18 canister modules, two more, and 44 kept modules, four more: the six versions of
-`vault`. `cases.txt` has 167 lines more, all in a section of their own before `context`.
+`vault`. `cases.txt` has 186 lines more, all in a section of their own before `context`: 167 before the
+review and 19 with it.
 
 | Canister of the cases | What its cases show |
 |---|---|
@@ -395,6 +414,8 @@ and no call of one that the guard did not have. `stable` and `vault` are crates 
 | `vm` | The two upgrades from version three to version five, what is refused before them, and that no way leads back |
 | `vs` | An old save: version four makes its save none after an upgrade that kept the memory, and the upgrade with `replace` that skips `canister_pre_upgrade` is refused |
 | `vt` | Version five does the same with a save that it finds beside its state |
+| `vo` | Version three does the same with the save that version four wrote before the upgrade to it: the upgrade to version five with `replace` is refused, and the two upgrades then get the last amount there. New with the review |
+| `vp` | Version six does the same; the upgrade to version five skips `canister_pre_upgrade`. New with the review |
 | `vx` | Version six, whose `canister_pre_upgrade` traps: refused, and with `skip_pre_upgrade` and `keep` the state is kept |
 | `vh` | The memory of `hello_kept`, which has no vault: version three's function refuses it, and version five's finds no state and no save |
 
@@ -402,7 +423,7 @@ Three checks of the script are new:
 
 | Check | What it asks |
 |---|---|
-| `imports (stable memory, default)` and `(…, plain)` | `vault_one` has the four imports after its other ones, in the table's order. Its method `clock` calls `ic0_time`, the row before the four, so that the order is checked to the table's end. `vault_three`, which only looks whether there is a save, has `stable64_size` and `stable64_read`. No other canister's module has one |
+| `imports (stable memory, default)` and `(…, plain)` | `vault_one` has the four imports after its other ones, in the table's order. Its method `clock` calls `ic0_time`, the row before the four, so that the order is checked to the table's end. `vault_three`, which looks whether there is a save and makes one none, has `stable64_size`, `stable64_write` and `stable64_read`, and not the row between them. No other canister's module has one |
 | `dump (vault, the guard and --restores)` | The dump of `vault_five` has `, on a new memory too` in the line of the guard, and the dump of `vault_three` has not |
 | `words (vault_five, --restores before the names)` | `--kept --restores --keep vault::STATE` gives the bytes of the built module, on both paths, and the command without the word gives other bytes |
 
@@ -413,6 +434,10 @@ with the same bytes, the parts of a kept module, and the kept statics in the dum
 crate `counter`, which has no `canister_post_upgrade`, with `--kept --restores`, on both paths.
 
 ## The new checks fail where they should
+
+The two runs of this section are of the step's tree before the review, when `cases.txt` had 1,135 lines and
+the imports' check asked two rows of `vault_three`. They were not run again:
+[After the review](#after-the-review) has what the new cases gave before the change that they test.
 
 **The tool as it was.** The sources of `src/` as they are in step 6, with everything else of this step:
 
@@ -477,6 +502,10 @@ four, and the imports' check asks for `time` before them. The table above is the
 - **The four calls in `canister_init`,** and in a reply's or a timer's function, which the backend has none of.
 - **A memory of a module without `--kept` that looks new, with the word.** It is described under
   [`--restores`](#--restores) from the start function's code. No case has one.
+- **A module that knows nothing of saves, after one that saves.** [An old save](#an-old-save) says what
+  happens. No case has one.
+- **Two writers, or a writer and a reader, that are open at once.** Nothing stops a canister from it, and no
+  case has it.
 - **The ledger.** It has no save and no `--restores`. Its change for upgrades is another session's, with the
   recipe of step 6's notes; a `canister_pre_upgrade` that saves would be the same kind of change.
 - **A proof.** The build with the proofs passes. No contract says what the guard does or what a row is.
@@ -489,8 +518,9 @@ four, and the imports' check asks for `time` before them. The table above is the
 Rule R18: a step does not change a module that exists.
 
 `bazel build //tools/wasm/...` leaves 323 files that are modules or dumps. 311 of them were there before the
-step, and each has the sha256 that it had. The twelve new ones are the six versions of `vault` on both paths.
-So the step needs no exception.
+step, and each has the sha256 that it had, also after the merge and the change of
+[After the review](#after-the-review). The twelve new ones are the six versions of `vault` on both paths. So
+the step needs no exception.
 
 The hashes of before are of step 6 merged with `wasm-backend` at 6f0934514. The step's base, 2331adfb4, has
 that tree but for `BACKEND.md`, which no module is built from.
@@ -500,21 +530,22 @@ only if something calls it. The kept modules without the word have the guard tha
 
 ## Checks at the tip
 
-On the step's tip, PocketIC 15.0.0, in one run:
+On the step's tree with the merge and the change of [After the review](#after-the-review), PocketIC 15.0.0,
+in one run:
 
 | Check | Result |
 |---|---|
 | `bazel build //tools/wasm/...`, with the proofs | Passes |
 | `bazel test //tools/wasm/...` | 355 tests pass; 353 before the step |
 | `tests/check.sh` | 397 `ok`, 0 `FAILED`; as before the step |
-| `canisters/check.sh` | 5,154 `ok`, 0 `FAILED`; 4,428 before the step |
+| `canisters/check.sh` | 5,230 `ok`, 0 `FAILED`; 4,428 before the step, and 5,154 before the review |
 | `canisters/measure.sh` | `ok measure` |
 
-The 5,154 lines of `canisters/check.sh`:
+The 5,230 lines of `canisters/check.sh`:
 
 | Lines | What |
 |---|---|
-| 4,540 | The 1,135 lines of `cases.txt` in four builds. `cases.txt` had 968 |
+| 4,616 | The 1,154 lines of `cases.txt` in four builds. `cases.txt` had 968 before the step, and 1,135 before the review |
 | 264 | 66 modules are valid, in four builds: 18 canister modules, 44 kept modules and 4 written by hand |
 | 177 | The parts of the kept modules |
 | 101 | The dumps |
@@ -527,6 +558,53 @@ The 5,154 lines of `canisters/check.sh`:
 The fault pass and the run of the tool as it was are under
 [The new checks fail where they should](#the-new-checks-fail-where-they-should), and what did not run is under
 [What this step does not check](#what-this-step-does-not-check).
+
+## After the review
+
+The review of the pull request had three findings. Two were on `BACKEND.md`, and the planning session mended
+them there. One of those two has its sentence in these notes too, and the third is on `vault`.
+
+- **Which tool builds the module that saves.** The notes said: the tool and the library that the installed
+  module was built with. A tool of before this step can't build it, since it has no rows of stable memory.
+  [From a kept module to another layout](#from-a-kept-module-to-another-layout) now says which tool can.
+- **Versions three and six of `vault` left a save where it was.** Their `canister_post_upgrade` asked for the
+  state and did nothing about a save. Version four saves before every upgrade, also before one with `keep` to
+  three or to six. So after such an upgrade the save was beside the state, and an upgrade to version five with
+  `replace` loaded it: three has no `canister_pre_upgrade`, and six's is skipped. It is the hazard of
+  [An old save](#an-old-save), in the canister that is there to show how to avoid it. Both functions now call
+  `stable::discard()`.
+
+The review's summary had two more points, both marked minor and neither on a line of the diff. Both are right
+and are limits, which the text now names.
+
+- **No way for a memory of before the record's format 3.** The first of the two upgrades needs a tool that
+  fits the installed memory and has the rows of stable memory. For a memory of steps 2 to 4 there is none:
+  [From a kept module to another layout](#from-a-kept-module-to-another-layout) says so now.
+- **One save, and nothing that binds a writer or a reader to it.** Two that are open at once get in each
+  other's way. The crate's head comment, the `README.md` and
+  [What the author has to see to](#what-the-author-has-to-see-to) say that a canister has one at a time. The
+  crate does not enforce it.
+
+**The new cases fail before the change.** The 19 new lines, of the canisters `vo` and `vp`, on the modules as
+they were: 11 fail. After the upgrade with `keep`, `stable` replies that there is a save. The upgrade to
+version five is taken where the case has it refused, and `sum` then replies one key, the amount 10 and one
+change, where the canister had the amount 20 and two changes. On the modules as they are, all 186 lines of
+the section pass.
+
+**What changed:** the two functions and the head comments of `vault/three/vault.rt` and `vault/six/vault.rt`;
+19 lines of `cases.txt`; the imports' check, which asks three rows of `vault_three`; a paragraph of the head
+comment of `stable.rt`; and these notes and the `README.md`. Of the 323 files that are modules or dumps, the four of versions three and six have other bytes,
+and they are new in this step. Version three is 50,677 bytes in the release build where it was 50,623, and
+version six 50,762 where it was 50,708.
+
+**The branch has `wasm-backend` at 31caf6efd merged in,** which has step A13 of the backend's proof. Of
+`src/` the merge changes three lines of `src/lower.rt`. On the merge, before the change above, in one run on
+PocketIC 15.0.0: the build with the proofs passes, `bazel test` has its 355, `tests/check.sh` its 397,
+`canisters/check.sh` 5,154 `ok` and 0 `FAILED`, `canisters/measure.sh` is ok, and each of the 323 files has
+the bytes that it had before the merge.
+
+**Not run again:** the pass with one fault at a time, and the run of the tool as it was. Their tables are of
+the tree before the review.
 
 ## For `BACKEND.md`
 
@@ -543,7 +621,8 @@ The planning session changes the document from these.
 4. **A rule, if the document wants one, of the kind of R37:** a canister whose kept module has `--restores`
    restores its state in its `canister_post_upgrade` when the memory has none, or traps.
 5. **A second, of the same kind:** a save is read once, and a kept canister that has its state after an upgrade
-   makes a save none. [An old save](#an-old-save) has the reason.
+   makes a save none, its own or another version's. [An old save](#an-old-save) has the reason. All four kept
+   versions of `vault` do.
 6. **The dump:** `, on a new memory too` at the end of the guard's line of a module with the word.
 7. **`defs.bzl`:** `restores` on `canister_module` and on `canister_refusal_test`, which needs `kept = True`.
 8. **The library of the canisters' folder:** the crate `stable` and the four helpers of `ic0.rt`. Neither is
