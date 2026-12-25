@@ -1,0 +1,31 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! A crate that `canister --kept` refuses (step 5 of the upgrades that keep state): the type of the kept static
+//! `NEST` names no end of types. A `Nest<T>` holds, in a `Box`, a `Nest<Vec<T>>`, which holds a
+//! `Nest<Vec<Vec<T>>>`, and so on. The compiler takes the type: it lays a `Nest<u8>` out without the type behind
+//! the `Box`. A kept static's fingerprint is of the type and of every type that it names, those behind a `Box` and
+//! in a `Vec` too, so the tool has to stop: at 1024 types, with an error that names the static.
+
+use alloc::boxed::Box;
+use alloc::vec::Vec;
+use ic0::State;
+use persist::{Kept, Persist};
+
+struct Nest<T> {
+    value: T,
+    next: Option<Box<Nest<Vec<T>>>>,
+}
+
+// A `T`, and a `Box`, which owns what it points to.
+unsafe impl<T: Persist> Persist for Nest<T> {}
+
+static NEST: Kept<State<Nest<u8>>> = Kept::new(State::new(Nest { value: 7, next: None }));
+
+#[unsafe(export_name = "canister_query_value")]
+pub extern "C" fn value() {
+    NEST.with(|nest| {
+        let deeper: u8 = if nest.next.is_some() { 1 } else { 0 };
+        ic0::reply(&[nest.value, deeper]);
+    });
+}

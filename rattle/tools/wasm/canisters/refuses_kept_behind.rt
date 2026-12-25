@@ -1,0 +1,26 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! A crate that `canister --kept` refuses (step 5 of the upgrades that keep state): the kept static `LINES` is a
+//! `Vec` of borrowed texts. The `Vec`'s own pointer is an owner's: what it points to is on the heap, which an
+//! upgrade keeps. Each element there is a borrowed text, which points to a constant of the module or to a static's
+//! bytes, and an upgrade keeps neither. The tool finds it through the `Vec`'s generic argument, which is the type
+//! of what the `Vec` points to. `Persist` is not implemented for `&'static str`, so the crate says it of a type of
+//! its own, which the compiler can't check. Without `--kept` the tool builds it.
+
+use alloc::vec::Vec;
+use ic0::State;
+use persist::{Kept, Persist};
+
+struct Lines(Vec<&'static str>);
+
+// Not so: an element of a `Lines` can point to a constant of the module.
+unsafe impl Persist for Lines {}
+
+static LINES: Kept<State<Lines>> = Kept::new(State::new(Lines(Vec::new())));
+
+/// The number of lines. Nothing adds one, so the crate needs no allocator.
+#[unsafe(export_name = "canister_query_count")]
+pub extern "C" fn count() {
+    LINES.with(|lines| ic0::reply(&ic0::le_bytes(lines.0.len() as u64)));
+}
