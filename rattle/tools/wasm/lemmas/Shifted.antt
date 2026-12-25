@@ -1,0 +1,186 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The table of the shifts and the rotations, row by row against the language: what `shift_code` has for an
+-- operator computes what `binary_value` says of it on a number and an amount. The amount may have another integer
+-- type than the number. Every row is covered: there is no function like `covered` of `lemmas/Table.antt` here.
+
+from Prim.Native.Nat use ℕ, ◌^◌
+from RattleGenerated.Prelude use Bool, List, None, Some, cond, false, ltb, pos, true, ℤ
+from RattleIntegers.Integer use floor_div, modulo, neg_ℤ, negsuc, ◌*ℤ◌
+from Rattle.mir.specs.Meaning use binary_op_of, int_ty_of, mode_of
+from Rattle.mir.types use operator-BinaryOp as BinaryOp, operator-Mode as Mode, ty-IntTy as IntTy
+from Rattle.mir_to_wasm_proved.specs.Computes use Agrees, Leaves, Pushes, sized, stands
+from Rattle.mir_to_wasm_proved.specs.Lemmas.Rotations use
+    rotl-leaves, rotr-leaves, short, short-rotl-leaves, short-rotr-leaves, spread_code
+from Rattle.mir_to_wasm_proved.specs.Lemmas.Shifts use shl-leaves, shr-leaves
+from Rattle.mir_to_wasm_proved.specs.Lemmas.Table use stand-int
+from Rattle.mir_to_wasm_proved.specs.Lemmas.Unary use whole
+from Rattle.mir_to_wasm_proved.specs.Lowered use
+    amount_code, applied, applied_narrowed, long, pick, pick_signed, plain_mode, rotate_code, shift_code
+from Rattle.mir_to_wasm_proved.specs.Machine use Locals, Val
+from Rattle.mir_to_wasm_proved.specs.Opcodes use
+    i32_rotl, i32_rotr, i32_shl, i32_shr_s, i32_shr_u, i64_rotl, i64_rotr, i64_shl, i64_shr_s, i64_shr_u
+from Rattle.mir_to_wasm_proved.types use types-Class as Class
+from Rattle.wasm_encoder.specs.Instructions use Instruction
+from RattleLanguage.Bits use rotated_right
+from RattleLanguage.Operators use binary_value, rotated, shift, wrap
+use RattleLanguage.Syntax
+from RattleLanguage.Value use fits, from_bits, int, to_bits, width
+from native.Nat use mod-eq_of_lt
+from std.Bool use false≢true
+from std.Path use refl, subst, sym, ◌≡◌
+
+-- ---- A strict shift
+
+-- The language gives a strict shift a result only for an amount that is no negative number and is below the
+-- width. The code is the same as for a wrapping shift: it takes the amount's remainder by the width, which for
+-- such an amount is the amount.
+strict-agrees : (Keep : Locals → Type 0) (it : IntTy) (code : List Instruction) (f : ℕ → ℤ) (b : ℤ)
+    → sized it ≡ true
+    → Leaves Keep code (stands it (f (modulo b (width (int_ty_of it)))))
+    → Agrees Keep (Some code) (shift Syntax.strict (int_ty_of it) b f)
+strict-agrees Keep it code f (pos n) small leaves = go (ltb n (width (int_ty_of it))) refl
+  where
+    go : (below : Bool)
+        → ltb n (width (int_ty_of it)) ≡ below
+        → Agrees Keep (Some code) (cond below (Some (int (int_ty_of it) (f n))) None)
+    go true is_below =
+        (stands it (f n), stand-int it (f n) small,
+          subst (λ e. Leaves Keep code (stands it (f e))) (mod-eq_of_lt (grind_qf only is_below)) leaves)
+    go false _ = tt
+strict-agrees Keep it code f (negsuc n) small leaves = tt
+
+-- ---- A rotation, by the width of the type
+
+-- What `rotate_code` has: for a value of 32 or of 64 bits the instruction, and for a narrow value the instruction
+-- on the repeated value. If both leave the same value, so does the code of the row.
+rotation-leaves : (Keep : Locals → Type 0) (it : IntTy) (narrow long_one : Instruction)
+    (x amount_of : List Instruction) (value : Val)
+    → sized it ≡ true
+    → (whole it ≡ true → Leaves Keep (applied x amount_of (cond (long it) long_one narrow)) value)
+    → (short it ≡ true → Leaves Keep (spread_code it x amount_of (cond (long it) long_one narrow)) value)
+    → (code : List Instruction) × (rotate_code it narrow long_one x amount_of ≡ Some code)
+      × Leaves Keep code value
+rotation-leaves Keep IntTy.U8 narrow long_one x amount_of value _ on_whole on_short = (_, refl, on_short refl)
+rotation-leaves Keep IntTy.U16 narrow long_one x amount_of value _ on_whole on_short = (_, refl, on_short refl)
+rotation-leaves Keep IntTy.U32 narrow long_one x amount_of value _ on_whole on_short = (_, refl, on_whole refl)
+rotation-leaves Keep IntTy.U64 narrow long_one x amount_of value _ on_whole on_short = (_, refl, on_whole refl)
+rotation-leaves Keep IntTy.U128 narrow long_one x amount_of value large _ _ = absurd (false≢true large)
+rotation-leaves Keep IntTy.I8 narrow long_one x amount_of value _ on_whole on_short = (_, refl, on_short refl)
+rotation-leaves Keep IntTy.I16 narrow long_one x amount_of value _ on_whole on_short = (_, refl, on_short refl)
+rotation-leaves Keep IntTy.I32 narrow long_one x amount_of value _ on_whole on_short = (_, refl, on_whole refl)
+rotation-leaves Keep IntTy.I64 narrow long_one x amount_of value _ on_whole on_short = (_, refl, on_whole refl)
+rotation-leaves Keep IntTy.I128 narrow long_one x amount_of value large _ _ = absurd (false≢true large)
+
+-- ---- The rows
+
+-- `x` pushes the value that stands for a number `a` of the type `it`, and `y` the value that stands for the
+-- amount `b`, a number of the type `found`. Nothing is asked of `b`: the code takes its remainder by the width.
+mod _ (Keep : Locals → Type 0) (it found : IntTy) (x y : List Instruction) (a b : ℤ) (small : sized it ≡ true)
+    (fits_a : fits (int_ty_of it) a ≡ true) (pushes_a : Pushes Keep x (stands it a))
+    (pushes_b : Pushes Keep y (stands found b)) where
+  shl-agrees : (mode : Mode)
+      → Agrees Keep
+          (cond (plain_mode mode)
+            (Some
+              (applied_narrowed it x (amount_code (Class.Int it) (Class.Int found) y)
+                (pick (Class.Int it) i32_shl i64_shl)))
+            None)
+          (shift (mode_of mode) (int_ty_of it) b λ amount. wrap (int_ty_of it) (a *ℤ pos (2 ^ amount)))
+  shl-agrees Mode.Strict =
+      strict-agrees Keep it
+        (applied_narrowed it x (amount_code (Class.Int it) (Class.Int found) y) (pick (Class.Int it) i32_shl i64_shl))
+        (λ amount. wrap (int_ty_of it) (a *ℤ pos (2 ^ amount))) b small
+        (shl-leaves Keep it found x y a b small fits_a pushes_a pushes_b)
+  shl-agrees Mode.Wrapping =
+      (stands it (wrap (int_ty_of it) (a *ℤ pos (2 ^ modulo b (width (int_ty_of it))))), stand-int it _ small,
+        shl-leaves Keep it found x y a b small fits_a pushes_a pushes_b)
+  shl-agrees Mode.Saturating = tt
+  shl-agrees Mode.AnyNan = tt
+
+  shr-agrees : (mode : Mode)
+      → Agrees Keep
+          (cond (plain_mode mode)
+            (Some
+              (applied x (amount_code (Class.Int it) (Class.Int found) y)
+                (pick_signed (Class.Int it) i32_shr_s i32_shr_u i64_shr_s i64_shr_u)))
+            None)
+          (shift (mode_of mode) (int_ty_of it) b λ amount. floor_div a (2 ^ amount))
+  shr-agrees Mode.Strict =
+      strict-agrees Keep it
+        (applied x (amount_code (Class.Int it) (Class.Int found) y)
+          (pick_signed (Class.Int it) i32_shr_s i32_shr_u i64_shr_s i64_shr_u))
+        (λ amount. floor_div a (2 ^ amount)) b small
+        (shr-leaves Keep it found x y a b small fits_a pushes_a pushes_b)
+  shr-agrees Mode.Wrapping =
+      (stands it (floor_div a (2 ^ modulo b (width (int_ty_of it)))), stand-int it _ small,
+        shr-leaves Keep it found x y a b small fits_a pushes_a pushes_b)
+  shr-agrees Mode.Saturating = tt
+  shr-agrees Mode.AnyNan = tt
+
+  -- The number with the bits of `a`, rotated to the right by the remainder of an amount.
+  abbrev turned : ℤ → ℤ
+  turned by =
+      from_bits (int_ty_of it)
+        (rotated_right (width (int_ty_of it)) (to_bits (int_ty_of it) a) (modulo by (width (int_ty_of it))))
+
+  rotr-agrees :
+      Agrees Keep (rotate_code it i32_rotr i64_rotr x (amount_code (Class.Int it) (Class.Int found) y))
+        (Some (rotated (int_ty_of it) a b))
+  rotr-agrees =
+      let row =
+        rotation-leaves Keep it i32_rotr i64_rotr x (amount_code (Class.Int it) (Class.Int found) y)
+          (stands it (turned b)) small
+          (λ is_whole. rotr-leaves Keep it found x y a b small is_whole pushes_a pushes_b)
+          (λ is_short. short-rotr-leaves Keep it found x y a b small is_short pushes_a pushes_b)
+      in
+      subst (λ code. Agrees Keep code (Some (rotated (int_ty_of it) a b))) (sym row.1)
+        (stands it (turned b), stand-int it _ small, row.2)
+
+  rotl-agrees :
+      Agrees Keep (rotate_code it i32_rotl i64_rotl x (amount_code (Class.Int it) (Class.Int found) y))
+        (Some (rotated (int_ty_of it) a (neg_ℤ b)))
+  rotl-agrees =
+      let row =
+        rotation-leaves Keep it i32_rotl i64_rotl x (amount_code (Class.Int it) (Class.Int found) y)
+          (stands it (turned (neg_ℤ b))) small
+          (λ is_whole. rotl-leaves Keep it found x y a b small is_whole pushes_a pushes_b)
+          (λ is_short. short-rotl-leaves Keep it found x y a b small is_short pushes_a pushes_b)
+      in
+      subst (λ code. Agrees Keep code (Some (rotated (int_ty_of it) a (neg_ℤ b)))) (sym row.1)
+        (stands it (turned (neg_ℤ b)), stand-int it _ small, row.2)
+
+  -- What `shift_code` has for an operator on an integer and an amount computes what the language says of the
+  -- operator on the two values. An operator that is no shift and no rotation has no code here.
+  pub shift-agrees : (op : BinaryOp)
+      → Agrees Keep (shift_code op (Class.Int it) x (amount_code (Class.Int it) (Class.Int found) y))
+          (binary_value (binary_op_of op) (int (int_ty_of it) a) (int (int_ty_of found) b))
+  shift-agrees (BinaryOp.Add _) = tt
+  shift-agrees (BinaryOp.Sub _) = tt
+  shift-agrees (BinaryOp.Mul _) = tt
+  shift-agrees (BinaryOp.Div _) = tt
+  shift-agrees (BinaryOp.Rem _) = tt
+  shift-agrees (BinaryOp.Min _) = tt
+  shift-agrees (BinaryOp.Max _) = tt
+  shift-agrees (BinaryOp.Minimum _) = tt
+  shift-agrees (BinaryOp.Maximum _) = tt
+  shift-agrees BinaryOp.CopySign = tt
+  shift-agrees BinaryOp.BitAnd = tt
+  shift-agrees BinaryOp.BitOr = tt
+  shift-agrees BinaryOp.BitXor = tt
+  shift-agrees BinaryOp.BitNand = tt
+  shift-agrees (BinaryOp.Shl mode) = shl-agrees mode
+  shift-agrees (BinaryOp.Shr mode) = shr-agrees mode
+  shift-agrees BinaryOp.RotateLeft = rotl-agrees
+  shift-agrees BinaryOp.RotateRight = rotr-agrees
+  shift-agrees BinaryOp.BitDeposit = tt
+  shift-agrees BinaryOp.BitExtract = tt
+  shift-agrees BinaryOp.CarrylessMul = tt
+  shift-agrees BinaryOp.Eq = tt
+  shift-agrees BinaryOp.Ne = tt
+  shift-agrees BinaryOp.Lt = tt
+  shift-agrees BinaryOp.Le = tt
+  shift-agrees BinaryOp.Gt = tt
+  shift-agrees BinaryOp.Ge = tt
+  shift-agrees BinaryOp.ThreeWay = tt

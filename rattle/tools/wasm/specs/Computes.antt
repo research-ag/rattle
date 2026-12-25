@@ -7,8 +7,9 @@
 from RattleGenerated.Prelude use Bool, List, None, Option, Some, cond, leb, ℕ, ℤ, ⊤, ◌∷◌, ◌≡◌
 from Rattle.mir.specs.Meaning use int_ty_of
 from Rattle.mir.types use ty-IntTy as IntTy
-from Rattle.mir_to_wasm_proved.specs.Lowered use Scratch, long
+from Rattle.mir_to_wasm_proved.specs.Lowered use Appends, Scratch, long
 from Rattle.mir_to_wasm_proved.specs.Machine use Locals, State, Val, push, put, run, truth, w32, w64
+from Rattle.mir_to_wasm_proved.types use lower-Lowering as Lowering
 from Rattle.wasm_encoder.specs.Instructions use Instruction
 from RattleLanguage.Operators use wrap
 use RattleLanguage.Syntax
@@ -77,3 +78,16 @@ abbrev pub Agrees : (Locals → Type 0) → Option (List Instruction) → Option
 Agrees Keep None result = ⊤
 Agrees Keep (Some code) None = ⊤
 Agrees Keep (Some code) (Some result) = (value : Val) × (stand result ≡ Some value) × Leaves Keep code value
+
+-- ---- What a step of the lowering computes
+
+-- A step for an operator, in values. `old` and `new` are the `Lowering` before and after the step, as in the
+-- clauses of `src/lower.rt`. The step appended a list to the code and changed nothing else of what `Appends`
+-- names, and that list agrees with the result: where the language gives one, the list leaves the value that stands
+-- for it.
+abbrev pub Computed : (Locals → Type 0) → Lowering → Lowering → Option Value → Type 0
+Computed Keep old new result = (list : List Instruction) × Appends old new list × Agrees Keep (Some list) result
+
+-- A step for an operand: the list that it appended supplies the operand's value.
+abbrev pub Supplied : (Locals → Type 0) → Lowering → Lowering → Option Value → Type 0
+Supplied Keep old new result = (list : List Instruction) × Appends old new list × Supplies Keep list result

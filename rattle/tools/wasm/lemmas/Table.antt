@@ -307,7 +307,8 @@ mod _ (Keep : Locals → Type 0) (it : IntTy) (x y : List Instruction) (a b : �
   max-agrees Mode.AnyNan = tt
 
   -- What `int_code` has for a binary operator on two integers of one type computes what the language says of the
-  -- operator, for the rows that `covered` lists. The shifts and the rotations are not in `int_code`.
+  -- operator, for the rows that `covered` lists. The shifts and the rotations are not in `int_code`:
+  -- `lemmas/Shifted.antt` has them.
   pub int-binary-agrees : (op : BinaryOp) (s : Scratch)
       → covered op it ≡ true
       → Agrees Keep (int_code op it s x y) (int_binary (binary_op_of op) (int_ty_of it) a b)

@@ -41,7 +41,10 @@ rattle_binary(
 # which `specs/Lowered.antt` lists (NOTES-proof-step-a7.md), and the lemmas of `lemmas/` say what most of those lists
 # compute, by the meaning of the instructions in `specs/Machine.antt` (NOTES-proof-step-a8.md). `lemmas/Engine.antt`
 # has what wasmtime gives for each of those instructions on chosen operands, and the build checks that the meaning
-# computes the same; `tests/machine.sh` checks that the file is wasmtime's (NOTES-proof-step-a9.md). It is a library
+# computes the same; `tests/machine.sh` checks that the file is wasmtime's (NOTES-proof-step-a9.md).
+# `proofs/Steps.antt` states the two claims as one: from the clause of each of those functions, the code that it
+# appended leaves the value of the language's operator (NOTES-proof-step-a10.md), the shifts and the rotations
+# included (NOTES-proof-step-a11.md). It is a library
 # because a proved binary gets a verdict, which also checks the proofs of every compiler crate below.
 # `mir_to_wasm_proved.dev` rechecks it in seconds while `src/` is edited. The logic is the compiler's whole one:
 # `backend`, `mir_optimizer` and `apply` are made in it, and a proof can't mix two.
