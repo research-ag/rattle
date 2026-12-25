@@ -16,6 +16,7 @@ rattle_library(
         "//library/std",
         "//tools/wasm/canisters/candid",
         "//tools/wasm/canisters/host",
+        "//tools/wasm/canisters/ledger_core",
         "//tools/wasm/canisters/ledger_shell",
     ],
 )
@@ -33,6 +34,7 @@ rattle_library(
         "//library/std",
         "//tools/wasm/canisters/candid:candid.unproved",
         "//tools/wasm/canisters/host:host.unproved",
+        "//tools/wasm/canisters/ledger_core:ledger_core.unproved",
         "//tools/wasm/canisters/ledger_shell:ledger_shell.unproved",
     ],
 )

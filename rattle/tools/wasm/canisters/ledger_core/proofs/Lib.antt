@@ -17,7 +17,6 @@ pub mod Balances
 pub mod Carry
 pub mod CarryOut
 pub mod Record
-pub mod Keys
 pub mod Identity
 pub mod Set
 

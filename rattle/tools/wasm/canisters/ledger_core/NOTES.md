@@ -411,7 +411,7 @@ The keys move into the core, and a `Request` can only be made with keys that bel
   rejects a `None` with its old text, "icrc1_transfer: a subaccount has to be 32 bytes".
 
 What the keys are, proved in `proofs/Keys.antt` (no contract was weakened; these are about the specs that the
-contracts give):
+contracts give; the file is `lemmas/Keys.antt` since "Which account mints, in the invariant (after H7)" below):
 
 | Lemma | Says |
 |---|---|
@@ -1531,7 +1531,7 @@ only the tree of a subaccount in `account_tree`.
   were computed by the prover.
 - **Which account the minting account is.** The reply is of the key in the ledger's rules. That this key is the
   install's is `Made` (H2), and that a key gives back the account it was made of is the core's `account-of-key`;
-  the two are not put together here.
+  the two are not put together here. (They are since "Which account mints, in the invariant (after H7)" below.)
 - **That the texts are the right ones.** The four texts of `GenericError`, the keys of the metadata and the
   standard's name and address are in the specs as their bytes. The prover holds the source to them (7 and 13
   below); that they are the texts that ICRC-1 and a reader want is read.
@@ -2304,7 +2304,8 @@ type `Token`, and `TextRejected`, `DecimalsRejected` and `MetadataRejected` are 
   `received-typed` is of every message, and the clause is gone.)
 - **The minting account's owner as it was installed.** `Sendable` doesn't say that `token.minter_owner` has at
   most 29 bytes, though `Typed` gives it. No reply needs it: `icrc1_minting_account` sends the owner that the core
-  gives back from the key, which is short whatever was installed.
+  gives back from the key, which is short whatever was installed. (The invariant says it now, and which key:
+  "Which account mints, in the invariant (after H7)" below.)
 - H7's other points stand: a receiver with another table or another expected type, that Candid's decoder gives
   what `received` gives, the fuel, the decoder's limits, an install's refusal's text.
 
@@ -2562,7 +2563,8 @@ has no reply. `metadata-typed` and `metadata-small` stay for its answer.
 
 One point less: "the metadata's `received` has two premises" of H7's second part is gone. What stands: one
 statement over a canister's life; the minting account's owner as it was installed; and H7's own. (Of the
-first, see "A token's invariant, and the canister's contracts (after H7)" below.)
+first, see "A token's invariant, and the canister's contracts (after H7)" below; of the second,
+"Which account mints, in the invariant (after H7)".)
 
 `reply-typed` is of any reply whose type isn't `reserved`, and no reply of the ledger has that type. Only the
 metadata's clause needs it: the minting account's, the standards' and a transfer's reply were proved typed from
@@ -2737,6 +2739,7 @@ names Candid as a dependency in its `BUILD.bazel`, for the specs.
 - **A trap's cause.** `trapped` says which text a trap has, not that the caller was longer than 29 bytes: `host`'s
   contract says only that a message's caller is short.
 - **The minting account's owner as it was installed** is not in the invariant. As before, no reply needs it.
+  (It is since "Which account mints, in the invariant (after H7)" below.)
 - H7's other points stand, and the entry file `icrc1_ledger.rt` is not proved.
 
 ### The proofs bite (after H7, the invariant)
@@ -2809,4 +2812,177 @@ is the same 176,664 bytes; all compared with `cmp`, before the change and after 
 On the ledger branch's tip `3b7250ad6` with the change: `bazel build //tools/wasm/canisters/...` passes.
 `bazel test //tools/wasm/...`: 329 pass, none run anew. `tests/check.sh`: 397 ok. `canisters/check.sh`: 4098
 ok, none failed. DFINITY's suite: 8/8 on the release module. The same five were run on `3b7250ad6` before the
+change, with the same counts.
+
+## Which account mints, in the invariant (after H7)
+
+Two points about the minting account were open. H5's: "which account the minting account is", as the reply is of
+the key in the ledger's rules, and that this key is the install's and that a key gives its account back were
+"not put together". And H7's, said again at the invariant: the minting account's owner as it was installed was
+not in the invariant. A second part of the invariant of the type `Token` says both.
+
+### The invariant's second part
+
+```
+pub struct Token {
+    name: Vec<u8>, symbol: Vec<u8>, decimals: u64,
+    minter_owner: Vec<u8>, minter_subaccount: Option<Vec<u8>>,
+    core: Ledger,
+    ghost sendable: { (utf8 name ≡ true) × (utf8 symbol ≡ true) × (decimals < 256) },
+    ghost minter: { key_of minter_owner minter_subaccount ≡ Some core.book.rules.minter },
+}
+```
+
+The key in the core's rules, which the core mints from and burns to, is the key of the minting account as the
+token has it. That is more than the owner's bound, which is what the point named. By the core's `key-some` an
+account with a key has an owner of at most 29 bytes and a subaccount, if it has one, of 32; and the equation
+says which key it is.
+
+The same three places prove it, and the tactic takes all six goals: no answer is by hand. `open`
+(`invariant_of-result-2`) has it from the contracts of the core's `key_of` and `Ledger::open`: it makes the
+rules from that key, and gives no token where the account has none. So nothing more is asked of a caller: no
+`requires` was added or made stronger. `mint_initial` (`invariant_of-token`) and `icrc1_transfer` (four goals
+`invariant_of-token…`) write neither field, and the core's `transfer`, which they call, leaves the rules as they
+are: `Transferred` says `new.book.rules ≡ old.book.rules` of a transfer that is counted, and `new ≡ old` of
+every other.
+
+### The minting account's reply
+
+`icrc1_minting_account` has one clause more, and the specs one tree more:
+
+```
+ensures as_it_came {
+    (bytes : _) (fuel : ℕ) → 65 < fuel → result ≡ types.Reply bytes
+      → specs.Received fuel bytes specs.maybe_account_type
+          (specs.minter_fields_tree token.now.minter_owner token.now.minter_subaccount)
+}
+
+minter_fields_tree owner subaccount = Tree.Present (account_tree owner (or_zeros subaccount))
+```
+
+A receiver of an `opt Account` gets the account of the token's own two fields: that owner, with that subaccount
+unless it is missing or all zeros. (`or_zeros` makes a missing subaccount 32 zeros, and `account_tree` sends a
+subaccount of zeros as none. The two are one account, and the reply doesn't tell them apart.) The clauses
+`replied` and `received`, of the account of the rules' key, are as they were. The answer,
+`icrc1_minting_account-returns-clause-as_it_came` in `../ledger_shell/proofs/Lib.antt`, makes `received`'s
+statement again, reads the invariant of the token that the function was handed
+(`known.ranges.token-invariant.minter`), and rewrites by the core's `account-of-key`:
+`key_of owner sub ≡ Some key → account_of key ≡ (owner, or_zeros sub)`.
+
+With H2's `Made` (the token that `install` makes is the argument's token opened, which has the argument's two
+fields, and then its mints, each of which keeps them) and `Kept` (a transfer leaves them), the account that the
+query replies with is the one that the install argument named. That chain is by reading: each link is a clause,
+and no statement joins them over the mints and the calls (below).
+
+### The core's lemmas, where the shell can import them
+
+A crate's `proofs/` don't reach another crate, and its `lemmas/` do. So `ledger_core/proofs/Keys.antt` is
+`ledger_core/lemmas/Keys.antt` now, with no line changed, and a new `ledger_core/specs/Lemmas.antt` names the
+modules, as Candid's does: the lemmas are `Rattle.ledger_core.specs.Lemmas.Keys`. The shell's answer takes
+`account-of-key` from there.
+
+`lemmas/Rules.antt` is new, 35 lines: `transferred-rules`,
+`Transferred old new request now result → new.book.rules ≡ old.book.rules`, by the cases of `Decided`,
+`Deduped` and `Counted`. The canister crate's answer needs it (next).
+
+### The canister's crate
+
+`Whole`, which is the invariant written again for "some token", has the fourth fact:
+
+```
+Whole token =
+    (utf8 token.name ≡ true) × (utf8 token.symbol ≡ true) × (token.decimals < 256)
+    × (key_of token.minter_owner token.minter_subaccount ≡ Some token.core.book.rules.minter)
+```
+
+So every clause of `ledger_canister` that is of some token is of one whose minting account has the rules' key.
+The tactic still proves 30 of the 32 clauses. The answer of a transfer's `replied` proves the fourth fact of the
+token that is put back, by hand: a function that hands on a `&mut Token` is given the invariant of the token
+before the call (`known.deref_mut-token.range-invariant`) and nothing of the token after it. So the answer takes
+the two fields from the reply's `Kept` and the rules from its `Handled`, by `handled-rules` (in
+`../ledger_canister/proofs/Lib.antt`, over the core's `transferred-rules`). The crate names `ledger_core` as a
+dependency now, for `key_of` in its specs.
+
+`MinterReplied` is as it was: the account of the rules' key of some token with the invariant. `as_it_came` has
+no twin in this crate.
+
+### What the contracts don't say (after H7, the minting account)
+
+- **The state between calls** stands, as at the invariant. `as_it_came` is of the token that the shell is
+  handed. That this is the token that `install` made, with the transfers since, no contract says.
+- **The install argument's account, in one statement.** `Made`, `Kept` and `as_it_came` are three clauses. No
+  lemma here chains them from an install's argument over its mints and the transfers since to a reply. (For the
+  name, the symbol and the decimals H7's second part had such lemmas, by hand, and they went with the invariant.)
+- **A subaccount of 32 zeros, or none.** The reply doesn't tell the two apart, and so the clause doesn't: a
+  receiver can't learn which of them the install argument had. They are one account in ICRC-1.
+- **The owner's bound as a fact of its own.** `length minter_owner ≤ 29` is not written in the invariant. It
+  follows from the key's equation by `key-some`, and no function reads it.
+- **At the canister, which account.** `MinterReplied` says "the account of the rules' key of some token whose
+  minting account has that key". That this account is the token's two fields follows by `account-of-key`; the
+  prover wasn't asked to show it for this crate.
+- The other points of the invariant's section stand (no state, a trap's cause), as do H7's, and the entry file
+  `icrc1_ledger.rt` is not proved.
+
+### The proofs bite (after H7, the minting account)
+
+Eleven mistakes were planted, one at a time, each run through its crate's trial, and the tree put back with
+`git checkout`. All eleven are refused.
+
+| # | Mistake | Refused at |
+|---|---|---|
+| M1 | the invariant has the key of the owner without the subaccount | `open`: `invariant_of-result-2`; and the answer of `as_it_came` |
+| M2 | the invariant says only that the owner has at most 29 bytes | the answer of `as_it_came`: the fact that it reads is no key's equation |
+| M3 | code: `open` makes the rules from the key of the owner without the subaccount | `open`: `invariant_of-result-2` and `some` |
+| M4 | code: a new function without a contract drops the token's minting subaccount | that function: `invariant_of-token` |
+| M5 | code: a new function without a contract opens the core again under a key of zeros | that function: `invariant_of-token` |
+| M6 | code: minting an initial balance drops the token's minting subaccount | `mint_initial`: `invariant_of-token` and `minted` |
+| M7 | `as_it_came` is of the owner's account without the subaccount | the answer of `as_it_came` |
+| M8 | specs: `minter_fields_tree` has the owner and the subaccount swapped | the answer of `as_it_came` |
+| M9 | lemma: a transfer that is counted leaves the whole book as it was | `counted-rules`: `grind` finds no proof |
+| M10 | proof: the canister's transfer answer without the lemma on the rules | the answer of `icrc1_transfer`, `replied` |
+| M11 | specs: `Whole` has the key of the owner without the subaccount | `install`, `made`; `replied` of the seven queries of a token and of `icrc1_balance_of`; the transfer's answer |
+
+M4 and M5 are what only the invariant sees: a function that has no contract of its own can't leave a token
+whose minting account and rules disagree. M3 and M6 break a clause that was there before as well. M2 is the
+invariant that the point named: it holds, but the reply's clause doesn't follow from it.
+
+Two were planted twice. M10 first took `rules` only off the list of `cc`, and was accepted: `cc` also reads what
+is in scope, and the `let` of the lemma was still there. Without the `let` it is refused. M11 was first refused
+for a `None` that its file didn't import, which is no verdict on the plant; with the import it is refused at the
+goals above. That a planted statement is false is by reading for M1, M7, M8 and M11 (a token may have a
+subaccount; an owner is no subaccount) and M9 (a transfer changes balances). The plants of the steps before
+were not run again.
+
+### Numbers (after H7, the minting account)
+
+| File | Lines added | Lines removed |
+|---|---|---|
+| `ledger_shell/src/lib.rt` | 19 | 4 |
+| `ledger_shell/specs/Lib.antt` | 6 | 1 |
+| `ledger_shell/proofs/Lib.antt` | 20 | 1 |
+| `ledger_core/lemmas/Keys.antt` (moved from `proofs/`) | 0 | 0 |
+| `ledger_core/lemmas/Rules.antt` (new) | 35 | 0 |
+| `ledger_core/specs/Lemmas.antt` (new) | 8 | 0 |
+| `ledger_core/specs/Lib.antt` | 3 | 0 |
+| `ledger_core/proofs/Lib.antt`, `proofs/Identity.antt` | 1 | 2 |
+| `ledger_canister/specs/Lib.antt` | 8 | 3 |
+| `ledger_canister/proofs/Lib.antt` | 23 | 6 |
+| `ledger_canister/BUILD.bazel` | 2 | 0 |
+| `../README.md` | 1 | 1 |
+
+One ghost field, one clause, one spec and one answer more in the shell; four lemmas more in the core, in a file
+that another crate can import; one lemma more and one answer longer in the canister crate. No `requires`, no
+axiom, no unproved module.
+
+### Same bytes (after H7, the minting account)
+
+Only a ghost field, a contract, specs, lemmas, proofs and comments changed. The ledger's module is the same
+439,713 bytes on the default path and 447,278 on the plain path, before `wasm-opt`, and the release module is
+the same 176,664 bytes; all compared with `cmp`, before the change and after it.
+
+### The checks (after H7, the minting account)
+
+On the ledger branch's tip `529d7ae55` with the change: `bazel build //tools/wasm/canisters/...` passes.
+`bazel test //tools/wasm/...`: 329 pass, none run anew. `tests/check.sh`: 397 ok. `canisters/check.sh`: 4098
+ok, none failed. DFINITY's suite: 8/8 on the release module. The same five were run on `529d7ae55` before the
 change, with the same counts.

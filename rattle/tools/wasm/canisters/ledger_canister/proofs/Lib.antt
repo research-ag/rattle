@@ -4,30 +4,47 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
-from RattleGenerated.Prelude use inr, length, true, ◌<◌, ◌≡◌, ◌≤◌
-from std.Path use subst, sym
+from RattleGenerated.Prelude use None, Option, Result, Some, inr, length, true, ℕ, ◌<◌, ◌≡◌, ◌≤◌
+from std.Path use ap, subst, sym
 from Rattle.candid.specs use utf8
 from Rattle.ledger_canister.specs use Whole
+from Rattle.ledger_core.specs use Ledger, Request
+from Rattle.ledger_core.specs.Lemmas.Rules use transferred-rules
+from Rattle.ledger_core.types use Refused
+from Rattle.ledger_shell.specs use Handled, request
 from Rattle.ledger_canister.crate.needs use
     icrc1_transfer-returns-clause-rejected-goal, icrc1_transfer-returns-clause-replied-goal
 
 pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
 
+-- What the shell hands the core leaves the rules as they are: the core's transfer does, and without a request the
+-- ledger is as it was.
+handled-rules : (old new : Ledger) (request : Option Request) (now : ℕ) (result : Option (Result ℕ Refused))
+    → Handled old new request now result → new.book.rules ≡ old.book.rules
+handled-rules old new None now result h = ap (λ ledger. ledger.book.rules) h.1
+handled-rules old new (Some request) now None h = absurd h
+handled-rules old new (Some request) now (Some outcome) h = transferred-rules old new request now outcome h
+
 -- A transfer's two clauses name the caller and the time that the host gave: the message's, whose caller has at most
 -- 29 bytes by `host`'s contract. The two tokens are the one that the function took and the one that it put back.
--- The first has the invariant of its type, and the second has it as the shell's reply says that the name, the
--- symbol and the decimals are as they were.
+-- The first has the invariant of its type. The second has it as the shell's reply says that the name, the symbol,
+-- the decimals and the minting account as it came are as they were, and that the core answered, which leaves the
+-- rules and so the minting account's key as they were.
 pub icrc1_transfer-returns-clause-replied {𝓁} : icrc1_transfer-returns-clause-replied-goal {𝓁}
 icrc1_transfer-returns-clause-replied known bytes fuel hf is =
     let message = known.in-Some.field-0 in
     let token = known.deref_mut-token.result in
     let short : length message.caller ≤ 29 = grind (known.message-message.ensures.value, known.in-Some.is) in
     let answered = known.icrc1_transfer-answer.ensures.replied bytes fuel hf is in
-    let whole : Whole token.old = known.deref_mut-token.range-invariant.sendable in
+    let held = known.deref_mut-token.range-invariant in
+    let whole : Whole token.old = (held.sendable.0, held.sendable.1, held.sendable.2, held.minter) in
     let kept = answered.6 in
+    let rules =
+        handled-rules token.old.core token.new.core (request message.caller answered.1) message.time
+          (Some answered.2) answered.5 in
     let after : Whole token.new =
         (subst (λ t. utf8 t ≡ true) (sym kept.0) whole.0, subst (λ t. utf8 t ≡ true) (sym kept.1) whole.1,
-         subst (λ d. d < 256) (sym kept.2) whole.2) in
+         subst (λ d. d < 256) (sym kept.2) whole.2, cc (kept.3, kept.4, rules, whole.3)) in
     (token.old, token.new, message.caller, message.time, whole, after, short, answered)
 
 pub icrc1_transfer-returns-clause-rejected {𝓁} : icrc1_transfer-returns-clause-rejected-goal {𝓁}

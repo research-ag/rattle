@@ -8,7 +8,7 @@ from RattleGenerated.Prelude use
 from Rattle.core.specs.Numbers.Bits use big_endian, of_big_endian
 from std.List use append_assoc
 from std.Path use ap
-from Rattle.ledger_core.crate.proofs.Keys use cancel
+from Rattle.ledger_core.specs.Lemmas.Keys use cancel
 from Rattle.ledger_core.specs use
     Fits, Request, field, first_or_zero, identity, optional, optional_number, small_bytes, small_number
 

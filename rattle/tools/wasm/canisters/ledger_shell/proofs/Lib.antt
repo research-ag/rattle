@@ -34,7 +34,10 @@ from Rattle.ledger_shell.crate.needs use
     icrc1_total_supply-returns-clause-received-goal
 from Rattle.candid.specs use uleb, utf8
 from Rattle.ledger_shell.specs use nat8_type, nat_type, text_type
-from Rattle.ledger_core.specs use account_of as account_of_key
+from Rattle.ledger_core.specs use account_of as account_of_key, or_zeros
+from Rattle.ledger_core.specs.Lemmas.Keys use account-of-key
+from Rattle.ledger_shell.crate.needs use icrc1_minting_account-returns-clause-as_it_came-goal
+from Rattle.ledger_shell.specs use Received
 from Rattle.candid.specs.Lemmas.Received use TypedArgs, received-typed
 from Rattle.candid.specs.Lemmas.Rest use Bytes
 from Rattle.ledger_shell.specs use init_type
@@ -1294,6 +1297,22 @@ icrc1_minting_account-returns-clause-received known bytes fuel hf is =
         grind (known.account_reply.ensures.value bytes hb (known.answer.ensures.replied bytes is),
                known.minter_in.ensures.value, known.account_of-owner.ensures.value, hb) in
     account-received fuel (account_of_key key).0 (account_of_key key).1 bytes hf (owner-short key) reply
+
+-- The same reply, of the token's own fields: by the token's invariant the key is that of the minting account as it
+-- came, and the core's `account-of-key` gives a key's account back.
+
+pub icrc1_minting_account-returns-clause-as_it_came {𝓁} : icrc1_minting_account-returns-clause-as_it_came-goal {𝓁}
+icrc1_minting_account-returns-clause-as_it_came known bytes fuel hf is =
+    let hb = known.interface-built.ensures.value in
+    let token = known.args.token.now in
+    let key = token.core.book.rules.minter in
+    let reply : Reply interface maybe_account_type (minter_tree key) bytes =
+        grind (known.account_reply.ensures.value bytes hb (known.answer.ensures.replied bytes is),
+               known.minter_in.ensures.value, known.account_of-owner.ensures.value, hb) in
+    let got = account-received fuel (account_of_key key).0 (account_of_key key).1 bytes hf (owner-short key) reply in
+    let back : account_of_key key ≡ (token.minter_owner, or_zeros token.minter_subaccount) =
+        account-of-key token.minter_owner token.minter_subaccount key known.ranges.token-invariant.minter in
+    subst (λ account. Received fuel bytes maybe_account_type (Tree.Present (account_tree account.0 account.1))) back got
 
 pub icrc1_metadata-returns-clause-received {𝓁} : icrc1_metadata-returns-clause-received-goal {𝓁}
 icrc1_metadata-returns-clause-received known bytes fuel hf is =

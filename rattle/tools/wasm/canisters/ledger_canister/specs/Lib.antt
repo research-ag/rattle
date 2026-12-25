@@ -5,10 +5,11 @@
 -- thread local that keeps it has no model. So each clause is of one call. Where the shell's clause is of the token
 -- that it is handed, the clause here is of some token with the invariant of its type (`Held`): it says what a reply
 -- is, and not which token's.
-from RattleGenerated.Prelude use List, [], length, true, ℕ, ◌<◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌⊎◌
+from RattleGenerated.Prelude use List, Some, [], length, true, ℕ, ◌<◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌⊎◌
 from Rattle.candid.specs use utf8
 from Rattle.candid.specs.Message use Tree
 from Rattle.candid.types use «Type»
+from Rattle.ledger_core.specs use key_of
 from Rattle.ledger_shell.specs use
     Accepted, Answered, BalanceRejected, BalanceReply, Made, Received, TransferRejected, Unaccepted,
     maybe_account_type, metadata_tree, metadata_type, minter_tree, nat8_type, nat_type, standards_tree,
@@ -30,9 +31,12 @@ caller_too_long =
 
 -- ---- Some token
 
--- What the type `Token` has as its invariant: the name and the symbol are UTF-8, and the decimals fit a `nat8`.
+-- What the type `Token` has as its invariant: the name and the symbol are UTF-8, the decimals fit a `nat8`, and the
+-- key in the core's rules is the key of the minting account as the token has it.
 abbrev pub Whole : Token → Type 0
-Whole token = (utf8 token.name ≡ true) × (utf8 token.symbol ≡ true) × (token.decimals < 256)
+Whole token =
+    (utf8 token.name ≡ true) × (utf8 token.symbol ≡ true) × (token.decimals < 256)
+    × (key_of token.minter_owner token.minter_subaccount ≡ Some token.core.book.rules.minter)
 
 -- Of some token with that invariant. The shell says it of the token that the function took from the thread local.
 abbrev pub Held : (Token → Type 0) → Type 0
@@ -65,6 +69,7 @@ FeeReplied fuel argument bytes = Replied fuel argument bytes nat_type (λ token.
 abbrev pub SupplyReplied : ℕ → List ℕ → List ℕ → Type 0
 SupplyReplied fuel argument bytes = Replied fuel argument bytes nat_type (λ token. Tree.Nat token.core.book.supply)
 
+-- The account of the key in that token's rules: by `Whole`, the key of the minting account as the token has it.
 abbrev pub MinterReplied : ℕ → List ℕ → List ℕ → Type 0
 MinterReplied fuel argument bytes =
     Replied fuel argument bytes maybe_account_type (λ token. minter_tree token.core.book.rules.minter)
