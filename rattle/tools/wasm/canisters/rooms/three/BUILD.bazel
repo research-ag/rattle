@@ -1,0 +1,61 @@
+# Copyright 2026 Anthropic PBC
+# SPDX-License-Identifier: Apache-2.0
+
+# Version three of the canister `rooms`, as a kept module (`../one/rooms.rt`). The versions are one crate, by its name, in one
+# folder each.
+
+load("//bazel:rules.bzl", "rattle_library")
+load("//tools/wasm:defs.bzl", "canister_module")
+
+rattle_library(
+    name = "rooms",
+    srcs = ["rooms.rt"],
+    const_eval = True,
+    proved = False,
+    root = "rooms.rt",
+    deps = ["//tools/wasm/canisters:ic0"],
+)
+
+canister_module(
+    name = "rooms_wasm",
+    canister = ":rooms",
+    drops = ["rooms::A_BIG", "rooms::C_BIG"],
+    kept = True,
+)
+
+canister_module(
+    name = "rooms_plain_wasm",
+    canister = ":rooms",
+    drops = ["rooms::A_BIG", "rooms::C_BIG"],
+    kept = True,
+    optimized = False,
+)
+
+# The same crate as a module that drops one of the two statics, and as one that drops none.
+canister_module(
+    name = "rooms_half_wasm",
+    canister = ":rooms",
+    drops = ["rooms::A_BIG"],
+    kept = True,
+)
+
+canister_module(
+    name = "rooms_half_plain_wasm",
+    canister = ":rooms",
+    drops = ["rooms::A_BIG"],
+    kept = True,
+    optimized = False,
+)
+
+canister_module(
+    name = "rooms_strict_wasm",
+    canister = ":rooms",
+    kept = True,
+)
+
+canister_module(
+    name = "rooms_strict_plain_wasm",
+    canister = ":rooms",
+    kept = True,
+    optimized = False,
+)
