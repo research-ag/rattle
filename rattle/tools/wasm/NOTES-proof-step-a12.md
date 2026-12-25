@@ -357,8 +357,10 @@ What the document says at `54a5fbe7b` that this step makes out of date. The mark
 | Section 18.2, "Proof", the list after "Open:" | "the invariant that a WebAssembly local has the value of its MIR local, which statements need" | Stated, and proved to be kept by an assignment to a local (proof A12). Open in its place: the table of the locals from `lower`, the invariant at the start of a function, a clause on `body` that chains statements, the other statements, and the converse of the link to the language's account. `NOTES-proof-step-a12.md` says what comes next |
 | Section 19, the table of steps | Has no row for this step | A row "proof A12": the invariant on the locals, and an assignment to a local keeps it; `statement`, `rvalue` and `local` get a clause each. No line of a body and no module changes; this file |
 
-Section 2.5, the cost of the proved crates, needs no change: a build of `mir_to_wasm_proved` after an edit took
-58 to 69 seconds and a trial 7 to 26.
+Section 2.5, the cost of the proved crates: a build of `mir_to_wasm_proved` after an edit took 58 to 78 seconds,
+where the document has 63 to 79 after an edit of a lemma. A trial took 7 to 26 seconds, where the document has
+7 to 14 after an edit of a lemma and 8 to 22 after an edit of `src/`. So the trial's upper number can go up a
+little; nothing else there changes.
 
 ## What comes next
 
