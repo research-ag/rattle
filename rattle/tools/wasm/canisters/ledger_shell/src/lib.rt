@@ -41,6 +41,11 @@
 //! account and the standards are rejected only for the argument (`specs.Unaccepted`); the name, the symbol, the
 //! decimals and the metadata also where a text of the token isn't UTF-8 or its decimals don't fit a `nat8`; and a
 //! transfer that the core has answered always gets its reply, so `icrc1_transfer` never traps.
+//!
+//! A token that `install` makes has no such text and no such decimals (`specs.Sendable`): what a receiver gets from
+//! the install argument has the argument's type, so its texts are UTF-8 and its `nat8` is below 256. A transfer keeps
+//! the three (`specs.Kept`), and for a token with them a query is rejected only for its argument (the lemmas of
+//! `proofs/Install.antt`).
 
 #![total]
 
@@ -186,11 +191,15 @@ pub enum Answer {
 
 /// Decodes a message's arguments as values of the types `expected`, and gives their nodes: they hold what a
 /// receiver of those types gets from the bytes by Candid's rules. An error means that a receiver gets nothing, or
-/// that the decoder is at one of its limits.
+/// that the decoder is at one of its limits. And what a receiver gets has the types (`specs.ReceivedTyped`): the
+/// decoder takes no text that isn't UTF-8 and no number that doesn't fit its type.
 fn read(types: &Types, expected: &[Type], argument: Vec<u8>, values: &mut Values) -> Result<Vec<usize>, Error>
     ensures means {
         (fuel : ℕ) → 65 < fuel → specs.CanRead types.now expected.now
           → specs.ReadAs result fuel argument types.now expected.now values.new
+    }
+    ensures typed {
+        (nodes : _) (fuel : ℕ) → result ≡ Ok nodes → specs.ReceivedTyped fuel argument types.now expected.now
     }
 {
     let mut decoder = Decoder::new(argument)?;
@@ -198,11 +207,14 @@ fn read(types: &Types, expected: &[Type], argument: Vec<u8>, values: &mut Values
 }
 
 /// Decodes a message's one argument, of the type `ty`, and gives its node: it holds the one tree that a receiver
-/// of `ty` gets from the bytes.
+/// of `ty` gets from the bytes, and that tree has the type.
 fn read_one(types: &Types, ty: Type, argument: Vec<u8>, values: &mut Values) -> Result<usize, Error>
     ensures means {
         (fuel : ℕ) → 65 < fuel → specs.CanRead types.now (ty ∷ [])
           → specs.ReadOne result fuel argument types.now ty values.new
+    }
+    ensures typed {
+        (node : _) (fuel : ℕ) → result ≡ Ok node → specs.ReceivedTyped fuel argument types.now (ty ∷ [])
     }
 {
     let nodes = read(types, &[ty], argument, values)?;
@@ -478,9 +490,12 @@ fn token_of(arg: InitArg) -> Result<Token, &'static [u8]>
 /// canister keeps the token if there is one, and traps with the text otherwise. A token that it gives is that of the
 /// fields of the tree that the argument's bytes are received as, with all its initial balances minted. It gives
 /// none where the decoder refuses the bytes, where the tree's fields are no `InitArgs`, and where the minting
-/// account has no key or an initial balance can't be minted.
+/// account has no key or an initial balance can't be minted. A token that it gives can be sent
+/// (`specs.Sendable`): the tree has the type `InitArgs`, so the name and the symbol are UTF-8 and the decimals fit
+/// a `nat8`, and Candid can carry every reply of the token's queries.
 pub fn install(argument: Vec<u8>) -> Result<Token, &'static [u8]>
     ensures made { (token : _) (fuel : ℕ) → 65 < fuel → result ≡ Ok token → specs.Made fuel argument token }
+    ensures sendable { (token : _) → result ≡ Ok token → specs.Sendable token }
     ensures refused {
         (text : _) (fuel : ℕ) → 65 < fuel → result ≡ Err text → specs.NotMade fuel argument text.now
     }

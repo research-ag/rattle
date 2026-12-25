@@ -14,6 +14,7 @@ from Rattle.candid.specs use
     Grows, Increasing, KnownTypes, Sound, args_from, at_type, blob_entry, bytes_of, count_of, error_text, field_at,
     hash_of, header_bytes, item_of, named, nat_of, nat_value, node_at, opt_entry, opt_of, piece, record_entry,
     record_shape, shape, sorted, text_of, utf8, variant_entry, variant_shape, vec_entry
+from Rattle.candid.specs.Lemmas.Received use TypedArgs
 from Rattle.candid.specs.Message use Holds, Takes, Tree, Trees, limit, received, tree_at
 from Rattle.candid.types use Entry, Error, Field, Types, Values, «Type»
 from Rattle.ledger_core.specs use
@@ -35,6 +36,10 @@ abbrev pub Kept : Token → Token → Type 0
 Kept old new =
     (new.name ≡ old.name) × (new.symbol ≡ old.symbol) × (new.decimals ≡ old.decimals)
     × (new.minter_owner ≡ old.minter_owner) × (new.minter_subaccount ≡ old.minter_subaccount)
+
+-- A token whose every reply Candid can carry: its name and its symbol are UTF-8, and its decimals fit a `nat8`.
+abbrev pub Sendable : Token → Type 0
+Sendable token = (utf8 token.name ≡ true) × (utf8 token.symbol ≡ true) × (token.decimals < 256)
 
 -- ---- A transfer
 
@@ -385,6 +390,12 @@ abbrev pub ReadOne : Result ℕ Error → ℕ → List ℕ → Types → «Type�
 ReadOne (Ok n) fuel bytes types ty values =
     (w : Tree) × (received fuel bytes types (ty ∷ []) ≡ Some (Trees.More w Trees.End)) × Holds values n w
 ReadOne (Err e) fuel bytes types ty values = (received fuel bytes types (ty ∷ []) ≡ None) ⊎ (limit e ≡ true)
+
+-- What a receiver of the types `expected` gets from the bytes has those types under the table, as Candid's `Typed`
+-- says it down each tree: a text's bytes are UTF-8, a `nat8` is below 256, a principal has at most 29 bytes.
+abbrev pub ReceivedTyped : ℕ → List ℕ → Types → List «Type» → Type 0
+ReceivedTyped fuel bytes types expected =
+    (ws : Trees) → received fuel bytes types expected ≡ Some ws → TypedArgs (suc fuel) types expected ws
 
 -- And for none: the bytes are a message, whatever arguments it has.
 abbrev pub ReadNone : Result ⊤ Error → ℕ → List ℕ → Types → Type 0
