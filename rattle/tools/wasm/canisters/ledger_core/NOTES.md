@@ -9,7 +9,14 @@ it, since H1 (see "The shell's shape"), `../ledger_shell` decodes the argument, 
 encodes the answer, and `../ledger_canister` keeps the state and reads the caller and the time from the host. Both
 are proved total. Since H2 (see "The state and the actions") the shell's contracts say what an install makes, what
 a transfer does to the state, and which text or number a query's reply carries. Since H3 ("The interface's
-table") the table of types that the methods use is written out in the specs. The entry file isn't proved.
+table") the table of types that the methods use is written out in the specs. Since H4 ("The readers") the
+argument that a method works with is, field by field, what the decoded values hold. Since H5 ("The writers") every
+other reply is a message of a value that holds the reply's tree, and a transfer's is the core's answer. Since H6
+("The argument's bytes") the argument is read off the tree that a receiver gets from the argument's bytes by
+Candid's rules, a method without arguments replies only to a Candid message, and each reject has its meaning.
+Since H7 ("What is sent") a receiver gets the token's number or text from the reply of the six queries that send
+one, and those six are rejected only for the argument, or for a token that can't be sent. The entry file isn't
+proved.
 
 The crate is proved (the default), `#![total]`, with `//library/std` as its only dep. It has no `unsafe`, no axiom
 and no unproved module. It keeps the balances in `std::collections::BTreeMap<[u8; 62], u64>`, as the probe of
@@ -990,8 +997,8 @@ Message types ty values node bytes =
 
 `header_bytes` and `args_from` are Candid's, from the encoder's contract. So the reply is, by Candid's own account
 of a message, the message of a value that is this number, under some table of types. It isn't the bytes yet: the
-table is the interface's once `interface` has a contract (H3), and the value's bytes are the number's once the
-writers have theirs (H5). `TextReply` is the same with a text node and the bytes that it points at.
+table is the interface's once `interface` has a contract (H3), and that a receiver reads this number from the
+bytes is the round trip's to say (H7). `TextReply` is the same with a text node and the bytes that it points at.
 
 ### What the contracts don't say (H2)
 
@@ -1001,7 +1008,7 @@ writers have theirs (H5). `TextReply` is the same with a text node and the bytes
 - **The other replies.** `icrc1_minting_account`, `icrc1_metadata` and `icrc1_supported_standards` only never
   trap, and a transfer's reply has no statement at all. Their values are records and variants, whose builders'
   contracts wait for Candid (C3 and C6 in "What the scoping found"). A changed address in the standards' reply
-  passes the prover.
+  passes the prover. (Since H5 they have their statements: "The writers".)
 - **That there is an answer.** No clause says when a call gets a reply and when a reject. A query that always
   rejected would keep its contract.
 - **Why an install fails**, beyond `token_of`: `install` says nothing of its error.
@@ -1123,7 +1130,8 @@ pub fn icrc1_name(token: &Token, argument: Vec<u8>) -> Answer
     }
 ```
 
-So of "a message of this text, under some table" (H2) the table is settled, and the value's bytes are left (H5).
+So of "a message of this text, under some table" (H2) the table is settled, and what a receiver reads is left
+(H7).
 The rest of "What the contracts don't say (H2)" stands as it is.
 
 ### What it needed from Candid (H3)
@@ -1164,3 +1172,1241 @@ the release module is the same 176,664 bytes, all compared with `cmp`.
 On the tip of H3: `bazel build //tools/wasm/canisters/...` passes, `bazel test //tools/wasm/...` 305 pass,
 `tests/check.sh` 397 ok, `canisters/check.sh` 2340 ok, DFINITY's suite 8/8 on the release module. No
 line of `../cases.txt` changed.
+
+## The readers (H4)
+
+A method that takes an argument decodes it into a `Values` and then takes the fields out of it: `account_parts`,
+`transfer_arg` and `init_arg`, with five small helpers. Since H4 the specs say what each of them reads, and each is
+proved to read exactly that.
+
+The specs read the same `Values`, with Candid's own specs of its getters (`item_of`, `opt_of`, `bytes_of`,
+`nat_of`, `count_of`) and nothing of the table but H3's lists of fields:
+
+- `field_of fields name values node` is the item of the record value at `node` that stands at the name's place
+  among `fields` in the order of their ids. The place is computed: `place_from (hash_of name) (sorted fields) 0`.
+- `account_of values node` is the owner's bytes and the subaccount's, if there is one: `owner` and `subaccount` of
+  `account_fields`.
+- `transfer_arg_of values node` is the seven fields of a `TransferArg`, each from the field of that name of
+  `transfer_arg_fields`, the account of `to` by `account_of`.
+- `init_arg_of values node` is the fields of an `InitArgs`, and its initial balances by `holdings_from`: `count`
+  of them, the item `k` of the list for each `k`, an account at its place 0 and an amount at 1, in their order.
+
+Each is `None` where a field can't be read, and the readers' contracts are equations with them:
+
+```rattle
+fn account_parts<'v>(types: &Types, account_type: Type, values: &'v Values, node: usize) -> Option<(…)>
+    ensures {
+        types.now ≡ specs.interface → account_type ≡ specs.account_type
+          → specs.account_seen (λ it. it.now) result ≡ specs.account_of values.now node
+    }
+
+fn transfer_arg(built: &Built, values: &Values, node: usize) -> Option<TransferArg>
+    ensures { built.now ≡ specs.built → result ≡ specs.transfer_arg_of values.now node }
+
+fn init_arg(built: &Built, values: &Values, node: usize) -> Result<InitArg, &'static [u8]>
+    ensures reads {
+        (arg : _) → built.now ≡ specs.built → result ≡ Ok arg → specs.init_arg_of values.now node ≡ Some arg
+    }
+    ensures refuses {
+        (text : _) → built.now ≡ specs.built → result ≡ Err text → specs.init_arg_of values.now node ≡ None
+    }
+```
+
+So a reader gives an argument exactly when the spec does, and then the same one: no field is taken from another
+field's place, none is dropped or defaulted, and a value that the spec reads isn't refused. The hypothesis, that
+the table is the interface's, is what `interface` ensures (H3), so every caller has it.
+
+The three methods with an argument carry that on. `Answered`, `Made` and `BalanceReply` (H2, H3) said "some
+argument" and "some account". They now say which: there are values and a node at which the spec reads the
+argument that the method worked with.
+
+```
+Answered old new caller now =
+    (values : Values) × (node : ℕ) × (arg : TransferArg) × (outcome : Result ℕ Refused)
+    × (transfer_arg_of values node ≡ Some arg)
+    × Handled old.core new.core (request caller arg) now (Some outcome) × Kept old new
+```
+
+`Made` has `init_arg_of values node ≡ Some arg` in the same way, and `BalanceReply` has
+`account_of values node ≡ Some (owner, subaccount)`.
+
+### What the contracts don't say (H4)
+
+- **That the values are the argument's.** The values are those that `read_one` filled from the argument's bytes,
+  and the node is the one it gave, but `read_one` has no contract, as Candid's `Decoder::new` and `arguments` have
+  none for a caller yet. So "there are values" is all that a method's contract says of them, and a mistake in the
+  decoding step passes: `icrc1_transfer` decoding its argument as an `Account` is planted below, and the prover
+  takes it. That link is H6's, with what the next section asks of Candid. (Since H6 it is refused: "The
+  argument's bytes".)
+- **Which text a reject has.** `init_arg`'s `refuses` says that the spec reads nothing, not which of the eight
+  texts comes.
+- **That the specs' lists are the `.did` file's.** As at H3, that is read, not proved.
+- The other replies (H5) and the rest of "What the contracts don't say (H2)" stand as they are.
+
+### For the Candid session: the clause that the shell wants of `Decoder::new` and `arguments` (H4)
+
+The shell decodes in one place, `read`: `Decoder::new(argument)?`, then `decoder.arguments(types, expected,
+values)`. The table is `specs.interface`, `expected` is `[]` or one type of the table (`account_type`,
+`transfer_arg_type`, `init_type`), and `values` is fresh from `Values::new()`.
+
+**The clause.** In the names of `candid/specs/Message.antt` as it is on `wasm-backend-candid-reads` at 82b8e79af,
+for the two calls together, with `bytes` the argument and `ns` the nodes:
+
+```
+result ≡ Ok ns  → (trees : Trees) × (received fuel bytes types.now expected.now ≡ Some trees)
+                  × HoldsAll values.new ns trees
+result ≡ Err e  → (received fuel bytes types.now expected.now ≡ None) ⊎ (limit e ≡ true)
+```
+
+for one `fuel` that the contract names, under no hypothesis but `Sound types.now` and what a closed table and a
+closed list of expected types compute. The form that the Candid session reports for F7 is this one (`formed` of
+`new`, `gives` of `arguments`, joined by `takes-received`); I have not seen its code, which isn't on GitHub.
+Against what the readers need:
+
+1. **It fits the readers as they are.** `Holds` puts a record's fields at their places in the expected type, by
+   `item_of`; a number of any size at `Value.Nat`; a text's and a principal's bytes at `bytes_of`; an option at
+   `Value.Absent` or `Value.Present`; a list's length at `count_of`. Those are the getters' specs that
+   `transfer_arg_of`, `init_arg_of` and `account_of` are written with, so a lemma for each record will go from
+   `Holds values node tree` to "the spec reads the argument of this tree", with no change to H4's specs.
+2. **One clause doesn't fit: a blob.** `Holds values node (Tree.Vec vs)` is one of two: a `Value.Blob` with the
+   bytes `byte_items vs`, or a `Value.List`. The readers take a subaccount and a memo with `as_bytes`, which reads
+   a `Value.Blob` and nothing of a `Value.List`. With "one of two" the shell can show that what it read was sent,
+   and can't show that a subaccount or a memo that was sent is read. Wanted: where the expected type's shape is
+   `Shape.Vec «Type».Nat8`, as `Types::blob` makes it, `Ok` gives the first of the two. The decoder's code does
+   that (`inner == Type::Nat8 && (have == Type::Nat8 || count == 0)`), and I believe that with a count above 0
+   nothing else fits a `nat8`; that is Candid's to state.
+
+   The Candid session's answer suits. A `Tree.Vec` doesn't say which type was expected, so `Holds` of it can't
+   say this. Instead `fit` gives a tree of its own, `Tree.Blob p`, where a `vec nat8` is expected; `Holds` of it
+   is a `Value.Blob` node with the bytes `p`, and `Holds` of a `Tree.Vec` is a `Value.List` node only. H4's specs
+   don't change by that: they name no tree, only `Values` and the getters' specs, and take a blob's bytes by
+   `bytes_of`. What it changes is H6's lemma from `Holds` to what the spec reads, which wasn't written then and
+   gets shorter (since H6 it is `../ledger_shell/proofs/Held.antt`). Two things for it to keep. "Expected" goes by
+   the type's shape: the ledger's blob is the table's
+   entry 0 and its `opt blob` the entry 1, not primitives. And `Holds` of `Tree.Blob p` has
+   `bytes_of values (node_at values node) ≡ Some p` among its parts, as that of `Tree.Text` has. A second
+   predicate beside `HoldsAll`, over the expected type, isn't needed.
+3. **The hypotheses have to compute for the ledger's table.** `Sound specs.interface` by `tabled-sound T refl
+   (closes-closed T refl)`, as reported, is the right form: H3's `interface-tabled` is `refl` already. Not tried
+   at H4, as `closes` wasn't on GitHub; tried since, see "A trial with Candid's F7". For it to work from another
+   crate, `closes`, `Closed`, `Sound` and `KnownTypes` have to be `abbrev`, or come with the lemma that a user
+   needs, since a plain definition doesn't unfold for its users; and the lemmas have to be in `lemmas/`, which is
+   all of `candid/` that another crate can import (see "What it needed from Candid (H4)").
+4. **`KnownTypes types expected`** is new to me. For `[]` and for one type of a closed table it should be `refl`
+   or one line; if it isn't, that is a second lemma to ask for.
+5. **`at ≤ length input`** has to follow from what `Decoder::new` ensures of its result, with no fact about the
+   decoder's fields from the caller: the shell never looks inside a `Decoder`.
+6. **`values.old`.** A clause that asks for an empty `values.old` is enough for the shell. If `HoldsAll` is of
+   `values.new` whatever `values.old` held, it is enough too.
+7. **Limits.** `Err e` with `limit e ≡ true` says nothing of the message, so a decoder that always gave `TooMany`
+   would keep the contract, as the report says. The shell rejects on every `Err`, so what it can claim then is
+   "refused by Candid's rules, or at a limit of the decoder", and no more. That is enough for H6.
+
+**`Sound` for the ledger's table, by computing.** On GitHub (`wasm-backend-candid-decode` at d4d9d5368) `Sound
+types` is `WellFormed types`. What holds today in the ledger branch:
+
+- `Tabled specs.interface` is `refl` (`interface-tabled`, H3): `laid` computes over the 23 entries and 41 fields.
+- `rising specs.interface first 0 0 count ≡ true` is `refl` for the two records that H4 needs it for,
+  `TransferArg` and `InitArgs`; the prover's trial of the whole crate takes a few seconds with them.
+- `WellFormed specs.interface` itself I haven't proved. It follows from `Tabled` by Candid's `laid-readable` and
+  `readable-wf`; the first is in `candid/proofs/Table.antt`, which the shell can't import.
+
+So for `Sound` as it is on GitHub: yes, once `laid-readable` or a lemma `Tabled T → WellFormed T` is in
+`lemmas/`. For `Sound` with `Closed`: the same should hold, as `closes` is a test over the same closed lists. It
+was not tried at H4. It is tried since, and holds: see "A trial with Candid's F7".
+
+### What it needed from Candid (H4)
+
+The getters' contracts as they are since Candid's merge are enough: `field`, `item`, `count`, `as_nat`,
+`as_bytes` and `as_opt`. Nothing new is asked of them.
+
+One lemma had to be written again. `Values::field` asks that the record's ids rise (`Increasing`), and for a
+closed table that comes from Candid's test `rising` by `rising-sound`. That lemma is in `candid/proofs/Table.antt`;
+a crate that uses `candid` can import `candid/lemmas/` and not `candid/proofs/` (the import is refused: "module
+`Rattle.candid.crate`: not found"). `proofs/Readers.antt` has the part that the readers need, 61 lines, as
+`rising-increasing`. Asked of Candid: `rising-sound` and `laid-readable` in `lemmas/`, or a lemma from `Sound T`
+to `WellFormed T` there; then those 61 lines go.
+
+The Candid session reports that F7 moves both to `lemmas/Table.antt`. `rising-increasing` is the second part of
+`rising-sound`, with the same hypothesis, so it becomes one line when F7 is in the ledger branch; the trial with
+F7 below has that line. No other lemma was copied.
+
+### The proofs bite (H4)
+
+The tactic takes the five helpers, `account_parts`, and the three methods' new claims by itself. It leaves 10 of
+`transfer_arg`'s goals and 15 of `init_arg`'s, one for each place where they return and one for the loop. Each
+answer in `../ledger_shell/proofs/Lib.antt` lists what the calls made so far ensure, each with the place that the
+table gives its field (`transfer-places` and `init-places` of `proofs/Readers.antt`, closed, so `refl`), and
+`grind` does the spec's steps. `init_arg`'s loop has an invariant, `specs.ReadSoFar`: what is left to read, after
+the balances read so far, makes the whole list. Three lemmas carry it: `read-step`, `read-stop` and `read-end`.
+
+`specs/` is 560 lines (405 at H3) and `proofs/` 760 (292): 258 more in the answers and 209 in `Readers.antt`.
+The plan put 60 to 150 proof lines on this step.
+
+Each of these, planted, is refused by the prover (`bazel run …:ledger_shell.dev` exits with 1), and the last is
+taken:
+
+| Planted | In | Outcome |
+|---|---|---|
+| `fee` read from the field `amount` | `transfer_arg` | refused |
+| The two subaccounts swapped in the `TransferArg` | `transfer_arg` | refused |
+| `created_at_time: None` | `transfer_arg` | refused |
+| `owner` read from the field `subaccount` | `account_parts` | refused |
+| The subaccount dropped: `None` | `account_parts` | refused |
+| An `opt nat` that is there read as `null` | `opt_nat` | refused |
+| The account from an initial balance's item 1, the amount from 0 | `init_arg` | refused |
+| `decimals` read from the field `transfer_fee` | `init_arg` | refused |
+| The last initial balance not read: `while k + 1 < count` | `init_arg` | refused |
+| `minter_subaccount: None` | `init_arg` | refused |
+| The two subaccounts swapped on the way to the core | `icrc1_transfer` | refused |
+| `None` for the fee on the way to the core | `icrc1_transfer` | refused |
+| `None` for `created_at_time` on the way to the core | `icrc1_transfer` | refused |
+| The key made without the subaccount | `icrc1_balance_of` | refused |
+| The argument decoded as an `Account` | `icrc1_transfer` | **taken**: the decoding step has no contract |
+
+The first three are the plan's. The second passed the prover at H2, where the argument was "some argument". A
+`grind` answer's refusal comes as "prove a part of the goal as a lemma of its own" and not as values that break
+the goal; the same answers pass on the code as it is.
+
+### Same bytes (H4)
+
+H4 is contracts, specs and proofs, and no code. The ledger's modules are the files of "After Candid's merge":
+439,713 bytes on the default path and 447,278 on the plain path, the same as `icrc1_ledger.unproved_core`'s, and
+the release module is the same 176,664 bytes, all compared with `cmp`.
+
+On the tip of H4: `bazel build //tools/wasm/canisters/...` passes, `bazel test //tools/wasm/...` 305 pass,
+`tests/check.sh` 397 ok, `canisters/check.sh` 2340 ok, DFINITY's suite 8/8 on the release module. No
+line of `../cases.txt` changed.
+
+### A trial with Candid's F7 (after H4)
+
+F7 is Candid's step that gives `Decoder::new` and `arguments` a contract for any message. It is on GitHub as
+`wasm-backend-candid-arguments` at 80c6a59d5 and in no branch of the ledger's. For this trial `candid/` as it is
+there was put into a copy of H4's tree, and the contracts and proofs below were written in the shell. None of it
+is kept: the branch has neither F7 nor the trial's lines, and H6 writes them again when F7 has reached the ledger
+branch.
+
+What was run there, and what came of it:
+
+- **The shell as it is at H4** passes the prover's trial and its proof build against F7's `candid/`, with no
+  line changed. Candid's own proof build passes there too.
+- **`Sound specs.interface` holds by computing**: `tabled-sound interface refl (closes-closed interface refl)`.
+  Both `Tabled interface` and `closes interface ≡ true` are `refl`. With `false` for `true` the prover refuses.
+- **The lemma written again at H4 imports.** `rising-increasing` is `(rising-sound types first count h).1`, with
+  `rising-sound` from `Rattle.candid.specs.Lemmas.Table`. The 61 lines go.
+- **`KnownTypes`** for the lists that the shell expects takes two lemmas of five lines, and for each type its
+  shape with `refl`:
+
+  ```
+  one-known : (T : Types) (ty : «Type») → Known T ty → KnownTypes T (ty ∷ [])
+  none-known : (T : Types) → KnownTypes T []
+  transfer-known = one-known interface transfer_arg_type (Shape.Record 2 6, refl)
+  ```
+
+- **The decoding step gets its contract.** With `CanRead types expected` for `Sound types × KnownTypes types
+  expected`:
+
+  ```
+  fn read(types: &Types, expected: &[Type], argument: Vec<u8>, values: &mut Values) -> Result<Vec<usize>, Error>
+      ensures means {
+          (fuel : ℕ) → 65 < fuel → specs.CanRead types.now expected.now
+            → Takes result (received fuel argument types.now expected.now) values.new
+      }
+  ```
+
+  The tactic takes the path where `Decoder::new` fails. The other is nine lines: `means` of `Decoder::new` gives
+  the header that the bytes read as and `at ≤ length input`, `formed` gives `WellFormed` of the message's table,
+  `gives` of `arguments` the rest, and `takes-received` joins them.
+- **So does the reader of one argument**, by the default tactic alone:
+
+  ```
+  result ≡ Ok n   → (w : Tree) × (received fuel argument types.now (ty ∷ []) ≡ Some (Trees.More w Trees.End))
+                    × Holds values.new n w
+  result ≡ Err e  → (received fuel argument types.now (ty ∷ []) ≡ None) ⊎ (limit e ≡ true)
+  ```
+
+  With one expected type there is one tree, which the prover sees by computing, so one node. The arm
+  `None => Err(Error::Missing)` of `read_one` can't be reached under this contract.
+- **Mistakes planted in `read_one`**: another node than the one that came is refused, and so is a decoding as
+  `nat` where `ty` is meant. A changed `None` arm passes, as nothing reaches it.
+
+Not tried: `read_none`, where no type is expected; the step from `Holds values node w` to what H4's specs read,
+which is H6's and waits for the blob (below); the five checks, as no code changed and nothing is kept.
+
+**For the Candid session.** Of the seven points under "the clause that the shell wants", F7 meets all but the
+second:
+
+- 3, the hypotheses compute from another crate: yes, as above.
+- 4, `KnownTypes`: five lines in the shell. A lemma in `lemmas/` from a test that computes, as `closes-closed` is
+  for `Closed`, would save them; it is not needed.
+- 5, `at ≤ length input`: comes with `means` of `Decoder::new`, and the shell names no field of a `Decoder` but
+  through that clause.
+- 6, `values.old`: `gives` asks nothing of it.
+- 7, the limits: as said there.
+- 2, the blob, is open, and the answer under that point stands: a tree of its own, `Tree.Blob p`, suits.
+
+One thing more, not asked for: that a message gives as many trees as types are expected,
+`received fuel bs T expected ≡ Some ws → size ws ≡ length expected`. It holds (45 lines in the trial, by the
+clauses of `fit_args`) and the shell doesn't need it, since for a closed list of one type the prover computes it.
+A caller with a list that isn't closed would.
+
+## The writers (H5)
+
+The four replies that had no statement have one: the minting account, the metadata, the standards, and a
+transfer's. Each is said the way the readers' side will be said at H6, with the trees of Candid's
+`candid/specs/Message.antt`: a reply is a Candid message, under the interface's table, of a value that holds the
+reply's tree.
+
+```
+Reply types ty tree bytes =
+    (values : Values) × (node : ℕ) × Holds values node tree × Message types ty values node bytes
+```
+
+`Message` is H2's (the encoder's own account of a message of one value), and `Holds` is Candid's: the node is the
+value that a receiver gets as this tree. The trees are in the shell's specs, under "The value of a reply":
+
+- `account_tree owner sub` is the record of `owner`, a principal, and `subaccount`, which is absent when `sub` is all
+  zeros (`all_zero`) and the blob of `sub` otherwise. `minter_tree key` is that of the account of the key
+  (`ledger_core`'s `account_of`), present.
+- `metadata_tree name symbol decimals fee` is the list of four pairs, in this order: `icrc1:name` and
+  `icrc1:symbol` with the case `Text` of `Value`, `icrc1:decimals` and `icrc1:fee` with the case `Nat`.
+- `standards_tree` is the list of the one record of the name `ICRC-1` and its address.
+- `outcome_tree` is the case `Ok` of the result with the index, or the case `Err` with `error_tree refused`: the
+  case of `TransferError` for each of the core's ten refusals. Six have a case of their own, with a record of one
+  number (`TooOld` with `null`); four are `GenericError` with the codes 1 to 4 and a text each.
+
+A record is written by its fields' names and a variant by its case's name: `record_tree` puts the fields in the
+order of their ids, and `case_at` is the name's place in the variant's sorted cases, both computed from the names
+and the lists of "The interface's table" (H3). So no place or case number is written by hand in a tree. They
+compute to: `Ok` 0, `Err` 1; `Nat` 1, `Text` 3; `GenericError` 0, `TemporarilyUnavailable` 1, `BadBurn` 2,
+`Duplicate` 3, `BadFee` 4, `CreatedInFuture` 5, `TooOld` 6, `InsufficientFunds` 7.
+
+The contracts:
+
+| Function | Ensures |
+|---|---|
+| `icrc1_minting_account` | a reply is `Reply interface maybe_account_type (minter_tree token.core.book.rules.minter)` |
+| `icrc1_metadata` | a reply is `Reply interface metadata_type (metadata_tree name symbol decimals fee)` of the token's |
+| `icrc1_supported_standards` | a reply is `Reply interface standards_type standards_tree` |
+| `icrc1_transfer` | `Answered` has one more part: the reply is `Reply interface result_type (outcome_tree outcome)`, of the same `outcome` that the core gave for the request |
+| `account_reply`, `metadata_reply`, `standards_reply`, `transfer_reply` | the same of their arguments, where the table is the interface's (`built.now ≡ specs.built`) |
+| `account_value`, `error_value` | where the table is the interface's, the node holds `account_tree owner sub`, `refusal_tree refusal`, and what the values held they still hold (`Wrote`) |
+| `entry`, `error_case`, `one_field` | the same for any table in which the case is at the place `k` (`CaseAt`), or the record has the one field (`OneField`) |
+| `refusal` | `refusal_tree result ≡ error_tree refused` |
+
+`account_value`'s scan for a byte that isn't zero has its invariant: `zero` is `all_zero` of the bytes passed.
+
+The proofs are `proofs/Writers.antt`, 454 lines of lemmas, and 354 more lines of answers in `proofs/Lib.antt`: 808,
+where the plan said 400 to 800. Eleven goals have an answer; `refusal` and the three queries' `replied` clauses go
+through on the tactic. The lemmas are of three kinds. One for each builder of `Values` says that the node it adds
+holds its tree and that the values grow (`nat-holds`, `text-holds`, `principal-holds`, `blob-holds`, `absent-holds`,
+`present-holds`, `variant-holds`, `record-step`, `list-step`, `null-holds`), each a few lines over Candid's
+`node-last`, `piece-end`, `record-holds` and `list-holds`. `cased` joins `Types::case`, `ok_or` and `variant`. And
+`record_named` needs its `Fills` for a record of one field and of two (`fills-one`, `fills-two`, `fills-swap` for
+the entries the other way round), which gives the items in the fields' order (`named-one`, `named-two`).
+`holds-grows` carries a node's tree over the steps that follow it.
+
+### It stands on Candid's F7 and its blob (H5)
+
+`Tree`, `Holds` and the lemmas `holds-grows`, `all-grow`, `record-holds` and `list-holds` are Candid's F7
+(`wasm-backend-candid-arguments`, `80c6a59d5`), and `Tree.Blob` is the commit after it (`484a26b80`). Neither was
+in the ledger branch when H5 was made: it was made on a local branch that carried the two by local merges, kept
+off GitHub. Since `59452b3ba` the ledger branch has both. This branch merges that tip, without a conflict, and H5
+is the same change on top of it; the two local merges are gone (see "On the ledger branch's new tip (H6)").
+
+A subaccount is a blob, so its tree is `Tree.Blob sub`, which a `Blob` node holds by its bytes (`blob-holds`). H5
+was first proved on F7 alone, where a received blob was a `Tree.Vec` of `Tree.Nat` that a `Blob` node could hold:
+the change to `Tree.Blob` took two abbreviations and one lemma out of the shell, and changed no contract's text:
+only the tree of a subaccount in `account_tree`.
+
+### What the contracts don't say (H5)
+
+- **That there is a reply.** Each contract is of the reply that comes. A writer that fails gives none: a query is
+  then a reject and a transfer a trap, and both keep their contracts. `account_reply` made to fail always is planted
+  below and passes. That each reply does come is the cases' (`../cases.txt`) and DFINITY's suite's.
+- **What a receiver reads.** `Reply` says that the bytes are the encoder's for a value that holds the tree. That a
+  decoder gets the tree back from them is Candid's round trip, and H7's to state for the ledger.
+- **That the trees are the `.did` file's.** As at H3 and H4, the names and the lists are read against it. `case_at`
+  gives 0 for a name that the list doesn't have; the eleven names used are in their lists, and the numbers above
+  were computed by the prover.
+- **Which account the minting account is.** The reply is of the key in the ledger's rules. That this key is the
+  install's is `Made` (H2), and that a key gives back the account it was made of is the core's `account-of-key`;
+  the two are not put together here.
+- **That the texts are the right ones.** The four texts of `GenericError`, the keys of the metadata and the
+  standard's name and address are in the specs as their bytes. The prover holds the source to them (7 and 13
+  below); that they are the texts that ICRC-1 and a reader want is read.
+- **Which argument** (H4) stands: the decoding step is H6's (done there).
+
+### What it needed from Candid (H5)
+
+Nothing new to ask. The builders' contracts (C3, merged) and `record_named`'s `fills` and `Types::case`'s `named`
+(C6, merged) are enough, with F7's `Holds` and its lemmas. Three things would shorten the shell, none needed:
+
+- `Fills` for a list of entries that is given. The shell's two sections on `record_named`, for records of one and
+  of two fields, are 240 lines. A lemma in `candid/lemmas/` from "the entries' ids are the fields' ids, each once"
+  to `Fills`, and one from `Filled` to the items in the fields' order, would do it for any count.
+- The builders' steps as lemmas (`nat-holds` and the others, 115 lines): "the node that `nat` adds holds
+  `Tree.Nat n`, and the values grow" could be a clause of each builder, or a lemma beside `record-holds`.
+
+### The proofs bite (H5)
+
+26 mistakes were planted in `src/lib.rt`, one at a time, each run through the prover's trial and the source put
+back (`cmp`). 25 are refused. The plan's four are the first four. All were run on the tree with `Tree.Blob`; the
+first 25 also before it, on F7 alone, with the same outcome.
+
+| # | Mistake | Refused at |
+|---|---|---|
+| 1 | `BadBurn` answered as `BadFee` | `refusal` |
+| 2 | a transfer's `Ok` under the case `Err` | `transfer_reply` |
+| 3 | the codes 2 and 3 of `GenericError` swapped | `refusal` |
+| 4 | a subaccount of zeros sent as present | `account_value`, the loop's invariant at its start |
+| 5 | `BadBurn`'s record under the case `BadFee` | `error_value` |
+| 6 | the metadata's decimals from the fee | `metadata_reply` |
+| 7 | the symbol under the key `icrc1:name` | `metadata_reply` |
+| 8 | the metadata's last two entries swapped | `metadata_reply` |
+| 9 | the standard's name and address swapped | `standards_reply` |
+| 10 | the minting account not wrapped as present | `account_reply` |
+| 11 | the minting account's owner and subaccount swapped at the method | `icrc1_minting_account` |
+| 12 | the token's name and symbol swapped at the method | `icrc1_metadata` |
+| 13 | another text for a memo that is too long | `refusal` |
+| 14 | the index of `Ok` always 0 | `transfer_reply` |
+| 15 | the reply of another outcome than the core's | `icrc1_transfer` |
+| 16 | the owner from the subaccount's bytes | `account_value` |
+| 17 | `Duplicate`'s index always 0 | `error_value` |
+| 18 | `TooOld` under `TemporarilyUnavailable` | `error_value` |
+| 19 | the scan looks for a byte that isn't 1 | `account_value`, the loop's step |
+| 20 | the code and the text of `GenericError` swapped | `error_value` |
+| 21 | the fee under the case `Int` | `metadata_reply` |
+| 22 | an account's two fields swapped | `account_value` |
+| 23 | the metadata's fee from the supply | `icrc1_metadata` |
+| 24 | the minting account encoded as an `Account`, not an `opt Account` | `account_reply` |
+| 25 | `account_reply` fails always | passes: out of scope, see above |
+| 26 | a blob of no bytes for the subaccount | `account_value` |
+
+Where the function has an answer, "refused" is that the answer no longer checks, with the two terms that differ
+printed (for 10 and 26, a step of the code that the answer names is gone); where it goes through on the tactic, it
+is the goal that the tactic leaves.
+
+### Same bytes (H5)
+
+Only contracts, specs, proofs and comments changed. The ledger's module is the same 439,713 bytes on the default
+path and 447,278 on the plain path as at H4, before `wasm-opt`, and the same as `icrc1_ledger.unproved_core`'s; the
+release module is the same 176,664 bytes; all compared with `cmp`. These are bytes of a tree that carries Candid's
+two commits, so their contracts in Candid's `src/lib.rt` change no byte of the ledger either.
+
+`NumberReply` (H2) is `Reply` of `Tree.Nat`, word for word once `Holds` is unfolded, and `TextReply` is `Reply` of
+`Tree.Text` but for how it names the bytes. They are left as they are.
+
+On the tip of H5 as it was made, which carried Candid's two commits: `bazel build //tools/wasm/canisters/...`
+passes, `bazel test //tools/wasm/...` 305 pass (none re-run: no Bazel test depends on the shell or on Candid's
+crate), `tests/check.sh` 397 ok, `canisters/check.sh` 2340 ok, DFINITY's suite 8/8 on the release module. No line
+of `../cases.txt` changed.
+
+## The argument's bytes (H6)
+
+Until H6 a method's contract spoke of some `Values` that the decoder left. Nothing tied them to the argument's
+bytes, and `icrc1_transfer` decoding its argument as an `Account` passed (H4). Since H6 no contract of an entry
+point names a `Values`. Each says what the method does with the tree that a receiver of the method's type gets
+from the argument's bytes by Candid's rules: `received` of Candid's `candid/specs/Message.antt` (F7).
+
+Three steps make it.
+
+**The decoding step.** `read`, `read_one` and `read_none` have a contract, `means`. It stands on `Decoder::new`'s
+`means` and `formed` and on `arguments`' `gives`, which Candid's `takes-received` puts together:
+
+- `read` (`specs.ReadAs`): the nodes that it gives hold, one by one, the trees that `received fuel argument types
+  expected` gives. An error means that `received` gives nothing, or that the error is a limit of the decoder
+  (`limit`: `Range`, `TooDeep`, `TooMany`, `Unsupported`).
+- `read_one` (`specs.ReadOne`): for one expected type, the node holds the one tree.
+- `read_none` (`specs.ReadNone`): for no expected type, `received` gives `Trees.End`. So the bytes are a Candid
+  message, and what arguments it has are ones that a receiver of none may skip.
+
+Each is under `specs.CanRead types expected`, which is Candid's `Sound types × KnownTypes types expected`. For the
+interface's table the checker computes both, once for each of the four lists that a method expects (none, the
+`Account`, the `TransferArg`, the `InitArgs`): `interface-sound` is Candid's `tabled-sound interface refl
+(closes-closed interface refl)`, and `reads-none`, `reads-account`, `reads-transfer` and `reads-init` of
+`proofs/Readers.antt` are a line each.
+
+**The tree readers.** `account_in`, `transfer_arg_in`, `holding_in`, `holdings_in` and `init_arg_in` read a tree
+as H4's `account_of`, `transfer_arg_of`, `holding_of`, `holdings_from` and `init_arg_of` read a `Values` at a
+node, step for step: the same places among the fields, computed the same way, with `tree_item`, `tree_bytes`,
+`tree_nat`, `opt_bytes_in` and `opt_nat_in` where H4 has Candid's getters. `proofs/Held.antt` proves each pair
+equal where the node holds the tree: `Holds values n w → account_of values n ≡ account_in w`, and the same for the
+other two. They are equalities, so they carry "reads nothing" as well as "reads this".
+
+**The methods.** Each has `read_one`'s node, H4's contract of its reader, and the lemma of `Held.antt`.
+`Received fuel argument ty w` is `received fuel argument interface (ty ∷ []) ≡ Some (Trees.More w Trees.End)`, and
+`Accepted fuel argument` is `received fuel argument interface [] ≡ Some Trees.End`, with `interface` the table of
+H3, a closed term.
+
+| Method | A reply, or a token | A reject, or no token |
+|---|---|---|
+| `install` | `Made`: the bytes are received as a tree `w` of the `InitArgs`, `init_arg_in w` is an argument, and the token is that argument's, installed (H2). | `NotMade`: the decoder refused the bytes (`Undecoded`); or they are received as a `w` with `init_arg_in w ≡ None`; or as a `w` whose argument makes no token (`Unmade`, H2). |
+| `icrc1_balance_of` | `BalanceReply`: the bytes are received as a `w` of the `Account`, `account_in w` is an owner and a subaccount, they have a key, and the reply is the number of that key's balance (H2). | `BalanceRejected`: `Undecoded`; or received as a `w` with `account_in w ≡ None`, and the text is "a malformed argument"; or the account of `w` has no key, and the text is "a subaccount has to be 32 bytes"; or received, and the text is an error's of Candid (`OfError`), which is the encoder's. |
+| `icrc1_transfer` | `Answered`: the bytes are received as a `w` of the `TransferArg`, `transfer_arg_in w` is an argument, the core handled the request of the caller with it at the message's time (H2), and the reply is of the core's outcome (H5). | `TransferRejected` (clause `declined`): `Undecoded`; or received as a `w` with `transfer_arg_in w ≡ None`, and the text is "a malformed argument"; or the argument of `w` gives no request (`request caller arg ≡ None`: an account without a key), and the text is "a subaccount has to be 32 bytes". And the token is as it was (H2's `rejected`). |
+| the eight queries without arguments | `accepted`: `Accepted`. The reply's value is as before (H2, H5). | `QueryRejected`: the decoder refused the bytes (`Unaccepted`); or `Accepted`, and the text is an error's of Candid, which is the encoder's. |
+
+`Undecoded fuel argument ty text` is: `text` is the text of an error `e` of Candid's (`error_text e`, which
+`Error::text` ensures), and `received fuel argument interface (ty ∷ [])` is `None` or `e` is a limit.
+`Unaccepted` is the same for no expected type. So the statement of, say, a transfer's reply is in terms that the
+specs write out: Candid's `received`, the interface's table, `transfer_arg_in`, the core's `Handled`, and H5's
+`Reply`.
+
+### The fuel (H6)
+
+`received` takes a fuel, which bounds how deep it goes into a value, and every clause here is "for every `fuel`
+above 65". The decoder's own bound on the depth is 64, and above 65 is what Candid's `gives` asks. The tree `w` is
+under that quantifier: a clause gives a tree for each fuel, and doesn't say that it is the same tree for all. It
+is the same, by Candid's `received-more` (what a fuel gives, any more fuel gives). But that lemma is in
+`candid/proofs/`, which another crate can't import, so the shell can't use it to name one tree. A reader can take
+each clause at one fuel, 66.
+
+### What the contracts don't say (H6)
+
+- **Anything past the decoder's limits.** An error `e` with `limit e ≡ true` says nothing of the bytes (H4's
+  point 7). The shell rejects, and the contract then says only that the text is that error's. A `read_one` that
+  fails with `TooMany` always is planted below (17) and passes. That the decoder does take what is within its
+  limits is the cases' (`../cases.txt`), DFINITY's suite's and Candid's vectors' (`../vectors.sh`).
+- **That `received` is Candid.** These contracts are as good as Candid's `received` is the standard's rules for a
+  receiver. That is the Candid crate's to say (`../candid/NOTES.md`).
+- **That the tree has the method's type.** Nothing here uses that a received tree has the shape of the expected
+  type. The tree readers take the bytes of a text, a blob and a principal alike, as `Values::as_bytes` does, and
+  the items of a record and of a vector alike. So nothing says that "a malformed argument" never comes for a tree
+  that is received; only what it means when it comes.
+- **One tree for all fuels** (above).
+- **Which text an install's refusal has**, but for the decoder's. `NotMade` gives the reason, and ties the text
+  only in `Undecoded`. H4's "Which text a reject has" stands for `init_arg`.
+- **That a query's reply can be encoded.** `OfError` in `BalanceRejected` and `QueryRejected` is the encoder's
+  error. Nothing here says that it never comes; that is the budget, with H7 (which has it for the replies of one
+  number or one text).
+- **A transfer's trap** has no contract, as before: the Internet Computer undoes what the message changed.
+- **What a receiver reads from a reply** (H5) stands, and is H7's (done there for the same six replies).
+
+### What it needed from Candid (H6)
+
+Nothing new. F7 as it is merged was enough: the two clauses of `Decoder::new`, `arguments`' `gives`,
+`takes-received`, `tabled-sound` and `closes-closed`, `Holds` and `tree_at`. And `candid/lemmas/Table.antt`, which
+the merge moved out of `candid/proofs/`, has `rising-sound`: the shell's own copy of that group of lemmas (H3, 61
+lines of `proofs/Readers.antt`) is gone, and `rising-increasing` is one line on it.
+
+One thing would make the statements tidier, and isn't needed: `received-more` in `candid/lemmas/`, so that a
+clause can name one tree for all fuels.
+
+### The proofs bite (H6)
+
+21 mistakes were planted in `src/lib.rt`, one at a time, each run through the prover's trial and the source put
+back (`cmp`). 20 are refused. The first is H4's, which passed then. 19 and 20 are the plan's two for this step.
+
+| # | Mistake | Refused at |
+|---|---|---|
+| 1 | `icrc1_transfer` decodes its argument as an `Account` | `icrc1_transfer` |
+| 2 | `icrc1_balance_of` decodes its argument as a `TransferArg` | `icrc1_balance_of` |
+| 3 | `install` decodes its argument as a `TransferArg` | `install` |
+| 4 | `read_one` gives another node than the decoder's | `read_one` |
+| 5 | `read_one` expects two values of the type | `read_one` |
+| 6 | `read_none` decodes nothing | `read_none` |
+| 7 | a query without arguments replies without decoding | `icrc1_supported_standards` |
+| 8 | a malformed transfer rejected with another text | `icrc1_transfer` |
+| 9 | `icrc1_transfer` goes on with node 0 after the decoder's error | `icrc1_transfer` |
+| 10 | `read` decodes other bytes than the argument's | `read` |
+| 11 | the `TransferArg` read at node 0 | `icrc1_transfer` |
+| 12 | the `Account` read at node 0 | `icrc1_balance_of` |
+| 13 | the `InitArgs` read at node 0 | `install` |
+| 14 | an account without a key rejected as "a malformed argument" | `icrc1_balance_of` |
+| 15 | the decoder's error rejected with a text of the shell's | `icrc1_transfer` |
+| 16 | a malformed transfer answered with a reply of no bytes | `icrc1_transfer` |
+| 17 | `read_one` fails always, with `TooMany` | passes: out of scope, see above |
+| 18 | a query's decoder error rejected with a text of the shell's | `icrc1_name` |
+| 19 | a reject, not a trap, after the state changed | `icrc1_transfer`, H2's clause `rejected` |
+| 20 | `icrc1_balance_of` answers the supply | `icrc1_balance_of` |
+| 21 | the balance of the owner's account without the subaccount | `icrc1_balance_of` |
+
+For 4, 5, 6, 16 and 19, "refused" is a goal that the tactic leaves. For 1 to 3, 8, 10 to 14 it is an answer that
+no longer checks, with the two terms that differ printed. For 7, 9, 15, 18, 20 and 21 the trial stops earlier: an
+answer names a step of the code that is gone. That shows that the answer was of the code as it stood, not that
+no other answer exists; that each clause is false of the planted code for some argument is by reading (7 and 18:
+bytes that are no Candid message; 9 and 15: bytes that the decoder refuses, where the text is no error's; 20: a
+supply that isn't the balance; 21: an account with a subaccount that isn't zeros).
+
+One more was planted in the specs while `Held.antt` was written: `transfer_arg_in` taking the fee at the
+amount's place. `transfer-arg-held` then no longer checks ("the two types differ only where one has `5` and the
+other has `1`").
+
+### Numbers (H6)
+
+The plan gave this step 150 to 350 lines of proof. It took more:
+
+| File | Lines added | Removed |
+|---|---|---|
+| `proofs/Held.antt` (new) | 277 | 0 |
+| `proofs/Readers.antt` | 89 | 63 |
+| `proofs/Lib.antt` | 371 | 15 |
+| `specs/Lib.antt` | 248 | 25 |
+| `src/lib.rt` (contracts and comments) | 105 | 21 |
+
+That is 737 lines of proof added and 78 removed. 277 are the tree readers' lemmas. 223 are the rejects' answers,
+which the plan didn't have: 26 answers, 16 of them the eight queries', seven lines each. 42 are the eight queries'
+`accepted`. The decoding step itself is small: `read`'s answer is 10 lines, and `read_one` and `read_none` go
+through on the tactic. 37 answers are new, and the three of the methods with an argument were written again.
+
+### Same bytes (H6)
+
+Only contracts, specs, proofs and comments changed. The ledger's module is the same 439,713 bytes on the default
+path and 447,278 on the plain path as at H4, before `wasm-opt`, and the release module is the same 176,664 bytes;
+all compared with `cmp`.
+
+### On the ledger branch's new tip (H6)
+
+H5 and H6 were made on a local branch that carried Candid's F7 and its blob. The ledger branch has both since
+`59452b3ba`, with the upgrades' step 2 and the backend proof's steps 0 and A1. This branch is now H4, a merge of
+that tip (no conflict), then H5 and H6 as they were made: the ledger's files are the same, byte for byte, as on
+the local branch. The checks below are of this tip.
+
+`bazel build //tools/wasm/canisters/...` passes. `bazel test //tools/wasm/...`: 311 pass, 32 of them run anew, as
+the tool and its encoder changed with the ledger branch (305 at H5; the six more are the backend proof's and the
+upgrades'). `tests/check.sh`: 397 ok. `canisters/check.sh`: 2852 ok, none failed (2340 at H5; the 512 more are the
+canisters that the ledger branch's merge brought, and no line of `../cases.txt` changed here). DFINITY's suite:
+8/8 on the release module. The 21 planted mistakes were run again on this tip, with the same outcomes.
+
+### A trial with Candid's builders' lemmas (after H6)
+
+"What it needed from Candid (H5)" named two things that would shorten the shell. The Candid session has written
+both: `candid/lemmas/Building.antt` on `wasm-backend-candid-builders` at `8d9ec500a`, which is in no branch of the
+ledger's. For this trial that commit was merged into a local copy of this branch, and the writers' proofs were
+written again on it. None of it is kept here: this branch has neither the lemmas nor the trial's lines.
+
+They fit as they are. The first attempt passed the prover's trial.
+
+- **A builder's node.** `Made`, `MadeBytes` and `MadeItems` are what the builders ensure, word for word, so a
+  builder's fact goes to `nat-made`, `text-made`, `blob-made`, `principal-made`, `null-made`, `none-made`,
+  `some-made`, `variant-made`, `list-made` and `record-made` as it is, and to `made-grows`, `bytes-grows` and
+  `items-grows` for `Grows`. The shell's ten lemmas of `proofs/Writers.antt` go.
+- **`record_named`.** `named-built` takes `record_named`'s clause `fills` as it is, once it is given the place and
+  the count of the record's fields. For the three records of two fields (the account, the standard, the
+  `GenericError`) the two tests, `names` and `in_places`, are `refl` under the interface's table, whatever the
+  order of the entries in the source. The shell's sections on a record of one and of two named fields go.
+- **A helper that takes the type as an argument.** `one_field` builds a record of one `nat` field for the type and
+  the name that it is given, so there the tests don't compute. Its contract's hypothesis, `specs.OneField`, was
+  restated as the two tests (`names types first 1 (hash_of name ∷ []) ≡ true`, and `in_places` of one tree giving
+  that tree), which its five callers prove by `refl`; `named-built` is then called with the table as it is. That
+  changes a spec of the shell, not a lemma of Candid's. `specs/Lib.antt` then names `names` and `in_places`, which
+  are in `candid/lemmas/`.
+
+| | Before | In the trial |
+|---|---|---|
+| `proofs/Writers.antt` | 454 lines | 78 |
+| `proofs/Lib.antt` | 1165 lines | 1209 |
+
+So 332 lines of proof fewer. What stays in `Writers.antt` is the shell's own: `zero-step`, `cased` (now three
+lines on `variant-made`), the interface's cases, and `one-case`. The calls in `proofs/Lib.antt` grew by 44 lines:
+the shell's lemmas gave `Holds` and `Grows` at once, and Candid's are two calls, the second with the node's
+`Value` written out.
+
+Checked on the trial's tree: the prover's trial and `bazel build //tools/wasm/canisters/...` pass; the ledger's
+module is the same bytes (`cmp`); H5's 26 planted mistakes have the same outcomes, 25 refused and the writer that
+fails always passing. Not run there: `bazel test`, the two `check.sh` and DFINITY's suite, as no code changed.
+
+Nothing has to change in Candid's statements. Two things would shorten a caller, neither needed: `made-grows`,
+`bytes-grows` and `items-grows` could take the node, the `Value` and the bytes or items as implicit arguments, as
+the `Made` that they are given fixes them; and `received-more` in `candid/lemmas/` (above).
+
+## What is sent (H7)
+
+H5 and H6 left two things to this step. What a receiver reads from a reply: `Reply` says that the bytes are the
+encoder's for a value that holds the reply's tree, not that a decoder gets the tree back. And that there is a
+reply: every contract was of the reply that comes, and a writer that fails always passed.
+
+H7 has both for the six replies that are one number or one text: `icrc1_name`, `icrc1_symbol`, `icrc1_decimals`,
+`icrc1_fee`, `icrc1_total_supply` and `icrc1_balance_of`. The other four replies (`icrc1_minting_account`,
+`icrc1_metadata`, `icrc1_supported_standards`, `icrc1_transfer`) have neither yet, and that the token that
+`install` made can always be sent isn't said yet. Each waits for a lemma that is Candid's to prove ("What it needs
+from Candid" below). No code changed. The lemmas came, and the second part of H7, at the end of these notes, has
+the four replies and the install.
+
+**What a receiver reads.** Each of the six has a clause `received` (the balance's is a part of `BalanceReply`):
+
+```
+ensures received {
+    (bytes : _) (fuel : ℕ) → 65 < fuel → result ≡ types.Reply bytes
+      → specs.Received fuel bytes specs.nat_type (Tree.Nat token.now.core.book.rules.fee)
+}
+```
+
+`Received fuel bytes ty t` is H6's: `received fuel bytes interface (ty ∷ []) ≡ Some (Trees.More t Trees.End)`,
+with Candid's `received`. So a receiver that expects the reply's type under the interface's table gets, from the
+reply's bytes, the tree of the token's number or text, and nothing else: a `nat` of the fee, of the supply or of
+the balance, a `nat8` of the decimals, a `text` of the name or of the symbol.
+
+`proofs/Sent.antt` proves it in three parts.
+
+- **The header**, by computing. For each of the seven types that a reply has, `Headed ty` is two facts under the
+  interface's table: `header_bytes interface (ty ∷ []) ≡ Some (header_of ty)`, and `read_header (header_of ty ++
+  rest) ≡ Some ((interface, ty ∷ []), rest)` for every `rest`. The checker computes both: each of `headed-text`,
+  `headed-nat`, `headed-nat8`, `headed-account`, `headed-metadata`, `headed-standards` and `headed-result` is
+  `(refl, λ rest. refl)`. So the table that a receiver reads off a reply is the interface's, entry for entry.
+- **From the value to the message.** `reply-received` is for every type with `Headed` and every tree: `Back fuel
+  ty t → Reply interface ty t bytes → Received fuel bytes ty t`. `Back fuel ty t` is the value's round trip, taken
+  as a hypothesis: for every `values` and node that holds `t` with `enc 65 interface ty values node ≡ Some (bs,
+  c)`, there is a tree `s` with `read_value fuel interface ty bs ≡ Some (s, [])` and `fit fuel interface interface
+  ty ty s ≡ Fit.Fits t`. This lemma is done for all seven types; what the four other replies lack is their `Back`.
+- **The value's round trip**, for a number and a text. `uleb-back`: `read_uleb (uleb n ++ rest) ≡ Some (n, rest)`,
+  by induction on `n / 128` with Candid's `uleb-small` and `uleb-large`. From it `nat-back`, `nat8-back` and
+  `text-back` are `Back` for `nat`, `nat8` and `text` with any fuel above 0, and `nat-received`, `nat8-received`
+  and `text-received` take H2's `NumberReply` and `TextReply` to `Received`.
+
+**That the reply comes.** Three clauses, and the rejects' statements made tighter with them.
+
+- `number_reply`, clause `written`: under the interface's table there are bytes, `result ≡ Ok bytes`, for every
+  number as a `nat`, and as a `nat8` for a number below 256. A program's `u64` is below `2 ^ 64`, which is what
+  the encoder asks of a `nat`.
+- `text_reply`, clause `written`: the same for a text that is UTF-8 (`specs.IsText`).
+- `answer`, clause `ok`: bytes that the encoder gave are replied with.
+
+| Method | A reject, before | Since H7 |
+|---|---|---|
+| `icrc1_fee`, `icrc1_total_supply` | `QueryRejected`: the decoder's, or the encoder's to a Candid message | `Unaccepted`: the decoder's only |
+| `icrc1_balance_of` | `BalanceRejected` with a last case, the encoder's error | that case is gone: the decoder's, a tree that is no `Account`, or an account without a key |
+| `icrc1_name`, `icrc1_symbol` | `QueryRejected` | `TextRejected`: the decoder's; or, to a Candid message, the encoder's, and then the token's text isn't UTF-8 (`utf8 name ≡ false`) |
+| `icrc1_decimals` | `QueryRejected` | `DecimalsRejected`: the decoder's; or, to a Candid message, the encoder's, and then `256 ≤ decimals` |
+
+So a query for the fee, the supply or a balance that sends a Candid message of the right argument is always
+answered with a reply. For the name, the symbol and the decimals the contract names the one cause that is left,
+and it is a property of the token, not of the call: `install` read the name and the symbol as `text` and the
+decimals as a `nat8`, so they are UTF-8 and below 256, but nothing says so yet (below).
+
+### What the contracts don't say (H7)
+
+- **The four other replies.** `icrc1_minting_account`, `icrc1_metadata`, `icrc1_supported_standards` and
+  `icrc1_transfer` keep H5's and H6's contracts: `Reply` of the tree, `QueryRejected` with the encoder's error as
+  a cause, and a transfer's trap where the reply can't be made. For them `reply-received` and the headers are
+  there, and `Back` and "the encoder takes the value" are not.
+- **That the token can be sent.** That the name and the symbol are UTF-8, the decimals below 256 and the minting
+  account's owner at most 29 bytes is true of every token that `install` makes, and has no proof. With it the
+  second cases of `TextRejected` and `DecimalsRejected` go. The plan is a fact about what `received` gives (T3
+  below), `install`'s contract saying it of the new token, and `icrc1_transfer` keeping those fields.
+- **A receiver with another table, or another expected type.** `Received` is of a receiver whose table is the
+  interface's and who expects the reply's type. A client has its own table, numbered its own way, and may expect a
+  supertype (an `opt nat`, a `reserved`). That such a receiver gets the same tree, or the one that Candid's
+  subtyping gives, is Candid's to say.
+- **That Candid's decoder gives it.** `received` is the specification of a receiver. That `Decoder` gives what
+  `received` gives, within its limits, is Candid's F7.
+- **One tree for all fuels** (H6) stands in the clauses of H6. H7's own clauses name the tree, so they have no such
+  gap.
+- H6's other points stand: the decoder's limits, that `received` is Candid, that the tree has the method's type,
+  an install's refusal's text, a transfer's trap.
+
+### What it needs from Candid (H7)
+
+Three facts, all pure: about `enc`, `read_value`, `fit`, `received` and `Holds` of `candid/specs/`, for every
+table, none about the code. They would go in `candid/lemmas/`. They are written here as the shell would call
+them; the hypotheses about the table and the fuel are the Candid session's to choose, and the shell can give
+`Sound interface` (H6's `interface-sound`), any fact that the checker computes for a closed table, and `enc 65`
+with a `fuel` above 65. The section after this one has what the Candid session found in them: T2 and T3 are false
+as they stand here.
+
+**T1. The encoder takes every value of the type.** A typing of a tree at a type, computed by recursion on the
+fuel and on the type's shape, so that for a closed type it unfolds to the facts about the leaves:
+
+```
+Typed : ℕ → Types → «Type» → Tree → Type 0
+-- nat: (k : ℕ) × (t ≡ Tree.Nat k) × (k < 2 ^ 64)        nat8: … × (k < 2 ^ 8), and so for the other numbers
+-- text: (p : List ℕ) × (t ≡ Tree.Text p) × (utf8 p ≡ true)
+-- principal: (p : List ℕ) × (t ≡ Tree.Principal p) × (length p ≤ 29)
+-- opt: Tree.Absent, or Tree.Present of a typed tree
+-- vec nat8: a Tree.Blob                                  another vec: a Tree.Vec of typed trees
+-- record: a Tree.Record of the fields' typed trees, in the table's order
+-- variant: Tree.Variant k of a tree typed at the k-th field's type, with k below the count
+
+enc-typed : (d : ℕ) (T : Types) (ty : «Type») (V : Values) (n : ℕ) (t : Tree)
+  → Holds V n t → Typed d T ty t → (x : List ℕ × ℕ) × (enc d T ty V n ≡ Some x)
+```
+
+A function to `Bool` in place of `Typed` would do as well. The shell needs it for "that the reply comes" of the
+four other replies: each writer has `Holds values node tree` for its tree (H5), and with T1 gets
+`args_from … ≡ Some …`, which with the header (`Headed`, done) is what `encode`'s clause `message` asks. Then
+`icrc1_minting_account`, `icrc1_metadata` and `icrc1_supported_standards` are rejected for the argument only, and
+a transfer's trap "the reply can't be encoded" never comes.
+
+**T2. A value is read back.**
+
+```
+enc-read : (d : ℕ) (T : Types) (ty : «Type») (V : Values) (n : ℕ) (bs : List ℕ) (c : ℕ) (t : Tree)
+  → enc d T ty V n ≡ Some (bs, c) → Holds V n t → Typed d T ty t
+  → (fuel : ℕ) (rest : List ℕ) → d ≤ fuel
+  → (s : Tree) × (read_value fuel T ty (bs ++ rest) ≡ Some (s, rest)) × (fit fuel T T ty ty s ≡ Fit.Fits t)
+```
+
+`Typed` is there for `reserved` and `null`, where `enc` doesn't look at the value; the interface has no
+`reserved`, so a hypothesis that leaves `reserved` out suits the shell as well. The tree `s` is the value as it
+was sent, and `t` as a receiver of the same type gets it: for a `vec nat8`, `s` is a `Tree.Vec` and `t` the
+`Tree.Blob` that `Holds` has. The shell's `Back fuel ty t` is T2 at the interface, `d = 65` and `rest = []`, so
+with T2 the four other replies get their `received` clause by `reply-received` as it is.
+
+A third fact of the same kind isn't needed: that a header is read back, `read_header (hb ++ rest) ≡ Some ((T,
+ts), rest)` where `header_bytes T ts ≡ Some hb`. The shell computes it for its table.
+
+**T3. What is received is typed.**
+
+```
+received-typed : (fuel : ℕ) (bs : List ℕ) (T : Types) (ty : «Type») (w : Tree)
+  → received fuel bs T (ty ∷ []) ≡ Some (Trees.More w Trees.End) → Typed fuel T ty w
+```
+
+without the bounds of the fixed-size numbers, or with them under a hypothesis that every item of `bs` is below
+256: `read_primitive` takes a `nat8` as the byte that is there, and a list of ℕ has no bound. Rattle gives that
+hypothesis for an argument that is a `Vec<u8>`. The shell needs T3 for the token: the tree that `install` reads
+has the name and the symbol as texts and the decimals as a `nat8`, so with T3 they are UTF-8 and below 256, which
+is what `number_reply` and `text_reply` ask (above), and what T1 asks of the metadata's tree. The scoping report's
+clause C1 on `Decoder::arguments` ("every node that it gives can be encoded") would do in its place, with more
+work in the shell.
+
+The other way is to prove `Back` and "the encoder takes it" in the shell, reply by reply, by computing under the
+interface's table as was done for a number and a text. It needs nothing from Candid for the four replies, and
+would be some 600 to 900 lines for the four trees (the metadata's has 17 nodes, the transfer's result eleven
+cases). T3 has no such way: it is about every message that a sender may make.
+
+### The Candid session's reading of the three (H7)
+
+The Candid session read T1 to T3 against the specs before starting. Its findings are here as they were relayed,
+checked where a line says so. None of its lemmas exists yet.
+
+- **`Typed` has no bound on a `nat` or an `int`.** The specification reads a `nat` of any size (checked:
+  `read_primitive` at `nat` is `read_uleb` with no test), so T3 can't give `k < 2 ^ 64`. A second predicate,
+  `Small t`, says that every `nat` and `int` of the tree fits 64 bits. T1 needs it and T3 doesn't give it. The
+  shell has it for every reply: each number of a reply's tree is a `u64` of the program, for which Rattle gives
+  the bound, and no reply's tree has an `int`.
+- **T2 needs `WellFormed T`**, the ids of each record and variant rising: where a record has one id twice, its
+  second field is read as its first. For the interface it is the first part of `interface-sound`.
+- **T1 and T2 as one lemma**, by one induction:
+
+  ```
+  enc-sent : (d) (T) (ty) (V) (n) (t) → WellFormed T → Holds V n t → Typed d T ty t → Small t
+    → (bs) × (c) × (enc d T ty V n ≡ Some (bs, c))
+      × ((fuel) (rest) → d ≤ fuel → (s : Tree) × (read_value fuel T ty (bs ++ rest) ≡ Some (s, rest))
+          × (fit fuel T T ty ty s ≡ Fit.Fits t))
+  ```
+
+  Tried here with that result as a hypothesis: at `d = 65` and the interface's table it gives `Back fuel ty t` for
+  every fuel from 65 on, in ten lines, and its first part gives `args_from interface (ty ∷ []) V (n ∷ []) 0 1 ≡
+  Some (bs ++ [], c + 0)`, which is what `encode`'s clause `message` asks. So `reply-received` serves as it is.
+  The trial's two lemmas aren't kept.
+- **T3 needs the bytes' bound**, each below 256, and gives `Typed` without `Small`; the bound of a `nat` that the
+  shell reads is the bound of the `u64` that it reads it into. The shell has the bytes' bound on the whole
+  message: for `install` the default tactic proves `(k b : ℕ) → get_elem? argument k ≡ Some b → b < 256` (tried
+  with a temporary clause; with `b < 255` it is refused). The Candid session would rather state T3 over `taken`,
+  from the arguments on, which is shorter to prove. The shell has the bound there too, in `read`: `Decoder::new`'s
+  clause `means` gives what follows the header as `drop d.at argument`.
+- At T3's use the tree is a variable, the one that `Received` names. If `Typed` goes by the tree's constructors,
+  the shell takes the tree apart by cases to reach the three leaves that it wants (the name, the symbol, the
+  decimals); lemmas that turn `Typed` at a record, a text and a `nat8` into the tree's form would shorten that.
+
+### The proofs bite (H7)
+
+Seven mistakes were planted in `src/lib.rt`, one at a time, each run through the prover's trial and the source put
+back (`cmp`). All seven are refused.
+
+| # | Mistake | Refused at |
+|---|---|---|
+| 1 | `number_reply` gives up for a number above 1000 | `number_reply`, clause `written` |
+| 2 | `text_reply` refuses a text of no bytes | `text_reply`, clause `written` |
+| 3 | `answer` rejects the encoder's bytes where they are more than 64 | `answer`, clause `ok` |
+| 4 | the fee is sent as a `nat8` | `icrc1_fee`, H2's clause `replied` |
+| 5 | the supply is rejected, to a Candid message, where it is 0 | `icrc1_total_supply`, clause `rejected` |
+| 6 | the decimals are sent as a `nat` | `icrc1_decimals`, H2's clause `replied` |
+| 7 | a balance is rejected where it is 0 | `icrc1_balance_of`, clause `rejected` |
+
+1, 2, 3, 5 and 7 are goals that the tactic leaves, and none of them was refused before H7: each planted function
+still gives only replies that are right. 4 and 6 were refused before, by H2's clause; a clause `received` follows
+from H2's and H5's clauses and a lemma, so no mistake in the code is refused by it alone. What it adds is the
+statement, and that was tested by planting in the contracts:
+
+| # | A clause made to say too much | Refused at |
+|---|---|---|
+| c1 | the fee's reply is received as the supply | `icrc1_fee`, clause `received` |
+| c2 | the decimals' reply is received by a receiver of a `nat` | `icrc1_decimals`, clause `received` |
+| c3 | the name's reply is received as the symbol | `icrc1_name`, clause `received` |
+| c4 | the name is rejected for the argument only | `icrc1_name`, clause `rejected` |
+| c5 | the decimals are rejected for the argument only | `icrc1_decimals`, clause `rejected` |
+| c6 | a `nat8` is written whatever the number | `number_reply`, clause `written` |
+| c7 | a text is written whatever its bytes | `text_reply`, clause `written` |
+
+Each is an answer that no longer checks, c1 to c3 with the two terms that differ printed. As at H6 that shows
+that the answer was of the clause as it stood; that each planted clause is false is by reading (c1: a fee that
+isn't the supply; c2: the message says `nat8`, which is no `nat`; c3: a name that isn't the symbol; c4 and c7: a
+name of the one byte 255; c5 and c6: decimals of 300).
+
+Three false steps were planted in `proofs/Sent.antt` while it was written, and each was refused: the header read
+back with `[]` for `rest` ("the two types differ only where one has `[]` and the other has `rest`"),
+`headed-result` given as `nat`'s header, and `one-value` claiming that the value's bytes are none.
+
+### Numbers (H7)
+
+| File | Lines added | Removed |
+|---|---|---|
+| `proofs/Sent.antt` (new) | 243 | 0 |
+| `proofs/Lib.antt` | 130 | 27 |
+| `specs/Lib.antt` | 28 | 9 |
+| `src/lib.rt` (contracts and comments) | 57 | 18 |
+
+The scoping report gave "own encoding, with the budget discharged" 100 to 250 lines. This is 373 lines of
+proof added and 27 removed, for six of the ten replies and the part that all ten share (the headers,
+`reply-received`). Seven answers are new and ten were written again: the rejects' of the six, and the balance's
+reply.
+
+### Same bytes (H7)
+
+Only contracts, specs, proofs and comments changed. The ledger's module is the same 439,713 bytes on the default
+path and 447,278 on the plain path as at H6 and H4, before `wasm-opt`, and the release module is the same 176,664
+bytes; all compared with `cmp`.
+
+### The checks (H7)
+
+`bazel build //tools/wasm/canisters/...` passes. `bazel test //tools/wasm/...`: 311 pass, none run anew: every
+result is the cache's, as no test's inputs changed. `tests/check.sh`: 397 ok. `canisters/check.sh`: 2852 ok, none
+failed. DFINITY's suite: 8/8 on the release module.
+
+### On the ledger branch's new tip (H7)
+
+The ledger branch moved to `4ab32b4e7`: `wasm-backend` at `bdbfba8a9` merged into it. That brings Candid's
+`lemmas/Building.antt` and `lemmas/Fuel.antt` (the builders' lemmas of the trial after H6, `received-more` and
+`received-same`) and the steps A2 and A3 of the proof of the backend's encoder. This branch has that tip merged
+since: no conflict, and no file of the ledger's changed by it. H7 still uses none of the new lemmas. The checks
+below are of the merged tip.
+
+`bazel build //tools/wasm/canisters/...` passes. `bazel test //tools/wasm/...`: 311 pass, 32 of them run anew, as
+the backend's tool changed with the merge. `tests/check.sh`: 397 ok. `canisters/check.sh`: 2852 ok, none failed.
+The ledger's modules are the same bytes as at H6 (439,713, 447,278 on the plain path, and the release module's
+176,664; `cmp`). DFINITY's suite: 8/8 on the release module. The seven planted mistakes and the seven false
+clauses were run again on this tip, with the same outcomes: all refused.
+
+### A trial with Candid's `enc-sent` (after H7)
+
+The Candid session proved T1 and T2 as the one lemma of "The Candid session's reading" above: `enc-sent` in
+`candid/lemmas/Sent.antt`, with `Typed` and `Small` in `candid/lemmas/Typed.antt`, on
+`wasm-backend-candid-replies` at `a67346f3e`. That is in no branch of the ledger's. For this trial it was merged
+into a local copy of this branch, and a file of trial lemmas, 161 lines, was written on it. None of it is kept
+here.
+
+It fits as it is: nothing has to change in its statement, and `reply-received` stays as it is.
+
+- **From `enc-sent` to the shell's two needs.** At depth 65 and the interface's table, with `interface-sound.0` for
+  `WellFormed`, it gives `Back fuel ty t` for every fuel from 65 on in ten lines (`typed-back`), and
+  `args_from interface (ty ∷ []) V (n ∷ []) 0 1 ≡ Some (bs ++ [], c + 0)` in three (`typed-written`), from `Typed
+  65 interface ty t` and `Small t`.
+- **The four trees have their types.** For a tree that the specs write out, `Typed` and `Small` compute to the
+  facts about the leaves, and the proof is a nested tuple of them:
+
+  | Reply | `Typed` asks | `Small` asks |
+  |---|---|---|
+  | the standards | nothing | nothing |
+  | the metadata | the name and the symbol are UTF-8 | the decimals and the fee below `2 ^ 64` |
+  | the minting account | the owner has at most 29 bytes | nothing |
+  | a transfer's result | the ledger's time of a `CreatedInFuture` below `2 ^ 64`: it is a `nat64` | the index, and the number of each refusal, below `2 ^ 64` |
+
+  The subaccount, which is there or not by a test of the specs (`all_zero`), takes one lemma by the test's two
+  cases; a refusal takes its ten cases, a line each.
+- **What a receiver gets.** With these, `reply-received` gives `Received fuel bytes ty tree` from H5's `Reply` for
+  each of the four, under the facts of the table.
+
+Checked on the trial's tree: the prover's trial passes, and `bazel build` of the shell and of the Candid crate.
+Three false steps were planted in the trial's lemmas and each is refused: the metadata's tree without the name's
+UTF-8, the standards' tree at the metadata's type, and the account's tree without the bound on the owner.
+
+One thing for the merge that brings it: `candid/proofs/Lib.antt` has a conflict between the ledger branch and that
+branch, as each adds a `pub mod` line at the same place (`Ledger` here, `Sent` there). Both lines stay.
+
+What is left for the shell once `enc-sent` is on the ledger branch:
+
+- The clauses: `received` on the four methods, and `written` on their writers with the rejects made tighter, as
+  H7 has them for a number and a text.
+- The owner's bound needs nothing from the token: `account_of key` takes at most 29 bytes of the key
+  (`take (min … 29) …`), so the minting account's reply is for every key.
+- A refusal's numbers are `u64`s of the program. That Rattle's ranges give their bounds at `transfer_reply` is
+  expected and not tried yet.
+- The metadata's two texts are UTF-8 only by what `install` read, as the name's and the symbol's replies are. Its
+  clauses can name the cause, as `TextRejected` does; the next trial is about what `install` read.
+
+### A trial with Candid's `taken-typed` (after H7)
+
+T3 is proved as well, as `taken-typed` in `candid/lemmas/Received.antt` on `wasm-backend-candid-typed` at
+`be147fc57`, which holds the branch of `enc-sent` too:
+
+```
+taken-typed : (fuel : ℕ) (sent types : Types) (ts us : List «Type») (bs : List ℕ) (ws : Trees) → Bytes bs
+  → taken fuel sent types ts us bs ≡ Some ws → TypedArgs (suc fuel) types us ws
+```
+
+`Bytes bs` is that every item of `bs` is below 256, and `TypedArgs` is `Typed` for each tree at the type expected
+in its place. With it come lemmas for a tree that is a variable (`record-tree`, `tree-typed` for one field by its
+place, `text-tree`, `nat8-tree`) and `bytes-drop` for what follows the header. It was tried the same way: merged
+into a local copy of this branch, with a file of trial lemmas, 84 lines, and none of it kept here.
+
+It fits as it is, for what `install` needs:
+
+- **From the tree's type to the three facts.** For a tree `w` with `Typed 67 interface init_type w` that the specs
+  read as the install argument `arg` (`init_arg_in w ≡ Some arg`): `utf8 arg.name ≡ true`, `utf8 arg.symbol ≡ true`
+  and `ltb arg.decimals (2 ^ 8) ≡ true`. That is `record-tree` once and `tree-typed` three times, for the places 5,
+  1 and 0 of the record's six fields, which start at 27 in the table; the other three fields aren't touched. The
+  place, the count and the field have to be written out: they aren't inferred. Nine steps of `and-some` take
+  `init_arg_in` apart.
+- **From the bytes to the tree's type.** From `Bytes argument`, the header's fact as `Decoder::new` gives it
+  (`read_header argument ≡ Some ((W, args), drop at argument)`) and H6's `Received fuel argument init_type w`:
+  `Typed (suc fuel) interface init_type w`, by `received-taken`, `bytes-drop` and `taken-typed`, in six lines. The
+  depth `suc fuel` is no trouble: the clause is taken at the fuel 66.
+- That the argument's bytes are bytes is proved by the default tactic at `install`: the probe of "The Candid
+  session's reading" above.
+
+Checked on the trial's tree: the prover's trial passes, and `bazel build` of the shell and of the Candid crate.
+The trial lemmas of the four replies pass against this tip unchanged. Four false steps were planted and each is
+refused: the decimals below `2 ^ 7`, the name at the place before its own, the bound of the whole argument for
+the bytes after the header, and the tree's type at the depth `fuel`.
+
+What it leaves for the shell, once it is on the ledger branch: the decoding step has to hand on the tree's type
+with the tree, so `read` gets a clause for it; `install` can then say of the token it makes that its name and its
+symbol are UTF-8 and its decimals below 256. A query has only the token, not the install: that a token an install
+made never meets `TextRejected` or `DecimalsRejected` then follows from these three facts and from `Kept`, which
+every transfer has. None of that is written yet. A message of which only `received` is known, without the
+header's fact, isn't covered by a lemma; the shell doesn't need that.
+
+## The other four replies, and the token of an install (H7, second part)
+
+H7 left three things, each waiting for a lemma of Candid's: what a receiver reads from the four replies that are
+more than one number or one text, that those four are always written, and that the token that `install` makes is
+one whose replies Candid can carry. Candid's `enc-sent` and `taken-typed` are on the ledger branch since
+`cd25bf79f` (`candid/lemmas/Sent.antt`, `Received.antt`), and this part has all three. No code changed.
+
+**What a receiver reads.** `icrc1_minting_account`, `icrc1_metadata` and `icrc1_supported_standards` have a clause
+`received`, and `specs.Answered`, which is what `icrc1_transfer` says of a reply, has a ninth part:
+
+```
+ensures received {                                    -- icrc1_minting_account
+    (bytes : _) (fuel : ℕ) → 65 < fuel → result ≡ types.Reply bytes
+      → specs.Received fuel bytes specs.maybe_account_type (specs.minter_tree token.now.core.book.rules.minter)
+}
+ensures received {                                    -- icrc1_metadata
+    (bytes : _) (fuel : ℕ) → 65 < fuel → specs.IsText token.now.name → specs.IsText token.now.symbol
+      → result ≡ types.Reply bytes
+      → specs.Received fuel bytes specs.metadata_type
+          (specs.metadata_tree token.now.name token.now.symbol token.now.decimals token.now.core.book.rules.fee)
+}
+ensures received {                                    -- icrc1_supported_standards
+    (bytes : _) (fuel : ℕ) → 65 < fuel → result ≡ types.Reply bytes
+      → specs.Received fuel bytes specs.standards_type specs.standards_tree
+}
+Answered … = … × Reply interface result_type (outcome_tree outcome) bytes
+               × Received fuel bytes result_type (outcome_tree outcome)
+```
+
+So a receiver that expects the reply's type under the interface's table gets the tree that H5 named: the minting
+account as the core gives it back from its key, the four entries of the metadata, the one standard, and `Ok` with
+the index or `Err` with the error of what the core answered.
+
+`proofs/Replies.antt` proves it. H7's `reply-received` asked for `Back fuel ty t`, the value's round trip, and
+`typed-back` gives it from Candid's `enc-sent` for every type and tree with two facts: `Typed 65 interface ty t`
+(the tree has the type under the interface's table, 65 levels deep) and `Small t` (its numbers are below `2 ^
+64`). The rest is those two facts for each of the four trees, which the checker computes down to the leaves:
+
+| Tree | `Typed` asks | `Small` asks | Where the shell has it |
+|---|---|---|---|
+| the standards | nothing | nothing | both are `refl` and `tt` |
+| the metadata | `utf8 name ≡ true`, `utf8 symbol ≡ true` | `decimals < 2 ^ 64`, `fee < 2 ^ 64` | the two premises of the clause; a `u64` field's range, and the range of what `fee_in` gives |
+| the minting account | `leb (length owner) 29 ≡ true` | nothing | `owner-short`: the owner that the core's `account_of` gives from a key is `take (min … 29) …`, so it has at most 29 bytes whatever the key is |
+| a transfer's result | the time of a `CreatedInFuture` fits its `nat64` | each number of the outcome is below `2 ^ 64` | `specs.Within` for both: `transfer_reply`'s new clause `bounded`, from the argument's range and from `refusal`'s clause `bounded` (`specs.Bounded`); the tactic proves both |
+
+The subaccount needs no fact, as `Typed` asks nothing of a `blob`'s bytes, and the four messages of a
+`GenericError` are the shell's own texts, whose UTF-8 the checker computes.
+
+**That the reply comes.** Every step of the four writers has a clause that it gives a result, under the least
+that it needs:
+
+| Function | Clause | It gives a result whenever |
+|---|---|---|
+| `one_field` | `done` | `ty` is a record of the one field `name` (`specs.OneField`) |
+| `error_case`, `entry` | `done` | the name is a case's, at some place (`specs.CaseAt`) |
+| `account_value`, `error_value` | `done` | the table is the interface's |
+| `account_reply` | `written` | the table is the interface's and the owner has at most 29 bytes (`specs.Short`) |
+| `metadata_reply` | `written` | the table is the interface's, and the name and the symbol are UTF-8 |
+| `standards_reply`, `transfer_reply` | `written` | the table is the interface's |
+
+A step that ends in `?` leaves a goal at its early return, and each is answered by contradiction: the step gave a
+result. `proofs/Writers.antt` has what that takes without a word of what the values hold: `straight-ok` and
+`back-ok` (`record_named` gives a node whenever its two entries name the type's two fields, in either order) and
+`case-found` (`Types::case` with `ok_or` gives the place). At the last return the encoder has to take the value:
+`typed-written` is the first half of `enc-sent` at the interface's table, and the header is H7's, by computing.
+
+With them the four entry points say more:
+
+| Method | Before | Now |
+|---|---|---|
+| `icrc1_minting_account`, `icrc1_supported_standards` | a reject is `QueryRejected`: the decoder's, or the encoder's to a Candid message | `Unaccepted`: the decoder's only |
+| `icrc1_metadata` | `QueryRejected` | `MetadataRejected`: the decoder's; or, to a Candid message, the encoder's, and then the name or the symbol isn't UTF-8 |
+| `icrc1_transfer` | a trap where the reply can't be made | `never_traps`: the answer is a reply or a reject |
+
+`specs.QueryRejected` has no use left and is gone. The arm of `icrc1_transfer` that traps is still in the code,
+as the modules are to stay the same bytes; the contract says that it is never taken, and the tactic proves that
+from `transfer_reply`'s `written` by itself.
+
+**The token of an install.** `read` and `read_one` have a clause `typed`:
+
+```
+ensures typed {
+    (nodes : _) (fuel : ℕ) → result ≡ Ok nodes → specs.ReceivedTyped fuel argument types.now expected.now
+}
+ReceivedTyped fuel bytes types expected =
+    (ws : Trees) → received fuel bytes types expected ≡ Some ws → TypedArgs (suc fuel) types expected ws
+```
+
+What a receiver gets from the bytes has the expected types, as Candid's `Typed` says it down each tree. The
+answer is three facts: the argument's bytes are bytes (a `Vec<u8>`'s range), `Decoder::new`'s `means` says that
+the header leaves `drop d.at argument`, and Candid's `taken-typed` says the rest (`read-typed` in
+`proofs/Install.antt`). And `install` says what follows for its token:
+
+```
+ensures sendable { (token : _) → result ≡ Ok token → specs.Sendable token }
+Sendable token = (utf8 token.name ≡ true) × (utf8 token.symbol ≡ true) × (token.decimals < 256)
+```
+
+At the fuel 66 the tree that the argument is received as is `Typed 67 interface init_type`. `init-sendable` takes
+that tree apart with Candid's `record-tree` and `tree-typed`: `InitArgs` is the record of six fields at the place
+27 of the table, with the name at its place 5, the symbol at 1 and the decimals at 0, so the bytes that
+`init_arg_in` reads as the name and the symbol are UTF-8 and the number that it reads as the decimals is below
+`2 ^ 8`. `minted-kept` says that the initial balances leave the three as they are.
+
+The lemmas that go with `Sendable` are in the same file. `sendable-kept`: what keeps a token's name, symbol and
+decimals (`specs.Kept`, which is what a transfer's reply says, and a reject says more) keeps `Sendable`.
+`sendable-name`, `sendable-symbol`, `sendable-decimals` and `sendable-metadata`: for such a token,
+`TextRejected`, `DecimalsRejected` and `MetadataRejected` are `Unaccepted`. So of a token that an install made
+and transfers have changed since, every query is rejected for its argument only, and the metadata's `received`
+has its two premises.
+
+### What the contracts don't say (H7, second part)
+
+- **The metadata's `received` has two premises.** That the name and the symbol are UTF-8 is true of a `Sendable`
+  token, and a reply of a token that isn't `Sendable` doesn't exist. The second isn't proved as one statement:
+  Candid has `enc-sent` (a tree of the type is encoded and read back) and not its converse (bytes that the encoder
+  gave are of a tree of the type). With the converse the premises would go. See "For the Candid session" below.
+- **One statement over a canister's life.** `Sendable` is said of the token that `install` gives, `Kept` of each
+  transfer, and the lemmas put them together one step at a time. That every token that the canister ever holds is
+  `Sendable` is an induction over the calls, and nothing has a model of them. `ledger_canister`, which keeps the
+  state in a thread local, is proved total, but no contract of it says that the state put is the state taken next
+  time; and the entry file `icrc1_ledger.rt`, which calls it, is not proved.
+- **`typed` is of the code, not of the bytes alone.** `ReceivedTyped` is true of every message, but the answer
+  needs that what the header leaves is a part of the bytes, and the shell has that only from `Decoder::new`'s
+  contract, where the decoder accepted the header. So the clause is for `result ≡ Ok`.
+- **The minting account's owner as it was installed.** `Sendable` doesn't say that `token.minter_owner` has at
+  most 29 bytes, though `Typed` gives it. No reply needs it: `icrc1_minting_account` sends the owner that the core
+  gives back from the key, which is short whatever was installed.
+- H7's other points stand: a receiver with another table or another expected type, that Candid's decoder gives
+  what `received` gives, the fuel, the decoder's limits, an install's refusal's text.
+
+### For the Candid session (H7, second part)
+
+Nothing here blocks the shell. Two lemmas would make two of its statements simpler; both are pure, and neither
+was tried.
+
+**The converse of `enc-sent`**, for the metadata's premises:
+
+```
+enc-typed : (d : ℕ) (T : Types) (ty : «Type») (V : Values) (n : ℕ) (t : Tree) (bs : List ℕ) (c : ℕ)
+  → WellFormed T → Holds V n t → enc d T ty V n ≡ Some (bs, c) → Typed d T ty t
+```
+
+The shell would use it at `metadata_type` only, for the two texts: `metadata_reply`'s H5 clause gives `Holds` and
+the encoder's bytes, so `Typed` would follow, and with it `utf8 name ≡ true` and `utf8 symbol ≡ true` without
+asking for them.
+
+**What `read_header` leaves**, for `typed` without the code:
+
+```
+header-bytes : (bs rest : List ℕ) (h : Types × List «Type») → Bytes bs → read_header bs ≡ Some (h, rest) → Bytes rest
+received-typed : (fuel : ℕ) (T : Types) (us : List «Type») (bs : List ℕ) (ws : Trees) → Bytes bs
+  → received fuel bs T us ≡ Some ws → TypedArgs (suc fuel) T us ws
+```
+
+The second follows from the first with `received-taken` and `taken-typed`, as `read-typed` does it in
+`proofs/Install.antt` from the decoder's fact. With it `ReceivedTyped` is a lemma of Candid's, the clauses
+`typed` of `read` and `read_one` go, and `install`'s `sendable` follows from `Made`.
+
+### The proofs bite (H7, second part)
+
+Twenty-one mistakes were planted, one at a time, each run through the prover's trial and the tree put back with
+`git checkout`. All twenty-one are refused, and the tree is clean after the last.
+
+Three in the code:
+
+| # | Mistake | Refused at |
+|---|---|---|
+| C1 | `account_reply` gives up for an owner of 29 bytes | `account_reply`, clause `written`, at the new return |
+| C2 | `one_field` gives up for the number 7 | `one_field`, clause `done`, at the new return |
+| C3 | the standard's record names a field `uri` | `standards_reply`: H5's answer and both answers of `written` |
+
+C1 and C2 are goals that the tactic leaves, and neither was refused before this part: the planted function still
+gives only replies that are right.
+
+Fourteen in the contracts and the specs. Twelve are a clause made to say too much, and F9 and F14 are a clause
+made empty, to see what stands on it:
+
+| # | Clause | Refused at |
+|---|---|---|
+| F1 | the metadata is received, without the two UTF-8 premises | `icrc1_metadata`, `received` |
+| F2 | the standards' reply is received by a receiver of an `opt Account` | `icrc1_supported_standards`, `received` |
+| F3 | the metadata is rejected for the argument only | `icrc1_metadata`, `rejected`, both returns |
+| F4 | the metadata is written whatever the symbol | `metadata_reply`, `written`, and `icrc1_metadata`, `rejected` |
+| F5 | an account is written whatever its owner's length | `account_reply`, `written`, and `icrc1_minting_account`, `rejected` |
+| F6 | `Sendable` asks for decimals below 255 | `installed-sendable` |
+| F7 | what is received is typed two levels deeper than the fuel | `read`, `typed`, and `install`, `sendable` |
+| F8 | a refusal's numbers are below `2 ^ 63` | `refusal` and `transfer_reply`, `bounded` (goals), and three answers |
+| F9 | `transfer_reply`'s `written` made empty (`… ⊎ ⊤`) | its answer, and `icrc1_transfer`, `never_traps` (a goal) |
+| F10 | `read_one`'s tree is typed as two arguments | `read_one`, `typed` (a goal), and `install`, `sendable` |
+| F11 | `one_field` gives a node whatever the type | `one_field`, `done` (a goal) |
+| F12 | `read`'s trees are typed even where it gave an error | `read`, `typed`, at the decoder's early return (a goal) |
+| F13 | a transfer's reply is received as the index 0 | `icrc1_transfer`, `replied` |
+| F14 | `one_field`'s `done` made empty (`… ⊎ ⊤`) | `error_value`, `done`, at five early returns (goals) |
+
+F9 and F14 show what the tactic's own proofs stand on: `never_traps` on `transfer_reply`'s `written`, and five of
+`error_value`'s early returns on `one_field`'s `done`. As before, an answer that no longer checks shows that the
+answer was of the clause as it stood; that a planted clause is false is by reading (F3 and F4: a name or a symbol
+of the one byte 255; F5: an owner of 30 bytes; F6: decimals of 255; F8: a fee of `2 ^ 63`; F11: a type that is no
+record; F13: a second transfer). F1, F7, F10 and F12 may be true and have no proof here; F1 is what the converse
+of `enc-sent` would give ("For the Candid session" above).
+
+Four false steps in the proofs:
+
+| # | Step | Refused with |
+|---|---|---|
+| Q1 | the name is read at the place 4 of `InitArgs` | the two fields printed: `ty = «Type».Text` expected, `ty = At 15` found |
+| Q2 | an install's tree at the fuel 65 | `omega`: the goal does not follow |
+| Q3 | an owner from a key has at most 28 bytes | `grind` fails |
+| Q4 | the argument's bytes passed for the bytes after the header | `drop at argument` expected, `argument` found |
+
+### Numbers (H7, second part)
+
+| File | Lines added | Removed |
+|---|---|---|
+| `proofs/Replies.antt` (new) | 154 | 0 |
+| `proofs/Install.antt` (new) | 134 | 0 |
+| `proofs/Writers.antt` | 43 | 0 |
+| `proofs/Lib.antt` | 374 | 16 |
+| `specs/Lib.antt` | 41 | 8 |
+| `src/lib.rt` (contracts and comments) | 96 | 34 |
+
+705 lines of proof added and 16 removed. Nineteen answers are new and six were written again: the rejects of the
+minting account, the metadata and the standards, and a transfer's reply. The tactic proves the rest by itself:
+`bounded` twice, `done` of `one_field`, `error_case` and `entry`, the early returns of `account_reply` and five of
+the six of `error_value`, `typed` of `read_one`, and `never_traps`.
+
+With H7's first part, what is sent took 1,078 lines of proof for the ten replies and the install.
+
+### Same bytes (H7, second part)
+
+Only contracts, specs, proofs and comments changed. The ledger's module is the same 439,713 bytes on the default
+path and 447,278 on the plain path as at H7's first part, H6 and H4, before `wasm-opt`, and the release module is
+the same 176,664 bytes; all compared with `cmp`.
+
+### The checks (H7, second part)
+
+On the ledger branch's tip `cd25bf79f` merged in. `bazel build //tools/wasm/canisters/...` passes. `bazel test
+//tools/wasm/...`: 311 pass, none run anew: every result is the cache's, as no test's inputs changed.
+`tests/check.sh`: 397 ok. `canisters/check.sh`: 2852 ok, none failed. DFINITY's suite: 8/8 on the release
+module. The same five were run on the merged tip before any change, with the same counts.
+

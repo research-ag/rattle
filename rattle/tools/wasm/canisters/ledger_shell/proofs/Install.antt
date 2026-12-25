@@ -1,0 +1,134 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- What an install read can be sent back, with Candid's `taken-typed`: the tree that the install argument is received
+-- as has the argument's type, so the name and the symbol that the shell reads from it are UTF-8 and the decimals fit
+-- a `nat8`. An install's token keeps them, and so does every transfer after it: none of its replies is one that
+-- Candid can't carry.
+
+from Prim.Native.Nat use suc
+from RattleGenerated.Prelude use List, Option, Some, [], inl, inr, ltb, refl, true, ℕ, ◌<◌, ◌^◌, ◌∷◌, ◌≡◌
+from Rattle.candid.specs use named, utf8
+from Rattle.candid.specs.Lemmas.Header use some-inj
+from Rattle.candid.specs.Lemmas.Reading use and-some
+from Rattle.candid.specs.Lemmas.Received use TypedArgs, nat8-tree, record-tree, taken-typed, text-tree, tree-typed
+from Rattle.candid.specs.Lemmas.Rest use Bytes, bytes-drop
+from Rattle.candid.specs.Lemmas.Taking use received-taken
+from Rattle.candid.specs.Lemmas.Typed use Typed
+from Rattle.candid.specs.Message use Tree, Trees, read_header, received, taken, tree_at
+from Rattle.candid.types use Types, «Type»
+from Rattle.ledger_shell.specs use
+    DecimalsRejected, Installed, Kept, MetadataRejected, MintedAll, Sendable, TextRejected, Unaccepted, account_in,
+    and_then, field_in, holdings_in, init_arg_in, init_fields, init_type, interface, name_decimals,
+    name_initial_balances, name_minting_account, name_token_name, name_token_symbol, name_transfer_fee, tree_bytes,
+    tree_items, tree_nat
+from Rattle.ledger_shell.types use Holding, InitArg, Token
+from native.List use drop
+from std.Path use ap, sym, ◌∙◌
+
+-- ---- What a receiver gets has its type
+
+-- From the facts that the shell's `read` has: the argument's bytes are bytes, and the header leaves what follows it.
+pub read-typed : (fuel : ℕ) (T : Types) (expected : List «Type») (h : Types × List «Type») (at : ℕ)
+  (argument : List ℕ) → Bytes argument → read_header argument ≡ Some (h, drop at argument)
+  → (ws : Trees) → received fuel argument T expected ≡ Some ws → TypedArgs (suc fuel) T expected ws
+read-typed fuel T expected h at argument b hd ws r =
+    let t : taken fuel h.0 T h.1 expected (drop at argument) ≡ Some ws =
+        sym (received-taken fuel T expected h.1 h.0 argument (drop at argument) hd) ∙ r in
+    taken-typed fuel h.0 T h.1 expected (drop at argument) ws (bytes-drop at argument b) t
+
+-- ---- The install argument
+
+-- The bytes that the specs read from a tree that is a text.
+text-of : (o : Option Tree) (w : Tree) (p x : List ℕ) → o ≡ Some w → w ≡ Tree.Text p
+  → and_then o tree_bytes ≡ Some x → p ≡ x
+text-of o w p x a b h =
+    let h1 : and_then (Some w) tree_bytes ≡ Some x = rw a at h in
+    let h2 : tree_bytes (Tree.Text p) ≡ Some x = rw b at h1 in
+    some-inj p x h2
+
+nat-of : (o : Option Tree) (w : Tree) (n x : ℕ) → o ≡ Some w → w ≡ Tree.Nat n → and_then o tree_nat ≡ Some x → n ≡ x
+nat-of o w n x a b h =
+    let h1 : and_then (Some w) tree_nat ≡ Some x = rw a at h in
+    let h2 : tree_nat (Tree.Nat n) ≡ Some x = rw b at h1 in
+    some-inj n x h2
+
+-- The install argument that the specs read from a tree of its type: the name and the symbol are UTF-8, and the
+-- decimals fit a `nat8`.
+pub init-sendable : (w : Tree) (arg : InitArg) → Typed 67 interface init_type w → init_arg_in w ≡ Some arg
+  → (utf8 arg.name ≡ true) × (utf8 arg.symbol ≡ true) × (ltb arg.decimals (2 ^ 8) ≡ true)
+init-sendable w arg typed h =
+    let has : «Type» → Tree → Type 0 = λ u x. Typed 66 interface u x in
+    let r = record-tree has interface 27 6 w typed in
+    let h1 : init_arg_in (Tree.Record r.0) ≡ Some arg = rw r.1 at h in
+    let a1 = and-some (and_then (field_in init_fields name_token_name (Tree.Record r.0)) tree_bytes) _ arg h1 in
+    let a2 = and-some (and_then (field_in init_fields name_token_symbol (Tree.Record r.0)) tree_bytes) _ arg a1.2 in
+    let a3 = and-some (and_then (field_in init_fields name_decimals (Tree.Record r.0)) tree_nat) _ arg a2.2 in
+    let a4 = and-some (and_then (field_in init_fields name_transfer_fee (Tree.Record r.0)) tree_nat) _ arg a3.2 in
+    let a5 = and-some (field_in init_fields name_minting_account (Tree.Record r.0)) _ arg a4.2 in
+    let a6 = and-some (account_in a5.0) _ arg a5.2 in
+    let a7 = and-some (field_in init_fields name_initial_balances (Tree.Record r.0)) _ arg a6.2 in
+    let a8 = and-some (tree_items a7.0) _ arg a7.2 in
+    let a9 = and-some (holdings_in a8.0) _ arg a8.2 in
+    let same = some-inj _ arg a9.2 in
+    let name = tree-typed has interface 27 0 6 5 (named name_token_name «Type».Text) r.0 r.2 (omega) refl in
+    let symbol = tree-typed has interface 27 0 6 1 (named name_token_symbol «Type».Text) r.0 r.2 (omega) refl in
+    let decimals = tree-typed has interface 27 0 6 0 (named name_decimals «Type».Nat8) r.0 r.2 (omega) refl in
+    let n = text-tree name.0 name.2 in
+    let s = text-tree symbol.0 symbol.2 in
+    let d = nat8-tree decimals.0 decimals.2 in
+    let en : n.0 ≡ arg.name = text-of (tree_at r.0 5) name.0 n.0 a1.0 name.1 n.1 a1.1 ∙ ap (λ x. x.name) same in
+    let es : s.0 ≡ arg.symbol = text-of (tree_at r.0 1) symbol.0 s.0 a2.0 symbol.1 s.1 a2.1 ∙ ap (λ x. x.symbol) same in
+    let ed : d.0 ≡ arg.decimals = nat-of (tree_at r.0 0) decimals.0 d.0 a3.0 decimals.1 d.1 a3.1 ∙ ap (λ x. x.decimals) same in
+    (rw (← en) n.2, rw (← es) s.2, rw (← ed) d.2)
+
+-- ---- The token
+
+-- Initial balances minted leave all of the token but its core.
+pub minted-kept : (a b : Token) (done : List Holding) → MintedAll a b done → Kept a b
+minted-kept a b [] all = rw all (refl, refl, refl, refl, refl)
+minted-kept a b (first ∷ rest) all =
+    let k1 : Kept a all.0 = all.1.2 in
+    let k2 : Kept all.0 b = minted-kept all.0 b rest all.2 in
+    (k2.0 ∙ k1.0, k2.1 ∙ k1.1, k2.2 ∙ k1.2, k2.3 ∙ k1.3, k2.4 ∙ k1.4)
+
+-- The token that an install makes of an argument of the argument's type.
+pub installed-sendable : (w : Tree) (arg : InitArg) (token : Token) → Typed 67 interface init_type w
+  → init_arg_in w ≡ Some arg → Installed arg arg.holdings token → Sendable token
+installed-sendable w arg token typed h made =
+    let s = init-sendable w arg typed h in
+    let k = minted-kept made.0 token arg.holdings made.2 in
+    let d : arg.decimals < 256 = grind (s.2) in
+    ( rw (k.0 ∙ made.1.0) s.0, rw (k.1 ∙ made.1.1) s.1, rw (k.2 ∙ made.1.2) d )
+
+-- What keeps a token's name, symbol and decimals keeps that: a transfer does, whatever it answers.
+pub sendable-kept : (old new : Token) → Kept old new → Sendable old → Sendable new
+sendable-kept old new k s = (rw k.0 s.0, rw k.1 s.1, rw k.2 s.2)
+
+-- ---- The rejects that such a token never meets
+--
+-- `icrc1_name`, `icrc1_symbol`, `icrc1_decimals` and `icrc1_metadata` are rejected for the argument or because
+-- Candid can't carry the reply. For a token that can be sent, only the argument is left.
+
+pub sendable-name : (token : Token) (fuel : ℕ) (argument text : List ℕ) → Sendable token
+  → TextRejected token.name fuel argument text → Unaccepted fuel argument text
+sendable-name token fuel argument text s why =
+    elim why [ inl u ↦ u | inr bad ↦ absurd (cc (s.0, bad.2)) ]
+
+pub sendable-symbol : (token : Token) (fuel : ℕ) (argument text : List ℕ) → Sendable token
+  → TextRejected token.symbol fuel argument text → Unaccepted fuel argument text
+sendable-symbol token fuel argument text s why =
+    elim why [ inl u ↦ u | inr bad ↦ absurd (cc (s.1, bad.2)) ]
+
+pub sendable-decimals : (token : Token) (fuel : ℕ) (argument text : List ℕ) → Sendable token
+  → DecimalsRejected token.decimals fuel argument text → Unaccepted fuel argument text
+sendable-decimals token fuel argument text s why =
+    elim why [ inl u ↦ u | inr bad ↦ absurd (omega) ]
+
+pub sendable-metadata : (token : Token) (fuel : ℕ) (argument text : List ℕ) → Sendable token
+  → MetadataRejected token.name token.symbol fuel argument text → Unaccepted fuel argument text
+sendable-metadata token fuel argument text s why =
+    elim why [
+      inl u ↦ u
+    | inr bad ↦ elim bad.2 [ inl name ↦ absurd (cc (s.0, name)) | inr symbol ↦ absurd (cc (s.1, symbol)) ]
+    ]

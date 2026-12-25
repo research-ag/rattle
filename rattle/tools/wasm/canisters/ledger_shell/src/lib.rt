@@ -9,17 +9,43 @@
 //! A method is three parts. A reader decodes the argument with the interface's table and takes the fields out of the
 //! values, as they came. An action hands them to the core, `ledger_core`, which is the only code that changes a
 //! balance. A writer makes the reply's value and encodes it. A field that can't be read is a reject, never a default.
-//! Every reject comes before the state changes; where the reply to a transfer can't be made, the state has changed,
-//! and the answer is a trap, which makes the Internet Computer undo the change.
+//! Every reject comes before the state changes. Were the reply to a transfer not made, the state would have changed,
+//! and the answer would be a trap, which makes the Internet Computer undo the change: the code has that arm, and the
+//! contract says that it is never taken.
 //!
-//! All of it is proved total, and the state and the actions have contracts (`../ledger_core/NOTES.md`, H2 and H3).
-//! An install's token is the argument's token opened, then its initial balances minted in their order, each a request
-//! from the minting account that the core carried out at time 0 (`specs.Made`). A transfer that is rejected leaves
-//! the token as it was; one that gets a reply is the core's answer to a request of the message's caller, at the
-//! message's time (`specs.Answered`). The table of types that every method reads and writes with is the interface's,
-//! written out in the specs (`specs.interface`). The reply of a query for a text or a number is a Candid message of
-//! that text or number of the token under that table (`specs.TextReply`, `specs.NumberReply`). Which argument's
-//! fields the request and the token have, and the bytes of the other replies, have no contract yet.
+//! All of it is proved total, and the state, the actions, the readers, the writers and the decoding have contracts
+//! (`../ledger_core/NOTES.md`, H2 to H7). An install's token is the argument's token opened, then its initial
+//! balances minted in their order, each a request from the minting account that the core carried out at time 0
+//! (`specs.Made`). A transfer that is rejected leaves the token as it was; one that gets a reply is the core's
+//! answer to a request of the message's caller, at the message's time, and the reply is that answer
+//! (`specs.Answered`). The table of types that every method reads and writes with is the interface's, written out
+//! in the specs (`specs.interface`). The reply of a query for a text or a number is a Candid message of that text or
+//! number of the token under that table (`specs.TextReply`, `specs.NumberReply`). Every other reply is a Candid
+//! message under that table of a value that holds the reply's tree (`specs.Reply`): the minting account, the
+//! metadata, the standards, and a transfer's `Ok` with the index or `Err` with the error of what the core refused.
+//! The argument of a transfer, of an install and of `icrc1_balance_of` is read, field by field, off the tree that a
+//! receiver of the method's type gets from the argument's bytes by Candid's rules (`specs.Received`, which is
+//! `received` of `../candid/specs/Message.antt`; `specs.transfer_arg_in`, `specs.init_arg_in`, `specs.account_in`).
+//! A method without arguments replies only to a Candid message (`specs.Accepted`). A reject's text says why: the
+//! decoder's error, with which a receiver gets nothing from the bytes unless the error is one of the decoder's
+//! limits; a tree whose fields aren't the method's argument; an account without a key; or, for a query whose reply
+//! Candid can't carry, an error of the encoder (`specs.TransferRejected`, `specs.BalanceRejected`,
+//! `specs.TextRejected`, `specs.DecimalsRejected`, `specs.MetadataRejected`, `specs.NotMade`). Each of these is said
+//! for every `fuel` above 65: the fuel bounds how deep `received` goes, and the decoder's own bound on the depth
+//! is 64.
+//!
+//! A receiver of a reply's type gets the reply's value from the reply's bytes (the clauses `received`,
+//! `specs.BalanceReply` and `specs.Answered`): the number or the text of a query for one, the tree of the minting
+//! account, of the standards and of a transfer's result, and the metadata's tree where the token's name and symbol
+//! are UTF-8. And the encoder gives every reply that Candid can carry. The fee, the supply, a balance, the minting
+//! account and the standards are rejected only for the argument (`specs.Unaccepted`); the name, the symbol, the
+//! decimals and the metadata also where a text of the token isn't UTF-8 or its decimals don't fit a `nat8`; and a
+//! transfer that the core has answered always gets its reply, so `icrc1_transfer` never traps.
+//!
+//! A token that `install` makes has no such text and no such decimals (`specs.Sendable`): what a receiver gets from
+//! the install argument has the argument's type, so its texts are UTF-8 and its `nat8` is below 256. A transfer keeps
+//! the three (`specs.Kept`), and for a token with them a query is rejected only for its argument (the lemmas of
+//! `proofs/Install.antt`).
 
 #![total]
 
@@ -29,6 +55,7 @@ use host::Message;
 use ledger_core::{Ledger, Refused, Request, Rules};
 
 ghost { from Rattle.ledger_core.specs use key_of, request_of };
+ghost { from Rattle.candid.specs.Message use Holds, Tree };
 
 // ---- The interface
 
@@ -162,14 +189,34 @@ pub enum Answer {
 
 // ---- Reading
 
-/// Decodes a message's arguments as values of the types `expected`, and gives their nodes.
-fn read(types: &Types, expected: &[Type], argument: Vec<u8>, values: &mut Values) -> Result<Vec<usize>, Error> {
+/// Decodes a message's arguments as values of the types `expected`, and gives their nodes: they hold what a
+/// receiver of those types gets from the bytes by Candid's rules. An error means that a receiver gets nothing, or
+/// that the decoder is at one of its limits. And what a receiver gets has the types (`specs.ReceivedTyped`): the
+/// decoder takes no text that isn't UTF-8 and no number that doesn't fit its type.
+fn read(types: &Types, expected: &[Type], argument: Vec<u8>, values: &mut Values) -> Result<Vec<usize>, Error>
+    ensures means {
+        (fuel : ℕ) → 65 < fuel → specs.CanRead types.now expected.now
+          → specs.ReadAs result fuel argument types.now expected.now values.new
+    }
+    ensures typed {
+        (nodes : _) (fuel : ℕ) → result ≡ Ok nodes → specs.ReceivedTyped fuel argument types.now expected.now
+    }
+{
     let mut decoder = Decoder::new(argument)?;
     decoder.arguments(types, expected, values)
 }
 
-/// Decodes a message's one argument, of the type `ty`, and gives its node.
-fn read_one(types: &Types, ty: Type, argument: Vec<u8>, values: &mut Values) -> Result<usize, Error> {
+/// Decodes a message's one argument, of the type `ty`, and gives its node: it holds the one tree that a receiver
+/// of `ty` gets from the bytes, and that tree has the type.
+fn read_one(types: &Types, ty: Type, argument: Vec<u8>, values: &mut Values) -> Result<usize, Error>
+    ensures means {
+        (fuel : ℕ) → 65 < fuel → specs.CanRead types.now (ty ∷ [])
+          → specs.ReadOne result fuel argument types.now ty values.new
+    }
+    ensures typed {
+        (node : _) (fuel : ℕ) → result ≡ Ok node → specs.ReceivedTyped fuel argument types.now (ty ∷ [])
+    }
+{
     let nodes = read(types, &[ty], argument, values)?;
     match nodes.first() {
         Some(node) => Ok(*node),
@@ -179,14 +226,23 @@ fn read_one(types: &Types, ty: Type, argument: Vec<u8>, values: &mut Values) -> 
 
 /// Reads the message of a method without arguments: it has to be a Candid message, and what arguments it has are
 /// skipped.
-fn read_none(types: &Types, argument: Vec<u8>) -> Result<(), Error> {
+fn read_none(types: &Types, argument: Vec<u8>) -> Result<(), Error>
+    ensures means {
+        (fuel : ℕ) → 65 < fuel → specs.CanRead types.now [] → specs.ReadNone result fuel argument types.now
+    }
+{
     let mut values = Values::new();
     read(types, &[], argument, &mut values)?;
     Ok(())
 }
 
 /// The owner and the subaccount of an `Account` value, as they came.
-fn account_parts<'v>(types: &Types, account_type: Type, values: &'v Values, node: usize) -> Option<(&'v [u8], Option<&'v [u8]>)> {
+fn account_parts<'v>(types: &Types, account_type: Type, values: &'v Values, node: usize) -> Option<(&'v [u8], Option<&'v [u8]>)>
+    ensures {
+        types.now ≡ specs.interface → account_type ≡ specs.account_type
+          → specs.account_seen (λ it. it.now) result ≡ specs.account_of values.now node
+    }
+{
     let owner = values.field(types, account_type, node, b"owner")?;
     let subaccount = values.field(types, account_type, node, b"subaccount")?;
     let subaccount = match values.as_opt(subaccount)? {
@@ -206,7 +262,9 @@ fn owned(bytes: &[u8]) -> Vec<u8>
 }
 
 /// A copy of bytes that may be missing.
-fn owned_opt(bytes: Option<&[u8]>) -> Option<Vec<u8>> {
+fn owned_opt(bytes: Option<&[u8]>) -> Option<Vec<u8>>
+    ensures { result ≡ specs.seen (λ it. it.now) bytes }
+{
     match bytes {
         Some(bytes) => Some(owned(bytes)),
         None => None,
@@ -224,7 +282,9 @@ fn copied_opt(bytes: &Option<Vec<u8>>) -> Option<Vec<u8>>
 }
 
 /// The bytes of an `opt blob` value: `Some(None)` is `null`.
-fn opt_bytes<'v>(values: &'v Values, node: usize) -> Option<Option<&'v [u8]>> {
+fn opt_bytes<'v>(values: &'v Values, node: usize) -> Option<Option<&'v [u8]>>
+    ensures { specs.seen_opt (λ it. it.now) result ≡ specs.opt_bytes_of values.now node }
+{
     match values.as_opt(node)? {
         Some(blob) => Some(Some(values.as_bytes(blob)?)),
         None => Some(None),
@@ -232,7 +292,9 @@ fn opt_bytes<'v>(values: &'v Values, node: usize) -> Option<Option<&'v [u8]>> {
 }
 
 /// The number of an `opt nat` or `opt nat64` value: `Some(None)` is `null`.
-fn opt_nat(values: &Values, node: usize) -> Option<Option<u64>> {
+fn opt_nat(values: &Values, node: usize) -> Option<Option<u64>>
+    ensures { result ≡ specs.opt_nat_of values.now node }
+{
     match values.as_opt(node)? {
         Some(number) => Some(Some(values.as_nat(number)?)),
         None => Some(None),
@@ -240,12 +302,22 @@ fn opt_nat(values: &Values, node: usize) -> Option<Option<u64>> {
 }
 
 /// The bytes of a record's field: a text, a blob or a principal.
-fn bytes_field<'v>(types: &Types, ty: Type, values: &'v Values, node: usize, name: &[u8]) -> Option<&'v [u8]> {
+fn bytes_field<'v>(types: &Types, ty: Type, values: &'v Values, node: usize, name: &[u8]) -> Option<&'v [u8]>
+    ensures {
+        (k : ℕ) → specs.FieldAt types.now ty name.now k
+          → specs.seen (λ it. it.now) result ≡ specs.bytes_at values.now (specs.item_at values.now node k)
+    }
+{
     values.as_bytes(values.field(types, ty, node, name)?)
 }
 
 /// The number of a record's field.
-fn nat_field(types: &Types, ty: Type, values: &Values, node: usize, name: &[u8]) -> Option<u64> {
+fn nat_field(types: &Types, ty: Type, values: &Values, node: usize, name: &[u8]) -> Option<u64>
+    ensures {
+        (k : ℕ) → specs.FieldAt types.now ty name.now k
+          → result ≡ specs.nat_at values.now (specs.item_at values.now node k)
+    }
+{
     values.as_nat(values.field(types, ty, node, name)?)
 }
 
@@ -262,7 +334,9 @@ struct TransferArg {
 }
 
 /// The fields of the `TransferArg` value at `node`, or `None` if one can't be read.
-fn transfer_arg(built: &Built, values: &Values, node: usize) -> Option<TransferArg> {
+fn transfer_arg(built: &Built, values: &Values, node: usize) -> Option<TransferArg>
+    ensures { built.now ≡ specs.built → result ≡ specs.transfer_arg_of values.now node }
+{
     let types = &built.types;
     let ty = built.transfer_arg;
     let from_subaccount = opt_bytes(values, values.field(types, ty, node, b"from_subaccount")?)?;
@@ -304,7 +378,14 @@ struct InitArg {
 }
 
 /// The fields of the `InitArgs` value at `node`, or the text of what can't be read.
-fn init_arg(built: &Built, values: &Values, node: usize) -> Result<InitArg, &'static [u8]> {
+fn init_arg(built: &Built, values: &Values, node: usize) -> Result<InitArg, &'static [u8]>
+    ensures reads {
+        (arg : _) → built.now ≡ specs.built → result ≡ Ok arg → specs.init_arg_of values.now node ≡ Some arg
+    }
+    ensures refuses {
+        (text : _) → built.now ≡ specs.built → result ≡ Err text → specs.init_arg_of values.now node ≡ None
+    }
+{
     let types = &built.types;
     let ty = built.init;
     let name = bytes_field(types, ty, values, node, b"token_name").ok_or(b"init: no token_name".as_slice())?;
@@ -406,10 +487,18 @@ fn token_of(arg: InitArg) -> Result<Token, &'static [u8]>
 }
 
 /// `canister_init`: the token of the install argument, or the text of why there is none. It stores nothing: the
-/// canister keeps the token if there is one, and traps with the text otherwise. A token that it gives is that of some
-/// argument's fields, with all its initial balances minted.
+/// canister keeps the token if there is one, and traps with the text otherwise. A token that it gives is that of the
+/// fields of the tree that the argument's bytes are received as, with all its initial balances minted. It gives
+/// none where the decoder refuses the bytes, where the tree's fields are no `InitArgs`, and where the minting
+/// account has no key or an initial balance can't be minted. A token that it gives can be sent
+/// (`specs.Sendable`): the tree has the type `InitArgs`, so the name and the symbol are UTF-8 and the decimals fit
+/// a `nat8`, and Candid can carry every reply of the token's queries.
 pub fn install(argument: Vec<u8>) -> Result<Token, &'static [u8]>
-    ensures { (token : _) → result ≡ Ok token → specs.Made token }
+    ensures made { (token : _) (fuel : ℕ) → 65 < fuel → result ≡ Ok token → specs.Made fuel argument token }
+    ensures sendable { (token : _) → result ≡ Ok token → specs.Sendable token }
+    ensures refused {
+        (text : _) (fuel : ℕ) → 65 < fuel → result ≡ Err text → specs.NotMade fuel argument text.now
+    }
 {
     let built = interface();
     let mut values = Values::new();
@@ -422,9 +511,12 @@ pub fn install(argument: Vec<u8>) -> Result<Token, &'static [u8]>
 
 // ---- Writing
 
-/// A query's answer: a reply of these bytes, or a reject with the text of why there are none. Never a trap.
+/// A query's answer: a reply of these bytes, or a reject with the text of why there are none. Never a trap. Bytes
+/// that the encoder gave are always replied with.
 fn answer(reply: Result<Vec<u8>, Error>) -> Answer
     ensures replied { (bytes : _) → result ≡ types.Reply bytes → reply ≡ Ok bytes }
+    ensures ok { (bytes : _) → reply ≡ Ok bytes → result ≡ types.Reply bytes }
+    ensures rejected { (text : _) → result ≡ types.Reject text → specs.OfError text.now }
     ensures never_traps { (text : _) → result ≢ types.Trap text }
 {
     match reply {
@@ -433,9 +525,13 @@ fn answer(reply: Result<Vec<u8>, Error>) -> Answer
     }
 }
 
-/// The reply of a text: a message under the table of `built` whose one value is a text of these bytes.
+/// The reply of a text: a message under the table of `built` whose one value is a text of these bytes. Under the
+/// interface's table there is one whenever the bytes are UTF-8.
 fn text_reply(built: &Built, text: &[u8]) -> Result<Vec<u8>, Error>
     ensures { (bytes : _) → result ≡ Ok bytes → specs.TextReply built.now.types text.now bytes }
+    ensures written {
+        built.now ≡ specs.built → specs.IsText text.now → (bytes : List ℕ) × (result ≡ Ok bytes)
+    }
 {
     let mut values = Values::new();
     let node = values.text(text);
@@ -443,9 +539,13 @@ fn text_reply(built: &Built, text: &[u8]) -> Result<Vec<u8>, Error>
 }
 
 /// The reply of a number of the type `ty`, which is `nat` or `nat8`: a message under the table of `built` whose one
-/// value is this number.
+/// value is this number. Under the interface's table there is one for every `nat`, and for a `nat8` below 256.
 fn number_reply(built: &Built, ty: Type, number: u64) -> Result<Vec<u8>, Error>
     ensures { (bytes : _) → result ≡ Ok bytes → specs.NumberReply built.now.types ty number bytes }
+    ensures written {
+        built.now ≡ specs.built → (ty ≡ specs.nat_type) ⊎ ((ty ≡ specs.nat8_type) × (number < 256))
+          → (bytes : List ℕ) × (result ≡ Ok bytes)
+    }
 {
     let mut values = Values::new();
     let node = values.nat(number);
@@ -453,7 +553,14 @@ fn number_reply(built: &Built, ty: Type, number: u64) -> Result<Vec<u8>, Error>
 }
 
 /// An `Account` value of an owner and a subaccount, as the core gives them back, without a subaccount of zeros.
-fn account_value(built: &Built, values: &mut Values, owner: Vec<u8>, sub: Vec<u8>) -> Result<usize, Error> {
+/// Where the table is the interface's, it gives a node, and the node holds `specs.account_tree`.
+fn account_value(built: &Built, values: &mut Values, owner: Vec<u8>, sub: Vec<u8>) -> Result<usize, Error>
+    ensures {
+        (n : ℕ) → built.now ≡ specs.built → result ≡ Ok n
+          → specs.Wrote values.old values.new n (specs.account_tree owner sub)
+    }
+    ensures done { built.now ≡ specs.built → (n : ℕ) × (result ≡ Ok n) }
+{
     let owner = values.principal(owner.as_slice());
     let mut zero = true;
     let mut i = 0;
@@ -473,24 +580,53 @@ fn account_value(built: &Built, values: &mut Values, owner: Vec<u8>, sub: Vec<u8
     values.record_named(&built.types, built.account, &named)
 }
 
-/// The reply of an `opt Account` that is there.
-fn account_reply(built: &Built, owner: Vec<u8>, sub: Vec<u8>) -> Result<Vec<u8>, Error> {
+/// The reply of an `opt Account` that is there: a message of a value that holds this account, present. Under the
+/// interface's table there is one whenever the owner is short enough for a principal.
+fn account_reply(built: &Built, owner: Vec<u8>, sub: Vec<u8>) -> Result<Vec<u8>, Error>
+    ensures {
+        (bytes : _) → built.now ≡ specs.built → result ≡ Ok bytes
+          → specs.Reply built.now.types built.now.maybe_account (Tree.Present (specs.account_tree owner sub)) bytes
+    }
+    ensures written { built.now ≡ specs.built → specs.Short owner → (bytes : List ℕ) × (result ≡ Ok bytes) }
+{
     let mut values = Values::new();
     let account = account_value(built, &mut values, owner, sub)?;
     let node = values.some(account);
     candid::encode(&built.types, &[built.maybe_account], &values, &[node])
 }
 
-/// One entry of the metadata: a name and a value of one case of `Value`.
-fn entry(built: &Built, values: &mut Values, name: &[u8], case: &[u8], value: usize) -> Result<usize, Error> {
+/// One entry of the metadata: a name and a value of one case of `Value`. The node holds the pair of the name and of
+/// that case with the value's tree, where the case's name is at the place `k` of `Value`; and there is a node
+/// whenever the case's name is at a place.
+fn entry(built: &Built, values: &mut Values, name: &[u8], case: &[u8], value: usize) -> Result<usize, Error>
+    ensures {
+        (n k : ℕ) (tree : _) → specs.CaseAt built.now.types built.now.value case.now k
+          → Holds values.old value tree → result ≡ Ok n
+          → specs.Wrote values.old values.new n (specs.pair_tree (Tree.Text name.now) (Tree.Variant k tree))
+    }
+    ensures done {
+        (k : ℕ) → specs.CaseAt built.now.types built.now.value case.now k → (n : ℕ) × (result ≡ Ok n)
+    }
+{
     let name = values.text(name);
     let case = built.types.case(built.value, case).ok_or(Error::Mismatch)?;
     let value = values.variant(case, value);
     Ok(values.record(&[name, value]))
 }
 
-/// The reply of the metadata: the name, the symbol, the decimals and the fee.
-fn metadata_reply(built: &Built, name: &[u8], symbol: &[u8], decimals: u64, fee: u64) -> Result<Vec<u8>, Error> {
+/// The reply of the metadata: the name, the symbol, the decimals and the fee, as `specs.metadata_tree` has them.
+/// Under the interface's table there is one whenever the name and the symbol are UTF-8.
+fn metadata_reply(built: &Built, name: &[u8], symbol: &[u8], decimals: u64, fee: u64) -> Result<Vec<u8>, Error>
+    ensures {
+        (bytes : _) → built.now ≡ specs.built → result ≡ Ok bytes
+          → specs.Reply built.now.types built.now.metadata
+              (specs.metadata_tree name.now symbol.now decimals fee) bytes
+    }
+    ensures written {
+        built.now ≡ specs.built → specs.IsText name.now → specs.IsText symbol.now
+          → (bytes : List ℕ) × (result ≡ Ok bytes)
+    }
+{
     let mut values = Values::new();
     let name = values.text(name);
     let symbol = values.text(symbol);
@@ -504,8 +640,15 @@ fn metadata_reply(built: &Built, name: &[u8], symbol: &[u8], decimals: u64, fee:
     candid::encode(&built.types, &[built.metadata], &values, &[node])
 }
 
-/// The reply of the standards that the ledger supports: ICRC-1.
-fn standards_reply(built: &Built) -> Result<Vec<u8>, Error> {
+/// The reply of the standards that the ledger supports: ICRC-1, as `specs.standards_tree` has it. Under the
+/// interface's table there always is one.
+fn standards_reply(built: &Built) -> Result<Vec<u8>, Error>
+    ensures {
+        (bytes : _) → built.now ≡ specs.built → result ≡ Ok bytes
+          → specs.Reply built.now.types built.now.standards specs.standards_tree bytes
+    }
+    ensures written { built.now ≡ specs.built → (bytes : List ℕ) × (result ≡ Ok bytes) }
+{
     let mut values = Values::new();
     let name = values.text(b"ICRC-1");
     let url = values.text(b"https://github.com/dfinity/ICRC-1/tree/main/standards/ICRC-1");
@@ -527,8 +670,12 @@ enum Refusal {
     Generic(u64, &'static [u8]),
 }
 
-/// The refusal that the core's answer is in the interface.
-fn refusal(refused: Refused) -> Refusal {
+/// The refusal that the core's answer is in the interface: its `TransferError` is the one of what the core refused
+/// with (`specs.error_tree`), and each of its numbers is a `u64` as the core's is (`specs.Bounded`).
+fn refusal(refused: Refused) -> Refusal
+    ensures { specs.refusal_tree result ≡ specs.error_tree refused }
+    ensures bounded { specs.Bounded refused }
+{
     match refused {
         Refused::MemoTooLong => Refusal::Generic(1, b"a memo has at most 32 bytes"),
         Refused::MinterToItself => Refusal::Generic(2, b"the minting account can't send to itself"),
@@ -543,21 +690,43 @@ fn refusal(refused: Refused) -> Refusal {
     }
 }
 
-/// A record of one `nat` field, of the type `ty`.
-fn one_field(built: &Built, values: &mut Values, ty: Type, name: &[u8], number: u64) -> Result<usize, Error> {
+/// A record of one `nat` field, of the type `ty`: there is one whenever `ty` is a record of the one field `name`.
+fn one_field(built: &Built, values: &mut Values, ty: Type, name: &[u8], number: u64) -> Result<usize, Error>
+    ensures {
+        (n : ℕ) → specs.OneField built.now.types ty name.now → result ≡ Ok n
+          → specs.Wrote values.old values.new n (specs.one_nat name.now number)
+    }
+    ensures done { specs.OneField built.now.types ty name.now → (n : ℕ) × (result ≡ Ok n) }
+{
     let number = values.nat(number);
     let named: [(&[u8], usize); 1] = [(name, number)];
     values.record_named(&built.types, ty, &named)
 }
 
-/// A `TransferError` value: the case of this name, with this value.
-fn error_case(built: &Built, values: &mut Values, name: &[u8], value: usize) -> Result<usize, Error> {
+/// A `TransferError` value: the case of this name, with this value. There is one whenever the name is a case's.
+fn error_case(built: &Built, values: &mut Values, name: &[u8], value: usize) -> Result<usize, Error>
+    ensures {
+        (n k : ℕ) (tree : _) → specs.CaseAt built.now.types built.now.error name.now k
+          → Holds values.old value tree → result ≡ Ok n
+          → specs.Wrote values.old values.new n (Tree.Variant k tree)
+    }
+    ensures done {
+        (k : ℕ) → specs.CaseAt built.now.types built.now.error name.now k → (n : ℕ) × (result ≡ Ok n)
+    }
+{
     let case = built.types.case(built.error, name).ok_or(Error::Mismatch)?;
     Ok(values.variant(case, value))
 }
 
-/// The `TransferError` of a refusal.
-fn error_value(built: &Built, values: &mut Values, refusal: &Refusal) -> Result<usize, Error> {
+/// The `TransferError` of a refusal: where the table is the interface's, there is a node, and it holds
+/// `specs.refusal_tree`.
+fn error_value(built: &Built, values: &mut Values, refusal: &Refusal) -> Result<usize, Error>
+    ensures {
+        (n : ℕ) → built.now ≡ specs.built → result ≡ Ok n
+          → specs.Wrote values.old values.new n (specs.refusal_tree refusal.now)
+    }
+    ensures done { built.now ≡ specs.built → (n : ℕ) × (result ≡ Ok n) }
+{
     match refusal {
         Refusal::BadFee(fee) => {
             let record = one_field(built, values, built.bad_fee, b"expected_fee", *fee)?;
@@ -594,8 +763,16 @@ fn error_value(built: &Built, values: &mut Values, refusal: &Refusal) -> Result<
 }
 
 /// The reply to a transfer that the core has answered: `Ok` with the transaction's index, or `Err` with why the
-/// core refused it.
-fn transfer_reply(built: &Built, outcome: Result<u64, Refused>) -> Result<Vec<u8>, Error> {
+/// core refused it, as `specs.outcome_tree` has them. Under the interface's table there always is one: the
+/// outcome's numbers are a `u64` each (`specs.Within`), which is all that Candid's `nat` asks of them here.
+fn transfer_reply(built: &Built, outcome: Result<u64, Refused>) -> Result<Vec<u8>, Error>
+    ensures {
+        (bytes : _) → built.now ≡ specs.built → result ≡ Ok bytes
+          → specs.Reply built.now.types built.now.result (specs.outcome_tree outcome) bytes
+    }
+    ensures bounded { specs.Within outcome }
+    ensures written { built.now ≡ specs.built → (bytes : List ℕ) × (result ≡ Ok bytes) }
+{
     let mut values = Values::new();
     let node = match outcome {
         Ok(index) => {
@@ -614,10 +791,21 @@ fn transfer_reply(built: &Built, outcome: Result<u64, Refused>) -> Result<Vec<u8
 
 // ---- Queries
 
-/// `icrc1_name`: the token's name.
+/// `icrc1_name`: the token's name, which a receiver of a `text` gets from the reply. As every query without
+/// arguments, it replies only to a Candid message. A reject is the decoder's or, to a Candid message, the encoder's
+/// for a name that isn't UTF-8.
 pub fn icrc1_name(token: &Token, argument: Vec<u8>) -> Answer
     ensures replied {
         (bytes : _) → result ≡ types.Reply bytes → specs.TextReply specs.interface token.now.name bytes
+    }
+    ensures accepted { (bytes : _) (fuel : ℕ) → 65 < fuel → result ≡ types.Reply bytes → specs.Accepted fuel argument }
+    ensures received {
+        (bytes : _) (fuel : ℕ) → 65 < fuel → result ≡ types.Reply bytes
+          → specs.Received fuel bytes specs.text_type (Tree.Text token.now.name)
+    }
+    ensures rejected {
+        (text : _) (fuel : ℕ) → 65 < fuel → result ≡ types.Reject text
+          → specs.TextRejected token.now.name fuel argument text.now
     }
     ensures never_traps { (text : _) → result ≢ types.Trap text }
 {
@@ -628,10 +816,19 @@ pub fn icrc1_name(token: &Token, argument: Vec<u8>) -> Answer
     answer(text_reply(&built, token.name.as_slice()))
 }
 
-/// `icrc1_symbol`: the token's symbol.
+/// `icrc1_symbol`: the token's symbol, with the same contract as the name.
 pub fn icrc1_symbol(token: &Token, argument: Vec<u8>) -> Answer
     ensures replied {
         (bytes : _) → result ≡ types.Reply bytes → specs.TextReply specs.interface token.now.symbol bytes
+    }
+    ensures accepted { (bytes : _) (fuel : ℕ) → 65 < fuel → result ≡ types.Reply bytes → specs.Accepted fuel argument }
+    ensures received {
+        (bytes : _) (fuel : ℕ) → 65 < fuel → result ≡ types.Reply bytes
+          → specs.Received fuel bytes specs.text_type (Tree.Text token.now.symbol)
+    }
+    ensures rejected {
+        (text : _) (fuel : ℕ) → 65 < fuel → result ≡ types.Reject text
+          → specs.TextRejected token.now.symbol fuel argument text.now
     }
     ensures never_traps { (text : _) → result ≢ types.Trap text }
 {
@@ -642,11 +839,21 @@ pub fn icrc1_symbol(token: &Token, argument: Vec<u8>) -> Answer
     answer(text_reply(&built, token.symbol.as_slice()))
 }
 
-/// `icrc1_decimals`: the token's decimals.
+/// `icrc1_decimals`: the token's decimals, which a receiver of a `nat8` gets from the reply. A reject is the
+/// decoder's or, to a Candid message, the encoder's for decimals that don't fit a `nat8`.
 pub fn icrc1_decimals(token: &Token, argument: Vec<u8>) -> Answer
     ensures replied {
         (bytes : _) → result ≡ types.Reply bytes
           → specs.NumberReply specs.interface specs.nat8_type token.now.decimals bytes
+    }
+    ensures accepted { (bytes : _) (fuel : ℕ) → 65 < fuel → result ≡ types.Reply bytes → specs.Accepted fuel argument }
+    ensures received {
+        (bytes : _) (fuel : ℕ) → 65 < fuel → result ≡ types.Reply bytes
+          → specs.Received fuel bytes specs.nat8_type (Tree.Nat token.now.decimals)
+    }
+    ensures rejected {
+        (text : _) (fuel : ℕ) → 65 < fuel → result ≡ types.Reject text
+          → specs.DecimalsRejected token.now.decimals fuel argument text.now
     }
     ensures never_traps { (text : _) → result ≢ types.Trap text }
 {
@@ -657,11 +864,20 @@ pub fn icrc1_decimals(token: &Token, argument: Vec<u8>) -> Answer
     answer(number_reply(&built, Type::Nat8, token.decimals))
 }
 
-/// `icrc1_fee`: the fee of a transfer.
+/// `icrc1_fee`: the fee of a transfer, which a receiver of a `nat` gets from the reply. A reject is the decoder's.
 pub fn icrc1_fee(token: &Token, argument: Vec<u8>) -> Answer
     ensures replied {
         (bytes : _) → result ≡ types.Reply bytes
           → specs.NumberReply specs.interface specs.nat_type token.now.core.book.rules.fee bytes
+    }
+    ensures accepted { (bytes : _) (fuel : ℕ) → 65 < fuel → result ≡ types.Reply bytes → specs.Accepted fuel argument }
+    ensures received {
+        (bytes : _) (fuel : ℕ) → 65 < fuel → result ≡ types.Reply bytes
+          → specs.Received fuel bytes specs.nat_type (Tree.Nat token.now.core.book.rules.fee)
+    }
+    ensures rejected {
+        (text : _) (fuel : ℕ) → 65 < fuel → result ≡ types.Reject text
+          → specs.Unaccepted fuel argument text.now
     }
     ensures never_traps { (text : _) → result ≢ types.Trap text }
 {
@@ -672,11 +888,20 @@ pub fn icrc1_fee(token: &Token, argument: Vec<u8>) -> Answer
     answer(number_reply(&built, Type::Nat, ledger_core::fee_in(&token.core)))
 }
 
-/// `icrc1_total_supply`: the supply.
+/// `icrc1_total_supply`: the supply, with the same contract as the fee.
 pub fn icrc1_total_supply(token: &Token, argument: Vec<u8>) -> Answer
     ensures replied {
         (bytes : _) → result ≡ types.Reply bytes
           → specs.NumberReply specs.interface specs.nat_type token.now.core.book.supply bytes
+    }
+    ensures accepted { (bytes : _) (fuel : ℕ) → 65 < fuel → result ≡ types.Reply bytes → specs.Accepted fuel argument }
+    ensures received {
+        (bytes : _) (fuel : ℕ) → 65 < fuel → result ≡ types.Reply bytes
+          → specs.Received fuel bytes specs.nat_type (Tree.Nat token.now.core.book.supply)
+    }
+    ensures rejected {
+        (text : _) (fuel : ℕ) → 65 < fuel → result ≡ types.Reject text
+          → specs.Unaccepted fuel argument text.now
     }
     ensures never_traps { (text : _) → result ≢ types.Trap text }
 {
@@ -688,7 +913,22 @@ pub fn icrc1_total_supply(token: &Token, argument: Vec<u8>) -> Answer
 }
 
 /// `icrc1_minting_account`: the minting account's owner and subaccount, as the core gives them back from its key.
+/// A receiver of an `opt Account` gets them from the reply, and only the argument is a reason for a reject: an owner
+/// that the core gives back is never longer than a principal.
 pub fn icrc1_minting_account(token: &Token, argument: Vec<u8>) -> Answer
+    ensures replied {
+        (bytes : _) → result ≡ types.Reply bytes
+          → specs.Reply specs.interface specs.maybe_account_type
+              (specs.minter_tree token.now.core.book.rules.minter) bytes
+    }
+    ensures accepted { (bytes : _) (fuel : ℕ) → 65 < fuel → result ≡ types.Reply bytes → specs.Accepted fuel argument }
+    ensures received {
+        (bytes : _) (fuel : ℕ) → 65 < fuel → result ≡ types.Reply bytes
+          → specs.Received fuel bytes specs.maybe_account_type (specs.minter_tree token.now.core.book.rules.minter)
+    }
+    ensures rejected {
+        (text : _) (fuel : ℕ) → 65 < fuel → result ≡ types.Reject text → specs.Unaccepted fuel argument text.now
+    }
     ensures never_traps { (text : _) → result ≢ types.Trap text }
 {
     let built = interface();
@@ -699,8 +939,27 @@ pub fn icrc1_minting_account(token: &Token, argument: Vec<u8>) -> Answer
     answer(account_reply(&built, owner, subaccount))
 }
 
-/// `icrc1_metadata`: the name, the symbol, the decimals and the fee, each under its name.
+/// `icrc1_metadata`: the name, the symbol, the decimals and the fee, each under its name. A receiver of the
+/// metadata's type gets them from the reply where the name and the symbol are UTF-8; a reject that isn't for the
+/// argument says that one of the two isn't.
 pub fn icrc1_metadata(token: &Token, argument: Vec<u8>) -> Answer
+    ensures replied {
+        (bytes : _) → result ≡ types.Reply bytes
+          → specs.Reply specs.interface specs.metadata_type
+              (specs.metadata_tree token.now.name token.now.symbol token.now.decimals token.now.core.book.rules.fee)
+              bytes
+    }
+    ensures accepted { (bytes : _) (fuel : ℕ) → 65 < fuel → result ≡ types.Reply bytes → specs.Accepted fuel argument }
+    ensures received {
+        (bytes : _) (fuel : ℕ) → 65 < fuel → specs.IsText token.now.name → specs.IsText token.now.symbol
+          → result ≡ types.Reply bytes
+          → specs.Received fuel bytes specs.metadata_type
+              (specs.metadata_tree token.now.name token.now.symbol token.now.decimals token.now.core.book.rules.fee)
+    }
+    ensures rejected {
+        (text : _) (fuel : ℕ) → 65 < fuel → result ≡ types.Reject text
+          → specs.MetadataRejected token.now.name token.now.symbol fuel argument text.now
+    }
     ensures never_traps { (text : _) → result ≢ types.Trap text }
 {
     let built = interface();
@@ -711,8 +970,21 @@ pub fn icrc1_metadata(token: &Token, argument: Vec<u8>) -> Answer
     answer(metadata_reply(&built, token.name.as_slice(), token.symbol.as_slice(), token.decimals, fee))
 }
 
-/// `icrc1_supported_standards`: ICRC-1. It reads nothing of the state.
+/// `icrc1_supported_standards`: ICRC-1. It reads nothing of the state. A receiver of the standards' type gets
+/// that list from the reply, and only the argument is a reason for a reject.
 pub fn icrc1_supported_standards(argument: Vec<u8>) -> Answer
+    ensures replied {
+        (bytes : _) → result ≡ types.Reply bytes
+          → specs.Reply specs.interface specs.standards_type specs.standards_tree bytes
+    }
+    ensures accepted { (bytes : _) (fuel : ℕ) → 65 < fuel → result ≡ types.Reply bytes → specs.Accepted fuel argument }
+    ensures received {
+        (bytes : _) (fuel : ℕ) → 65 < fuel → result ≡ types.Reply bytes
+          → specs.Received fuel bytes specs.standards_type specs.standards_tree
+    }
+    ensures rejected {
+        (text : _) (fuel : ℕ) → 65 < fuel → result ≡ types.Reject text → specs.Unaccepted fuel argument text.now
+    }
     ensures never_traps { (text : _) → result ≢ types.Trap text }
 {
     let built = interface();
@@ -722,9 +994,18 @@ pub fn icrc1_supported_standards(argument: Vec<u8>) -> Answer
     answer(standards_reply(&built))
 }
 
-/// `icrc1_balance_of`: the balance of the argument's account.
+/// `icrc1_balance_of`: the balance of the argument's account, which is the one of the tree that the argument's bytes
+/// are received as, and which a receiver of a `nat` gets from the reply. A reject is the decoder's, or says that the
+/// tree's fields are no `Account`, or that the account has no key.
 pub fn icrc1_balance_of(token: &Token, argument: Vec<u8>) -> Answer
-    ensures replied { (bytes : _) → result ≡ types.Reply bytes → specs.BalanceReply token.now bytes }
+    ensures replied {
+        (bytes : _) (fuel : ℕ) → 65 < fuel → result ≡ types.Reply bytes
+          → specs.BalanceReply token.now fuel argument bytes
+    }
+    ensures rejected {
+        (text : _) (fuel : ℕ) → 65 < fuel → result ≡ types.Reject text
+          → specs.BalanceRejected fuel argument text.now
+    }
     ensures never_traps { (text : _) → result ≢ types.Trap text }
 {
     let built = interface();
@@ -770,14 +1051,22 @@ pub fn transfer_at(
 
 /// `icrc1_transfer`: the transfer of the argument's fields from the message's caller, at the message's time. The
 /// core takes the caller and the time from the message as the host gave it, and makes both keys from the fields. A
-/// reject leaves the token as it was. A reply means that the core answered the request of this caller with some
-/// argument's fields at this time, and that nothing else of the token changed. A trap says nothing of the token, as
-/// the Internet Computer doesn't keep it.
+/// reject leaves the token as it was, and is the decoder's, or says that the fields of the tree that the bytes are
+/// received as are no `TransferArg`, or that one of its two accounts has no key. A reply means that the core
+/// answered the request of this caller with the fields of that tree at this time, that nothing else of the token
+/// changed, and that a receiver of the result's type gets the core's answer from the reply. It never traps: the
+/// reply to what the core answered is always written.
 pub fn icrc1_transfer(token: &mut Token, message: Message, argument: Vec<u8>) -> Answer
     ensures rejected { (text : _) → result ≡ types.Reject text → token.new ≡ token.old }
-    ensures replied {
-        (bytes : _) → result ≡ types.Reply bytes → specs.Answered token.old token.new message.caller message.time
+    ensures declined {
+        (text : _) (fuel : ℕ) → 65 < fuel → result ≡ types.Reject text
+          → specs.TransferRejected message.caller fuel argument text.now
     }
+    ensures replied {
+        (bytes : _) (fuel : ℕ) → 65 < fuel → result ≡ types.Reply bytes
+          → specs.Answered token.old token.new message.caller message.time fuel argument bytes
+    }
+    ensures never_traps { (text : _) → result ≢ types.Trap text }
 {
     let built = interface();
     let mut values = Values::new();
@@ -804,7 +1093,8 @@ pub fn icrc1_transfer(token: &mut Token, message: Message, argument: Vec<u8>) ->
     };
     match transfer_reply(&built, outcome) {
         Ok(bytes) => Answer::Reply(bytes),
-        // The core has answered, so the ledger may have changed: a trap undoes that, and a reject would not.
+        // The core has answered, so the ledger may have changed: a trap would undo that, and a reject would not.
+        // By `never_traps` this arm is never taken.
         Err(error) => Answer::Trap(error.text()),
     }
 }

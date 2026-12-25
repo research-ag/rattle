@@ -1,0 +1,243 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- What is sent: a reply under the interface's table, as a receiver of the same type gets it. The header is written
+-- and read back by computing, for each type that a method replies with. The value is Candid's to read back, and
+-- `reply-received` takes that as a hypothesis: what `enc` writes for a node that holds a tree, `read_value` reads and
+-- `fit` fits as that tree.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    List, None, Option, Some, [], cond, false, inl, inr, leb, length, ltb, refl, true, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌++◌, ◌/◌,
+    ◌<◌, ◌^◌, ◌≡◌, ◌≤◌, ◌∷◌, ◌⊎◌
+from Rattle.candid.specs use
+    args_from, enc, header_bytes, join, nat_value, piece, text_of, uleb, utf8
+from Rattle.candid.specs.Lemmas.Leb use uleb-large, uleb-small
+from Rattle.candid.specs.Lemmas.Tables use piece-length
+from Rattle.candid.specs.Message use
+    Fit, Holds, Tree, Trees, fit, read_header, read_text, read_uleb, read_value, received
+from Rattle.candid.types use Values, «Type»
+from Rattle.ledger_shell.types use Built
+from Rattle.candid.specs use node_at
+from Rattle.ledger_shell.specs use
+    NumberReply, Received, Reply, TextReply, built, interface, maybe_account_type, metadata_type, nat8_type,
+    nat_type, result_type, standards_type, text_type
+from native.List use drop-length, take-length
+from std.List use append-nil
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- The header
+--
+-- The header of a message of one value of the type `ty` under the interface's table: `DIDL`, the table and the
+-- one type.
+abbrev pub header_of : «Type» → List ℕ
+header_of ty = elim (header_bytes interface (ty ∷ [])) [ None ↦ [] | Some hb ↦ hb ]
+
+-- The encoder writes this header, and a reader of it gets the interface's table, the one type, and what follows.
+abbrev pub Headed : «Type» → Type 0
+Headed ty =
+    (header_bytes interface (ty ∷ []) ≡ Some (header_of ty))
+    × ((rest : List ℕ) → read_header (header_of ty ++ rest) ≡ Some ((interface, ty ∷ []), rest))
+
+pub headed-text : Headed text_type
+headed-text = (refl, λ rest. refl)
+
+pub headed-nat : Headed nat_type
+headed-nat = (refl, λ rest. refl)
+
+pub headed-nat8 : Headed nat8_type
+headed-nat8 = (refl, λ rest. refl)
+
+pub headed-account : Headed maybe_account_type
+headed-account = (refl, λ rest. refl)
+
+pub headed-metadata : Headed metadata_type
+headed-metadata = (refl, λ rest. refl)
+
+pub headed-standards : Headed standards_type
+headed-standards = (refl, λ rest. refl)
+
+pub headed-result : Headed result_type
+headed-result = (refl, λ rest. refl)
+
+-- ---- The message
+--
+-- Where the value's bytes are read as `s` with nothing left, and `s` fits the same type as `t`, a receiver of the
+-- one type gets `t` from the header and those bytes.
+pub message-received : (ty : «Type») → Headed ty → (fuel : ℕ) (bs : List ℕ) (s t : Tree)
+  → read_value fuel interface ty bs ≡ Some (s, []) → fit fuel interface interface ty ty s ≡ Fit.Fits t
+  → received fuel (header_of ty ++ bs) interface (ty ∷ []) ≡ Some (Trees.More t Trees.End)
+message-received ty headed fuel bs s t hvalue hfit = rw (headed.1 bs, hvalue, hfit) refl
+
+-- A message's one value: what `args_from` gives for one argument is what `enc` gives for it.
+one-value : (o : Option (List ℕ × ℕ)) (value : List ℕ) (cost : ℕ) → join o (Some ([], 0)) ≡ Some (value, cost)
+  → (bs : List ℕ) × (c : ℕ) × (o ≡ Some (bs, c)) × (value ≡ bs)
+one-value None value cost h = absurd (cc h)
+one-value (Some x) value cost h =
+    (x.0, x.1, refl, sym (ap (λ o. elim o [ None ↦ value | Some z ↦ z.0 ]) h) ∙ append-nil x.0)
+
+-- The value read back: what `enc` writes for a node that holds the tree `t`, as the type `ty` of the interface,
+-- `read_value` reads with nothing left, and `fit` fits to the same type as `t`.
+abbrev pub Back : ℕ → «Type» → Tree → Type 0
+Back fuel ty t =
+    (V : Values) (n : ℕ) (bs : List ℕ) (c : ℕ) → Holds V n t → enc 65 interface ty V n ≡ Some (bs, c)
+      → (s : Tree) × (read_value fuel interface ty bs ≡ Some (s, []))
+        × (fit fuel interface interface ty ty s ≡ Fit.Fits t)
+
+-- A reply of the tree `t` is received as `t`, where the value is read back.
+pub reply-received : (ty : «Type») → Headed ty → (fuel : ℕ) (t : Tree) (bytes : List ℕ) → Back fuel ty t
+  → Reply interface ty t bytes → Received fuel bytes ty t
+reply-received ty headed fuel t bytes back r =
+    let m = r.3 in
+    let same : m.0 ≡ header_of ty = cc (m.3, headed.0) in
+    let one = one-value (enc 65 interface ty r.0 r.1) m.1 m.2 m.4 in
+    let read = back r.0 r.1 one.0 one.1 r.2 one.2 in
+    let whole : bytes ≡ header_of ty ++ one.0 = m.5 ∙ ap (λ h. h ++ m.1) same ∙ ap (λ v. header_of ty ++ v) one.3 in
+    subst (λ b. Received fuel b ty t) (sym whole) (message-received ty headed fuel one.0 read.0 t read.1 read.2)
+
+-- ---- A number and a text, read back
+--
+-- The values of the replies that are one number or one text. The others' are for Candid's lemmas to read back.
+
+-- A number's bytes are read as the number, with what follows them left.
+uleb-back-go : (f n : ℕ) (rest : List ℕ) → n ≤ f → read_uleb (uleb n ++ rest) ≡ Some (n, rest)
+uleb-back-go zero n rest p =
+    let small : ltb n 128 ≡ true = grind in
+    rw (uleb-small n (omega), small) refl
+uleb-back-go (suc f) n rest p =
+    let cases : (n < 128) ⊎ (128 ≤ n) = omega in
+    elim cases [
+      inl lt ↦ let small : ltb n 128 ≡ true = grind in rw (uleb-small n lt, small) refl
+    | inr ge ↦
+        let more : ltb (n % 128 + 128) 128 ≡ false = grind in
+        let sum : (n % 128 + 128) % 128 + 128 * (n / 128) ≡ n = grind in
+        rw (uleb-large n ge, more, uleb-back-go f (n / 128) rest (omega)) (ap (λ k. Some (k, rest)) sum)
+    ]
+
+pub uleb-back : (n : ℕ) (rest : List ℕ) → read_uleb (uleb n ++ rest) ≡ Some (n, rest)
+uleb-back n rest = uleb-back-go n n rest (omega)
+
+uleb-all : (n : ℕ) → read_uleb (uleb n) ≡ Some (n, [])
+uleb-all n = subst (λ l. read_uleb l ≡ Some (n, [])) (append-nil (uleb n)) (uleb-back n [])
+
+-- A `nat` is read back.
+pub nat-back : (fuel k : ℕ) → 0 < fuel → Back fuel nat_type (Tree.Nat k)
+nat-back zero k p V n bs c held henc = absurd (omega)
+nat-back (suc f) k p V n bs c held henc =
+    let written : elim (cond (ltb k (2 ^ 64)) (Some (uleb k)) None) [ None ↦ None | Some x ↦ Some (x, 1) ]
+        ≡ Some (bs, c) = rw held at henc in
+    let cases : (ltb k (2 ^ 64) ≡ true) ⊎ (ltb k (2 ^ 64) ≡ false) = grind in
+    elim cases [
+      inl fits ↦
+        let same : Some (uleb k, 1) ≡ Some (bs, c) = rw fits at written in
+        let are : uleb k ≡ bs = ap (λ o. elim o [ None ↦ bs | Some x ↦ x.0 ]) same in
+        ( Tree.Nat k
+        , subst (λ l. read_value (suc f) interface nat_type l ≡ Some (Tree.Nat k, [])) are (rw (uleb-all k) refl)
+        , refl )
+    | inr large ↦ let none : None ≡ Some (bs, c) = rw large at written in absurd (cc none)
+    ]
+
+-- A `nat8` is read back: its one byte is the number.
+pub nat8-back : (fuel k : ℕ) → 0 < fuel → Back fuel nat8_type (Tree.Nat k)
+nat8-back zero k p V n bs c held henc = absurd (omega)
+nat8-back (suc f) k p V n bs c held henc =
+    let written : elim (cond (ltb k (2 ^ (8 * 1))) (Some (k % 256 ∷ [])) None) [ None ↦ None | Some x ↦ Some (x, 1) ]
+        ≡ Some (bs, c) = rw held at henc in
+    let cases : (ltb k (2 ^ (8 * 1)) ≡ true) ⊎ (ltb k (2 ^ (8 * 1)) ≡ false) = grind in
+    elim cases [
+      inl fits ↦
+        let same : Some (k % 256 ∷ [], 1) ≡ Some (bs, c) = rw fits at written in
+        let are : k % 256 ∷ [] ≡ bs = ap (λ o. elim o [ None ↦ bs | Some x ↦ x.0 ]) same in
+        let one : k % 256 + 256 * 0 ≡ k = grind in
+        ( Tree.Nat k
+        , subst (λ l. read_value (suc f) interface nat8_type l ≡ Some (Tree.Nat k, [])) are
+            (ap (λ m. Some (Tree.Nat m, [])) one)
+        , refl )
+    | inr large ↦ let none : None ≡ Some (bs, c) = rw large at written in absurd (cc none)
+    ]
+
+-- A text's bytes after their number are read as the text, with nothing left.
+text-all : (p : List ℕ) → utf8 p ≡ true → read_text (uleb (length p) ++ p) ≡ Some (p, [])
+text-all p good =
+    let whole : leb (length p) (length p) ≡ true = grind in
+    rw (uleb-back (length p) p, whole, take-length p, drop-length p, good) refl
+
+-- A text is read back.
+pub text-back : (fuel : ℕ) (p : List ℕ) → 0 < fuel → Back fuel text_type (Tree.Text p)
+text-back zero p q V n bs c held henc = absurd (omega)
+text-back (suc f) p q V n bs c held henc =
+    let piece_is : piece V.bytes held.0 held.1 ≡ Some p = rw held.2 at held.3 in
+    let written : cond (utf8 p) (Some (uleb held.1 ++ p, 1)) None ≡ Some (bs, c) = rw (held.2, piece_is) at henc in
+    let cases : (utf8 p ≡ true) ⊎ (utf8 p ≡ false) = grind in
+    elim cases [
+      inl good ↦
+        let same : Some (uleb held.1 ++ p, 1) ≡ Some (bs, c) = rw good at written in
+        let are : uleb held.1 ++ p ≡ bs = ap (λ o. elim o [ None ↦ bs | Some x ↦ x.0 ]) same in
+        let long : length p ≡ held.1 = piece-length V.bytes held.0 held.1 p piece_is in
+        let is : uleb (length p) ++ p ≡ bs = ap (λ m. uleb m ++ p) long ∙ are in
+        ( Tree.Text p
+        , subst (λ l. read_value (suc f) interface text_type l ≡ Some (Tree.Text p, [])) is (rw (text-all p good) refl)
+        , refl )
+    | inr bad ↦ let none : None ≡ Some (bs, c) = rw bad at written in absurd (cc none)
+    ]
+
+-- ---- The replies of one number or one text
+--
+-- What a receiver of the reply's type gets from the bytes: the number, or the text.
+
+pub nat-received : (fuel k : ℕ) (bytes : List ℕ) → 0 < fuel → NumberReply interface nat_type k bytes
+  → Received fuel bytes nat_type (Tree.Nat k)
+nat-received fuel k bytes p r =
+    reply-received nat_type headed-nat fuel (Tree.Nat k) bytes (nat-back fuel k p) (r.0, r.1, r.2, r.3)
+
+pub nat8-received : (fuel k : ℕ) (bytes : List ℕ) → 0 < fuel → NumberReply interface nat8_type k bytes
+  → Received fuel bytes nat8_type (Tree.Nat k)
+nat8-received fuel k bytes p r =
+    reply-received nat8_type headed-nat8 fuel (Tree.Nat k) bytes (nat8-back fuel k p) (r.0, r.1, r.2, r.3)
+
+pub text-received : (fuel : ℕ) (text bytes : List ℕ) → 0 < fuel → TextReply interface text bytes
+  → Received fuel bytes text_type (Tree.Text text)
+text-received fuel text bytes p r =
+    reply-received text_type headed-text fuel (Tree.Text text) bytes (text-back fuel text p)
+      (r.0, r.1, (r.2, length text, r.3, rw r.3 r.4), r.5)
+
+-- The same of a writer's result at a method: the table is the one that `interface` built, and the number or the
+-- text is the token's.
+
+pub nat-sent : (B : Built) (number k : ℕ) (bytes : List ℕ) (fuel : ℕ) → B ≡ built → number ≡ k → 0 < fuel
+  → NumberReply B.types nat_type number bytes → Received fuel bytes nat_type (Tree.Nat k)
+nat-sent B number k bytes fuel hb same p r =
+    nat-received fuel k bytes p
+      (subst (λ m. NumberReply interface nat_type m bytes) same
+        (subst (λ b. NumberReply b.types nat_type number bytes) hb r))
+
+pub nat8-sent : (B : Built) (number k : ℕ) (bytes : List ℕ) (fuel : ℕ) → B ≡ built → number ≡ k → 0 < fuel
+  → NumberReply B.types nat8_type number bytes → Received fuel bytes nat8_type (Tree.Nat k)
+nat8-sent B number k bytes fuel hb same p r =
+    nat8-received fuel k bytes p
+      (subst (λ m. NumberReply interface nat8_type m bytes) same
+        (subst (λ b. NumberReply b.types nat8_type number bytes) hb r))
+
+pub text-sent : (B : Built) (text name bytes : List ℕ) (fuel : ℕ) → B ≡ built → text ≡ name → 0 < fuel
+  → TextReply B.types text bytes → Received fuel bytes text_type (Tree.Text name)
+text-sent B text name bytes fuel hb same p r =
+    text-received fuel name bytes p
+      (subst (λ t. TextReply interface t bytes) same (subst (λ b. TextReply b.types text bytes) hb r))
+
+-- ---- Always written
+--
+-- What `encode` asks for, to give a message: the bytes of the one value. A number that fits its type and a text
+-- that is UTF-8 have them.
+
+pub nat-written : (V : Values) (n k : ℕ) → node_at V n ≡ Some (nat_value k) → k < 2 ^ 64
+  → args_from interface (nat_type ∷ []) V (n ∷ []) 0 1 ≡ Some (uleb k ++ [], 1 + 0)
+nat-written V n k held small = let fits : ltb k (2 ^ 64) ≡ true = grind in rw (held, fits) refl
+
+pub nat8-written : (V : Values) (n k : ℕ) → node_at V n ≡ Some (nat_value k) → k < 256
+  → args_from interface (nat8_type ∷ []) V (n ∷ []) 0 1 ≡ Some ((k % 256 ∷ []) ++ [], 1 + 0)
+nat8-written V n k held small = let fits : ltb k (2 ^ (8 * 1)) ≡ true = grind in rw (held, fits) refl
+
+pub text-written : (V : Values) (n first : ℕ) (text : List ℕ) → node_at V n ≡ Some (text_of first (length text))
+  → piece V.bytes first (length text) ≡ Some text → utf8 text ≡ true
+  → args_from interface (text_type ∷ []) V (n ∷ []) 0 1 ≡ Some ((uleb (length text) ++ text) ++ [], 1 + 0)
+text-written V n first text held piece_is good = rw (held, piece_is, good) refl

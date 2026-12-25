@@ -1,0 +1,235 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Reading an argument: what the readers' proofs take from the interface's table, each by computing, and the steps of
+-- a reading that can fail.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Err, List, None, Ok, Option, Result, Some, [], refl, true, ℕ, ⊤, ◌+◌, ◌++◌, ◌-◌, ◌<◌, ◌≡◌, ◌≤◌, ◌∷◌, ◌⊎◌
+from Rattle.candid.specs use
+    Increasing, Known, KnownTypes, Sound, error_text, field_at, hash_of, item_of, node_at, record_shape, rising,
+    shape
+from Rattle.candid.specs.Lemmas.Sound use closes-closed, tabled-sound
+from Rattle.candid.specs.Lemmas.Table use rising-sound
+from Rattle.candid.specs.Message use Holds, Tree, Trees, limit, received
+from Rattle.candid.types use Error, Field, Shape, Types, Values, «Type»
+from Rattle.ledger_shell.specs use
+    Accepted, CanRead, FieldAt, ReadNone, ReadOne, ReadSoFar, Received, Unaccepted, Undecoded, account_type,
+    and_then, built,
+    holding_of, holdings_from, init_type, interface,
+    item_at, name_amount, name_created_at_time, name_decimals, name_fee, name_from_subaccount,
+    name_initial_balances, name_memo, name_minting_account, name_to, name_token_name, name_token_symbol,
+    name_transfer_fee, transfer_arg_type
+from Rattle.ledger_shell.types use Built, Holding
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- Ids that rise
+--
+-- Candid's test of a record's fields, `rising`, gives what `Values::field` asks of them, `Increasing`.
+
+pub rising-increasing : (types : Types) (first count : ℕ) → rising types first 0 0 count ≡ true
+  → Increasing types first count
+rising-increasing types first count h = (rising-sound types first count h).1
+
+-- ---- A table that the decoder can read with
+--
+-- Candid's contract for `Decoder::arguments` asks that the table names only types that it has, with rising ids
+-- (`Sound`), and that it has each expected type. For the interface's table both are tests that compute.
+
+pub interface-sound : Sound interface
+interface-sound = tabled-sound interface refl (closes-closed interface refl)
+
+one-known : (T : Types) (ty : «Type») → Known T ty → KnownTypes T (ty ∷ [])
+one-known T ty k zero t h = subst (Known T) (cc h) k
+one-known T ty k (suc i) t h = absurd (cc h)
+
+pub reads-none : CanRead interface []
+reads-none = (interface-sound, λ i t h. absurd (cc h))
+
+pub reads-account : CanRead interface (account_type ∷ [])
+reads-account = (interface-sound, one-known interface account_type (Shape.Record 0 2, refl))
+
+pub reads-transfer : CanRead interface (transfer_arg_type ∷ [])
+reads-transfer = (interface-sound, one-known interface transfer_arg_type (Shape.Record 2 6, refl))
+
+pub reads-init : CanRead interface (init_type ∷ [])
+reads-init = (interface-sound, one-known interface init_type (Shape.Record 27 6, refl))
+
+-- A method that went on after `read_one` with the node `n`: the bytes are received as a tree, and the node holds it.
+-- `pick` is the type that the method expects, of a `Built`, and `means` is what `read_one` ensures of its result `r`.
+pub decoded : (B : Built) (pick : Built → «Type») (r : Result ℕ Error) (n fuel : ℕ) (argument : List ℕ) (V : Values)
+  → B ≡ built → 65 < fuel → CanRead interface (pick built ∷ [])
+  → ((fuel : ℕ) → 65 < fuel → CanRead B.types (pick B ∷ []) → ReadOne r fuel argument B.types (pick B) V)
+  → r ≡ Ok n
+  → (w : Tree) × Received fuel argument (pick built) w × Holds V n w
+decoded B pick r n fuel argument V hb hf can means ok =
+    let here = subst (λ X. CanRead X.types (pick X ∷ [])) (sym hb) can in
+    let m : (w : Tree) × (received fuel argument B.types (pick B ∷ []) ≡ Some (Trees.More w Trees.End)) × Holds V n w =
+        rw ok at (means fuel hf here) in
+    (m.0,
+     subst (λ X. received fuel argument X.types (pick X ∷ []) ≡ Some (Trees.More m.0 Trees.End)) hb m.1,
+     m.2)
+
+-- A method that stopped after `read_one` with the error `e`, whose text is `text`.
+pub undecoded : (B : Built) (pick : Built → «Type») (r : Result ℕ Error) (e : Error) (fuel : ℕ)
+  (argument text : List ℕ) (V : Values)
+  → B ≡ built → 65 < fuel → CanRead interface (pick built ∷ [])
+  → ((fuel : ℕ) → 65 < fuel → CanRead B.types (pick B ∷ []) → ReadOne r fuel argument B.types (pick B) V)
+  → r ≡ Err e → text ≡ error_text e
+  → Undecoded fuel argument (pick built) text
+undecoded B pick r e fuel argument text V hb hf can means err is =
+    let here = subst (λ X. CanRead X.types (pick X ∷ [])) (sym hb) can in
+    let m : (received fuel argument B.types (pick B ∷ []) ≡ None) ⊎ (limit e ≡ true) =
+        rw err at (means fuel hf here) in
+    (e, is, subst (λ X. (received fuel argument X.types (pick X ∷ []) ≡ None) ⊎ (limit e ≡ true)) hb m)
+
+-- A method without arguments that went on after `read_none`: the bytes are a Candid message. `means` is what
+-- `read_none` ensures of its result `r`.
+pub accepted : (B : Built) (r : Result ⊤ Error) (u : ⊤) (fuel : ℕ) (argument : List ℕ) → B ≡ built → 65 < fuel
+  → ((fuel : ℕ) → 65 < fuel → CanRead B.types [] → ReadNone r fuel argument B.types) → r ≡ Ok u
+  → Accepted fuel argument
+accepted B r u fuel argument hb hf means ok =
+    let can = subst (λ X. CanRead X.types []) (sym hb) reads-none in
+    let m : received fuel argument B.types [] ≡ Some Trees.End = rw ok at (means fuel hf can) in
+    subst (λ X. received fuel argument X.types [] ≡ Some Trees.End) hb m
+
+-- A method without arguments that stopped after `read_none` with the error `e`, whose text is `text`.
+pub unaccepted : (B : Built) (r : Result ⊤ Error) (e : Error) (fuel : ℕ) (argument text : List ℕ) → B ≡ built
+  → 65 < fuel → ((fuel : ℕ) → 65 < fuel → CanRead B.types [] → ReadNone r fuel argument B.types) → r ≡ Err e
+  → text ≡ error_text e
+  → Unaccepted fuel argument text
+unaccepted B r e fuel argument text hb hf means err is =
+    let can = subst (λ X. CanRead X.types []) (sym hb) reads-none in
+    let m : (received fuel argument B.types [] ≡ None) ⊎ (limit e ≡ true) = rw err at (means fuel hf can) in
+    (e, is, subst (λ X. (received fuel argument X.types [] ≡ None) ⊎ (limit e ≡ true)) hb m)
+
+-- ---- A reading that can fail
+
+pub then-some : {A B : Type 0} (o : Option A) (a : A) (next : A → Option B) → o ≡ Some a → and_then o next ≡ next a
+then-some o a next e = rw e refl
+
+pub then-none : {A B : Type 0} (o : Option A) (next : A → Option B) → o ≡ None → and_then o next ≡ None
+then-none o next e = rw e refl
+
+-- ---- The records that the readers read
+
+-- What `Values::field` ensures of its result `r`, for the record value at `n` and a field's name.
+abbrev pub Named : Types → «Type» → List ℕ → Values → ℕ → Option ℕ → Type 0
+Named T ty name V n r =
+    (first count k : ℕ) (f : Field) → shape T ty ≡ record_shape first count → k < count → Increasing T first count
+      → field_at T first k ≡ Ok f → hash_of name ≡ f.id → r ≡ item_of V (node_at V n) k
+
+by-name : (T : Types) (ty : «Type») (name : List ℕ) (V : Values) (n : ℕ) (r : Option ℕ) (k : ℕ)
+  → Named T ty name V n r → FieldAt T ty name k → r ≡ item_at V n k
+by-name T ty name V n r k named at = named at.0 at.1 k at.2 at.3 at.4 at.5 at.6 at.7
+
+-- The field `name` is the field `k` of `TransferArg`, as `interface()` built it.
+transfer-at : (B : Built) (name : List ℕ) (k : ℕ) (f : Field) → B ≡ built → k < 6
+  → field_at interface 2 k ≡ Ok f → hash_of name ≡ f.id → FieldAt B.types B.transfer_arg name k
+transfer-at B name k f e lt hf hh = rw e (2, 6, f, refl, lt, rising-increasing interface 2 6 refl, hf, hh)
+
+-- So `Values::field` gives the item `k` of a `TransferArg` value.
+transfer-field : (B : Built) (name : List ℕ) (V : Values) (n : ℕ) (k : ℕ) (f : Field) → B ≡ built → k < 6
+  → field_at interface 2 k ≡ Ok f → hash_of name ≡ f.id
+  → (r : Option ℕ) → Named B.types B.transfer_arg name V n r → r ≡ item_at V n k
+transfer-field B name V n k f e lt hf hh r named =
+    by-name B.types B.transfer_arg name V n r k named (transfer-at B name k f e lt hf hh)
+
+-- Where `transfer_arg` finds each field of the `TransferArg` at `n`: the item that `Values::field` gives for
+-- `from_subaccount`, `to`, `fee`, `memo` and `created_at_time`, the place of `amount`, and the table's two parts that
+-- the reader of an account asks for.
+abbrev pub TransferPlaces : Built → Values → ℕ → Type 0
+TransferPlaces B V n =
+    ((r : Option ℕ) → Named B.types B.transfer_arg name_from_subaccount V n r → r ≡ item_at V n 3)
+    × ((r : Option ℕ) → Named B.types B.transfer_arg name_to V n r → r ≡ item_at V n 0)
+    × ((r : Option ℕ) → Named B.types B.transfer_arg name_fee V n r → r ≡ item_at V n 1)
+    × ((r : Option ℕ) → Named B.types B.transfer_arg name_memo V n r → r ≡ item_at V n 2)
+    × ((r : Option ℕ) → Named B.types B.transfer_arg name_created_at_time V n r → r ≡ item_at V n 4)
+    × FieldAt B.types B.transfer_arg name_amount 5
+    × (B.types ≡ interface) × (B.account ≡ account_type)
+
+pub transfer-places : (B : Built) (V : Values) (n : ℕ) → B ≡ built → TransferPlaces B V n
+transfer-places B V n e =
+    ( transfer-field B name_from_subaccount V n 3 _ e (omega) refl refl,
+      transfer-field B name_to V n 0 _ e (omega) refl refl,
+      transfer-field B name_fee V n 1 _ e (omega) refl refl,
+      transfer-field B name_memo V n 2 _ e (omega) refl refl,
+      transfer-field B name_created_at_time V n 4 _ e (omega) refl refl,
+      transfer-at B name_amount 5 _ e (omega) refl refl,
+      ap (λ b. b.types) e, ap (λ b. b.account) e )
+
+-- The same for `InitArgs`.
+init-at : (B : Built) (name : List ℕ) (k : ℕ) (f : Field) → B ≡ built → k < 6
+  → field_at interface 27 k ≡ Ok f → hash_of name ≡ f.id → FieldAt B.types B.init name k
+init-at B name k f e lt hf hh = rw e (27, 6, f, refl, lt, rising-increasing interface 27 6 refl, hf, hh)
+
+init-field : (B : Built) (name : List ℕ) (V : Values) (n : ℕ) (k : ℕ) (f : Field) → B ≡ built → k < 6
+  → field_at interface 27 k ≡ Ok f → hash_of name ≡ f.id
+  → (r : Option ℕ) → Named B.types B.init name V n r → r ≡ item_at V n k
+init-field B name V n k f e lt hf hh r named =
+    by-name B.types B.init name V n r k named (init-at B name k f e lt hf hh)
+
+-- Where `init_arg` finds each field of the `InitArgs` at `n`: the places of `token_name`, `token_symbol`, `decimals`
+-- and `transfer_fee`, the item that `Values::field` gives for `minting_account` and `initial_balances`, and the
+-- table's two parts that the reader of an account asks for.
+abbrev pub InitPlaces : Built → Values → ℕ → Type 0
+InitPlaces B V n =
+    FieldAt B.types B.init name_token_name 5
+    × FieldAt B.types B.init name_token_symbol 1
+    × FieldAt B.types B.init name_decimals 0
+    × FieldAt B.types B.init name_transfer_fee 2
+    × ((r : Option ℕ) → Named B.types B.init name_minting_account V n r → r ≡ item_at V n 3)
+    × ((r : Option ℕ) → Named B.types B.init name_initial_balances V n r → r ≡ item_at V n 4)
+    × (B.types ≡ interface) × (B.account ≡ account_type)
+
+pub init-places : (B : Built) (V : Values) (n : ℕ) → B ≡ built → InitPlaces B V n
+init-places B V n e =
+    ( init-at B name_token_name 5 _ e (omega) refl refl,
+      init-at B name_token_symbol 1 _ e (omega) refl refl,
+      init-at B name_decimals 0 _ e (omega) refl refl,
+      init-at B name_transfer_fee 2 _ e (omega) refl refl,
+      init-field B name_minting_account V n 3 _ e (omega) refl refl,
+      init-field B name_initial_balances V n 4 _ e (omega) refl refl,
+      ap (λ b. b.types) e, ap (λ b. b.account) e )
+
+-- ---- The loop that reads the initial balances
+
+-- One more read, after those that are: the two joins are one.
+joined : (o : Option (List Holding)) (done : List Holding) (h : Holding)
+  → and_then (and_then o (λ rest. Some (h ∷ rest))) (λ rest. Some (done ++ rest))
+    ≡ and_then o (λ rest. Some ((done ++ [ h ]) ++ rest))
+joined None done h = refl
+joined (Some rest) done h = ap Some (grind only (append_assoc))
+
+-- The loop's step: the balance `k` is read, and joins those done.
+pub read-step : (V : Values) (list count k : ℕ) (done : List Holding) (h : Holding) → ReadSoFar V list count k done
+  → k < count → holding_of V list k ≡ Some h → ReadSoFar V list count (k + 1) (done ++ [ h ])
+read-step V list count k done h was lt is =
+    let left : count - k ≡ suc (count - (k + 1)) = omega (lt) in
+    let next : suc k ≡ k + 1 = omega in
+    let one : holdings_from V list k (count - k)
+        ≡ and_then (holdings_from V list (k + 1) (count - (k + 1))) (λ rest. Some (h ∷ rest)) =
+      ap (holdings_from V list k) left ∙ then-some (holding_of V list k) h _ is
+      ∙ ap (λ m. and_then (holdings_from V list m (count - (k + 1))) (λ rest. Some (h ∷ rest))) next in
+    ( omega (lt),
+      was.1 ∙ ap (λ o. and_then o (λ rest. Some (done ++ rest))) one
+        ∙ joined (holdings_from V list (k + 1) (count - (k + 1))) done h )
+
+-- The loop stops at a balance that can't be read: then the list can't be.
+pub read-stop : (V : Values) (list count k : ℕ) (done : List Holding) → ReadSoFar V list count k done → k < count
+  → holding_of V list k ≡ None → holdings_from V list 0 count ≡ None
+read-stop V list count k done was lt is =
+    let left : count - k ≡ suc (count - (k + 1)) = omega (lt) in
+    let one : holdings_from V list k (count - k) ≡ None =
+      ap (holdings_from V list k) left ∙ then-none (holding_of V list k) _ is in
+    was.1 ∙ then-none _ _ one
+
+-- The loop ends after the last: what it read is the list.
+pub read-end : (V : Values) (list count k : ℕ) (done : List Holding) → ReadSoFar V list count k done → count ≤ k
+  → holdings_from V list 0 count ≡ Some done
+read-end V list count k done was ge =
+    let none : count - k ≡ zero = omega (ge) in
+    was.1 ∙ ap (λ m. and_then (holdings_from V list k m) (λ rest. Some (done ++ rest))) none
+      ∙ ap Some (append-nil done)
