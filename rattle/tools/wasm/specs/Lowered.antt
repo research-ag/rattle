@@ -11,9 +11,11 @@ from RattleGenerated.Prelude use
     pos, refl, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌||◌, ◌∷◌, ◌≡◌
 from RattleIntegers.Integer use negsuc
 from Rattle.mir.specs.Meaning use int_ty_of
+from Rattle.mir.specs.Types.BodyStatement use Statement
+from Rattle.mir.specs.Types.Rvalues.Rvalue use Rvalue
 from Rattle.mir.types use
-    operator-BinaryOp as BinaryOp, operator-Mode as Mode, operator-UnaryOp as UnaryOp, rvalue-Operand as Operand,
-    ty-IntTy as IntTy
+    body-Statement as Statement-variants, operator-BinaryOp as BinaryOp, operator-Mode as Mode,
+    operator-UnaryOp as UnaryOp, rvalue-Operand as Operand, rvalue-Rvalue as Rvalue-variants, ty-IntTy as IntTy
 from Rattle.mir_to_wasm_proved.types use lower-Lowering as Lowering, types-Class as Class
 from Rattle.mir_to_wasm_proved.specs.Opcodes use
     drop, select, i32_eqz, i32_eq, i32_ne, i32_lt_s, i32_lt_u, i32_gt_s, i32_gt_u, i32_le_s, i32_le_u, i32_ge_s,
@@ -1026,3 +1028,37 @@ Binary old new op a b out =
             (binary_code op scalar (scratch_of old) (operand_code old.locals a scalar)
               (operand_code old.locals b scalar)))
       × (takes_amount op ≡ true → Shifts old new op scalar a b)
+
+-- ---- Rvalues
+
+-- What `Lowering::rvalue` appends for an operand and for a unary and a binary operator, with `out` the class of
+-- the result: what `operand`, `unary` and `binary` say. Of any other rvalue nothing is said.
+abbrev pub Evaluates : Lowering → Lowering → Rvalue → Class → Type 0
+Evaluates old new (Rvalue-variants.Operand source) out = Appends old new (operand_code old.locals source out)
+Evaluates old new (Rvalue-variants.Unary op ty a) out =
+    Emits old new (unary_code op out (scratch_of old) (operand_code old.locals a out))
+Evaluates old new (Rvalue-variants.Binary op ty a b) out = Binary old new op a b out
+Evaluates old new _ out = ⊤
+
+-- ---- Assignments
+
+-- What sets the WebAssembly local of a MIR local, if it has one. A local of a class without a value has none.
+abbrev pub set_code : Option ℕ → List Instruction
+set_code None = []
+set_code (Some index) = [ local_set index ]
+
+-- What `Lowering::statement` appends for an assignment to the MIR local `target`, if the class of the local is not
+-- one that lives in memory. `rvalue` runs first, and `mid` is the lowering after it, with `found` the class that
+-- `rvalue` gave; then the local is set.
+abbrev pub Assigns : Lowering → Lowering → ℕ → Rvalue → Type 0
+Assigns old new target rvalue =
+    (expected : Class)
+      → get_elem? old.types target ≡ Some (Ok expected)
+      → is_memory expected ≡ false
+      → (found : Class) × (index : Option ℕ) × (mid : Lowering) × (get_elem? old.locals target ≡ Some index)
+        × Evaluates old mid rvalue found × Appends mid new (set_code index)
+
+-- The same from the statement. Of a statement that is no assignment nothing is said.
+abbrev pub Assigned : Lowering → Lowering → Statement → Type 0
+Assigned old new (Statement-variants.Assign target rvalue) = Assigns old new target rvalue
+Assigned old new _ = ⊤
