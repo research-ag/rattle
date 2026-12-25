@@ -2174,6 +2174,8 @@ H7 left three things, each waiting for a lemma of Candid's: what a receiver read
 more than one number or one text, that those four are always written, and that the token that `install` makes is
 one whose replies Candid can carry. Candid's `enc-sent` and `taken-typed` are on the ledger branch since
 `cd25bf79f` (`candid/lemmas/Sent.antt`, `Received.antt`), and this part has all three. No code changed.
+The clause `typed` of this part is gone since: Candid says it of the bytes alone ("What is received has its
+type, from Candid (after H7)" below).
 
 **What a receiver reads.** `icrc1_minting_account`, `icrc1_metadata` and `icrc1_supported_standards` have a clause
 `received`, and `specs.Answered`, which is what `icrc1_transfer` says of a reply, has a ninth part:
@@ -2292,7 +2294,8 @@ has its two premises.
   time; and the entry file `icrc1_ledger.rt`, which calls it, is not proved.
 - **`typed` is of the code, not of the bytes alone.** `ReceivedTyped` is true of every message, but the answer
   needs that what the header leaves is a part of the bytes, and the shell has that only from `Decoder::new`'s
-  contract, where the decoder accepted the header. So the clause is for `result ≡ Ok`.
+  contract, where the decoder accepted the header. So the clause is for `result ≡ Ok`. (No longer: Candid's
+  `received-typed` is of every message, and the clause is gone.)
 - **The minting account's owner as it was installed.** `Sendable` doesn't say that `token.minter_owner` has at
   most 29 bytes, though `Typed` gives it. No reply needs it: `icrc1_minting_account` sends the owner that the core
   gives back from the key, which is short whatever was installed.
@@ -2325,7 +2328,8 @@ received-typed : (fuel : ℕ) (T : Types) (us : List «Type») (bs : List ℕ) (
 
 The second follows from the first with `received-taken` and `taken-typed`, as `read-typed` does it in
 `proofs/Install.antt` from the decoder's fact. With it `ReceivedTyped` is a lemma of Candid's, the clauses
-`typed` of `read` and `read_one` go, and `install`'s `sendable` follows from `Made`.
+`typed` of `read` and `read_one` go, and `install`'s `sendable` follows from `Made`. Both lemmas are proved
+and on the ledger branch since `7b71b7124`, and the shell uses the second.
 
 ### The proofs bite (H7, second part)
 
@@ -2410,3 +2414,95 @@ On the ledger branch's tip `cd25bf79f` merged in. `bazel build //tools/wasm/cani
 `tests/check.sh`: 397 ok. `canisters/check.sh`: 2852 ok, none failed. DFINITY's suite: 8/8 on the release
 module. The same five were run on the merged tip before any change, with the same counts.
 
+
+## What is received has its type, from Candid (after H7)
+
+Candid's `header-bytes` and `received-typed`, asked for in "For the Candid session (H7, second part)", are on the
+ledger branch since `7b71b7124` (`candid/lemmas/Rest.antt`, `Received.antt`):
+
+```
+received-typed : (fuel : ℕ) (types : Types) (us : List «Type») (bs : List ℕ) (ws : Trees) → Bytes bs
+  → received fuel bs types us ≡ Some ws → TypedArgs (suc fuel) types us ws
+```
+
+It says of the bytes alone what the shell's clause `typed` said of `read` and `read_one` where they gave `Ok`. So
+the two clauses, their predicate `specs.ReceivedTyped`, the lemma `read-typed` of `proofs/Install.antt` and the
+answer for `read` are gone, and the clause's one user, the answer for `install`'s `sendable`, calls Candid's
+lemma:
+
+```
+let bytes : Bytes known.args.argument = λ k b h. known.ranges.argument-facts.1 k b h in
+let typed : TypedArgs 67 interface (init_type ∷ []) (Trees.More d.0 Trees.End) =
+    received-typed 66 interface (init_type ∷ []) known.args.argument (Trees.More d.0 Trees.End) bytes d.1 in
+```
+
+`bytes` is the range of a `Vec<u8>`, and `d.1` is what `read_one`'s clause `means` gives at the fuel 66: the
+argument is received as the one tree `d.0`. The rest of the answer is as it was. No code changed, and no clause
+of a public function: `install` says `sendable` as before.
+
+A clause was taken away, which a proof that doesn't go through would also be helped by, so the reason is here.
+No function lost a fact that it used. `typed` had one user, and that user has the same fact, `TypedArgs 67
+interface (init_type ∷ []) …`, from a lemma that asks less: the bytes and what is received, and nothing of the
+decoder. The prover's trial passed at the first run.
+
+### What the contracts don't say (after H7)
+
+One point less than at H7's second part: "`typed` is of the code, not of the bytes alone" no longer holds, as
+the statement is of every message. The others stand: the metadata's two UTF-8 premises, which wait for the
+converse of `enc-sent`; one statement over a canister's life; the minting account's owner as it was installed;
+and H7's own.
+
+### The proofs bite (after H7)
+
+Seven mistakes were planted, one at a time, each run through the prover's trial and the tree put back with
+`git checkout`. All seven are refused, and the tree is clean after the last.
+
+| # | Mistake | Refused at |
+|---|---|---|
+| C4 | code: `token_of` opens the token with 300 decimals | `token_of`: its loop's invariant on entry (a goal) |
+| F6 | `Sendable` asks for decimals below 255 | `installed-sendable` |
+| F15 | `sendable` is said of any token, not of the one that `install` gives | `install`, `sendable`: its answer, and both early returns (goals) |
+| Q1 | the name is read at the place 4 of `InitArgs` | `init-sendable` |
+| Q2 | `install`'s tree is asked of `read_one` at the fuel 65 | `install`, `sendable`: `65 < 65` |
+| Q5 | Candid's lemma is called at the fuel 65 | `install`, `sendable`: what is received is at the fuel 66 |
+| Q6 | the argument's bytes are below 256 without the range of a `Vec<u8>` | `install`, `sendable`: `omega` fails at `b` = 256 |
+
+F6 and Q1 are H7's, run again; F15, Q2 as it now reads, Q5 and Q6 are of the new step. C4 is refused in
+`token_of`, whose clause `made` both `made` and `sendable` of `install` stand on: `sendable` has no code of its
+own to plant a mistake in. Four of H7's twenty-one are of what is gone (F7, F10 and F12 of the clause `typed`,
+Q4 of `read-typed`). The other fifteen are of text that this step leaves as it is, and were not run again.
+
+An eighth was planted and not refused, and it is no mistake: `installed-sendable` asked for `Typed 66 interface
+init_type w` where it says `Typed 67`. The trial and the build both pass with it, because the checker takes the
+two for one type: `InitArgs` is less deep than either number, so both compute to the same statement about `w`.
+Tried directly: a term of `Typed 66 interface init_type w` is accepted as one of `Typed 67 interface init_type
+w`, and it is refused for `Typed 2` against `Typed 67`, and at 66 against 67 for a type that is a variable. So
+the 67 in the lemmas of `proofs/Install.antt` is not a sharp number, and a plant that only changes it to another
+depth that the type fits shows nothing.
+
+### Numbers (after H7)
+
+| File | Lines added | Lines removed |
+|---|---|---|
+| `proofs/Install.antt` | 8 | 23 |
+| `proofs/Lib.antt` | 7 | 18 |
+| `specs/Lib.antt` | 0 | 7 |
+| `src/lib.rt` (contracts and comments) | 6 | 12 |
+
+Two clauses, one predicate, one lemma and one answer are gone, and with `read_one`'s clause the tactic's own
+proof of it. One answer changed in one step.
+
+### Same bytes (after H7)
+
+Only contracts, specs, proofs and comments changed. The ledger's module is the same 439,713 bytes on the default
+path and 447,278 on the plain path as at H7, H6 and H4, before `wasm-opt`, and the release module is the same
+176,664 bytes; all compared with `cmp`, on the ledger branch's tip before the change and after it.
+
+### The checks (after H7)
+
+On the ledger branch's tip `7b71b7124`, which has `wasm-backend` at `98a2873d7` merged in. `bazel build
+//tools/wasm/canisters/...` passes. `bazel test //tools/wasm/...`: 323 pass, none run anew.
+`tests/check.sh`: 397 ok. `canisters/check.sh`: 3713 ok, none failed. DFINITY's suite: 8/8 on the release
+module. The same five were run on that tip before any change, with the same counts (43 of the 323 tests
+ran anew there). The counts of tests and of cases are larger than at H7's second part (311 and 2852): they are
+the new base's, the same before the change and after it.
