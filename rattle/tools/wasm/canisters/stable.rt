@@ -1,0 +1,226 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! A save in stable memory (step 7 of the upgrades that keep state, `NOTES-upgrades-step-7.md`). Stable memory is
+//! the one memory that the system hands to the next module whatever that module is, so a save is how a state gets
+//! to a module that lays its memory out in another way: `canister_pre_upgrade` of the module that goes writes it
+//! with a `Writer`, and `canister_post_upgrade` of the module that comes reads it with a `Reader`.
+//!
+//! A save is a head of 24 bytes at the start of stable memory and the canister's bytes after it:
+//!
+//! | At | What |
+//! |---|---|
+//! | 0 | the eight bytes `ratlsave` |
+//! | 8 | the canister's own number for the format of its bytes |
+//! | 16 | the count of the bytes |
+//! | 24 | the bytes |
+//!
+//! A number is 8 bytes, low byte first.
+//!
+//! A save is read once: `Reader::finish` writes zeros over the first eight bytes. A module that comes to a save
+//! that was read, after an upgrade that skipped `canister_pre_upgrade`, finds no save, and not the state of an
+//! upgrade long ago. A save that nothing read stays: a canister that keeps its memory across an upgrade has its
+//! state there and calls `discard` after such an upgrade, since the save is older than that state from the next
+//! message on. `Writer::new` writes the same zeros, and `Writer::finish` writes the head last: a save is whole or
+//! it is none.
+//!
+//! Stable memory never gets smaller: the pages of a save stay the canister's after the save was read.
+//!
+//! Both have a buffer of 4096 bytes in their own bytes, and call the system once for that many. They need no
+//! allocator.
+
+/// The size of the head.
+const HEAD: u64 = 24;
+
+/// The first eight bytes of a save: `ratlsave`.
+const MAGIC: [u8; 8] = [0x72, 0x61, 0x74, 0x6c, 0x73, 0x61, 0x76, 0x65];
+
+/// The size of a buffer.
+const CHUNK: usize = 4096;
+
+/// Whether stable memory starts with a save that was not read.
+pub fn saved() -> bool {
+    if ic0::stable_size() == 0 {
+        return false;
+    }
+    let mut magic = [0u8; 8];
+    ic0::stable_read(0, &mut magic);
+    magic == MAGIC
+}
+
+/// Makes the save at the start of stable memory, if there is one, no save: zeros over its first eight bytes.
+pub fn discard() {
+    if saved() {
+        ic0::stable_write(0, &[0u8; 8]);
+    }
+}
+
+/// Grows stable memory so that it has `end` bytes or more, or traps if the system gives no more.
+fn reserve(end: u64) {
+    let have = ic0::stable_size();
+    let need = end / ic0::STABLE_PAGE + if end % ic0::STABLE_PAGE == 0 { 0 } else { 1 };
+    if need > have && !ic0::stable_grow(need - have) {
+        ic0::trap(b"stable: the system gives no more stable memory");
+    }
+}
+
+/// Writes a save.
+#[derive(Drop)]
+pub struct Writer {
+    format: u64,
+    /// Where in stable memory the buffer's first byte goes.
+    at: u64,
+    /// How many bytes of the buffer are to be written.
+    used: usize,
+    buffer: [u8; CHUNK],
+}
+
+impl Writer {
+    /// Starts a save whose bytes have the canister's format `format`. A save that stable memory has is none from
+    /// here on, and until `finish` there is none.
+    pub fn new(format: u64) -> Writer {
+        discard();
+        Writer { format, at: HEAD, used: 0, buffer: [0u8; CHUNK] }
+    }
+
+    /// Adds these bytes to the save.
+    pub fn bytes(&mut self, bytes: &[u8]) {
+        let mut from = 0;
+        while from < bytes.len() {
+            if self.used == CHUNK {
+                self.flush();
+            }
+            let room = CHUNK - self.used;
+            let rest = bytes.len() - from;
+            let count = if rest < room { rest } else { room };
+            self.buffer[self.used..self.used + count].copy_from_slice(&bytes[from..from + count]);
+            self.used += count;
+            from += count;
+        }
+    }
+
+    /// Adds a number, as 8 bytes.
+    pub fn number(&mut self, value: u64) {
+        self.bytes(&ic0::le_bytes(value));
+    }
+
+    /// Writes the buffer to stable memory.
+    fn flush(&mut self) {
+        if self.used > 0 {
+            reserve(self.at + self.used as u64);
+            ic0::stable_write(self.at, &self.buffer[..self.used]);
+            self.at += self.used as u64;
+            self.used = 0;
+        }
+    }
+
+    /// Ends the save: writes what is buffered and then the head. Gives the count of the save's bytes.
+    pub fn finish(mut self) -> u64 {
+        self.flush();
+        let count = self.at - HEAD;
+        let mut head = [0u8; 24];
+        head[..8].copy_from_slice(&MAGIC);
+        head[8..16].copy_from_slice(&ic0::le_bytes(self.format));
+        head[16..].copy_from_slice(&ic0::le_bytes(count));
+        reserve(HEAD);
+        ic0::stable_write(0, &head);
+        count
+    }
+}
+
+/// Reads a save.
+#[derive(Drop)]
+pub struct Reader {
+    format: u64,
+    /// Where in stable memory the first byte after the buffer's is, and where the save ends.
+    at: u64,
+    end: u64,
+    /// The bytes of the buffer that were not read yet are those from `from` to `to`.
+    from: usize,
+    to: usize,
+    buffer: [u8; CHUNK],
+}
+
+impl Reader {
+    /// The save at the start of stable memory, or `None` if there is none: no stable memory, or other bytes than
+    /// a save's first eight. It traps if the head's count is more than the stable memory has.
+    pub fn open() -> Option<Reader> {
+        if !saved() {
+            return None;
+        }
+        let mut head = [0u8; 24];
+        ic0::stable_read(0, &mut head);
+        let mut format = [0u8; 8];
+        format.copy_from_slice(&head[8..16]);
+        let mut count = [0u8; 8];
+        count.copy_from_slice(&head[16..]);
+        let count = ic0::from_le_bytes(&count);
+        let pages = ic0::stable_size();
+        if pages > u64::MAX / ic0::STABLE_PAGE || count > pages * ic0::STABLE_PAGE - HEAD {
+            ic0::trap(b"stable: the save's count is more than the stable memory has");
+        }
+        Some(Reader {
+            format: ic0::from_le_bytes(&format),
+            at: HEAD,
+            end: HEAD + count,
+            from: 0,
+            to: 0,
+            buffer: [0u8; CHUNK],
+        })
+    }
+
+    /// The canister's number for the format of the save's bytes.
+    pub fn format(&self) -> u64 {
+        self.format
+    }
+
+    /// How many bytes of the save were not read yet.
+    pub fn left(&self) -> u64 {
+        self.end - self.at + (self.to - self.from) as u64
+    }
+
+    /// Fills `out` with the save's next bytes. It traps if the save has fewer.
+    pub fn bytes(&mut self, out: &mut [u8]) {
+        let mut done = 0;
+        while done < out.len() {
+            if self.from == self.to {
+                self.fill();
+            }
+            let have = self.to - self.from;
+            let rest = out.len() - done;
+            let count = if rest < have { rest } else { have };
+            out[done..done + count].copy_from_slice(&self.buffer[self.from..self.from + count]);
+            self.from += count;
+            done += count;
+        }
+    }
+
+    /// The save's next number.
+    pub fn number(&mut self) -> u64 {
+        let mut eight = [0u8; 8];
+        self.bytes(&mut eight);
+        ic0::from_le_bytes(&eight)
+    }
+
+    /// Reads the next bytes of stable memory into the buffer.
+    fn fill(&mut self) {
+        let rest = self.end - self.at;
+        if rest == 0 {
+            ic0::trap(b"stable: the save ends before what is read from it");
+        }
+        let count = if rest < CHUNK as u64 { rest as usize } else { CHUNK };
+        ic0::stable_read(self.at, &mut self.buffer[..count]);
+        self.at += count as u64;
+        self.from = 0;
+        self.to = count;
+    }
+
+    /// Ends the reading. It traps if the save has bytes that were not read, and writes zeros over the save's first
+    /// eight bytes, so that it is no save from here on.
+    pub fn finish(self) {
+        if self.left() != 0 {
+            ic0::trap(b"stable: the save has bytes that were not read");
+        }
+        ic0::stable_write(0, &[0u8; 8]);
+    }
+}

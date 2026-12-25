@@ -79,7 +79,7 @@ fn canister_from(
         lines
     };
     if let Some(words) = kept {
-        let words = kept::words(words)?;
+        let words = kept::words(words, &plan.exports)?;
         let roots = canister::kept_roots(plan, functions, optimized)?;
         let reached = program::walk(functions, &roots, &plan.imports, table, &type_names);
         let linking = canister::linking(plan, &reached);
@@ -93,8 +93,10 @@ fn canister_from(
             if it.function == extra.guard {
                 // The canister's own entry point of that name, which the guard calls, if there is one.
                 let own = extra.hook.map(|hook| hook - linking.offset());
+                // With the command's word `--restores` it calls it on a new memory too.
+                let also = if extra.restores { ", on a new memory too" } else { "" };
                 let calls = match own.and_then(|own| Some((own, plan.roots.get(own as usize)?))) {
-                    Some((own, root)) => format!(", which calls fn {own} {}", root.name().as_str()),
+                    Some((own, root)) => format!(", which calls fn {own} {}{also}", root.name().as_str()),
                     None => String::new(),
                 };
                 lines.push(format!("  export {} = fn {number}, the guard of a kept module{calls}", it.name));

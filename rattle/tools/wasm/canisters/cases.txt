@@ -1213,6 +1213,219 @@ upgrade kf till_one - keep refused post_upgrade: the memory has no till; install
 status kf module till_five
 query kf owner - reply 6f776e
 query kf amount 01020304 reply 0a00000000000000
+# Step 7 of the upgrades: stable memory, a save before an upgrade and a load after it, and the word `--restores`.
+# vault (step 7 of the upgrades that keep state, NOTES-upgrades-step-7.md) saves its state to stable memory before
+# an upgrade and loads it after one. Versions one and two are modules without `--kept`: an upgrade gives the next
+# module a new memory, and the save is the one way of the state to it. `sum` replies how many keys have an amount,
+# the sum of the amounts, and the count of the changes; `stable` the pages of stable memory, and 1 if it starts
+# with a save that was not read. A save is read once: after an upgrade stable memory has none.
+install va vault_one 6f776e
+query va version - reply 6f6e65
+query va stable - reply 00000000000000000000000000000000
+update va put 05000000000000003200000000000000 reply 0100000000000000
+update va fill 0300000000000000 reply 0200000000000000
+query va sum - reply 04000000000000003e000000000000000200000000000000
+upgrade va vault_one -
+query va owner - reply 6f776e
+query va sum - reply 04000000000000003e000000000000000200000000000000
+query va get 0500000000000000 reply 3200000000000000
+query va get 0900000000000000 reply -
+query va stable - reply 01000000000000000000000000000000
+query va peek 0000000000000000 reply 0000000000000000
+# The save as it is in stable memory, written by `save` in a message that is no upgrade: the eight bytes `ratlsave`,
+# the format's number, the count of the bytes, which is 91 for an owner of 3 bytes and 4 amounts, and the bytes.
+# `peek` reads eight bytes, and the system traps where the stable memory ends before them.
+update va save - reply 5b00000000000000
+query va stable - reply 01000000000000000100000000000000
+query va peek 0000000000000000 reply 7261746c73617665
+query va peek 0800000000000000 reply 0100000000000000
+query va peek 1000000000000000 reply 5b00000000000000
+query va peek 1800000000000000 reply 0300000000000000
+query va peek 2000000000000000 reply 6f776e0200000000
+query va peek f8ff000000000000 reply 0000000000000000
+query va peek f9ff000000000000 reject 5 stable memory out of bounds
+# `load` in a message that is no upgrade makes the state the save's: the amount that was put after the save is
+# gone. The save is then read, and a second `load` finds none.
+update va put 06000000000000003c00000000000000 reply 0300000000000000
+query va sum - reply 05000000000000007a000000000000000300000000000000
+update va load - reply -
+query va sum - reply 04000000000000003e000000000000000200000000000000
+query va stable - reply 01000000000000000000000000000000
+update va load - reject 5 vault: stable memory has no save
+# More stable memory: one page, and then more pages than the system gives, which leaves it as it was.
+update va grow 0100000000000000 reply 0100000000000000
+query va stable - reply 02000000000000000000000000000000
+update va grow 0000000000010000 reply 0000000000000000
+query va stable - reply 02000000000000000000000000000000
+# The system's time, which this module calls for the check of the imports' order.
+query va clock - reply 0100000000000000
+# An upgrade that skips `canister_pre_upgrade` writes no save. The next module finds none and traps, so the system
+# refuses the upgrade, and the canister keeps its module and its state.
+upgrade va vault_one - skip_pre_upgrade refused vault: stable memory has no save
+query va sum - reply 04000000000000003e000000000000000200000000000000
+# Version two lays the state out in another way: each key has an amount and a stamp. It reads a save of format 1,
+# whose amounts get the stamp 0, and writes format 2, which it reads too. Version one does not read format 2.
+upgrade va vault_two -
+query va version - reply 74776f
+query va owner - reply 6f776e
+query va sum - reply 04000000000000003e000000000000000200000000000000
+query va stamp 0500000000000000 reply 0000000000000000
+update va put 06000000000000003c00000000000000 reply 0300000000000000
+query va stamp 0600000000000000 reply 0300000000000000
+upgrade va vault_two -
+query va stamp 0500000000000000 reply 0000000000000000
+query va stamp 0600000000000000 reply 0300000000000000
+query va sum - reply 05000000000000007a000000000000000300000000000000
+upgrade va vault_one - refused vault: the save has a format that this module does not read
+status va module vault_two
+query va sum - reply 05000000000000007a000000000000000300000000000000
+# With `keep` the system hands this module's memory to a kept module, whose start function refuses it: it has
+# no record, and is not as a new memory is.
+upgrade va vault_five - keep refused kept: the memory has no record and is not new
+status va module vault_two
+# A save that is wrong in one way, written by `spoil`: `load` traps on each, and the state is as it was.
+install vb vault_one -
+update vb put 01000000000000000100000000000000 reply 0100000000000000
+update vb spoil 0100000000000000 reply -
+update vb load - reject 5 vault: the save has fewer amounts than it says
+update vb spoil 0200000000000000 reply -
+update vb load - reject 5 stable: the save has bytes that were not read
+update vb spoil 0300000000000000 reply -
+update vb load - reject 5 stable: the save's count is more than the stable memory has
+update vb spoil 0400000000000000 reply -
+update vb load - reject 5 vault: the save has a format that this module does not read
+update vb spoil 0500000000000000 reply -
+update vb load - reject 5 stable: the save ends before what is read from it
+update vb spoil 0600000000000000 reply -
+update vb load - reject 5 vault: the save's owner is longer than the save
+query vb sum - reply 010000000000000001000000000000000100000000000000
+# A writer that is not finished leaves no save, also where there was one.
+update vb spoil 0000000000000000 reply -
+query vb stable - reply 01000000000000000100000000000000
+update vb spoil 0700000000000000 reply -
+query vb stable - reply 01000000000000000000000000000000
+update vb load - reject 5 vault: stable memory has no save
+# An upgrade that finds such a save is refused. One that finds a right save, with no owner, 7 changes and the
+# amount 50 for the key 5, takes it.
+update vb spoil 0200000000000000 reply -
+upgrade vb vault_one - skip_pre_upgrade refused stable: the save has bytes that were not read
+upgrade vb vault_two - skip_pre_upgrade refused stable: the save has bytes that were not read
+query vb sum - reply 010000000000000001000000000000000100000000000000
+update vb spoil 0000000000000000 reply -
+upgrade vb vault_two - skip_pre_upgrade
+status vb module vault_two
+query vb owner - reply -
+query vb sum - reply 010000000000000032000000000000000700000000000000
+# From a module without `--kept` to the kept module of version five, with `replace`: as without a word, below.
+upgrade vb vault_five - replace
+status vb module vault_five
+query vb sum - reply 010000000000000032000000000000000700000000000000
+query vb stamp 0500000000000000 reply 0000000000000000
+# A save of more than one page of stable memory and of many buffers: an owner of 70 bytes and 5,000 amounts. Then
+# from a module without `--kept` to a kept module: version five is built with `--restores`, so its guard calls its
+# `canister_post_upgrade` in a new memory too, and that loads the save. From there on an upgrade keeps the memory.
+install vc vault_one 0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f40414243444546
+update vc fill 8813000000000000 reply 0100000000000000
+query vc sum - reply 88130000000000009c2a3c02000000000100000000000000
+upgrade vc vault_one -
+query vc owner - reply 0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f40414243444546
+query vc sum - reply 88130000000000009c2a3c02000000000100000000000000
+query vc get 8713000000000000 reply 963a000000000000
+query vc stable - reply 02000000000000000000000000000000
+# What that save costs, and that load: the instructions of a message that does it and nothing else of size.
+update vc cost 0000000000000000 reply *
+update vc cost 0100000000000000 reply *
+query vc sum - reply 88130000000000009c2a3c02000000000100000000000000
+upgrade vc vault_two -
+query vc sum - reply 88130000000000009c2a3c02000000000100000000000000
+update vc put 88130000000000000900000000000000 reply 0200000000000000
+upgrade vc vault_five -
+status vc module vault_five
+query vc version - reply 66697665
+query vc owner - reply 0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f40414243444546
+query vc sum - reply 8913000000000000a52a3c02000000000200000000000000
+query vc stamp 8813000000000000 reply 0200000000000000
+query vc stable - reply 02000000000000000000000000000000
+update vc put 89130000000000000100000000000000 reply 0300000000000000
+upgrade vc vault_five - keep
+query vc sum - reply 8a13000000000000a62a3c02000000000300000000000000
+# Version five writes no save: an upgrade of it to a new memory finds none, and is refused.
+upgrade vc vault_five - replace refused vault: stable memory has no save
+upgrade vc vault_two - replace refused vault: stable memory has no save
+query vc sum - reply 8a13000000000000a62a3c02000000000300000000000000
+# The way of a kept canister to a module that lays its state out in another way, in two upgrades. Version three
+# is a kept module that writes no save. Version five has another type for the state, so it is refused in the
+# memory of version three; and in a new memory it finds no save. Version four fits the memory of version three and
+# has a `canister_pre_upgrade` that saves: the first upgrade, with `keep`, is to it. The second, with `replace`, is
+# to version five, which loads what version four saved, and is a kept module too.
+install vm vault_three 6f776e
+update vm fill 6400000000000000 reply 0100000000000000
+update vm put e8030000000000000a00000000000000 reply 0200000000000000
+query vm sum - reply 6500000000000000703a0000000000000200000000000000
+upgrade vm vault_five - keep refused kept: a static of the memory has another type in this module: vault::STATE
+upgrade vm vault_five - replace refused vault: stable memory has no save
+status vm module vault_three
+upgrade vm vault_four - keep
+status vm module vault_four
+query vm sum - reply 6500000000000000703a0000000000000200000000000000
+update vm put e9030000000000001400000000000000 reply 0300000000000000
+upgrade vm vault_five - replace
+status vm module vault_five
+query vm owner - reply 6f776e
+query vm sum - reply 6600000000000000843a0000000000000300000000000000
+query vm get e903000000000000 reply 1400000000000000
+query vm stamp e903000000000000 reply 0000000000000000
+query vm stable - reply 01000000000000000000000000000000
+update vm put ea030000000000001e00000000000000 reply 0400000000000000
+query vm stamp ea03000000000000 reply 0400000000000000
+upgrade vm vault_five - keep
+query vm sum - reply 6700000000000000a23a0000000000000400000000000000
+# There is no way back: version four is refused in the memory of version five, and in a new memory by its guard,
+# which without `--restores` refuses every new memory.
+upgrade vm vault_four - keep refused kept: a static of the memory has another type in this module: vault::STATE
+upgrade vm vault_four - replace refused kept: an upgrade to this module has to keep the memory of a kept module
+status vm module vault_five
+query vm sum - reply 6700000000000000a23a0000000000000400000000000000
+# A save that an upgrade didn't need is no save after it. Version four saves before every upgrade, also before
+# one that keeps the memory; after that one it has its state, and makes the save none. If it stayed, a later
+# upgrade to a new memory that skips `canister_pre_upgrade` would load it, an old state: here that upgrade finds
+# no save and is refused, and the canister keeps what it has.
+install vs vault_four 6f776e
+update vs put 01000000000000000a00000000000000 reply 0100000000000000
+upgrade vs vault_four - keep
+query vs stable - reply 01000000000000000000000000000000
+update vs put 02000000000000001400000000000000 reply 0200000000000000
+upgrade vs vault_five - replace skip_pre_upgrade refused vault: stable memory has no save
+status vs module vault_four
+query vs sum - reply 02000000000000001e000000000000000200000000000000
+upgrade vs vault_five - replace
+query vs sum - reply 02000000000000001e000000000000000200000000000000
+# Version five does the same with a save that it finds beside its state: here one that its method `save` wrote in
+# a message that is no upgrade.
+install vt vault_five 6f776e
+update vt put 01000000000000000a00000000000000 reply 0100000000000000
+update vt save - reply 3300000000000000
+query vt stable - reply 01000000000000000100000000000000
+upgrade vt vault_five - keep
+query vt stable - reply 01000000000000000000000000000000
+query vt sum - reply 01000000000000000a000000000000000100000000000000
+# A `canister_pre_upgrade` that traps: the system refuses every upgrade that runs it. A kept module loses nothing
+# by an upgrade that skips it, since the memory is kept.
+install vx vault_six 6f776e
+update vx put 01000000000000000a00000000000000 reply 0100000000000000
+upgrade vx vault_six - keep refused pre_upgrade: this version can't save its state
+upgrade vx vault_three - keep refused pre_upgrade: this version can't save its state
+status vx module vault_six
+upgrade vx vault_three - keep skip_pre_upgrade
+status vx module vault_three
+query vx sum - reply 01000000000000000a000000000000000100000000000000
+# The memory of another kept canister, which has no vault. Version three's own `canister_post_upgrade` refuses
+# it, as step 6 has it. Version five's finds no state and then no save, and traps too.
+install vh hello_kept -
+upgrade vh vault_three - keep refused post_upgrade: the memory has no vault; install the vault instead
+upgrade vh vault_five - keep refused vault: stable memory has no save
+upgrade vh vault_five - replace refused vault: stable memory has no save
+status vh module hello_kept
 # context stays the last section: all cases share one PocketIC, and this section moves its clock on by more than a
 # day, so a section after it that writes times relative to the runner's start would find them out of date. A new
 # section goes before it.

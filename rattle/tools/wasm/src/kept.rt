@@ -14,8 +14,9 @@
 //! static and thread local is in the module area, and so starts anew in every module. Its data is a passive
 //! segment, so that nothing is written unless the module's own code writes it.
 //! It has a start function, which writes the module area and then, with the kept runtime (`runtime/kept.rt`),
-//! fills the slots. Its `canister_post_upgrade` goes through a guard, which traps when the memory was new. And its
-//! memory has the same first size in every version.
+//! fills the slots. Its `canister_post_upgrade` goes through a guard, which traps when the memory was new, unless
+//! the command has `--restores` (`NOTES-upgrades-step-7.md`). And its memory has the same first size in every
+//! version.
 
 use crate::lower::STATICS_BASE;
 use crate::statics::{Item, Statics};
@@ -118,10 +119,15 @@ pub fn is_list(name: &str) -> bool {
 /// `--drop`, and those of the canister's statics and thread locals that it keeps without the mark, each after
 /// `--keep` (`NOTES-upgrades-step-6.md`). A crate that can't name the mark's crate has its state kept so: a
 /// proved crate can't, since `persist` is not proved.
+///
+/// `restores` is the word `--restores` (`NOTES-upgrades-step-7.md`): the module may come to a new memory by an
+/// upgrade, and its guard then calls the canister's `canister_post_upgrade` there too, which restores the state
+/// from stable memory or traps. Without the word the guard refuses a new memory.
 #[derive(Clone, Debug)]
 pub struct Words {
     pub drops: Vec<String>,
     pub keeps: Vec<String>,
+    pub restores: bool,
 }
 
 /// The names of one of the two words, in the order of their bytes and each once, or the error for one that is no
@@ -139,11 +145,17 @@ fn names(word: &str, names: &[String]) -> Result<Vec<String>, String> {
     Ok(sorted)
 }
 
-/// The command's names, each list in the order of its bytes and each name once, or the error for a name that the
+/// The command's names, each list in the order of its bytes and each name once, or the error for a word that the
 /// command can't give. The library's statics are kept or not by the tool's rule, so neither word takes one.
-pub fn words(given: &Words) -> Result<Words, String> {
+/// `exports` are the export names of the canister's entry points: `--restores` needs the one that restores.
+pub fn words(given: &Words, exports: &[String]) -> Result<Words, String> {
     let drops = names("--drop", &given.drops)?;
     let keeps = names("--keep", &given.keeps)?;
+    if given.restores && !exports.iter().any(|it| it.as_str() == HOOK) {
+        return Err(format!(
+            "error: --restores: the canister has no {HOOK}, which is what restores its state in a new memory"
+        ));
+    }
     for name in &drops {
         if of_library(name) {
             return Err(format!("error: --drop {name}: a static of the library stays, and can't be dropped"));
@@ -159,7 +171,7 @@ pub fn words(given: &Words) -> Result<Words, String> {
             return Err(format!("error: --keep {name}: the command drops this name too"));
         }
     }
-    Ok(Words { drops, keeps })
+    Ok(Words { drops, keeps, restores: given.restores })
 }
 
 /// The hash of the bytes that a static starts with: FNV-1a, 64 bits.
@@ -197,7 +209,7 @@ pub fn slot(number: usize) -> u64 {
 
 /// The Wasm function indices of a kept module's two functions, which follow its instances, of the entry point that
 /// the guard calls, if the canister has one, and of the kept runtime's four functions; and the names that the
-/// module drops, and those that it keeps by the command's word.
+/// module drops, those that it keeps by the command's word, and whether the command has `--restores`.
 #[derive(Clone, Debug)]
 pub struct Extra {
     pub guard: u32,
@@ -207,6 +219,7 @@ pub struct Extra {
     pub runtime: [u32; 4],
     pub drops: Vec<String>,
     pub keeps: Vec<String>,
+    pub restores: bool,
 }
 
 /// Puts the guard in the place of `canister_post_upgrade` among the exports, or adds that export where the order of
@@ -226,7 +239,15 @@ pub fn extra(exports: &mut Vec<Export>, first: u32, runtime: u32, words: &Words)
         exports.insert(place, Export { name: String::from(HOOK), function: guard });
     }
     let runtime = [runtime, runtime + 1, runtime + 2, runtime + 3];
-    Extra { guard, start, hook, runtime, drops: words.drops.clone(), keeps: words.keeps.clone() }
+    Extra {
+        guard,
+        start,
+        hook,
+        runtime,
+        drops: words.drops.clone(),
+        keeps: words.keeps.clone(),
+        restores: words.restores,
+    }
 }
 
 /// What a kept module has beyond its instances.
@@ -529,14 +550,17 @@ pub fn parts(statics: &Statics, extra: &Extra) -> Result<Parts, String> {
     let start = Function { parameters: Vec::new(), results: Vec::new(), locals: vec![ValType::I64], code };
 
     // The guard: an upgrade that didn't keep the memory is refused, and any other goes on to the canister's own
-    // `canister_post_upgrade`.
+    // `canister_post_upgrade`. With `--restores` no upgrade is refused here: that function is called in a new
+    // memory too, and it is the one that restores the state there or traps.
     let mut code = Code::new();
-    load(&mut code, own.flag);
-    code.i64_const(0);
-    code.op(op::I64_NE);
-    code.begin(op::IF);
-    trap(&mut code, own.new);
-    code.op(op::END);
+    if !extra.restores {
+        load(&mut code, own.flag);
+        code.i64_const(0);
+        code.op(op::I64_NE);
+        code.begin(op::IF);
+        trap(&mut code, own.new);
+        code.op(op::END);
+    }
     if let Some(hook) = extra.hook {
         code.call(hook);
     }

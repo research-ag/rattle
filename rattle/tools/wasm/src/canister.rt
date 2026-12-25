@@ -44,6 +44,13 @@ pub fn table() -> Vec<Row> {
         row("ic0_msg_caller_size", vec![], vec![ValType::I64]),
         row("ic0_msg_caller_copy", vec![ValType::I64, ValType::I64, ValType::I64], vec![]),
         row("ic0_time", vec![], vec![ValType::I64]),
+        // Stable memory, the memory that an upgrade hands to the next module whatever that module is
+        // (`NOTES-upgrades-step-7.md`): its size in pages; more pages, which gives the size before, or -1;
+        // a write of bytes of the memory at an offset of it; and a read to the memory. At the end, as above.
+        row("ic0_stable64_size", vec![], vec![ValType::I64]),
+        row("ic0_stable64_grow", vec![ValType::I64], vec![ValType::I64]),
+        row("ic0_stable64_write", vec![ValType::I64, ValType::I64, ValType::I64], vec![]),
+        row("ic0_stable64_read", vec![ValType::I64, ValType::I64, ValType::I64], vec![]),
     ]
 }
 
@@ -263,7 +270,7 @@ fn module_from(
 ) -> Result<Vec<u8>, String> {
     let names = crate::dump::declared_names(units);
     if let Some(words) = kept {
-        let words = kept::words(words)?;
+        let words = kept::words(words, &plan.exports)?;
         let roots = kept_roots(plan, functions, optimized)?;
         let reached = program::walk(functions, &roots, &plan.imports, table, &names);
         let linking = linking(plan, &reached);
