@@ -9,8 +9,9 @@ A10 joined the clauses of six functions with the lemmas of step A8 and could not
 Nothing in `src/` changes, so no module changes: the 270 modules of the tests and the canisters are the same
 bytes as before.
 
-The work is on the tip of pull request 44, `8fc36027e`, which is `wasm-backend` at `7464c7f2f` with step A10.
-The fix that the review of that pull request asked for, `451192ce3`, is merged in; the notes of step A10 have it.
+The work is on the branch of pull request 44, which is `wasm-backend` at `7464c7f2f` with step A10. It began at
+`8fc36027e`. Merged in since: the fix that the review of that pull request asked for, `451192ce3`, which the
+notes of step A10 have, and the change of `BACKEND.md` that followed it, `8b247e151`.
 
 ## What is claimed
 
@@ -174,7 +175,7 @@ step A7, and the machine is that of step A8.
 
 ## The checks
 
-On 4 cores and 15 GiB, from `rattle/`. The base is the tip of pull request 44 with its fix, `451192ce3`. The
+On 4 cores and 15 GiB, from `rattle/`. The base is the branch of pull request 44 with its fix, `451192ce3`. The
 270 modules are compared with those of `wasm-backend` at `456e5d7ce`, which every step since has left as they
 were.
 
@@ -189,7 +190,8 @@ were.
 | `tools/wasm/tests/machine.sh` | 3 `ok` | 3 `ok`: Cranelift, Winch and Pulley, 10,372 vectors each |
 
 All seven were run once more after the last edit of a lemma file, a comment, and these are the numbers of that
-run.
+run. `8b247e151`, which changes `BACKEND.md` alone, was merged in after it; the seven were run again then, and
+gave the same, the build of the proved tool from Bazel's cache.
 
 **Not run:** `canisters/check.sh`, `canisters/measure.sh`, `canisters/vectors.sh` and `canisters/vectors-spec.sh`.
 This machine has no PocketIC. The modules that they would install are the same bytes as before.
@@ -234,7 +236,7 @@ it.
 
 ## For `BACKEND.md`
 
-What the document says at `8fc36027e` that this step makes out of date. The mark for the step would be
+What the document says at `8b247e151` that this step makes out of date. The mark for the step would be
 "(proof A11)".
 
 | Where | What it says | What is true now |
