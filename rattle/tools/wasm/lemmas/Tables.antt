@@ -1,0 +1,144 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The table of the locals, as `lower` builds it: one entry for each MIR local, in order, and a new WebAssembly
+-- local for each class that has a WebAssembly type. The lemmas here say that a turn of the loop keeps `Building`.
+-- That it holds before the first turn, and that after the last it gives what every `Lowering` has, `Tabled`, the
+-- crate's tactic finds by itself.
+
+from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from RattleGenerated.Prelude use
+    Err, List, None, Ok, Option, Result, Some, [], inl, inr, length, ◌++◌, ◌∷◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_back, at_bound, at_drop, at_front, drop_at
+from Rattle.mir_to_wasm_proved.specs.Lowered use Below, Building, Distinct, val
+from Rattle.mir_to_wasm_proved.types use types-Class as Class
+from Rattle.std.contracts use string-String-Value as String
+from Rattle.wasm_encoder.types use ValType
+from native.List use drop, get_elem?, length-append
+from std.Option use none-ne-some, some-injective
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- A list that got one more at its end
+
+-- An element of such a list is an element of the list as it was, or the new one at the end.
+pushed : {A : Type 0} (list : List A) (e : A) (i : ℕ) (x : A)
+    → get_elem? (list ++ [ e ]) i ≡ Some x
+    → ((i < length list) × (get_elem? list i ≡ Some x)) ⊎ ((i ≡ length list) × (x ≡ e))
+pushed list e i x found =
+    let bound : i < length (list ++ [ e ]) = at_bound (list ++ [ e ]) i found in
+    let cases : (i < length list) ⊎ (i ≡ length list) = omega only (bound, length-append list [ e ]) in
+    elim cases [
+      | inl before ↦ inl (before, sym (at_front list [ e ] i before) ∙ found)
+      | inr last ↦ inr (last, some-injective x e (sym found ∙ at_back list [ e ] i 0 (omega only last)))
+    ]
+
+-- The new one is at the end.
+at-end : {A : Type 0} (list : List A) (e : A) → get_elem? (list ++ [ e ]) (length list) ≡ Some e
+at-end list e = at_back list [ e ] (length list) 0 omega
+
+-- ---- The loop of `lower`
+
+-- One turn. The class `entry` gets the entry `slot`, and the next free local is `more` afterwards. A new local is
+-- the one that was free, and `more` is beyond it. A class that has a WebAssembly type gets a local.
+building-next : (types : List (Result Class String)) (table : List (Option ℕ)) (next more : ℕ)
+    (entry : Result Class String) (rest : List (Result Class String)) (slot : Option ℕ)
+    → Building types table next (entry ∷ rest)
+    → next ≤ more
+    → ((index : ℕ) → slot ≡ Some index → (index ≡ next) × (next < more))
+    → ((class : Class) (type : ValType) → entry ≡ Ok class → val class ≡ Some type
+        → (index : ℕ) × (slot ≡ Some index))
+    → Building types (table ++ [ slot ]) more rest
+building-next types table next more entry rest slot built grows fresh valued =
+    let here : get_elem? types (length table) ≡ Some entry =
+        sym (at_drop types (length table)) ∙ ap (λ l. get_elem? l 0) built.2 in
+    let size : length (table ++ [ slot ]) ≡ suc (length table) = omega only (length-append table [ slot ]) in
+    let both : entry ∷ rest ≡ entry ∷ drop (suc (length table)) types =
+        sym built.2 ∙ drop_at types (length table) here in
+    let tails : drop (suc (length table)) types ≡ rest = cc only both in
+    let distinct : Distinct (table ++ [ slot ]) = λ a b index first second.
+        elim (pushed table slot a (Some index) first) [
+          | inl old_a ↦
+              elim (pushed table slot b (Some index) second) [
+                | inl old_b ↦ built.0 a b index old_a.1 old_b.1
+                | inr last_b ↦ absurd (omega only (built.1 a index old_a.1, (fresh index (sym last_b.1)).0))
+              ]
+          | inr last_a ↦
+              elim (pushed table slot b (Some index) second) [
+                | inl old_b ↦ absurd (omega only (built.1 b index old_b.1, (fresh index (sym last_a.1)).0))
+                | inr last_b ↦ last_a.0 ∙ sym last_b.0
+              ]
+        ] in
+    let below : Below (table ++ [ slot ]) more = λ local index found.
+        elim (pushed table slot local (Some index) found) [
+          | inl old ↦ omega only (built.1 local index old.1, grows)
+          | inr last ↦ omega only ((fresh index (sym last.1)).0, (fresh index (sym last.1)).1)
+        ] in
+    let left : drop (length (table ++ [ slot ])) types ≡ rest = ap (λ n. drop n types) size ∙ tails in
+    (distinct, below, left, λ local class type inside is has.
+        let cases : (local < length table) ⊎ (local ≡ length table) = omega only (inside, size) in
+        elim cases [
+          | inl before ↦
+              let got = built.3 local class type before is has in
+              (got.0, at_front table [ slot ] local before ∙ got.1)
+          | inr last ↦
+              let same : entry ≡ Ok class =
+                  some-injective entry (Ok class) (sym here ∙ ap (λ n. get_elem? types n) (sym last) ∙ is) in
+              let got = valued class type same has in
+              (got.0, ap (λ n. get_elem? (table ++ [ slot ]) n) last ∙ at-end table slot ∙ ap (λ o. Some o) got.1)
+        ])
+
+-- The three ways of a turn, each with the lists as the loop has them: `source` is what the iterator had left
+-- before the turn, `new_table` the table after the push, and `more` the next free local after the turn.
+
+-- The error of a type gets no WebAssembly local. The next free local stays.
+pub building-error : (types : List (Result Class String)) (table new_table : List (Option ℕ)) (next more : ℕ)
+    (source rest : List (Result Class String)) (error : String)
+    → Building types table next source
+    → source ≡ Err error ∷ rest
+    → new_table ≡ table ++ [ None ]
+    → more ≡ next
+    → Building types new_table more rest
+building-error types table new_table next more source rest error built yields pushed_none stays =
+    let from_here : Building types table next (Err error ∷ rest) =
+        subst (λ list. Building types table next list) yields built in
+    subst (λ list. Building types list more rest) (sym pushed_none)
+      (building-next types table next more (Err error) rest None from_here (omega only stays)
+        (λ index is. absurd (none-ne-some index is))
+        (λ class type is has. absurd (grind only is)))
+
+-- A class without a WebAssembly type gets no WebAssembly local: one in memory, or one without a value. The next
+-- free local stays, or moves on by one for a parameter in memory, whose address arrives in a local.
+pub building-unvalued : (types : List (Result Class String)) (table new_table : List (Option ℕ)) (next more : ℕ)
+    (source rest : List (Result Class String)) (class : Class)
+    → Building types table next source
+    → source ≡ Ok class ∷ rest
+    → new_table ≡ table ++ [ None ]
+    → next ≤ more
+    → val class ≡ None
+    → Building types new_table more rest
+building-unvalued types table new_table next more source rest class built yields pushed_none grows unvalued =
+    let from_here : Building types table next (Ok class ∷ rest) =
+        subst (λ list. Building types table next list) yields built in
+    subst (λ list. Building types list more rest) (sym pushed_none)
+      (building-next types table next more (Ok class) rest None from_here grows
+        (λ index is. absurd (none-ne-some index is))
+        (λ other type is has.
+          let same : class ≡ other = cc only is in
+          absurd (none-ne-some type (sym unvalued ∙ ap val same ∙ has))))
+
+-- An entry that gets the next free local: the one after it is the next free one then. The loop gives a local to
+-- each class that has a WebAssembly type.
+pub building-valued : (types : List (Result Class String)) (table new_table : List (Option ℕ)) (next more : ℕ)
+    (source rest : List (Result Class String)) (entry : Result Class String)
+    → Building types table next source
+    → source ≡ entry ∷ rest
+    → new_table ≡ table ++ [ Some next ]
+    → more ≡ next + 1
+    → Building types new_table more rest
+building-valued types table new_table next more source rest entry built yields pushed_some moves =
+    let from_here : Building types table next (entry ∷ rest) =
+        subst (λ list. Building types table next list) yields built in
+    subst (λ list. Building types list more rest) (sym pushed_some)
+      (building-next types table next more entry rest (Some next) from_here (omega only moves)
+        (λ index is. (sym (some-injective next index is), omega only moves))
+        (λ class type is has. (next, refl)))

@@ -9,6 +9,7 @@ from RattleGenerated.Prelude use Bool, List, None, Option, Some, cond, leb, ℕ,
 from Rattle.mir.specs.Meaning use int_ty_of, ty_of
 from Rattle.mir.types use rvalue-Operand as Operand, ty-IntTy as IntTy
 from Rattle.mir_to_wasm_proved.specs.Lowered use Appends, Scratch, long
+pub from Rattle.mir_to_wasm_proved.specs.Lowered use Distinct
 from Rattle.mir_to_wasm_proved.specs.Machine use Locals, State, Val, push, put, run, truth, w32, w64
 from Rattle.mir_to_wasm_proved.types use lower-Lowering as Lowering
 from Rattle.wasm_encoder.specs.Instructions use Instruction
@@ -110,10 +111,8 @@ Holds table values state =
       → stand value ≡ Some stood
       → (index : ℕ) × (get_elem? table local ≡ Some (Some index)) × (state index ≡ Some stood)
 
--- No two MIR locals have the same WebAssembly local.
-abbrev pub Distinct : List (Option ℕ) → Type 0
-Distinct table =
-    (a b index : ℕ) → get_elem? table a ≡ Some (Some index) → get_elem? table b ≡ Some (Some index) → a ≡ b
+-- That no two MIR locals have the same WebAssembly local is `Distinct` of `specs/Lowered.antt`, where the table's
+-- other words are. This file gives it on, since the lemmas on an assignment take it from here.
 
 -- The value that the language reads from an operand, where the locals have `values`. For a local it is what `read`
 -- of the language's account gives. For a constant it is the language's `constant_value` at the constant's type;
