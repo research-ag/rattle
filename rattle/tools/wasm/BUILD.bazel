@@ -39,7 +39,9 @@ rattle_binary(
 # (NOTES-proof-step-a4.md; the one loop invariant for it is in `proofs/Invariants.antt`). The lowering's functions
 # for an operand and for a unary and a binary operator also have contracts on the instructions that they append,
 # which `specs/Lowered.antt` lists (NOTES-proof-step-a7.md), and the lemmas of `lemmas/` say what most of those lists
-# compute, by the meaning of the instructions in `specs/Machine.antt` (NOTES-proof-step-a8.md). It is a library
+# compute, by the meaning of the instructions in `specs/Machine.antt` (NOTES-proof-step-a8.md). `lemmas/Engine.antt`
+# has what wasmtime gives for each of those instructions on chosen operands, and the build checks that the meaning
+# computes the same; `tests/machine.sh` checks that the file is wasmtime's (NOTES-proof-step-a9.md). It is a library
 # because a proved binary gets a verdict, which also checks the proofs of every compiler crate below.
 # `mir_to_wasm_proved.dev` rechecks it in seconds while `src/` is edited. The logic is the compiler's whole one:
 # `backend`, `mir_optimizer` and `apply` are made in it, and a proof can't mix two.
