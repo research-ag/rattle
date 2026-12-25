@@ -42,7 +42,8 @@ owners that the pointer check knows.
 
 - **The record's format has the number 3, and a memory of steps 3 and 4 is refused.** A canister that runs a kept
   module of step 3 or 4 cannot be upgraded to a module of this step with its state: it stays on its module, or
-  takes the new one with `replace`, which drops the state. An entry has one more word, and an entry's name
+  is reinstalled with the new one, which drops the state. An upgrade with `replace` is no way: the guard of a
+  kept module refuses a memory that is not a kept module's. An entry has one more word, and an entry's name
   follows it at once, so an entry of eight words has no room for a ninth where it is, and nothing converts a
   record. The kept modules of this folder's tests are the only ones that I know of. A record that takes a
   memory of step 4 is another design, which I did not build: the entry stays eight words, the fingerprint goes
@@ -90,6 +91,13 @@ kept static, so the fingerprint of a static can be computed again from the dump,
 arguments. A pointer has no type of what it points to, in the MIR, and the generic argument of a `Box` or a `Vec`
 is that type: `HEAD`'s lines above have `shapes::Item`, which no field of the static names, because `Box<t4, ..>`
 does. `Item` names the `Option` of the `Box` again, as `t2`: a type that names itself has one line.
+
+**A type that names no end of types** is refused. `struct Nest<T> { value: T, next: Option<Box<Nest<Vec<T>>>> }`
+is one: a `Nest<u8>` names `Nest<Vec<u8>>`, which names `Nest<Vec<Vec<u8>>>`, and so on, each a type that the
+lines do not have yet. The compiler takes it, since it lays a `Nest<u8>` out without the type behind the `Box`.
+`describe` stops at `types::MOST_TYPES`, 1,024 lines, with an error that names the static; the largest type of
+`shapes` has ten. `holds_pointer` has the same bound on the structs, enums, arrays and `MaybeUninit`s that it
+looks at. The review of the pull request found this: [After the review](#after-the-review).
 
 **What changes a fingerprint, and what does not.** `shapes` has a version for each row that is refused:
 
@@ -196,11 +204,17 @@ of a kept value in two versions, by the rules of step 3:
 `shapes`, versions nine and ten, do this with `PAIR` and `WIDE`. Version ten on a memory of version one is taken
 too, and then the old value is lost: that is what `--drop` says.
 
+**The hook runs at every upgrade that keeps the memory**, also at one that finds no old value: when the first
+version was installed new, and when the old static was dropped before and is new again. So the new static says
+whether it has the value that counts, and a write to it says so too: `WIDE.moved` is set by the move and by
+`add`, in both versions. As the step was first pushed, only the move set it, and an upgrade to version nine
+copied a new, empty `PAIR` over what `add` had written: [After the review](#after-the-review).
+
 ## What changed
 
 | File | What |
 |---|---|
-| [`src/types.rt`](src/types.rt) | `names`, the names of the types that the units declare. `describe`, the lines of a type. `holds_pointer`, and `OWNERS` |
+| [`src/types.rt`](src/types.rt) | `names`, the names of the types that the units declare. `describe`, the lines of a type. `holds_pointer`, and `OWNERS`. `MOST_TYPES`, the bound of both |
 | [`src/statics.rt`](src/statics.rt) | `lay_out` describes each kept static and thread local, keeps the lines in its `Item`, and collects an error for each of the canister's that holds a pointer. The room of a kept static goes by the entry's new length |
 | [`src/kept.rt`](src/kept.rt) | The format's number is 3. `ENTRY` is 72 and a descriptor 56 bytes. `fingerprint`. The descriptor's seventh word |
 | [`src/dump.rt`](src/dump.rt) | The lines `kept: type of NAME, fingerprint ...` and `kept:   tN = ...` after each kept static |
@@ -208,20 +222,22 @@ too, and then the old value is lost: that is what `--drop` says.
 | [`runtime/kept.rt`](runtime/kept.rt) | An entry's ninth word and a descriptor's seventh. `find` compares them and traps with the new text. `add` writes the word |
 | `canisters/shapes/` | New, in ten versions |
 | `canisters/keeper/six`, `seven` | `MARK`, the static without a cell, is a struct of a number and an array of no cells, and `mark` replies the number. It was a struct with a raw pointer, which this step refuses |
-| `canisters/refuses_kept_*.rt` | Six new crates |
+| `canisters/refuses_kept_*.rt` | Seven new crates |
 | `canisters/cases.txt`, `canisters/check.sh`, the `BUILD.bazel` files | The cases and checks under [Tests](#tests) |
 | [`README.md`](README.md) | The section on kept modules, and the tests |
 
 Not changed: the encoder, `src/lower.rt`, `defs.bzl`, `canisters/ic0.rt`, `canisters/persist.rt`, the runner,
 `kept_peek.wat`, and the sources of every canister but `keeper`, versions six and seven.
 
-In the five files of `src/` the step adds 292 lines and takes 21 away, and in the kept runtime 13 and 5. The step
-adds no method to the encoder's `Code` and no call of one.
+In the five files of `src/` the step adds 292 lines and takes 21 away, and in the kept runtime 13 and 5; the
+bound after the review adds 34 lines to `src/types.rt` and takes one away. The step adds no method to the
+encoder's `Code` and no call of one.
 
 ## Tests
 
 `canisters/check.sh` builds 31 kept modules, ten more than in step 4: the ten versions of `shapes`. The section
-of the kept modules in `cases.txt` has 439 cases, 55 more.
+of the kept modules in `cases.txt` has 460 cases, 76 more: 55 as the step was first pushed, and 21 after the
+review.
 
 **`shapes`** has six kept statics, each of a type of its own: `PAIR`, a struct; `HEAD`, a list on the heap whose
 items each own the next one in a `Box`; `ROWS`, a `Vec` of structs; `MODE`, an enum; `SCALE`, a struct without a
@@ -240,6 +256,9 @@ they are, so that the fingerprint alone tells them apart: the table under [The f
 | Ten to one | Refused: the memory has `shapes::WIDE`, which version one neither has nor drops |
 | Ten to nine | Taken. `PAIR` is new, and `WIDE` keeps its numbers |
 | One to ten, on a new canister | Taken. The pair's numbers are lost, and the list, the rows and the mode are kept |
+| That canister, after an `add` in version ten, to nine | Taken. `WIDE` has what `add` wrote: the `PAIR` of version nine is new, and is not moved over it |
+| Nine installed new, an `add`, to nine; another `add`, to nine again | `WIDE` has what the calls wrote, both times |
+| Ten installed new, an `add`, to nine | The same |
 | A memory that version two made, to version one | Refused with `PAIR`. Version two takes it |
 
 **The record's ninth word**, on the canister `kd` of `rooms`: `kept_peek` flips one bit of the fingerprint in the
@@ -258,8 +277,8 @@ and 4, and the module is refused; so it is with 1, and with 3 back it is taken.
 | `ok dump (shapes, versions)` | Each of two to eight has another fingerprint than one for the static whose type it changes, and the same for the five others. Two, six and eight differ from each other in `PAIR`. Nine has `PAIR` with one's fingerprint. Nine and ten have the same `WIDE`, and ten drops `PAIR`. The library's statics have the same lines in two to ten as in one. The lines of `HEAD`, `GRID` and `SCALE` are as they are written in the script, with `SCALE`'s fingerprint, and one line each of the types that the versions change |
 | `ok dump (shapes_one, the plain path's types)` | `dump-canister-plain --kept` has the six types of `shapes` with the lines and the fingerprints of `dump-canister --kept`: a module of either path takes the memory of a module of the other |
 
-**Refusals.** `bazel test` has twelve more tests, six crates on both paths. Five end with `: an upgrade keeps the
-heap, and not a constant, a function or a static without the mark` after the place:
+**Refusals.** `bazel test` has fourteen more tests, seven crates on both paths. Five end with `: an upgrade keeps
+the heap, and not a constant, a function or a static without the mark` after the place:
 
 | Crate | The kept static | The place in the tool's line |
 |---|---|---|
@@ -269,11 +288,15 @@ heap, and not a constant, a function or a static without the mark` after the pla
 | `refuses_kept_thread_pointer` | A thread local: a struct of an `UnsafeCell<*const u8>` | ``in `core::cell::UnsafeCell` in `refuses_kept_thread_pointer::Last` in `persist::Kept` `` |
 | `refuses_kept_behind` | A struct of a `Vec<&'static str>`, in a `State` | ``in `core::slice::RefSlice` in `core::str::RefStr` behind `alloc::vec::Header` in `alloc::vec::Vec` in `refuses_kept_behind::Lines` in ... `` |
 | `refuses_kept_edge` | 2,097,026 bytes | `a static of 2097026 bytes ends beyond the room that a kept module has for its kept statics and their entries, 2097120 bytes` |
+| `refuses_kept_nested` | A `Nest<u8>` in a `State`, with `struct Nest<T> { value: T, next: Option<Box<Nest<Vec<T>>>> }` | ``the type of what is kept names more than 1024 types; one that holds itself with a larger generic argument behind a `Box` or a `Vec` names no end of them`` |
 
 Each of the first five says `unsafe impl Persist` of its type, which the compiler takes. The `Box` and the `Vec`
 that the check lets through are in `shapes` and `keeper`, whose modules are built.
 
 ## The new checks fail where they should
+
+The numbers of this section are of the step as it was first pushed, with 439 cases and 19 refusals. What the
+checks of the review's changes gave before those changes is under [After the review](#after-the-review).
 
 **On the tool as it was.** The tool's sources and the kept runtime of the step's base, with this step's
 canisters, cases and checks, on the default path:
@@ -503,6 +526,23 @@ variants' numbers, changes no case: no version of `shapes` differs from another 
 - **A `dyn` value**, and a coroutine, in a kept static: no crate here has one.
 - **A SIMD type**: `describe` has an arm that refuses it, and no test reaches the arm, since the tool refuses
   such a type before.
+- **The bound in `holds_pointer`**: no test reaches it. `statics.rt` calls `holds_pointer` after `describe` gave
+  no error, and each struct, enum, array and `MaybeUninit` that it looks at is one that `describe` gave a line.
+  `refuses_kept_nested` reaches the bound in `describe`.
+- **A kept type of more than 1,024 types that has an end** is refused like one without an end. No crate here has
+  one.
+- **A thread local of `access::thread_local!` in a kept module's canister.** Found while step 6 was built, and
+  not mended here: the library keeps a list of the thread locals that were used,
+  `os::thread_local::REGISTERED`, whose nodes are in the thread locals themselves. A kept module keeps the list,
+  as a thread local of the library, and does not keep a thread local of the canister without the mark, which
+  `access::thread_local!` cannot have on its whole type. After an upgrade the list leads into the module area,
+  where the node is zeros again or where another static is. A canister `visits`, with two such thread locals
+  that were used before the upgrade, on this step's tool, default path, PocketIC 15.0.0: after an upgrade to
+  the same module every call is rejected with `Canister exceeded the limit of 40000000000 instructions for
+  single message execution`; after an upgrade to a version with one more static every call traps with `heap out
+  of bounds`. No reply had a wrong value; the code could also write through such a pointer. No canister of this
+  folder's kept modules has such a thread local: `locals` declares its own with `#[thread_local]`. Step 6 takes
+  the list out of what a kept module keeps.
 - **An array of no elements of a pointer's type** holds no pointer, by the rule that step 3 has for a cell, and is
   let through. `keeper`, versions six and seven, have an array of no cells; no crate has one of no pointers.
 - **A newer system than PocketIC 15.0.0**, and what an upgrade costs: the runner has no word for the instructions
@@ -556,6 +596,47 @@ trial to the instruction, and it is 88,678 bytes as the tool writes it and 42,23
 Not measured: what an upgrade costs, as before. The start function compares one more word for each kept static
 that the memory has.
 
+## After the review
+
+The review of the step's pull request had three findings. Each was so, and each is mended here. The new checks
+were run first on what was pushed, 298acf572, with the default path's modules on PocketIC 15.0.0.
+
+**1. Version nine of `shapes` copied an empty pair over `WIDE`.** `WIDE.moved` was set by the move alone. On a
+canister where version nine was installed new, or where version ten had written `WIDE`, the next upgrade to
+version nine found `moved` unset and moved a `PAIR` that was new. Now `add` sets it, in both versions. Of the 25
+lines of the three new paths, with their installs, five failed on the modules as they were:
+
+| Path | `all` gave for `WIDE` | It has |
+|---|---|---|
+| Nine installed new, `add` of 5, to nine | 0 | 6 |
+| Then `add` of 2 | 3 | 9 |
+| Then to nine again | 3 | 9 |
+| Ten installed new, `add` of 5, to nine | 0 | 6 |
+| One, `add` of 5, to ten, `add` of 3, to nine | 0 | 4 |
+
+On the modules as they are now the 25 pass. The cases that the step had did not take these paths: their one
+upgrade from ten to nine came after version nine had moved the pair.
+
+**2. "With `replace`"** in these notes, where the way is a reinstall. An upgrade with `replace` to a kept
+module is refused by its guard, with `kept: an upgrade to this module has to keep the memory of a kept module`.
+
+**3. A type that names no end of types.** The compiler takes `Nest<T>` with a field of the type
+`Option<Box<Nest<Vec<T>>>>` as the type of a static, and the tool builds a module of the crate without `--kept`.
+With `--kept` the tool as it was pushed ended after 0.46 seconds with the status 133, a trap in the function
+`_overflow` of its binary, and no line of text, on both paths: the calls of `described` do not end for such a
+type, and the trap is the end of the stack. `holds_pointer`, whose list of work would have grown without an
+end, was not reached, since `describe` runs before it. Now both have the bound `MOST_TYPES`, and
+`refuses_kept_nested` is refused in 0.04 seconds on the plain path and 0.8 on the default one, which is the
+optimizer's time.
+
+The bound is far from the stack's end: the tool reaches it with a stack of 512 KB, where the system's limit
+here is 8,192 KB. With 256 KB it traps as before, and builds `shapes_one` with its bytes all the same, so the
+walk is what needs the stack.
+
+Not run again after these changes: the pass with one fault at a time. Its numbers are of the step as it was
+first pushed. A `describe` without its bound is the tool as it was pushed, which trapped. A `holds_pointer`
+without its bound is found by no test.
+
 ## Same bytes
 
 The step's base, `wasm-backend` at 7464c7f2f, builds 273 files that are modules or dumps, with the bytes that
@@ -573,31 +654,38 @@ longer entries and descriptors, and the kept runtime's new check.
 **The dumps.** The tool's dumps of every program and canister without `--kept`, on both paths, are the same at
 the base and at this step's tip: 226 dumps, 440,942 lines.
 
+**After the review**, against the step as it was first pushed: 289 of the 293 files have the bytes that they
+had, and the four modules of `shapes`, versions nine and ten, have other bytes, for the line in `add`. The bound
+in `src/types.rt` changes no byte of a module that the tool built before, and no line of the 226 dumps.
+
 ## Checks at the tip
 
-On the step's tree, built on `wasm-backend` at 7464c7f2f.
+On the step's tree with the changes after the review, built on `wasm-backend` at 7464c7f2f and on the commit
+with the spec's text of the step, 298acf572.
 
 | Check | Result |
 |---|---|
 | `bazel build //tools/wasm/...` | passes, and checks the typing, the contracts and the theorem of `mir_to_wasm_proved` |
-| `bazel test //tools/wasm/...` | 341 pass: 329 that were there and 12 new. In the last run 49 ran and 292 came from Bazel's cache |
+| `bazel test //tools/wasm/...` | 343 pass: 329 that were there and 14 new. In the last run 60 ran and 283 came from Bazel's cache |
 | `tests/check.sh` | 397 ok, 0 failed, as before the step |
-| `canisters/check.sh` | 3776 ok, 0 failed: 3425 at the base, and 351 more |
+| `canisters/check.sh` | 3860 ok, 0 failed: 3425 at the base, and 435 more |
 | The runner's unit tests | pass, within `canisters/check.sh`. The runner did not change |
 | `canisters/measure.sh` | `ok measure`, status 0 |
 | `canisters/vectors.sh`, `canisters/vectors-spec.sh` | not run |
 
-The 12 new tests are the six new crates that the tool refuses, on two paths each. The 351 more lines of
-`canisters/check.sh`: 55 more cases in each of four builds, `ok valid` for ten modules in each of four builds, 10
-of determinism, 40 of the kept parts, 10 of the kept statics by name, and 31 of the dumps.
+The 14 new tests are the seven new crates that the tool refuses, on two paths each. The 435 more lines of
+`canisters/check.sh`: 76 more cases in each of four builds, `ok valid` for ten modules in each of four builds, 10
+of determinism, 40 of the kept parts, 10 of the kept statics by name, and 31 of the dumps. As the step was first
+pushed the counts were 341 tests and 3776 lines: the review's changes add the two tests of
+`refuses_kept_nested` and 21 cases in each of four builds.
 
 The base was built and checked the same way just before: the build with the proofs passes, 329 tests, 397 and
 3425 lines, and `ok measure`.
 
 The step was written on d8a4e5b81, the tip of step 4's branch as it was merged, and moved onto 7464c7f2f at the
 end. The move changed no byte of the 293 files. The trials, the sizes, the counts of `fill_count`, the run of the
-tool as it was and the pass with the faults are from before the move; the run of the tool as it was gave the
-same counts after it.
+tool as it was and the pass with the faults are from before the move and from before the review; the run of the
+tool as it was gave the same counts after the move.
 
 Tools: `wasm-tools` 1.264.0, `wasmtime` 51.0.2, `wasm-opt` 133, PocketIC 15.0.0, Cargo 1.97.0.
 
@@ -637,24 +725,31 @@ nothing that they use changed.
    code made of something that is not on the heap; two fields of one type that change places; a value read in
    another sense; and what is behind the library's own pointers, item 5.
 8. **How a kept value gets another type**: in two versions, with `canister_post_upgrade` and `--drop`. Nothing
-   converts a value and no word overrides a fingerprint. `shapes`, versions nine and ten.
+   converts a value and no word overrides a fingerprint. `shapes`, versions nine and ten. The hook runs at every
+   upgrade that keeps the memory, also at one that finds no old value, so the new static says whether it has
+   the value that counts, and each write to it says so.
 9. **A change of the library or of the compiler that changes a type which a kept static names** refuses every
    memory from before it, and the two versions of item 8 cannot convert it. That is a case for route B, step 7.
 10. **Rule R18, this step's exception**: the kept modules, all of them. The 42 files of step 4's 21 kept modules
     have other bytes. No other file changed.
-11. **Refusals of `canister --kept`**, new: the pointer, with its place. Changed in what it takes: a kept static
+11. **Refusals of `canister --kept`**, new: the pointer, with its place; and a kept type that names more than
+    1,024 types, `the type of what is kept names more than 1024 types; one that holds itself with a larger
+    generic argument behind a `Box` or a `Vec` names no end of them`. Changed in what it takes: a kept static
     has 8 bytes less room than in step 4 for the same name.
 12. **`keeper`, versions six and seven**: `MARK`, the static without a cell, is a struct of a number and of an
     array of no cells, and no longer a struct with a raw pointer, which this step refuses. `mark` replies the
     number.
 13. **Rules R19 and R33**: the table of the system's functions and the encoder are not touched. The step adds no
     method to `Code` and no call of one.
-14. **The counts** at this step's tip are 341 tests, 397 lines of `tests/check.sh` and 3776 of
+14. **The counts** at this step's tip are 343 tests, 397 lines of `tests/check.sh` and 3860 of
     `canisters/check.sh`. New for the table of the canisters: `shapes` in ten versions, `shapes_one` to
     `shapes_ten`; and the crates `refuses_kept_borrowed`, `refuses_kept_raw`, `refuses_kept_function`,
-    `refuses_kept_thread_pointer`, `refuses_kept_behind` and `refuses_kept_edge`.
+    `refuses_kept_thread_pointer`, `refuses_kept_behind`, `refuses_kept_edge` and `refuses_kept_nested`.
 15. **Numbers that changed**: the tool's own data is 64 bytes and its name for each kept static, where it was 56.
     The two rooms that the drops of `rooms` leave are 900,088 and 1,196,880 bytes, where they were 900,080 and
     1,196,896. The sizes of the kept modules are under [Sizes and cost](#sizes-and-cost); the counts of
     `fill_count` are step 4's.
 16. **For step 6**: the ledger's state says which owners the list needs beyond `Box` and `Vec`.
+17. **What nothing checks, one more**: a kept module whose canister has a thread local of
+    `access::thread_local!` fails after an upgrade, once the thread local was used. It is under
+    [What this step does not check](#what-this-step-does-not-check), and step 6 mends it.
