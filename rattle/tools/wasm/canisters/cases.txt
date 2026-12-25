@@ -518,6 +518,7 @@ query L2 icrc1_balance_of (record { owner = principal "jmf34-nyd" }) reply (8 : 
 # icrc1_ledger::STATE`: an upgrade with `keep` to a module of the crate finds the state. icrc1_ledger_two is the
 # ledger with one more method, built that way too. icrc1_ledger_wordless is the ledger in a kept module whose
 # command lacks the word, and icrc1_ledger_unkept the ledger in a module without `--kept`: neither keeps the state.
+# icrc1_ledger_drops and counter_drops_ledger are at the end.
 install LU icrc1_ledger (record { token_name = "Test Token"; token_symbol = "TT"; decimals = 8 : nat8; transfer_fee = 10 : nat; minting_account = record { owner = principal "z6277-2iq" }; initial_balances = vec { record { record { owner = principal "uuc56-gyb" }; 1000 : nat } } })
 query LU icrc1_total_supply () reply (1000 : nat)
 update@uuc56-gyb LU icrc1_transfer (record { to = record { owner = principal "hqgi5-iic" }; amount = 100 : nat }) reply (variant { Ok = 1 : nat })
@@ -612,9 +613,9 @@ upgrade lu icrc1_ledger - keep refused kept: the memory has no record and is not
 upgrade lu icrc1_ledger - replace refused kept: an upgrade to this module has to keep the memory of a kept module
 status lu module icrc1_ledger_unkept
 query lu icrc1_total_supply () reply (1000 : nat)
-# What the ledger does not refuse. It has no `canister_pre_upgrade`, so a controller who says `replace` puts a
-# module that is no kept module in its place, and the state is gone with the memory. The system refuses that upgrade
-# with `keep` and without an option, and the ledger in a module without `--kept` refuses it by its own hook.
+# What the ledger does not refuse, in two parts. It has no `canister_pre_upgrade`, so a controller who says `replace`
+# puts a module that is no kept module in its place, and the state is gone with the memory. The system refuses that
+# upgrade with `keep` and without an option, and the ledger in a module without `--kept` refuses it by its own hook.
 install lx icrc1_ledger (record { token_name = "Test Token"; token_symbol = "TT"; decimals = 8 : nat8; transfer_fee = 10 : nat; minting_account = record { owner = principal "z6277-2iq" }; initial_balances = vec { record { record { owner = principal "uuc56-gyb" }; 1000 : nat } } })
 upgrade lx upgrade_mark - keep refused Invalid upgrade option
 upgrade lx upgrade_mark - refused Missing upgrade option
@@ -625,6 +626,21 @@ upgrade lx upgrade_mark - replace
 status lx module upgrade_mark
 query lx get - reply 2a00000000000000
 query lx icrc1_total_supply () reject 5 *
+# Nor does it refuse a kept module whose command drops the ledger's static, `--drop icrc1_ledger::STATE`: such a
+# module is handed the memory with `keep`, and its start function leaves the state out. The ledger's own crate built
+# that way, icrc1_ledger_drops, is refused by its hook. counter_drops_ledger is `counter` built that way, another
+# canister, which has no such hook: it takes the ledger's place, and the state is gone. The ledger's module is then
+# refused that memory by its hook.
+install ld icrc1_ledger (record { token_name = "Test Token"; token_symbol = "TT"; decimals = 8 : nat8; transfer_fee = 10 : nat; minting_account = record { owner = principal "z6277-2iq" }; initial_balances = vec { record { record { owner = principal "uuc56-gyb" }; 1000 : nat } } })
+upgrade ld icrc1_ledger_drops - keep refused post_upgrade: the memory has no ledger's state; install the ledger instead
+status ld module icrc1_ledger
+query ld icrc1_total_supply () reply (1000 : nat)
+upgrade ld counter_drops_ledger - keep
+status ld module counter_drops_ledger
+query ld get - reply 0000000000000000
+query ld icrc1_total_supply () reject 5 *
+upgrade ld icrc1_ledger - keep refused post_upgrade: the memory has no ledger's state; install the ledger instead
+status ld module counter_drops_ledger
 
 # sorts: the library's sorts, which reach the intrinsic Select (NOTES-select.md). Both sorts hand 20 items or
 # fewer to insertion sort, so the cases of 64 and 200 items run quicksort and the stable sort's merge.

@@ -322,19 +322,37 @@ LEDGER_KEEPS = ["icrc1_ledger::STATE"]
     ]
 ]
 
-# Two builds of the ledger that keep no state, for the cases of what its `canister_post_upgrade` refuses: a kept
-# module whose command lacks the word, and a module without `--kept`.
+# Three builds of the ledger that keep no state, for the cases of what its `canister_post_upgrade` refuses: a kept
+# module whose command lacks the word, one whose command drops the static, and a module without `--kept`.
 [
     canister_module(
         name = "icrc1_ledger_" + name + suffix + "_wasm",
         canister = ":icrc1_ledger",
+        drops = drops,
         kept = kept,
         optimized = optimized,
     )
-    for name, kept in [
-        ("wordless", True),
-        ("unkept", False),
+    for name, kept, drops in [
+        ("wordless", True, []),
+        ("drops", True, LEDGER_KEEPS),
+        ("unkept", False, []),
     ]
+    for suffix, optimized in [
+        ("", True),
+        ("_plain", False),
+    ]
+]
+
+# `counter` in a kept module whose command drops the ledger's static: another canister, without the ledger's hook,
+# for the case of an upgrade that is handed a ledger's memory with `keep` and leaves the state out.
+[
+    canister_module(
+        name = "counter_drops_ledger" + suffix + "_wasm",
+        canister = ":counter",
+        drops = LEDGER_KEEPS,
+        kept = True,
+        optimized = optimized,
+    )
     for suffix, optimized in [
         ("", True),
         ("_plain", False),

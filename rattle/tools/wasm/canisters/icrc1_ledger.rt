@@ -79,7 +79,8 @@
 //! is so for the memory of another kept canister, and for a ledger whose module was built without `--kept` or
 //! without the word, whose state no upgrade keeps. The controllers can still put another canister in the ledger's
 //! place: an upgrade that says `replace`, to a module that is no kept module, starts from a new memory, as a
-//! reinstall does.
+//! reinstall does, and a kept module whose command drops `icrc1_ledger::STATE` is handed the memory with `keep` and
+//! leaves the state out.
 //!
 //! The recent transfers are in a map in the order of their times, and dropped from the front once out of the window.
 
