@@ -61,10 +61,11 @@ owners that the pointer check knows.
 - **There is no word that takes a memory whose fingerprint differs.** A type changes through a new static and a
   conversion in `canister_post_upgrade`: versions nine and ten of `shapes` are the example, and the cases run it.
 - **The pointer check goes by a list of two owners**, `Box` and `Vec`, the pointer-holding types that `persist`
-  implements `Persist` for. Every other type of the library that owns memory is refused in a kept static of a
-  canister: a boxed slice, a boxed `dyn`, the maps of `std`, `Rc`. The plan named three refusals, a borrowed
-  string, a bare pointer and a function pointer; the tests have those, a pointer behind a `Vec`, and a thread
-  local.
+  implements `Persist` for. A type of the library that holds a pointer of its own and is neither of the two is
+  refused in a kept static of a canister: a boxed slice, a boxed `dyn`, the maps of `std`, `Rc`. One that owns
+  its memory through a `Box` or a `Vec` is let through, as `String` is, a `Vec<u8>` inside ([What this step does
+  not check](#what-this-step-does-not-check)). The plan named three refusals, a borrowed string, a bare pointer
+  and a function pointer; the tests have those, a pointer behind a `Vec`, and a thread local.
 - **The library's statics are not checked for pointers**, and have fingerprints like the canister's.
 
 ## The design
@@ -154,9 +155,14 @@ Rule R32 asks for a new number when the record changes, and this is one. A modul
 whose record has the number 2 or 1, and a module of steps 3 and 4 refuses a memory of this step, each with
 `kept: the memory's record has another format than this module's` and whatever its statics are.
 
-The largest static that a kept module can keep is 8 bytes smaller than in step 4 for the same name: the kept
-area has 2,097,120 bytes after the head, and a static's block is its entry, its name and its bytes.
-`refuses_kept_edge` has a static of 2,097,026 bytes with a name of 23 bytes, one byte more than fits.
+A kept static has less room than in step 4 for the same name: the kept area has 2,097,120 bytes after the
+head, and a static's block is its entry, its name and its bytes, which start at the static's alignment after the
+name. The entry is at a multiple of 8 and is 8 bytes longer. So after an entry at the same address a static
+aligned to 8 bytes or less starts 8 bytes later, and the largest that fits is 8 bytes smaller. One aligned to 16
+bytes, the largest alignment that the tool has, starts where it did or 16 bytes later, by the length of its
+name. A thread local is placed the same way, and each kept static before one moves it by its own entry's 8
+bytes more. `refuses_kept_edge` has a static of 2,097,026 bytes, aligned to 1, with a name of 23 bytes: one
+byte more than fits.
 
 ### The pointer check
 
@@ -521,8 +527,9 @@ variants' numbers, changes no case: no version of `shapes` differs from another 
   The author of a canister is the one who builds its modules.
 - **The owners beyond `Box` and `Vec`.** A boxed slice, a boxed `dyn`, `Rc` and the maps of the library's `std`
   are refused in a canister's kept static, by the rule and without a test of their own. `String` is a `Vec<u8>`
-  inside, so the check would let it through, and `persist` does not implement `Persist` for it; no canister of
-  this folder has `std` among its crates.
+  inside, so the check lets it through, and `persist` does not implement `Persist` for it: it gets into a kept
+  static only in a type of the canister's own that says `unsafe impl Persist`. No kept canister of this folder
+  has `std` among its crates; `sorts`, which is not kept, has it.
 - **A `dyn` value**, and a coroutine, in a kept static: no crate here has one.
 - **A SIMD type**: `describe` has an arm that refuses it, and no test reaches the arm, since the tool refuses
   such a type before.
@@ -734,8 +741,10 @@ nothing that they use changed.
     have other bytes. No other file changed.
 11. **Refusals of `canister --kept`**, new: the pointer, with its place; and a kept type that names more than
     1,024 types, `the type of what is kept names more than 1024 types; one that holds itself with a larger
-    generic argument behind a `Box` or a `Vec` names no end of them`. Changed in what it takes: a kept static
-    has 8 bytes less room than in step 4 for the same name.
+    generic argument behind a `Box` or a `Vec` names no end of them`. Changed in what it takes: for the same
+    name a kept static or thread local that is aligned to 8 bytes or less starts 8 bytes later than in step 4,
+    and the largest that fits is 8 bytes smaller; one aligned to 16 bytes starts where it did or 16 bytes later,
+    by the length of its name.
 12. **`keeper`, versions six and seven**: `MARK`, the static without a cell, is a struct of a number and of an
     array of no cells, and no longer a struct with a raw pointer, which this step refuses. `mark` replies the
     number.
