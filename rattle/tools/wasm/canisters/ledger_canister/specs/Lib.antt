@@ -44,8 +44,8 @@ abbrev pub Held : Option Token → (Token → Type 0) → Type 0
 Held state P = (token : Token) × (state ≡ Some token) × Whole token × P token
 
 -- Why a method is rejected, with this text: the state holds no token, as no install has made one, and the text says
--- that; or it holds one, and the reason is the shell's. So a state without a token gets that text and no other
--- answer: a reply is of a token that the state holds, and so is every other reject.
+-- that; or it holds one, and the reason is the shell's. So for a state without a token a reject has that text:
+-- every other reject is of a token that the state holds.
 abbrev pub Refused : Option Token → List ℕ → Type 0 → Type 0
 Refused state text reason = ((state ≡ None) × (text ≡ not_ready)) ⊎ Held state (λ token. reason)
 

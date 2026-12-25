@@ -10,8 +10,8 @@
 //! Nothing here keeps the state. The unproved file around it, `../icrc1_ledger.rt`, holds it in a static, reads the
 //! argument's bytes, hands both to one function here, and answers the call. So a contract here names the state
 //! that the function was handed and, for an install and a transfer, the state that it left (`specs/Lib.antt`):
-//! a reply is the shell's for the token that the state holds; a method is rejected for its argument or, with one
-//! text, exactly where the state holds no token; only a transfer traps, and only with the text of a caller that is
+//! a reply is the shell's for the token that the state holds; a reject is for the argument where the state holds a
+//! token, and has one text where it holds none; only a transfer traps, and only with the text of a caller that is
 //! too long; an install that succeeds leaves the token of its argument; and an install that fails, a transfer that
 //! is rejected and one that traps leave the state as it was. A query takes the state by `&`, so that it leaves it
 //! as it was is the type's to say.
