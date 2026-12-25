@@ -4,17 +4,21 @@
 -- Most of the tool's goals are those of safety, and the compiler's usual tactic answers each of them. The goals of
 -- the clauses on what the lowering appends are about lists that are joined, and the tactic knows two laws of that.
 
-from RattleGenerated.Prelude use ThisTarget, inl, inr
+from RattleGenerated.Prelude use ThisTarget, inl, inr, ◌∷◌
 mod proofs ⦃this_target : ThisTarget⦄ where
 pub mod Steps
 
 from Rattle.goal_lemmas.specs.Bridge use usual
 from Rattle.mir_to_wasm_proved.crate.needs use
     lower-impl-Lowering-c-t-a-binary_of-returns-then-matches-2-clause-shifts-goal,
+    lower-impl-Lowering-c-t-a-reverse_rounds-loop-round-preserved-goal,
     lower-impl-Lowering-c-t-a-saturating-returns-2-goal, lower-impl-Lowering-c-t-a-shift_amount-returns-goal,
-    lower-impl-Lowering-c-t-a-statement-returns-goal
+    lower-impl-Lowering-c-t-a-statement-returns-goal, lower-lower-loop-index-preserved-goal
 from Rattle.mir_to_wasm_proved.specs.Lemmas.Laid use laid-flat
+from Rattle.mir_to_wasm_proved.specs.Lemmas.Tables use building-error, building-unvalued, building-valued
+from Rattle.mir_to_wasm_proved.specs.Lowered use val
 from std.List use append-nil, append_assoc
+from std.Path use ap, sym, ◌∙◌, ◌≡◌
 
 pub ruleset default_tactic = (usual, append-nil, append_assoc, laid-flat)
 
@@ -78,4 +82,47 @@ lower-impl-Lowering-c-t-a-statement-returns known returned =
         rw way.in-WithWitness.is tt
     | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr way)))))))))))))) ↦
         rw way.in-Label.is tt
+    ]
+
+-- A round of `ReverseBits`: the code has one round more, as the tactic finds, and the lowering that the second
+-- call of `source` leaves has a table of the locals as every `Lowering` has it.
+pub lower-impl-Lowering-c-t-a-reverse_rounds-loop-round-preserved {𝓁}
+    : lower-impl-Lowering-c-t-a-reverse_rounds-loop-round-preserved-goal {𝓁}
+lower-impl-Lowering-c-t-a-reverse_rounds-loop-round-preserved known =
+    (grind default_tactic, known.ranges-returned-self-2.self-invariant.tabled)
+
+-- One turn of the loop of `lower` that builds the table of the locals. The iterator yields the next class. The
+-- error of a type, a class in memory and a class without a value get no WebAssembly local, and a class that has
+-- a WebAssembly type gets the next free one.
+pub lower-lower-loop-index-preserved {𝓁} : lower-lower-loop-index-preserved-goal {𝓁}
+lower-lower-loop-index-preserved known =
+    let yields = (rw known.in-Some-next-2.is at known.next-3.ensures.value).0.lower in
+    elim known.match-class.branch [
+      inl way ↦
+        elim way.match-class-in-Ok.branch [
+          inl memory ↦
+            building-unvalued _ _ _ _ _ _ _ way.in-Ok.field-0 known.loop-index.invariant
+              (yields ∙ ap (λ entry. entry ∷ known.borrow-next-3.new.source) way.in-Ok.is)
+              (grind default_tactic)
+              (elim memory.if-is_parameter.branch [
+                inl parameter ↦ grind default_tactic
+              | inr variable ↦ grind default_tactic
+              ])
+              (ap val memory.in-Memory-class.is)
+        | inr other ↦
+            elim other.match-val.branch [
+              inl valued ↦
+                building-valued _ _ _ _ _ _ _ known.in-Some-next-2.field-0.1.now known.loop-index.invariant
+                  yields (grind default_tactic) (grind default_tactic)
+            | inr unvalued ↦
+                building-unvalued _ _ _ _ _ _ _ way.in-Ok.field-0 known.loop-index.invariant
+                  (yields ∙ ap (λ entry. entry ∷ known.borrow-next-3.new.source) way.in-Ok.is)
+                  (grind default_tactic) (grind default_tactic)
+                  (sym other.val.ensures.value ∙ unvalued.in-None-val.is)
+            ]
+        ]
+    | inr way ↦
+        building-error _ _ _ _ _ _ _ way.in-Err.field-0 known.loop-index.invariant
+          (yields ∙ ap (λ entry. entry ∷ known.borrow-next-3.new.source) way.in-Err.is)
+          (grind default_tactic) (grind default_tactic)
     ]

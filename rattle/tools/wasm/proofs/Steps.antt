@@ -31,7 +31,7 @@ from Rattle.mir_to_wasm_proved.crate.contracts use
     lower-impl-Lowering-c-t-a-unary-ensures-as-written as unary-ensures,
     lower-impl-Lowering-c-t-a-unary_of-ensures-as-written as unary_of-ensures
 from Rattle.mir_to_wasm_proved.specs.Computes use
-    Computed, Distinct, Holds, Pushes, Supplied, Updated, operand_value, sized, stand, stands
+    Computed, Holds, Pushes, Supplied, Updated, operand_value, sized, stand, stands
 from Rattle.mir_to_wasm_proved.specs.Lemmas.Assigns use
     assigns-bool-binary, assigns-bool-operand, assigns-bool-unary, assigns-copy, assigns-int-binary,
     assigns-int-operand, assigns-int-unary, assigns-shift, example-assignment
@@ -42,11 +42,12 @@ from Rattle.mir_to_wasm_proved.specs.Lemmas.Steps use
     copy-supplied, example-rotation, example-wrapping-sum, shift-constants-computed, shift-copies-computed,
     shifts-computed, unary-bool-computed, unary-constant-computed, unary-copy-computed, unary-int-computed
 from Rattle.mir_to_wasm_proved.specs.Lemmas.Table use covered, covered_unary
-from Rattle.mir_to_wasm_proved.specs.Lowered use is_memory, operand_code, takes_amount
+from Rattle.mir_to_wasm_proved.specs.Lowered use is_memory, operand_code, takes_amount, val
 from Rattle.mir_to_wasm_proved.specs.Machine use Locals, State, Val, run, truth, w32
 from Rattle.mir_to_wasm_proved.types use lower-Lowering as Lowering, types-Class as Class
 from Rattle.std.contracts use string-String-Value as String
 from Rattle.wasm_encoder.specs.Instructions use Instruction
+from Rattle.wasm_encoder.types use ValType
 from RattleLanguage.Operators use binary_mode, binary_value, constant_value, unary_value
 use RattleLanguage.Syntax
 from RattleLanguage.Value use Value, bool, fits, from_bits, int, width
@@ -469,122 +470,123 @@ binary_of-shift-example trivial call self ty_a ty_b result out ensures returned 
 
 -- ---- Assignments
 
--- The theorems below are about `Lowering::statement` on an assignment `target = rvalue`. Its clause takes that the
--- MIR local `target` has a class `expected` that is not one that lives in memory. `values` are the values of the
--- MIR locals before the statement, as the language's account of a function has them, and `Holds` says that the
--- WebAssembly locals hold them. Each theorem also takes two facts about the table of the locals that no clause
--- gives yet: `target` has the WebAssembly local `index`, and no two MIR locals have the same WebAssembly local.
--- It concludes `Updated`: the call appended a list which, from locals that hold `values`, ends with the stack as
--- it was and with locals that hold `values` with the new value of `target`. Nothing is asked of the code of an
--- operand: a theorem asks for the operand's value in the language, `operand_value`.
+-- The theorems below are about `Lowering::statement` on an assignment `target = rvalue`. Its first clause takes
+-- that the MIR local `target` has a class `expected` that is not one that lives in memory. `values` are the
+-- values of the MIR locals before the statement, as the language's account of a function has them, and `Holds`
+-- says that the WebAssembly locals hold them. Its clause `table` says what holds of the table of the locals of
+-- the lowering that the call started from, which `lower` built. Each theorem takes that the class of `target`
+-- has a WebAssembly type, `type`. Then the clause `table` gives that `target` has a WebAssembly local, and that
+-- no two MIR locals have the same one: no theorem takes a fact about the table.
+-- A theorem concludes `Updated`: the call appended a list which, from locals that hold `values`, ends with the
+-- stack as it was and with locals that hold `values` with the new value of `target`. Nothing is asked of the code
+-- of an operand: a theorem asks for the operand's value in the language, `operand_value`.
 
 -- `target = local`, for a MIR local whose value has a WebAssembly value that stands for it. Nothing is asked of
 -- the class that the operand was found to have.
 pub statement-assigns-copy {𝓁} : (trivial : Trivial {𝓁}) (call : ThisCall) (self : MutValue Lowering)
-    (target index local : ℕ) (result : Result ⊤ String) (expected : Class) (values : LocalValues) (value : Value)
-    (stood : Val)
+    (target local : ℕ) (result : Result ⊤ String) (expected : Class) (type : ValType) (values : LocalValues)
+    (value : Value) (stood : Val)
     → statement-ensures trivial call self (Statement.Assign target (Rvalue.Operand (Operand.Copy local))) result
     → result ≡ Ok tt
     → get_elem? self.old.types target ≡ Some (Ok expected)
     → is_memory expected ≡ false
-    → get_elem? self.old.locals target ≡ Some (Some index)
-    → Distinct self.old.locals
+    → val expected ≡ Some type
     → values local ≡ Some value
     → stand value ≡ Some stood
     → Updated values target value self.old self.new
-statement-assigns-copy trivial call self target index local result expected values value stood ensures returned
-    has_class not_memory has distinct has_value stands_for =
-    assigns-copy self.old self.new values target index distinct has local value stood
-      (ensures returned expected has_class not_memory) has_value stands_for
+statement-assigns-copy trivial call self target local result expected type values value stood ensures returned
+    has_class not_memory valued has_value stands_for =
+    let has = ensures.table.1 target expected type has_class valued in
+    assigns-copy self.old self.new values target has.0 ensures.table.0 has.1 local value stood
+      (ensures.value returned expected has_class not_memory) has_value stands_for
 
 -- `target = a`, for an operand whose value is the number `m` of an integer type of at most 64 bits, where the
 -- operand was found to have the class of that type. The operand is a MIR local or a constant.
 pub statement-assigns-int-operand {𝓁} : (trivial : Trivial {𝓁}) (call : ThisCall) (self : MutValue Lowering)
-    (target index : ℕ) (a : Operand) (result : Result ⊤ String) (expected : Class) (values : LocalValues)
-    (it : IntTy) (m : ℤ)
+    (target : ℕ) (a : Operand) (result : Result ⊤ String) (expected : Class) (type : ValType)
+    (values : LocalValues) (it : IntTy) (m : ℤ)
     (ensures : statement-ensures trivial call self (Statement.Assign target (Rvalue.Operand a)) result)
     (returned : result ≡ Ok tt) (has_class : get_elem? self.old.types target ≡ Some (Ok expected))
     (not_memory : is_memory expected ≡ false)
-    → get_elem? self.old.locals target ≡ Some (Some index)
-    → Distinct self.old.locals
-    → (ensures returned expected has_class not_memory).0 ≡ Class.Int it
+    → val expected ≡ Some type
+    → (ensures.value returned expected has_class not_memory).0 ≡ Class.Int it
     → sized it ≡ true
     → operand_value values a ≡ Some (int (int_ty_of it) m)
     → Updated values target (int (int_ty_of it) m) self.old self.new
-statement-assigns-int-operand trivial call self target index a result expected values it m ensures returned
-    has_class not_memory has distinct is_int small reads =
-    assigns-int-operand self.old self.new values target index distinct has a it m
-      (ensures returned expected has_class not_memory) is_int small reads
+statement-assigns-int-operand trivial call self target a result expected type values it m ensures returned
+    has_class not_memory valued is_int small reads =
+    let has = ensures.table.1 target expected type has_class valued in
+    assigns-int-operand self.old self.new values target has.0 ensures.table.0 has.1 a it m
+      (ensures.value returned expected has_class not_memory) is_int small reads
 
 -- The same for an operand whose value is a boolean.
 pub statement-assigns-bool-operand {𝓁} : (trivial : Trivial {𝓁}) (call : ThisCall) (self : MutValue Lowering)
-    (target index : ℕ) (a : Operand) (result : Result ⊤ String) (expected : Class) (values : LocalValues)
-    (p : Bool)
+    (target : ℕ) (a : Operand) (result : Result ⊤ String) (expected : Class) (type : ValType)
+    (values : LocalValues) (p : Bool)
     (ensures : statement-ensures trivial call self (Statement.Assign target (Rvalue.Operand a)) result)
     (returned : result ≡ Ok tt) (has_class : get_elem? self.old.types target ≡ Some (Ok expected))
     (not_memory : is_memory expected ≡ false)
-    → get_elem? self.old.locals target ≡ Some (Some index)
-    → Distinct self.old.locals
-    → (ensures returned expected has_class not_memory).0 ≡ Class.Bool
+    → val expected ≡ Some type
+    → (ensures.value returned expected has_class not_memory).0 ≡ Class.Bool
     → operand_value values a ≡ Some (bool p)
     → Updated values target (bool p) self.old self.new
-statement-assigns-bool-operand trivial call self target index a result expected values p ensures returned
-    has_class not_memory has distinct is_bool reads =
-    assigns-bool-operand self.old self.new values target index distinct has a p
-      (ensures returned expected has_class not_memory) is_bool reads
+statement-assigns-bool-operand trivial call self target a result expected type values p ensures returned
+    has_class not_memory valued is_bool reads =
+    let has = ensures.table.1 target expected type has_class valued in
+    assigns-bool-operand self.old self.new values target has.0 ensures.table.0 has.1 a p
+      (ensures.value returned expected has_class not_memory) is_bool reads
 
 -- `target = op a`, on an operand whose value is the number `m` of an integer type of at most 64 bits, for the
 -- rows that `covered_unary` lists, where the language gives the operator the result `value`.
 pub statement-assigns-int-unary {𝓁} : (trivial : Trivial {𝓁}) (call : ThisCall) (self : MutValue Lowering)
-    (target index : ℕ) (op : UnaryOp) (ty : Ty) (a : Operand) (result : Result ⊤ String) (expected : Class)
-    (values : LocalValues) (it : IntTy) (m : ℤ) (value : Value)
+    (target : ℕ) (op : UnaryOp) (ty : Ty) (a : Operand) (result : Result ⊤ String) (expected : Class)
+    (type : ValType) (values : LocalValues) (it : IntTy) (m : ℤ) (value : Value)
     (ensures : statement-ensures trivial call self (Statement.Assign target (Rvalue.Unary op ty a)) result)
     (returned : result ≡ Ok tt) (has_class : get_elem? self.old.types target ≡ Some (Ok expected))
     (not_memory : is_memory expected ≡ false)
-    → get_elem? self.old.locals target ≡ Some (Some index)
-    → Distinct self.old.locals
-    → (ensures returned expected has_class not_memory).0 ≡ Class.Int it
+    → val expected ≡ Some type
+    → (ensures.value returned expected has_class not_memory).0 ≡ Class.Int it
     → sized it ≡ true
     → covered_unary op it ≡ true
     → operand_value values a ≡ Some (int (int_ty_of it) m)
     → unary_value (unary_op_of op) (int (int_ty_of it) m) ≡ Some value
     → Updated values target value self.old self.new
-statement-assigns-int-unary trivial call self target index op ty a result expected values it m value ensures
-    returned has_class not_memory has distinct is_int small is_covered reads gives =
-    assigns-int-unary self.old self.new values target index distinct has op ty a it m value
-      (ensures returned expected has_class not_memory) is_int small is_covered reads gives
+statement-assigns-int-unary trivial call self target op ty a result expected type values it m value ensures
+    returned has_class not_memory valued is_int small is_covered reads gives =
+    let has = ensures.table.1 target expected type has_class valued in
+    assigns-int-unary self.old self.new values target has.0 ensures.table.0 has.1 op ty a it m value
+      (ensures.value returned expected has_class not_memory) is_int small is_covered reads gives
 
 -- The same on an operand whose value is a boolean.
 pub statement-assigns-bool-unary {𝓁} : (trivial : Trivial {𝓁}) (call : ThisCall) (self : MutValue Lowering)
-    (target index : ℕ) (op : UnaryOp) (ty : Ty) (a : Operand) (result : Result ⊤ String) (expected : Class)
-    (values : LocalValues) (p : Bool) (value : Value)
+    (target : ℕ) (op : UnaryOp) (ty : Ty) (a : Operand) (result : Result ⊤ String) (expected : Class)
+    (type : ValType) (values : LocalValues) (p : Bool) (value : Value)
     (ensures : statement-ensures trivial call self (Statement.Assign target (Rvalue.Unary op ty a)) result)
     (returned : result ≡ Ok tt) (has_class : get_elem? self.old.types target ≡ Some (Ok expected))
     (not_memory : is_memory expected ≡ false)
-    → get_elem? self.old.locals target ≡ Some (Some index)
-    → Distinct self.old.locals
-    → (ensures returned expected has_class not_memory).0 ≡ Class.Bool
+    → val expected ≡ Some type
+    → (ensures.value returned expected has_class not_memory).0 ≡ Class.Bool
     → operand_value values a ≡ Some (bool p)
     → unary_value (unary_op_of op) (bool p) ≡ Some value
     → Updated values target value self.old self.new
-statement-assigns-bool-unary trivial call self target index op ty a result expected values p value ensures
-    returned has_class not_memory has distinct is_bool reads gives =
-    assigns-bool-unary self.old self.new values target index distinct has op ty a p value
-      (ensures returned expected has_class not_memory) is_bool reads gives
+statement-assigns-bool-unary trivial call self target op ty a result expected type values p value ensures
+    returned has_class not_memory valued is_bool reads gives =
+    let has = ensures.table.1 target expected type has_class valued in
+    assigns-bool-unary self.old self.new values target has.0 ensures.table.0 has.1 op ty a p value
+      (ensures.value returned expected has_class not_memory) is_bool reads gives
 
 -- `target = a op b`, for an operator that is no shift and no rotation, on operands whose values are two numbers
 -- `m` and `n` of an integer type of at most 64 bits, for the rows that `covered` lists, where the language gives
 -- the operator the result `value`. The clause has the class that the operands' type was found to have, and does
 -- not say which: the theorem takes that it is the class of the integer type.
 pub statement-assigns-int-binary {𝓁} : (trivial : Trivial {𝓁}) (call : ThisCall) (self : MutValue Lowering)
-    (target index : ℕ) (op : BinaryOp) (ty : Ty) (a b : Operand) (result : Result ⊤ String) (expected : Class)
-    (values : LocalValues) (it : IntTy) (m n : ℤ) (value : Value)
+    (target : ℕ) (op : BinaryOp) (ty : Ty) (a b : Operand) (result : Result ⊤ String) (expected : Class)
+    (type : ValType) (values : LocalValues) (it : IntTy) (m n : ℤ) (value : Value)
     (ensures : statement-ensures trivial call self (Statement.Assign target (Rvalue.Binary op ty a b)) result)
     (returned : result ≡ Ok tt) (has_class : get_elem? self.old.types target ≡ Some (Ok expected))
     (not_memory : is_memory expected ≡ false)
-    → get_elem? self.old.locals target ≡ Some (Some index)
-    → Distinct self.old.locals
-    → (ensures returned expected has_class not_memory).3.0 ≡ Class.Int it
+    → val expected ≡ Some type
+    → (ensures.value returned expected has_class not_memory).3.0 ≡ Class.Int it
     → takes_amount op ≡ false
     → sized it ≡ true
     → covered op it ≡ true
@@ -594,45 +596,44 @@ pub statement-assigns-int-binary {𝓁} : (trivial : Trivial {𝓁}) (call : Thi
     → fits (int_ty_of it) n ≡ true
     → binary_value (binary_op_of op) (int (int_ty_of it) m) (int (int_ty_of it) n) ≡ Some value
     → Updated values target value self.old self.new
-statement-assigns-int-binary trivial call self target index op ty a b result expected values it m n value ensures
-    returned has_class not_memory has distinct is_int no_amount small is_covered reads_a fits_m reads_b fits_n
-    gives =
-    assigns-int-binary self.old self.new values target index distinct has op ty a b it m n value
-      (ensures returned expected has_class not_memory) is_int no_amount small is_covered reads_a fits_m reads_b
+statement-assigns-int-binary trivial call self target op ty a b result expected type values it m n value ensures
+    returned has_class not_memory valued is_int no_amount small is_covered reads_a fits_m reads_b fits_n gives =
+    let has = ensures.table.1 target expected type has_class valued in
+    assigns-int-binary self.old self.new values target has.0 ensures.table.0 has.1 op ty a b it m n value
+      (ensures.value returned expected has_class not_memory) is_int no_amount small is_covered reads_a fits_m reads_b
       fits_n gives
 
 -- The same on operands whose values are two booleans.
 pub statement-assigns-bool-binary {𝓁} : (trivial : Trivial {𝓁}) (call : ThisCall) (self : MutValue Lowering)
-    (target index : ℕ) (op : BinaryOp) (ty : Ty) (a b : Operand) (result : Result ⊤ String) (expected : Class)
-    (values : LocalValues) (p q : Bool) (value : Value)
+    (target : ℕ) (op : BinaryOp) (ty : Ty) (a b : Operand) (result : Result ⊤ String) (expected : Class)
+    (type : ValType) (values : LocalValues) (p q : Bool) (value : Value)
     (ensures : statement-ensures trivial call self (Statement.Assign target (Rvalue.Binary op ty a b)) result)
     (returned : result ≡ Ok tt) (has_class : get_elem? self.old.types target ≡ Some (Ok expected))
     (not_memory : is_memory expected ≡ false)
-    → get_elem? self.old.locals target ≡ Some (Some index)
-    → Distinct self.old.locals
-    → (ensures returned expected has_class not_memory).3.0 ≡ Class.Bool
+    → val expected ≡ Some type
+    → (ensures.value returned expected has_class not_memory).3.0 ≡ Class.Bool
     → takes_amount op ≡ false
     → operand_value values a ≡ Some (bool p)
     → operand_value values b ≡ Some (bool q)
     → binary_value (binary_op_of op) (bool p) (bool q) ≡ Some value
     → Updated values target value self.old self.new
-statement-assigns-bool-binary trivial call self target index op ty a b result expected values p q value ensures
-    returned has_class not_memory has distinct is_bool no_amount reads_a reads_b gives =
-    assigns-bool-binary self.old self.new values target index distinct has op ty a b p q value
-      (ensures returned expected has_class not_memory) is_bool no_amount reads_a reads_b gives
+statement-assigns-bool-binary trivial call self target op ty a b result expected type values p q value ensures
+    returned has_class not_memory valued is_bool no_amount reads_a reads_b gives =
+    let has = ensures.table.1 target expected type has_class valued in
+    assigns-bool-binary self.old self.new values target has.0 ensures.table.0 has.1 op ty a b p q value
+      (ensures.value returned expected has_class not_memory) is_bool no_amount reads_a reads_b gives
 
 -- `target = a op b`, for a shift or a rotation of the number `m` of an integer type of at most 64 bits by the
 -- amount `n` of an integer type `found` of at most 64 bits. The clause has the class of the amount too.
 pub statement-assigns-shift {𝓁} : (trivial : Trivial {𝓁}) (call : ThisCall) (self : MutValue Lowering)
-    (target index : ℕ) (op : BinaryOp) (ty : Ty) (a b : Operand) (result : Result ⊤ String) (expected : Class)
-    (values : LocalValues) (it found : IntTy) (m n : ℤ) (value : Value)
+    (target : ℕ) (op : BinaryOp) (ty : Ty) (a b : Operand) (result : Result ⊤ String) (expected : Class)
+    (type : ValType) (values : LocalValues) (it found : IntTy) (m n : ℤ) (value : Value)
     (ensures : statement-ensures trivial call self (Statement.Assign target (Rvalue.Binary op ty a b)) result)
     (returned : result ≡ Ok tt) (has_class : get_elem? self.old.types target ≡ Some (Ok expected))
     (not_memory : is_memory expected ≡ false) (is_amount : takes_amount op ≡ true)
-    → get_elem? self.old.locals target ≡ Some (Some index)
-    → Distinct self.old.locals
-    → (ensures returned expected has_class not_memory).3.0 ≡ Class.Int it
-    → ((ensures returned expected has_class not_memory).3.3 is_amount).0 ≡ Class.Int found
+    → val expected ≡ Some type
+    → (ensures.value returned expected has_class not_memory).3.0 ≡ Class.Int it
+    → ((ensures.value returned expected has_class not_memory).3.3 is_amount).0 ≡ Class.Int found
     → sized it ≡ true
     → sized found ≡ true
     → operand_value values a ≡ Some (int (int_ty_of it) m)
@@ -640,11 +641,11 @@ pub statement-assigns-shift {𝓁} : (trivial : Trivial {𝓁}) (call : ThisCall
     → operand_value values b ≡ Some (int (int_ty_of found) n)
     → binary_value (binary_op_of op) (int (int_ty_of it) m) (int (int_ty_of found) n) ≡ Some value
     → Updated values target value self.old self.new
-statement-assigns-shift trivial call self target index op ty a b result expected values it found m n value ensures
-    returned has_class not_memory is_amount has distinct is_int is_found small small_found reads_a fits_m reads_b
-    gives =
-    assigns-shift self.old self.new values target index distinct has op ty a b it found m n value
-      (ensures returned expected has_class not_memory) is_amount is_int is_found small small_found reads_a fits_m
+statement-assigns-shift trivial call self target op ty a b result expected type values it found m n value ensures
+    returned has_class not_memory is_amount valued is_int is_found small small_found reads_a fits_m reads_b gives =
+    let has = ensures.table.1 target expected type has_class valued in
+    assigns-shift self.old self.new values target has.0 ensures.table.0 has.1 op ty a b it found m n value
+      (ensures.value returned expected has_class not_memory) is_amount is_int is_found small small_found reads_a fits_m
       reads_b gives
 
 -- `target = first op second` on two MIR locals, in both accounts. `run_statement` is what the statement means in
@@ -655,17 +656,16 @@ statement-assigns-shift trivial call self target index op ty a b result expected
 -- `value` as the value of `target`, and the call appended a list which, from WebAssembly locals that hold the
 -- values before, ends with locals that hold the values that the language says. `has_type` is taken, not shown.
 pub statement-assigns-locals-both {𝓁} : (trivial : Trivial {𝓁}) (call : ThisCall) (self : MutValue Lowering)
-    (target index first second : ℕ) (op : BinaryOp) (ty : Ty) (result : Result ⊤ String) (expected : Class)
-    (values : LocalValues) (it : IntTy) (m n : ℤ) (value : Value) (context : Context) (types : List Syntax.Ty)
-    (target_ty : Syntax.Ty)
+    (target first second : ℕ) (op : BinaryOp) (ty : Ty) (result : Result ⊤ String) (expected : Class)
+    (type : ValType) (values : LocalValues) (it : IntTy) (m n : ℤ) (value : Value) (context : Context)
+    (types : List Syntax.Ty) (target_ty : Syntax.Ty)
     (ensures :
       statement-ensures trivial call self
         (Statement.Assign target (Rvalue.Binary op ty (Operand.Copy first) (Operand.Copy second))) result)
     (returned : result ≡ Ok tt) (has_class : get_elem? self.old.types target ≡ Some (Ok expected))
     (not_memory : is_memory expected ≡ false)
-    → get_elem? self.old.locals target ≡ Some (Some index)
-    → Distinct self.old.locals
-    → (ensures returned expected has_class not_memory).3.0 ≡ Class.Int it
+    → val expected ≡ Some type
+    → (ensures.value returned expected has_class not_memory).3.0 ≡ Class.Int it
     → takes_amount op ≡ false
     → sized it ≡ true
     → covered op it ≡ true
@@ -684,40 +684,45 @@ pub statement-assigns-locals-both {𝓁} : (trivial : Trivial {𝓁}) (call : Th
           values
         ≡ pure (normally (update values target value)))
       × Updated values target value self.old self.new
-statement-assigns-locals-both trivial call self target index first second op ty result expected values it m n
-    value context types target_ty ensures returned has_class not_memory has distinct is_int no_amount small
-    is_covered reads_a fits_m reads_b fits_n gives_value typed plain has_ty result_typed =
+statement-assigns-locals-both trivial call self target first second op ty result expected type values it m n
+    value context types target_ty ensures returned has_class not_memory valued is_int no_amount small is_covered
+    reads_a fits_m reads_b fits_n gives_value typed plain has_ty result_typed =
+    let has = ensures.table.1 target expected type has_class valued in
     (locals-binary-ends context types values target first second op ty (int (int_ty_of it) m)
         (int (int_ty_of it) n) value target_ty reads_a typed reads_b gives_value plain has_ty result_typed,
-      assigns-int-binary self.old self.new values target index distinct has op ty (Operand.Copy first)
-        (Operand.Copy second) it m n value (ensures returned expected has_class not_memory) is_int no_amount small
-        is_covered reads_a fits_m reads_b fits_n gives_value)
+      assigns-int-binary self.old self.new values target has.0 ensures.table.0 has.1 op ty (Operand.Copy first)
+        (Operand.Copy second) it m n value (ensures.value returned expected has_class not_memory) is_int no_amount
+        small is_covered reads_a fits_m reads_b fits_n gives_value)
 
 -- Every call of `Lowering::statement` for the assignment of the wrapping sum of the MIR locals 0 and 1 to the MIR
--- local 2: where it returns, the class of the operands' type was found to be the one of `U8`, and the locals 0 and
--- 1 have the values 200 and 100, the new code is the old code and a list. From any state whose locals hold the
--- values, the list ends with the stack as it was, with the `i32` 44 in the WebAssembly local of the MIR local 2,
--- and with locals that hold the values with 44 as the value of the MIR local 2.
+-- local 2: where it returns, the class of the MIR local 2 has a WebAssembly type, the class of the operands' type
+-- was found to be the one of `U8`, and the locals 0 and 1 have the values 200 and 100, the MIR local 2 has a
+-- WebAssembly local, `index`, and the new code is the old code and a list. From any state whose locals hold the
+-- values, the list ends with the stack as it was, with the `i32` 44 in the local `index`, and with locals that
+-- hold the values with 44 as the value of the MIR local 2.
 pub statement-example {𝓁} : (trivial : Trivial {𝓁}) (call : ThisCall) (self : MutValue Lowering) (ty : Ty)
-    (index : ℕ) (result : Result ⊤ String) (expected : Class) (values : LocalValues)
+    (result : Result ⊤ String) (expected : Class) (type : ValType) (values : LocalValues)
     (ensures :
       statement-ensures trivial call self
         (Statement.Assign 2 (Rvalue.Binary (BinaryOp.Add Mode.Wrapping) ty (Operand.Copy 0) (Operand.Copy 1)))
         result)
     (returned : result ≡ Ok tt) (has_class : get_elem? self.old.types 2 ≡ Some (Ok expected))
     (not_memory : is_memory expected ≡ false)
-    → (ensures returned expected has_class not_memory).3.0 ≡ Class.Int IntTy.U8
-    → Distinct self.old.locals
-    → get_elem? self.old.locals 2 ≡ Some (Some index)
+    → val expected ≡ Some type
+    → (ensures.value returned expected has_class not_memory).3.0 ≡ Class.Int IntTy.U8
     → values 0 ≡ Some (int Syntax.u8 (pos 200))
     → values 1 ≡ Some (int Syntax.u8 (pos 100))
     → (st : State)
     → Holds self.old.locals values st.locals
-    → (list : List Instruction) × (locals : Locals) × (self.new.code ≡ self.old.code ++ list)
+    → (index : ℕ) × (get_elem? self.old.locals 2 ≡ Some (Some index))
+      × (list : List Instruction) × (locals : Locals) × (self.new.code ≡ self.old.code ++ list)
       × (run list st ≡ Some (record { stack = st.stack; locals = locals }))
       × (locals index ≡ Some (w32 (pos 44)))
       × Holds self.old.locals (update values 2 (int Syntax.u8 (pos 44))) locals
-statement-example trivial call self ty index result expected values ensures returned has_class not_memory is_int
-    distinct has first second st keep =
-    example-assignment self.old self.new values ty index (ensures returned expected has_class not_memory) is_int
-      distinct has first second st keep
+statement-example trivial call self ty result expected type values ensures returned has_class not_memory valued
+    is_int first second st keep =
+    let has = ensures.table.1 2 expected type has_class valued in
+    let ends =
+        example-assignment self.old self.new values ty has.0 (ensures.value returned expected has_class not_memory)
+          is_int ensures.table.0 has.1 first second st keep in
+    (has.0, has.1, ends.0, ends.1, ends.2, ends.3, ends.4, ends.5)
