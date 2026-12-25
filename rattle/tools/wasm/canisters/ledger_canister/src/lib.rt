@@ -1,251 +1,227 @@
 // Copyright 2026 Anthropic PBC
 // SPDX-License-Identifier: Apache-2.0
 
-//! The ICRC-1 ledger canister's state, and one function for each method, all total. The state is in a thread local
-//! of `access`, which is the canister's state since a canister runs on one thread; nothing here relies on that. Each
-//! function takes the state out, calls the method's function of `ledger_shell` on it with the argument's bytes, puts
-//! the state back, and gives the shell's answer. A transfer also reads the caller and the time from the host,
-//! through the proved imports of `host`, as a `Message` that no code outside `host` can make or change. The unproved
-//! file around it, `../icrc1_ledger.rt`, reads the argument's bytes, calls one function here, and answers the call.
+//! One function for each method of the ICRC-1 ledger canister, all total, over the canister's state: none until an
+//! install has made a token, and that token from then on. A function is handed the state, by `&mut` if the method
+//! may change it and by `&` if it can't, and the bytes of the argument. It calls the method's function of
+//! `ledger_shell` on the token, and gives the shell's answer. A transfer also reads the caller and the time from the
+//! host, through the proved imports of `host`, as a `Message` that no code outside `host` can make or change.
 //!
-//! Until `install` has put a state there, every other function rejects the call with one text and changes nothing;
-//! the canister runs `install` at the install and no upgrade to it succeeds, so it doesn't get there, but the
-//! functions are total without that. `install` puts a state there only if the shell made one.
+//! Nothing here keeps the state. The unproved file around it, `../icrc1_ledger.rt`, holds it in a static, reads the
+//! argument's bytes, hands both to one function here, and answers the call. So a contract here names the state
+//! that the function was handed and, for an install and a transfer, the state that it left (`specs/Lib.antt`):
+//! a reply is the shell's for the token that the state holds; a method is rejected for its argument or, with one
+//! text, exactly where the state holds no token; only a transfer traps, and only with the text of a caller that is
+//! too long; an install that succeeds leaves the token of its argument; and an install that fails, a transfer that
+//! is rejected and one that traps leave the state as it was. A query takes the state by `&`, so that it leaves it
+//! as it was is the type's to say.
 //!
-//! No contract here says that the state put is the state taken next time: the thread local has no model that a
-//! contract can name. So each contract here is of one call, whatever state the canister holds, and its words are in
-//! `specs/Lib.antt`. A method is rejected only for its argument or, with one text, because no install has put a
-//! state. Only a transfer traps, and only with the text of a caller that is too long. A reply is the shell's for
-//! some token: the shell says what a receiver gets of the token that it is handed, and here that is the token that
-//! the thread local gave, which no clause can name. That a query has no other reason for a reject rests on the
-//! invariant of the type `Token`, which holds of the token that the thread local gives as of every token. The only
+//! Over the calls of a canister's life, `specs/Lib.antt` says what a life is: an install's token, then the states
+//! that the calls leave, each call handed the state that the one before left (`Lived`). `proofs/Life.antt` proves
+//! of every state of a life that it holds a token with the invariant of its type and with the name, the symbol,
+//! the decimals and the minting account that the install's argument named. What that rests on, and no proof here
+//! says: that the entry file hands each call the state that the call before left, and that the Internet Computer
+//! keeps a canister's memory from one message to the next and undoes what a message that traps did. The only
 //! axioms are the contracts of `host`'s three imports.
 
 #![total]
 
-use access::thread_local;
-use std::boxed::Box;
 use std::vec::Vec;
 use ledger_shell::{Answer, Token};
 
 ghost { from Rattle.ledger_shell.specs use NotMade };
 ghost { from Rattle.ledger_shell.types use Reject, Reply, Trap };
 
-thread_local! {
-    /// The ledger's state, in a box, so that taking it out and putting it back moves a pointer, not the whole state.
-    /// Its destructor frees the token's memory, so it uses the allocator.
-    #[uses(std::alloc::Global)]
-    static STATE: Option<Box<Token>> = None;
-}
-
-/// What every method answers if `install` hasn't set the ledger up. The canister doesn't get there: `canister_init`
-/// runs at the install, and no upgrade to this module succeeds, as its `canister_post_upgrade` traps, so it never
-/// runs without `canister_init` having run.
+/// What every method answers if the state holds no token. The canister doesn't get there: `canister_init` runs at
+/// the install, and no upgrade to this module succeeds, as its `canister_post_upgrade` traps, so it never runs
+/// without `canister_init` having run.
 const NOT_READY: &[u8] = b"the ledger is not initialized";
 
-/// Takes the state out of the thread local, or gives `None` if it holds none.
-fn take() -> Option<Box<Token>> {
-    STATE.replace(None)
-}
-
-/// Puts the state back.
-fn put(token: Box<Token>) {
-    let _ = STATE.replace(Some(token));
-}
-
-/// `canister_init`: sets the ledger up from the install argument, or gives the text of why it can't, and then
-/// stores nothing. It succeeds only for an argument that makes a token, and a text is the shell's for the argument.
-pub fn install(argument: Vec<u8>) -> Result<(), &'static [u8]>
-    ensures made { (fuel : ℕ) → 65 < fuel → result ≡ Ok tt → specs.Installed fuel argument }
-    ensures refused { (text : _) (fuel : ℕ) → 65 < fuel → result ≡ Err text → NotMade fuel argument text.now }
+/// `canister_init`: sets the ledger up from the install argument, or gives the text of why it can't. Where it
+/// succeeds the state holds the token that the argument makes, and where it fails the state is as it was, with a
+/// text that is the shell's for the argument.
+pub fn install(state: &mut Option<Token>, argument: Vec<u8>) -> Result<(), &'static [u8]>
+    ensures made { (fuel : ℕ) → 65 < fuel → result ≡ Ok tt → specs.Installed state.new fuel argument }
+    ensures refused {
+        (text : _) (fuel : ℕ) → 65 < fuel → result ≡ Err text
+          → NotMade fuel argument text.now × (state.new ≡ state.old)
+    }
 {
     let token = ledger_shell::install(argument)?;
-    put(Box::new(token));
+    *state = Some(token);
     Ok(())
 }
 
 /// `icrc1_name`. As for every query here without arguments: a reply is to a Candid message, and a receiver of the
-/// reply's type gets from it what the shell says of some token; a reject is for the argument or for no state; and
-/// it never traps.
-pub fn icrc1_name(argument: Vec<u8>) -> Answer
+/// reply's type gets from it what the shell says of the token that the state holds; a reject is for the argument,
+/// or for a state without a token; and it never traps.
+pub fn icrc1_name(state: &Option<Token>, argument: Vec<u8>) -> Answer
     ensures replied {
-        (bytes : _) (fuel : ℕ) → 65 < fuel → result ≡ Reply bytes → specs.NameReplied fuel argument bytes
+        (bytes : _) (fuel : ℕ) → 65 < fuel → result ≡ Reply bytes → specs.NameReplied state.now fuel argument bytes
     }
     ensures rejected {
-        (text : _) (fuel : ℕ) → 65 < fuel → result ≡ Reject text → specs.Rejected fuel argument text.now
+        (text : _) (fuel : ℕ) → 65 < fuel → result ≡ Reject text → specs.Rejected state.now fuel argument text.now
     }
     ensures never_traps { (text : _) → result ≢ Trap text }
 {
-    let Some(token) = take() else {
+    let Some(token) = state else {
         return Answer::Reject(NOT_READY);
     };
-    let answer = ledger_shell::icrc1_name(&token, argument);
-    put(token);
-    answer
+    ledger_shell::icrc1_name(token, argument)
 }
 
 /// `icrc1_symbol`.
-pub fn icrc1_symbol(argument: Vec<u8>) -> Answer
+pub fn icrc1_symbol(state: &Option<Token>, argument: Vec<u8>) -> Answer
     ensures replied {
-        (bytes : _) (fuel : ℕ) → 65 < fuel → result ≡ Reply bytes → specs.SymbolReplied fuel argument bytes
+        (bytes : _) (fuel : ℕ) → 65 < fuel → result ≡ Reply bytes → specs.SymbolReplied state.now fuel argument bytes
     }
     ensures rejected {
-        (text : _) (fuel : ℕ) → 65 < fuel → result ≡ Reject text → specs.Rejected fuel argument text.now
+        (text : _) (fuel : ℕ) → 65 < fuel → result ≡ Reject text → specs.Rejected state.now fuel argument text.now
     }
     ensures never_traps { (text : _) → result ≢ Trap text }
 {
-    let Some(token) = take() else {
+    let Some(token) = state else {
         return Answer::Reject(NOT_READY);
     };
-    let answer = ledger_shell::icrc1_symbol(&token, argument);
-    put(token);
-    answer
+    ledger_shell::icrc1_symbol(token, argument)
 }
 
 /// `icrc1_decimals`.
-pub fn icrc1_decimals(argument: Vec<u8>) -> Answer
+pub fn icrc1_decimals(state: &Option<Token>, argument: Vec<u8>) -> Answer
     ensures replied {
-        (bytes : _) (fuel : ℕ) → 65 < fuel → result ≡ Reply bytes → specs.DecimalsReplied fuel argument bytes
+        (bytes : _) (fuel : ℕ) → 65 < fuel → result ≡ Reply bytes → specs.DecimalsReplied state.now fuel argument bytes
     }
     ensures rejected {
-        (text : _) (fuel : ℕ) → 65 < fuel → result ≡ Reject text → specs.Rejected fuel argument text.now
+        (text : _) (fuel : ℕ) → 65 < fuel → result ≡ Reject text → specs.Rejected state.now fuel argument text.now
     }
     ensures never_traps { (text : _) → result ≢ Trap text }
 {
-    let Some(token) = take() else {
+    let Some(token) = state else {
         return Answer::Reject(NOT_READY);
     };
-    let answer = ledger_shell::icrc1_decimals(&token, argument);
-    put(token);
-    answer
+    ledger_shell::icrc1_decimals(token, argument)
 }
 
 /// `icrc1_fee`.
-pub fn icrc1_fee(argument: Vec<u8>) -> Answer
+pub fn icrc1_fee(state: &Option<Token>, argument: Vec<u8>) -> Answer
     ensures replied {
-        (bytes : _) (fuel : ℕ) → 65 < fuel → result ≡ Reply bytes → specs.FeeReplied fuel argument bytes
+        (bytes : _) (fuel : ℕ) → 65 < fuel → result ≡ Reply bytes → specs.FeeReplied state.now fuel argument bytes
     }
     ensures rejected {
-        (text : _) (fuel : ℕ) → 65 < fuel → result ≡ Reject text → specs.Rejected fuel argument text.now
+        (text : _) (fuel : ℕ) → 65 < fuel → result ≡ Reject text → specs.Rejected state.now fuel argument text.now
     }
     ensures never_traps { (text : _) → result ≢ Trap text }
 {
-    let Some(token) = take() else {
+    let Some(token) = state else {
         return Answer::Reject(NOT_READY);
     };
-    let answer = ledger_shell::icrc1_fee(&token, argument);
-    put(token);
-    answer
+    ledger_shell::icrc1_fee(token, argument)
 }
 
 /// `icrc1_total_supply`.
-pub fn icrc1_total_supply(argument: Vec<u8>) -> Answer
+pub fn icrc1_total_supply(state: &Option<Token>, argument: Vec<u8>) -> Answer
     ensures replied {
-        (bytes : _) (fuel : ℕ) → 65 < fuel → result ≡ Reply bytes → specs.SupplyReplied fuel argument bytes
+        (bytes : _) (fuel : ℕ) → 65 < fuel → result ≡ Reply bytes → specs.SupplyReplied state.now fuel argument bytes
     }
     ensures rejected {
-        (text : _) (fuel : ℕ) → 65 < fuel → result ≡ Reject text → specs.Rejected fuel argument text.now
+        (text : _) (fuel : ℕ) → 65 < fuel → result ≡ Reject text → specs.Rejected state.now fuel argument text.now
     }
     ensures never_traps { (text : _) → result ≢ Trap text }
 {
-    let Some(token) = take() else {
+    let Some(token) = state else {
         return Answer::Reject(NOT_READY);
     };
-    let answer = ledger_shell::icrc1_total_supply(&token, argument);
-    put(token);
-    answer
+    ledger_shell::icrc1_total_supply(token, argument)
 }
 
 /// `icrc1_minting_account`.
-pub fn icrc1_minting_account(argument: Vec<u8>) -> Answer
+pub fn icrc1_minting_account(state: &Option<Token>, argument: Vec<u8>) -> Answer
     ensures replied {
-        (bytes : _) (fuel : ℕ) → 65 < fuel → result ≡ Reply bytes → specs.MinterReplied fuel argument bytes
+        (bytes : _) (fuel : ℕ) → 65 < fuel → result ≡ Reply bytes → specs.MinterReplied state.now fuel argument bytes
     }
     ensures rejected {
-        (text : _) (fuel : ℕ) → 65 < fuel → result ≡ Reject text → specs.Rejected fuel argument text.now
+        (text : _) (fuel : ℕ) → 65 < fuel → result ≡ Reject text → specs.Rejected state.now fuel argument text.now
     }
     ensures never_traps { (text : _) → result ≢ Trap text }
 {
-    let Some(token) = take() else {
+    let Some(token) = state else {
         return Answer::Reject(NOT_READY);
     };
-    let answer = ledger_shell::icrc1_minting_account(&token, argument);
-    put(token);
-    answer
+    ledger_shell::icrc1_minting_account(token, argument)
 }
 
 /// `icrc1_metadata`.
-pub fn icrc1_metadata(argument: Vec<u8>) -> Answer
+pub fn icrc1_metadata(state: &Option<Token>, argument: Vec<u8>) -> Answer
     ensures replied {
-        (bytes : _) (fuel : ℕ) → 65 < fuel → result ≡ Reply bytes → specs.MetadataReplied fuel argument bytes
+        (bytes : _) (fuel : ℕ) → 65 < fuel → result ≡ Reply bytes → specs.MetadataReplied state.now fuel argument bytes
     }
     ensures rejected {
-        (text : _) (fuel : ℕ) → 65 < fuel → result ≡ Reject text → specs.Rejected fuel argument text.now
+        (text : _) (fuel : ℕ) → 65 < fuel → result ≡ Reject text → specs.Rejected state.now fuel argument text.now
     }
     ensures never_traps { (text : _) → result ≢ Trap text }
 {
-    let Some(token) = take() else {
+    let Some(token) = state else {
         return Answer::Reject(NOT_READY);
     };
-    let answer = ledger_shell::icrc1_metadata(&token, argument);
-    put(token);
-    answer
+    ledger_shell::icrc1_metadata(token, argument)
 }
 
-/// `icrc1_supported_standards`, which reads nothing of the state but answers only if there is one.
-pub fn icrc1_supported_standards(argument: Vec<u8>) -> Answer
+/// `icrc1_supported_standards`, which reads nothing of the token but answers only if the state holds one.
+pub fn icrc1_supported_standards(state: &Option<Token>, argument: Vec<u8>) -> Answer
     ensures replied {
-        (bytes : _) (fuel : ℕ) → 65 < fuel → result ≡ Reply bytes → specs.StandardsReplied fuel argument bytes
+        (bytes : _) (fuel : ℕ) → 65 < fuel → result ≡ Reply bytes → specs.StandardsReplied state.now fuel argument bytes
     }
     ensures rejected {
-        (text : _) (fuel : ℕ) → 65 < fuel → result ≡ Reject text → specs.Rejected fuel argument text.now
+        (text : _) (fuel : ℕ) → 65 < fuel → result ≡ Reject text → specs.Rejected state.now fuel argument text.now
     }
     ensures never_traps { (text : _) → result ≢ Trap text }
 {
-    let Some(token) = take() else {
+    let Some(_token) = state else {
         return Answer::Reject(NOT_READY);
     };
-    put(token);
     ledger_shell::icrc1_supported_standards(argument)
 }
 
-/// `icrc1_balance_of`. A reply is the shell's for some token, and a reject is for the argument or for no state.
-pub fn icrc1_balance_of(argument: Vec<u8>) -> Answer
+/// `icrc1_balance_of`. A reply is the shell's for the token that the state holds, and a reject is for the argument or
+/// for a state without a token.
+pub fn icrc1_balance_of(state: &Option<Token>, argument: Vec<u8>) -> Answer
     ensures replied {
-        (bytes : _) (fuel : ℕ) → 65 < fuel → result ≡ Reply bytes → specs.BalanceReplied fuel argument bytes
+        (bytes : _) (fuel : ℕ) → 65 < fuel → result ≡ Reply bytes → specs.BalanceReplied state.now fuel argument bytes
     }
     ensures rejected {
-        (text : _) (fuel : ℕ) → 65 < fuel → result ≡ Reject text → specs.BalanceRefused fuel argument text.now
+        (text : _) (fuel : ℕ) → 65 < fuel → result ≡ Reject text → specs.BalanceRefused state.now fuel argument text.now
     }
     ensures never_traps { (text : _) → result ≢ Trap text }
 {
-    let Some(token) = take() else {
+    let Some(token) = state else {
         return Answer::Reject(NOT_READY);
     };
-    let answer = ledger_shell::icrc1_balance_of(&token, argument);
-    put(token);
-    answer
+    ledger_shell::icrc1_balance_of(token, argument)
 }
 
 /// `icrc1_transfer`: the transfer of the argument's fields from the host's caller, at the host's time. A caller
 /// longer than 29 bytes, which no principal is, is a trap, and nothing else is. A reply is the shell's answer from
-/// some token to some token, for some caller of at most 29 bytes and some time.
-pub fn icrc1_transfer(argument: Vec<u8>) -> Answer
+/// the token that the state held to the token that it holds now, for some caller of at most 29 bytes and some
+/// time. A reject and a trap leave the state as it was.
+pub fn icrc1_transfer(state: &mut Option<Token>, argument: Vec<u8>) -> Answer
     ensures replied {
-        (bytes : _) (fuel : ℕ) → 65 < fuel → result ≡ Reply bytes → specs.TransferReplied fuel argument bytes
+        (bytes : _) (fuel : ℕ) → 65 < fuel → result ≡ Reply bytes
+          → specs.TransferReplied state.old state.new fuel argument bytes
     }
     ensures rejected {
-        (text : _) (fuel : ℕ) → 65 < fuel → result ≡ Reject text → specs.TransferRefused fuel argument text.now
+        (text : _) (fuel : ℕ) → 65 < fuel → result ≡ Reject text
+          → specs.TransferRefused state.old state.new fuel argument text.now
     }
-    ensures trapped { (text : _) → result ≡ Trap text → text.now ≡ specs.caller_too_long }
+    ensures trapped {
+        (text : _) → result ≡ Trap text → (text.now ≡ specs.caller_too_long) × (state.new ≡ state.old)
+    }
+    ensures stepped { specs.Stepped state.old state.new argument }
 {
     let Some(message) = host::message() else {
         return Answer::Trap(b"caller too long");
     };
-    let Some(mut token) = take() else {
+    let Some(token) = state else {
         return Answer::Reject(NOT_READY);
     };
-    let answer = ledger_shell::icrc1_transfer(&mut token, message, argument);
-    put(token);
-    answer
+    ledger_shell::icrc1_transfer(token, message, argument)
 }
