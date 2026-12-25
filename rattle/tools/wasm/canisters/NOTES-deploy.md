@@ -196,13 +196,16 @@ no kept memory and whose two upgrade hooks trapped.
 - **What is refused,** and the canister keeps its module and its memory: an upgrade without the option ("Missing
   upgrade option") or with `replace` to a kept module ("kept: an upgrade to this module has to keep the memory of
   a kept module"); an upgrade with `keep` to a module that is no kept module ("Invalid upgrade option"); an upgrade
-  to a kept module that has no static of this name ("kept: the memory has a static that this module neither has
-  nor drops: icrc1_ledger::STATE"), or has it with another type; and an upgrade of another canister to the ledger,
-  by the tool's guard or start function, or by the ledger's `canister_post_upgrade`, which traps with
-  "post_upgrade: the memory has no ledger's state; install the ledger instead".
+  to a kept module that neither has a static of this name nor drops it ("kept: the memory has a static that this
+  module neither has nor drops: icrc1_ledger::STATE"), or has it with another type; and an upgrade of another
+  canister to the ledger, by the tool's guard or start function, or by the ledger's `canister_post_upgrade`, which
+  traps with "post_upgrade: the memory has no ledger's state; install the ledger instead".
 - **What is not refused:** an upgrade with `replace` to a module that is no kept module, which starts from a new
-  memory, and a reinstall. Both lose the ledger's state. The ledger has no `canister_pre_upgrade` that could
-  refuse them, as it would refuse the upgrades that keep the state too.
+  memory; an upgrade with `keep` to a kept module of another canister whose command has `--drop
+  icrc1_ledger::STATE`, which is handed the memory and leaves the state out; and a reinstall. All three lose the
+  ledger's state. The ledger has no `canister_pre_upgrade` that could refuse the two upgrades, as it would refuse
+  the upgrades that keep the state too. A module of the ledger built with that `--drop` is refused by its own
+  `canister_post_upgrade`, and the tool refuses a command that has `--drop` and `--keep` for one name.
 - **A ledger that was installed from an earlier module,** without kept memory, can't become a kept ledger with
   its state: its own `canister_pre_upgrade` refuses every upgrade, and its memory has no record that a kept module
   could take. The first kept ledger is installed new.
