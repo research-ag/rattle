@@ -354,6 +354,23 @@ KEPT = [
     for name in KEPT
 ]
 
+# Step 6 of the upgrades that keep state (`NOTES-upgrades-step-6.md`): `counter` once more, in a module that keeps
+# its static by the command's word, `--keep counter::COUNT`. The source has no mark.
+canister_module(
+    name = "counter_keep_wasm",
+    canister = ":counter",
+    keeps = ["counter::COUNT"],
+    kept = True,
+)
+
+canister_module(
+    name = "counter_keep_plain_wasm",
+    canister = ":counter",
+    keeps = ["counter::COUNT"],
+    kept = True,
+    optimized = False,
+)
+
 # Crates that `canister --kept` refuses, on both paths, each with one whole line of its error: a static or a thread
 # local that doesn't fit its area of a kept module, a first value that holds an address which a later module would
 # not find the same, what a crate says with `Kept` that a kept module can't do (step 4), and a kept static or
@@ -394,23 +411,27 @@ KEPT_REFUSED = [
     ),
     (
         "refuses_kept_borrowed",
-        "error: refuses_kept_borrowed::TITLE: unsupported MIR: the type of what is kept holds a pointer that isn't a `Box`'s or a `Vec`'s, in `core::slice::RefSlice` in `core::str::RefStr` in `core::option::Option` in `refuses_kept_borrowed::Title` in `core::cell::UnsafeCell` in `core::cell::ref_cell::RefCell` in `ic0::State` in `persist::Kept`: an upgrade keeps the heap, and not a constant, a function or a static without the mark",
+        "error: refuses_kept_borrowed::TITLE: unsupported MIR: the type of what is kept holds a pointer that isn't a `Box`'s, a `Vec`'s, a `BoxSlice`'s or a `BTreeMap`'s, in `core::slice::RefSlice` in `core::str::RefStr` in `core::option::Option` in `refuses_kept_borrowed::Title` in `core::cell::UnsafeCell` in `core::cell::ref_cell::RefCell` in `ic0::State` in `persist::Kept`: an upgrade keeps the heap, and not a constant, a function or a static that isn't kept",
     ),
     (
         "refuses_kept_raw",
-        "error: refuses_kept_raw::MARK: unsupported MIR: the type of what is kept holds a pointer that isn't a `Box`'s or a `Vec`'s, in `core::mem::maybe_uninit::MaybeUninit` in `refuses_kept_raw::Mark` in `persist::Kept`: an upgrade keeps the heap, and not a constant, a function or a static without the mark",
+        "error: refuses_kept_raw::MARK: unsupported MIR: the type of what is kept holds a pointer that isn't a `Box`'s, a `Vec`'s, a `BoxSlice`'s or a `BTreeMap`'s, in `core::mem::maybe_uninit::MaybeUninit` in `refuses_kept_raw::Mark` in `persist::Kept`: an upgrade keeps the heap, and not a constant, a function or a static that isn't kept",
     ),
     (
         "refuses_kept_function",
-        "error: refuses_kept_function::HOOK: unsupported MIR: the type of what is kept holds a pointer that isn't a `Box`'s or a `Vec`'s, in `core::option::Option` in `refuses_kept_function::Hook` in `core::cell::UnsafeCell` in `core::cell::ref_cell::RefCell` in `ic0::State` in `persist::Kept`: an upgrade keeps the heap, and not a constant, a function or a static without the mark",
+        "error: refuses_kept_function::HOOK: unsupported MIR: the type of what is kept holds a pointer that isn't a `Box`'s, a `Vec`'s, a `BoxSlice`'s or a `BTreeMap`'s, in `core::option::Option` in `refuses_kept_function::Hook` in `core::cell::UnsafeCell` in `core::cell::ref_cell::RefCell` in `ic0::State` in `persist::Kept`: an upgrade keeps the heap, and not a constant, a function or a static that isn't kept",
     ),
     (
         "refuses_kept_thread_pointer",
-        "error: refuses_kept_thread_pointer::LAST: unsupported MIR: the type of what is kept holds a pointer that isn't a `Box`'s or a `Vec`'s, in `core::cell::UnsafeCell` in `refuses_kept_thread_pointer::Last` in `persist::Kept`: an upgrade keeps the heap, and not a constant, a function or a static without the mark",
+        "error: refuses_kept_thread_pointer::LAST: unsupported MIR: the type of what is kept holds a pointer that isn't a `Box`'s, a `Vec`'s, a `BoxSlice`'s or a `BTreeMap`'s, in `core::cell::UnsafeCell` in `refuses_kept_thread_pointer::Last` in `persist::Kept`: an upgrade keeps the heap, and not a constant, a function or a static that isn't kept",
     ),
     (
         "refuses_kept_behind",
-        "error: refuses_kept_behind::LINES: unsupported MIR: the type of what is kept holds a pointer that isn't a `Box`'s or a `Vec`'s, in `core::slice::RefSlice` in `core::str::RefStr` behind `alloc::vec::Header` in `alloc::vec::Vec` in `refuses_kept_behind::Lines` in `core::cell::UnsafeCell` in `core::cell::ref_cell::RefCell` in `ic0::State` in `persist::Kept`: an upgrade keeps the heap, and not a constant, a function or a static without the mark",
+        "error: refuses_kept_behind::LINES: unsupported MIR: the type of what is kept holds a pointer that isn't a `Box`'s, a `Vec`'s, a `BoxSlice`'s or a `BTreeMap`'s, in `core::slice::RefSlice` in `core::str::RefStr` behind `alloc::vec::Header` in `alloc::vec::Vec` in `refuses_kept_behind::Lines` in `core::cell::UnsafeCell` in `core::cell::ref_cell::RefCell` in `ic0::State` in `persist::Kept`: an upgrade keeps the heap, and not a constant, a function or a static that isn't kept",
+    ),
+    (
+        "refuses_kept_map",
+        "error: refuses_kept_map::NAMES: unsupported MIR: the type of what is kept holds a pointer that isn't a `Box`'s, a `Vec`'s, a `BoxSlice`'s or a `BTreeMap`'s, in `core::slice::RefSlice` in `core::str::RefStr` behind `alloc::vec::block::Slots` in `alloc::boxed::slice::BoxSlice` behind `std::collections::btree_map::block::Block` in `std::collections::btree_map::row::Row` in `std::collections::btree_map::node::Node` in `std::collections::btree_map::raw::RawMap` in `std::collections::btree_map::sorted::Sorted` in `std::collections::btree_map::BTreeMap` in `core::option::Option` in `refuses_kept_map::Names` in `core::cell::UnsafeCell` in `core::cell::ref_cell::RefCell` in `ic0::State` in `persist::Kept`: an upgrade keeps the heap, and not a constant, a function or a static that isn't kept",
     ),
     (
         "refuses_kept_nested",
@@ -432,7 +453,8 @@ KEPT_REFUSED = [
         deps = [
             ":ic0",
             ":persist",
-        ] + (["//library/alloc"] if name in ("refuses_kept_behind", "refuses_kept_nested") else []),
+        ] + (["//library/alloc"] if name in ("refuses_kept_behind", "refuses_kept_nested") else []) +
+        (["//library/alloc", "//library/std"] if name == "refuses_kept_map" else []),
     )
     for name, _ in KEPT_REFUSED
 ]
@@ -460,12 +482,60 @@ KEPT_REFUSED = [
 
 # What `canister --kept` refuses of a crate that it takes: a name to drop that the module keeps, a name to drop that
 # is the library's, a kept module without the kept runtime among the MIR files, and names that take more room than
-# the module area has. On both paths.
+# the module area has. And of step 6's word `--keep`: a name that the module has no static of, a name of the
+# library, which here is the thread's list of thread locals, a name that the command drops too, and a thread local
+# whose value holds a pointer to a constant. On both paths.
+rattle_library(
+    name = "refuses_keep_pointer",
+    srcs = ["refuses_keep_pointer.rt"],
+    const_eval = True,
+    proved = False,
+    root = "refuses_keep_pointer.rt",
+    deps = [
+        ":ic0",
+        "//library/access",
+        "//library/os",
+    ],
+)
+
 KEPT_WORDS_REFUSED = [
+    (
+        "refuses_keep_missing",
+        ":counter",
+        [],
+        ["counter::NONE"],
+        True,
+        "error: --keep counter::NONE: the module has no static or thread local of this name",
+    ),
+    (
+        "refuses_keep_library",
+        ":counter",
+        [],
+        ["os::thread_local::REGISTERED"],
+        True,
+        "error: --keep os::thread_local::REGISTERED: a static of the library is kept or not by the tool's rule, and not by a word",
+    ),
+    (
+        "refuses_keep_dropped",
+        ":counter",
+        ["counter::COUNT"],
+        ["counter::COUNT"],
+        True,
+        "error: --keep counter::COUNT: the command drops this name too",
+    ),
+    (
+        "refuses_keep_pointer",
+        ":refuses_keep_pointer",
+        [],
+        ["refuses_keep_pointer::LAST::SLOT"],
+        True,
+        "error: refuses_keep_pointer::LAST::SLOT: unsupported MIR: the type of what is kept holds a pointer that isn't a `Box`'s, a `Vec`'s, a `BoxSlice`'s or a `BTreeMap`'s, in `core::slice::RefSlice` in `core::option::Option` in `os::thread_local::ThreadLocal`: an upgrade keeps the heap, and not a constant, a function or a static that isn't kept",
+    ),
     (
         "refuses_kept_drop_own",
         "//tools/wasm/canisters/keeper/one:keeper",
         ["keeper::COUNT"],
+        [],
         True,
         "error: --drop keeper::COUNT: the module keeps a static of this name",
     ),
@@ -476,12 +546,14 @@ KEPT_WORDS_REFUSED = [
             "counter::OLD",
             "heap::HEAPS",
         ],
+        [],
         True,
         "error: --drop heap::HEAPS: a static of the library stays, and can't be dropped",
     ),
     (
         "refuses_kept_no_runtime",
         ":counter",
+        [],
         [],
         False,
         "error: a kept module without the kept runtime among the MIR files",
@@ -491,6 +563,7 @@ KEPT_WORDS_REFUSED = [
         "refuses_kept_names",
         ":counter",
         ["a::" + 124997 * "x" + str(number) for number in range(8)],
+        [],
         True,
         "error: the names of the kept statics and of the statics to drop, with what the tool writes for each, take 1000328 bytes, beyond the 983040 bytes that a kept module has for them",
     ),
@@ -502,11 +575,12 @@ KEPT_WORDS_REFUSED = [
         canister = canister,
         drops = drops,
         error = error,
+        keeps = keeps,
         kept = True,
         optimized = optimized,
         with_runtime = with_runtime,
     )
-    for name, canister, drops, with_runtime, error in KEPT_WORDS_REFUSED
+    for name, canister, drops, keeps, with_runtime, error in KEPT_WORDS_REFUSED
     for optimized in [
         True,
         False,

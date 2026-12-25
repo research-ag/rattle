@@ -358,9 +358,15 @@ fn holds(types: &mut Types<'_>, concrete: Concrete, marks: Option<&[ItemId]>) ->
 }
 
 /// The library's types that may hold a pointer in a kept static of a canister: each owns what its pointer points
-/// to, and that is a value, or values, of its first generic argument. `Vec`'s pointer is in its `Header`. The
-/// crate `persist` says `Persist` of `Box` and of `Vec`, and of no other type that holds a pointer.
-pub const OWNERS: [&str; 2] = ["alloc::boxed::Box", "alloc::vec::Header"];
+/// to, and that is a value, or values, of its generic arguments' types. `Vec`'s pointer is in its `Header`, a
+/// `BoxSlice`'s in its `Slots`, and a `BTreeMap`'s in the `Block` of each node's keys and values; a node's
+/// children are a `Vec` of nodes. The crate `persist` says `Persist` of `Box`, of `Vec` and of `BoxSlice`, and a
+/// canister says it of its own type that has a map.
+pub const OWNERS: [&str; 4] =
+    ["alloc::boxed::Box", "alloc::vec::Header", "alloc::vec::block::Slots", "std::collections::btree_map::block::Block"];
+
+/// The owners, as the error for another pointer names them.
+pub const OWNED: &str = "a `Box`'s, a `Vec`'s, a `BoxSlice`'s or a `BTreeMap`'s";
 
 /// The most types that the description of one kept type names, and that the search for a pointer in one looks at.
 /// A type can name no end of types: one that holds, behind a `Box` or a `Vec`, a value of itself with a larger
@@ -514,7 +520,8 @@ fn described(
 
 /// Where a value of the type holds a pointer that is not an owner's, if it has one: a part of it that is a
 /// `RawPointer` or a `NonNull`, reached through fields, the elements of an array that has any and `MaybeUninit`,
-/// and through the generic arguments of each of the `OWNERS`, whose own fields are not looked at. The place is
+/// and through the generic arguments of each of the `OWNERS` and of the library's type of a thread local
+/// (`kept::LOCAL`), whose own fields are not looked at. The place is
 /// the names of the structs and enums that the part is in, the innermost first, each in backticks, with ` in `
 /// before each, or ` behind ` where the next one is an owner and the part is of what it points to. A reference,
 /// a function pointer and a borrowed slice or text are such pointers. They point to what an upgrade does not
@@ -566,6 +573,14 @@ pub fn holds_pointer(
                     // What it points to is of its generic arguments' types.
                     for argument in crate::owned::arguments_of(types, it) {
                         work.push((argument, format!("behind {holder}")));
+                    }
+                    continue;
+                }
+                if name.as_str() == crate::kept::LOCAL {
+                    // Its own pointers are the library's: its node of the thread's list, which no module keeps,
+                    // and where its value is while it is lent. Its value is of its generic argument's type.
+                    for argument in crate::owned::arguments_of(types, it) {
+                        work.push((argument, format!("in {holder}")));
                     }
                     continue;
                 }

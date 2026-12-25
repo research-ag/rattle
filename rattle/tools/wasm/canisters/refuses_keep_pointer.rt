@@ -1,0 +1,28 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! A crate that `canister --kept --keep refuses_keep_pointer::LAST::SLOT` refuses (step 6 of the upgrades that
+//! keep state): the thread local `LAST`, of `access::thread_local!`, holds a borrowed text, which points to a
+//! constant of the module. The command's word keeps a thread local without a word in the source, and the tool
+//! checks the type of its value as it checks the type of a static with the mark. Without the word the tool
+//! takes the crate: the thread local is then in the module area, and new after every upgrade.
+
+use access::thread_local;
+
+thread_local! {
+    static LAST: Option<&'static [u8]> = None;
+}
+
+#[unsafe(export_name = "canister_update_set")]
+pub extern "C" fn set() {
+    let _ = LAST.replace(Some(b"set"));
+    ic0::reply(&[]);
+}
+
+#[unsafe(export_name = "canister_query_last")]
+pub extern "C" fn last() {
+    match LAST.replace(None) {
+        Some(text) => ic0::reply(text),
+        None => ic0::reply(&[]),
+    }
+}
