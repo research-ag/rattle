@@ -33,10 +33,10 @@ const USAGE: &str = "usage: mir_to_wasm list MIR...
        mir_to_wasm dump-plain CRATE MIR...
        mir_to_wasm compile CRATE OUTPUT MIR...
        mir_to_wasm compile-plain CRATE OUTPUT MIR...
-       mir_to_wasm dump-canister [--kept] MIR...
-       mir_to_wasm dump-canister-plain [--kept] MIR...
-       mir_to_wasm canister [--kept] OUTPUT MIR...
-       mir_to_wasm canister-plain [--kept] OUTPUT MIR...";
+       mir_to_wasm dump-canister [--kept [--drop NAME]...] MIR...
+       mir_to_wasm dump-canister-plain [--kept [--drop NAME]...] MIR...
+       mir_to_wasm canister [--kept [--drop NAME]...] OUTPUT MIR...
+       mir_to_wasm canister-plain [--kept [--drop NAME]...] OUTPUT MIR...";
 
 fn main() -> ExitCode {
     let Ok(mut arguments) = std::env::try_args() else {
@@ -60,13 +60,26 @@ fn print(text: &str) {
     let _ = io::stderr().write_all(format!("{text}\n").as_bytes());
 }
 
-/// The words after a canister command: whether the first is `--kept`, which asks for a kept module (`kept.rt`), and
-/// the words after it.
-fn kept_flag(words: &[String]) -> (bool, &[String]) {
-    match words {
-        [first, rest @ ..] if first.as_str() == "--kept" => (true, rest),
-        _ => (false, words),
+/// The words after a canister command. If the first is `--kept`, which asks for a kept module (`kept.rt`): the
+/// names that follow it, each after `--drop`, which the module drops, and the words after those. If not: `None`,
+/// and the words.
+fn kept_flag(words: &[String]) -> (Option<Vec<String>>, &[String]) {
+    let [first, rest @ ..] = words else {
+        return (None, words);
+    };
+    if first.as_str() != "--kept" {
+        return (None, words);
     }
+    let mut drops = Vec::new();
+    let mut rest = rest;
+    while let [flag, name, after @ ..] = rest {
+        if flag.as_str() != "--drop" {
+            break;
+        }
+        drops.push(name.clone());
+        rest = after;
+    }
+    (Some(drops), rest)
 }
 
 fn run(words: &[String]) -> Result<(), String> {
@@ -79,8 +92,9 @@ fn run(words: &[String]) -> Result<(), String> {
             all.extend(rest.iter().cloned());
             (kept, all)
         }
-        _ => (false, words.to_vec()),
+        _ => (None, words.to_vec()),
     };
+    let kept = kept.as_deref();
     match words.as_slice() {
         [command, files @ ..] if command.as_str() == "list" && !files.is_empty() => list(files),
         // The default path: one run of the compiler's MIR optimizer, then the lowering (`SPEC-step-5.md`).

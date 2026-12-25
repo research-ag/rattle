@@ -36,17 +36,47 @@ canisters=(hello echo counter library chain buffer journal buffer_heap journal_h
 # The modules written by hand, as text: `handmade`, two that keep their memory across an upgrade, and one that
 # reads and changes the memory that a kept module of the tool left.
 handwritten=(handmade kept kept_b kept_peek)
-# The kept modules (step 2 of the upgrades), each with its crate: two of the canisters above, and the three versions
-# of `keeper`, which are one crate in four folders.
-kept=(counter_kept journal_heap_kept keeper_one keeper_two keeper_three keeper_four)
+# The kept modules (steps 2 and 3 of the upgrades), each with its crate, its built module without the suffix, and
+# the words of its command: three of the canisters above, and the versions of `keeper` and of `rooms`, each one crate
+# in a folder for each version. keeper_drops is a second module of version two of `keeper`, and rooms_half and
+# rooms_strict are two more of version three of `rooms`: they differ in the names that they drop.
+kept=(counter_kept hello_kept journal_heap_kept keeper_one keeper_two keeper_three keeper_four keeper_five keeper_six
+  keeper_seven keeper_idle keeper_drops rooms_one rooms_two rooms_three rooms_half rooms_strict)
+kept_folder() {
+  case $1 in
+    keeper_drops) echo keeper/two ;;
+    keeper_*) echo "keeper/${1#keeper_}" ;;
+    rooms_half | rooms_strict) echo rooms/three ;;
+    rooms_*) echo "rooms/${1#rooms_}" ;;
+  esac
+}
 kept_crate() {
   case $1 in
-    keeper_*) echo "//$here/keeper/${1#keeper_}:keeper" ;;
+    keeper_*) echo "//$here/$(kept_folder "$1"):keeper" ;;
+    rooms_*) echo "//$here/$(kept_folder "$1"):rooms" ;;
     *) echo "//$here:${1%_kept}" ;;
   esac
 }
+kept_built() {
+  case $1 in
+    keeper_drops | rooms_half | rooms_strict) echo "$(kept_folder "$1")/$1" ;;
+    keeper_*) echo "$(kept_folder "$1")/keeper" ;;
+    rooms_*) echo "$(kept_folder "$1")/rooms" ;;
+    *) echo "$1" ;;
+  esac
+}
+kept_words() {
+  case $1 in
+    keeper_drops) echo "--kept --drop keeper::EXTRA" ;;
+    rooms_two) echo "--kept --drop rooms::C_BIG --drop rooms::A_BIG --drop rooms::C_BIG" ;;
+    rooms_three) echo "--kept --drop rooms::A_BIG --drop rooms::C_BIG" ;;
+    rooms_half) echo "--kept --drop rooms::A_BIG" ;;
+    *) echo "--kept" ;;
+  esac
+}
 export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$HOME/.cache/rattle-wasm-runner}
-bazel build //tools/wasm:mir_to_wasm //tools/wasm/canisters:all //tools/wasm/canisters/keeper/... || exit 1
+bazel build //tools/wasm:mir_to_wasm //tools/wasm/canisters:all //tools/wasm/canisters/keeper/... \
+  //tools/wasm/canisters/rooms/... || exit 1
 cargo build --quiet --release --manifest-path "$here/runner/Cargo.toml" || exit 1
 # The runner's own unit tests, in the profile just built, so that its dependencies are built once.
 cargo test --quiet --release --manifest-path "$here/runner/Cargo.toml" > /dev/null || exit 1
@@ -70,10 +100,7 @@ done
 for name in "${kept[@]}"; do
   for suffix in _wasm _plain_wasm; do
     dir=$([ $suffix = _wasm ] && echo default || echo plain)
-    case $name in
-      keeper_*) built=$out/keeper/${name#keeper_}/keeper$suffix.wasm ;;
-      *) built=$out/$name$suffix.wasm ;;
-    esac
+    built=$out/$(kept_built "$name")$suffix.wasm
     if ! cp "$built" "$scratch/$dir/$name.wasm" 2> "$scratch/errors"; then
       echo "FAILED: can't stage $built: $(head -n 1 "$scratch/errors")"
       failed=1
@@ -149,6 +176,13 @@ mir_of() {
   [ -n "$own" ] || return 0
   { echo "$own"; crate_mir_files //tools/wasm/runtime:wasm_runtime; } | tr ' ' '\n' | awk 'NF && !seen[$0]++' | tr '\n' ' '
 }
+# The same for a kept module, whose MIR files end with the kept runtime's.
+kept_mir_of() {
+  local mir
+  mir=$(mir_of "$1")
+  [ -n "$mir" ] || return 0
+  { echo "$mir"; crate_mir_files //tools/wasm/runtime:wasm_kept; } | tr ' ' '\n' | awk 'NF && !seen[$0]++' | tr '\n' ' '
+}
 
 # The release build.
 run_build "$scratch/release" "" "$scratch/cases-release"
@@ -188,18 +222,20 @@ else
   failed=1
 fi
 
-# A kept module: two runs of `canister --kept` give the built bytes, and of `canister-plain --kept` the plain path's.
+# A kept module: two runs of `canister --kept`, with the names that it drops, give the built bytes, and of
+# `canister-plain --kept` the plain path's.
 # The module has the parts that the system and the tool's own start function go by: the custom section, which is
 # empty and comes last, a start function, one passive data segment with its count, and a memory of 64 pages. wasm-opt
 # keeps them.
 for name in "${kept[@]}"; do
-  mir=$(mir_of "$(kept_crate "$name")")
-  if [ -n "$mir" ] && "$tool" canister --kept "$scratch/first.wasm" $mir \
-    && "$tool" canister --kept "$scratch/second.wasm" $mir \
+  mir=$(kept_mir_of "$(kept_crate "$name")")
+  words=$(kept_words "$name")
+  if [ -n "$mir" ] && "$tool" canister $words "$scratch/first.wasm" $mir \
+    && "$tool" canister $words "$scratch/second.wasm" $mir \
     && cmp -s "$scratch/first.wasm" "$scratch/second.wasm" \
     && cmp -s "$scratch/first.wasm" "$scratch/default/$name.wasm" \
-    && "$tool" canister-plain --kept "$scratch/first.wasm" $mir \
-    && "$tool" canister-plain --kept "$scratch/second.wasm" $mir \
+    && "$tool" canister-plain $words "$scratch/first.wasm" $mir \
+    && "$tool" canister-plain $words "$scratch/second.wasm" $mir \
     && cmp -s "$scratch/first.wasm" "$scratch/second.wasm" \
     && cmp -s "$scratch/first.wasm" "$scratch/plain/$name.wasm"; then
     echo "ok determinism ($name)"
@@ -232,61 +268,131 @@ else
   echo "FAILED kept parts (keeper_one without --kept has none)"
   failed=1
 fi
-# The dump of a kept module. Its lines `kept: static` and `kept: thread local` are the kept area, each group in the
-# order of its names. Versions one and two of keeper have one stamp. Version three, with one more static, has
-# another, and so has version four, whose lines are those of version two: one static starts with another value.
+# The dump of a kept module. Its lines `kept: static` and `kept: thread local` are the kept statics in the order of
+# their slots: each group in the order of its names, and slot k at 1114112 + 8 k. hello_kept has none.
 for name in "${kept[@]}"; do
-  "$tool" dump-canister --kept $(mir_of "$(kept_crate "$name")") 2> /dev/null | grep '^kept: ' > "$scratch/kept-$name"
-  if [ "$(grep -c '^kept: static ' "$scratch/kept-$name")" -ge 1 ] \
-    && sed -n 's/^kept: static \([^ ]*\) at .*/\1/p' "$scratch/kept-$name" | LC_ALL=C sort -c 2> /dev/null \
-    && sed -n 's/^kept: thread local \([^ ]*\) at .*/\1/p' "$scratch/kept-$name" | LC_ALL=C sort -c 2> /dev/null; then
-    echo "ok dump ($name, kept area by name)"
+  "$tool" dump-canister $(kept_words "$name") $(kept_mir_of "$(kept_crate "$name")") 2> /dev/null \
+    | grep '^kept: ' > "$scratch/kept-$name"
+  grep -e '^kept: static ' -e '^kept: thread local ' "$scratch/kept-$name" > "$scratch/items-$name"
+  if { [ "$(grep -c '' "$scratch/items-$name")" -ge 1 ] || [ "$name" = hello_kept ]; } \
+    && { [ "$(grep -c '' "$scratch/items-$name")" = 0 ] || [ "$name" != hello_kept ]; } \
+    && grep -qE '^kept: a data segment of [0-9]+ bytes$' "$scratch/kept-$name" \
+    && sed -n 's/^kept: static \([^ ,]*\), .*/\1/p' "$scratch/kept-$name" | LC_ALL=C sort -c 2> /dev/null \
+    && sed -n 's/^kept: thread local \([^ ,]*\), .*/\1/p' "$scratch/kept-$name" | LC_ALL=C sort -c 2> /dev/null \
+    && ! grep -B 1 '^kept: static ' "$scratch/items-$name" | grep -q '^kept: thread local ' \
+    && sed -n 's/.*, slot \([0-9]*\) at \([0-9]*\).*/\1 \2/p' "$scratch/items-$name" \
+    | awk '$1 != NR - 1 || $2 != 1114112 + 8 * (NR - 1) { bad = 1 } END { exit bad }'; then
+    echo "ok dump ($name, kept statics by name)"
   else
-    echo "FAILED dump ($name, kept area by name): $(head -n 8 "$scratch/kept-$name" | tr '\n' '|')"
+    echo "FAILED dump ($name, kept statics by name): $(head -n 8 "$scratch/kept-$name" | cut -c 1-120 | tr '\n' '|')"
     failed=1
   fi
 done
-stamp_of() {
-  sed -n 's/^kept: the record at 2097152, 32 bytes, with the stamp \([0-9a-f]\{16\}\)$/\1/p' "$scratch/kept-$1"
+# The versions of keeper. One and two keep the same statics at the same slots. Three has `EXTRA` more. Four has the
+# lines of two but for the bytes that `UPGRADES` starts with. Six and seven have `MARK`, which holds no cell (an
+# array of no cells is none) and so has the hash of its first bytes in its line, another in each. The idle version has the canister's three statics
+# and nothing of the library. keeper_drops has the lines of two, and the name that it drops.
+items_of() {
+  cat "$scratch/items-$1"
 }
-area_of() {
-  grep -e '^kept: static ' -e '^kept: thread local ' "$scratch/kept-$1"
-}
-one=$(stamp_of keeper_one)
-two=$(stamp_of keeper_two)
-three=$(stamp_of keeper_three)
-four=$(stamp_of keeper_four)
-if [ -n "$one" ] && [ "$one" = "$two" ] && [ -n "$three" ] && [ "$one" != "$three" ] \
-  && [ -n "$four" ] && [ "$one" != "$four" ] && [ "$three" != "$four" ] \
-  && [ "$(area_of keeper_two)" = "$(area_of keeper_four)" ] \
-  && [ "$(area_of keeper_two)" != "$(area_of keeper_three)" ]; then
-  echo "ok dump (keeper, stamps)"
+if [ -n "$(items_of keeper_one)" ] && [ "$(items_of keeper_one)" = "$(items_of keeper_two)" ] \
+  && [ "$(items_of keeper_two)" = "$(items_of keeper_drops)" ] \
+  && [ "$(grep -v 'keeper::EXTRA' "$scratch/items-keeper_three" | sed 's/, slot [0-9]* at [0-9]*//')" \
+  = "$(sed 's/, slot [0-9]* at [0-9]*//' "$scratch/items-keeper_two")" ] \
+  && grep -qE '^kept: static keeper::EXTRA, 8 bytes, aligned to 8, slot 13 at 1114216: 00( 00){7}$' \
+    "$scratch/items-keeper_three" \
+  && grep -qE '^kept: static keeper::EXTRA, 4 bytes, aligned to 4, slot 13 at 1114216: 00( 00){3}$' \
+    "$scratch/items-keeper_five" \
+  && [ "$(grep -v 'keeper::UPGRADES' "$scratch/items-keeper_four")" \
+  = "$(grep -v 'keeper::UPGRADES' "$scratch/items-keeper_two")" ] \
+  && grep -qE '^kept: static keeper::UPGRADES, 8 bytes, aligned to 8, slot 14 at 1114224: 00( 00){7}$' \
+    "$scratch/items-keeper_two" \
+  && grep -qE '^kept: static keeper::UPGRADES, 8 bytes, aligned to 8, slot 14 at 1114224: 64( 00){7}$' \
+    "$scratch/items-keeper_four" \
+  && grep -qE '^kept: static keeper::MARK, 16 bytes, aligned to 8, slot 14 at 1114224, has to start as 2b2fca9e40318602: 00( 00){7} 07( 00){7}$' \
+    "$scratch/items-keeper_six" \
+  && grep -qE '^kept: static keeper::MARK, 16 bytes, aligned to 8, slot 14 at 1114224, has to start as [0-9a-f]{16}: 00( 00){7} 08( 00){7}$' \
+    "$scratch/items-keeper_seven" \
+  && ! grep -q 'has to start as 2b2fca9e40318602' "$scratch/items-keeper_seven" \
+  && [ "$(sed 's/: [0-9a-f ]*$//' "$scratch/items-keeper_idle" | tr '\n' '|')" \
+  = "kept: static keeper::COUNT, 8 bytes, aligned to 8, slot 0 at 1114112|kept: static keeper::LOG, 32 bytes, aligned to 8, slot 1 at 1114120|kept: static keeper::UPGRADES, 8 bytes, aligned to 8, slot 2 at 1114128|" ] \
+  && [ "$(grep '^kept: drops ' "$scratch/kept-keeper_drops")" = "kept: drops keeper::EXTRA" ] \
+  && ! grep -q '^kept: drops ' "$scratch/kept-keeper_two"; then
+  echo "ok dump (keeper, versions)"
 else
-  echo "FAILED dump (keeper, stamps): one $one, two $two, three $three, four $four"
+  echo "FAILED dump (keeper, versions): $(grep -h 'keeper::' "$scratch"/items-keeper_* | cut -c 1-100 | tr '\n' '|')"
   failed=1
 fi
-dump=$("$tool" dump-canister --kept $(mir_of "$(kept_crate keeper_one)") 2> /dev/null)
+# The versions of rooms: the names that each module drops, in the order of their bytes and each once, though the
+# command of rooms_two has them in another order and one of them twice; and `A_B`'s first bytes.
+if [ "$(grep '^kept: drops ' "$scratch/kept-rooms_three" | tr '\n' '|')" = "kept: drops rooms::A_BIG|kept: drops rooms::C_BIG|" ] \
+  && [ "$(grep '^kept: drops ' "$scratch/kept-rooms_two" | tr '\n' '|')" = "kept: drops rooms::A_BIG|kept: drops rooms::C_BIG|" ] \
+  && [ "$(grep '^kept: drops ' "$scratch/kept-rooms_half" | tr '\n' '|')" = "kept: drops rooms::A_BIG|" ] \
+  && ! grep -q '^kept: drops ' "$scratch/kept-rooms_strict" && ! grep -q '^kept: drops ' "$scratch/kept-rooms_one" \
+  && [ "$(items_of rooms_three)" = "$(items_of rooms_strict)" ] && [ "$(items_of rooms_three)" = "$(items_of rooms_half)" ] \
+  && grep -qE '^kept: static rooms::A_B, 1024 bytes, aligned to 8, slot 0 at 1114112: 00( 00){7} 11( 00){1007} 22( 00){7}$' \
+    "$scratch/items-rooms_three" \
+  && [ "$(sed 's/: [0-9a-f ]*$//' "$scratch/items-rooms_one" | tr '\n' '|')" \
+  = "kept: static rooms::A_BIG, 900004 bytes, aligned to 4, slot 0 at 1114112|kept: static rooms::B_MID, 68 bytes, aligned to 4, slot 1 at 1114120|kept: static rooms::C_BIG, 900004 bytes, aligned to 4, slot 2 at 1114128|" ]; then
+  echo "ok dump (rooms, versions)"
+else
+  echo "FAILED dump (rooms, versions): $(grep -h -e 'drops' -e 'rooms::' "$scratch"/kept-rooms_* | cut -c 1-100 | tr '\n' '|')"
+  failed=1
+fi
+dump=$("$tool" dump-canister --kept $(kept_mir_of "$(kept_crate keeper_one)") 2> /dev/null)
 guard='export canister_post_upgrade = fn [0-9]+, the guard of a kept module'
 if grep -qE "^  $guard, which calls fn 1 keeper::post_upgrade\$" <<< "$dump" \
   && grep -qE '^kept: fn [0-9]+ is the guard, fn [0-9]+ the start function$' <<< "$dump" \
-  && grep -qE '^kept: static keeper::COUNT at [0-9]+, 8 bytes, aligned to 8$' <<< "$dump" \
-  && grep -qE '^kept: thread local heap::HEAP at [0-9]+, 8 bytes, aligned to 8$' <<< "$dump"; then
+  && [ "$(grep -E "^kept: fn [0-9]+ is the kept runtime's " <<< "$dump" | sed 's/.* //' | tr '\n' ' ')" = "begin find sweep add " ] \
+  && grep -qE '^fn [0-9]+ wasm_kept::begin\(_0: Usize, _1: Usize\) -> Unit$' <<< "$dump" \
+  && grep -qE '^kept: a data segment of [0-9]+ bytes$' <<< "$dump" \
+  && grep -qE '^kept: static heap::alloc::HEAPS, 1 bytes, aligned to 1, slot 0 at 1114112, of the library, has to start as af63bd4c8601b7df: 00$' <<< "$dump" \
+  && grep -qE '^kept: static keeper::COUNT, 8 bytes, aligned to 8, slot 12 at 1114208: 00( 00){7}$' <<< "$dump" \
+  && grep -qE '^kept: thread local heap::HEAP, 8 bytes, aligned to 8, slot [0-9]+ at [0-9]+, of the library$' <<< "$dump"; then
   echo "ok dump (keeper_one, kept)"
 else
-  lines=$(grep -e '^kept' -e 'canister_post_upgrade' <<< "$dump" | head -n 6 | tr '\n' '|')
+  lines=$(grep -e '^kept' -e 'canister_post_upgrade' <<< "$dump" | head -n 8 | cut -c 1-120 | tr '\n' '|')
   echo "FAILED dump (keeper_one, kept): $lines"
   failed=1
 fi
-dump=$("$tool" dump-canister-plain --kept $(mir_of "$(kept_crate counter_kept)") 2> /dev/null)
+dump=$("$tool" dump-canister-plain --kept $(kept_mir_of "$(kept_crate counter_kept)") 2> /dev/null)
 if grep -qE "^  $guard\$" <<< "$dump" \
   && grep -qx 'exports: 9' <<< "$dump" \
-  && grep -qE '^kept: static counter::COUNT at 2097184, 8 bytes, aligned to 8$' <<< "$dump"; then
+  && grep -qE '^kept: static counter::COUNT, 8 bytes, aligned to 8, slot 0 at 1114112: 00( 00){7}$' <<< "$dump"; then
   echo "ok dump (counter_kept, plain)"
 else
   lines=$(grep -e '^kept' -e '^exports' -e 'canister_post_upgrade' <<< "$dump" | head -n 6 | tr '\n' '|')
   echo "FAILED dump (counter_kept, plain): $lines"
   failed=1
 fi
+# What the tool says of the words that it refuses. A name to drop without `--kept` before it is taken for a file.
+# After `--kept`, a `--drop` whose name is missing takes the output for the name: that is no static's name, and the
+# tool writes nothing, where it would have taken the first MIR file for the output.
+if "$tool" canister --drop counter::COUNT "$scratch/first.wasm" $(kept_mir_of "$(kept_crate counter_kept)") \
+  > /dev/null 2> "$scratch/errors"; then
+  echo "FAILED words (--drop without --kept): the tool took it"
+  failed=1
+elif grep -q "^error: can't read counter::COUNT" "$scratch/errors"; then
+  echo "ok words (--drop without --kept)"
+else
+  echo "FAILED words (--drop without --kept): $(head -n 1 "$scratch/errors")"
+  failed=1
+fi
+mir=$(kept_mir_of "$(kept_crate counter_kept)")
+for path in $mir; do cp "$path" "$scratch/$(basename "$path")"; done
+before=$(cat "$scratch"/*.rtm | sha256sum)
+if (cd "$scratch" && "$OLDPWD/$tool" canister --kept --drop third.wasm $(for path in $mir; do basename "$path"; done)) \
+  > /dev/null 2> "$scratch/errors"; then
+  echo "FAILED words (--drop without a name): the tool took it"
+  failed=1
+elif grep -qx 'error: --drop third.wasm: not the name of a static, which is as the dump prints it' "$scratch/errors" \
+  && [ ! -e "$scratch/third.wasm" ] && [ "$(cat "$scratch"/*.rtm | sha256sum)" = "$before" ]; then
+  echo "ok words (--drop without a name)"
+else
+  echo "FAILED words (--drop without a name): $(head -n 1 "$scratch/errors")"
+  failed=1
+fi
+rm -f "$scratch"/*.rtm
 
 # The dumps: on the default path, counter's imports and exports; on the plain path, hello's first lines.
 dump=$("$tool" dump-canister $(mir_of counter) 2> /dev/null)

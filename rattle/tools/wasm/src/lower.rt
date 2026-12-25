@@ -102,13 +102,19 @@ pub fn module_of(
         return Err(reached.errors.join("\n"));
     }
     let mut errors = reached.errors.clone();
-    let laid_out = statics::lay_out(units, &reached.functions(), types, extra.is_some());
+    let laid_out = statics::lay_out(units, &reached.functions(), types, extra.map(|it| it.drops.as_slice()));
     let statics = match laid_out {
         Ok(statics) => statics,
         Err(found) => {
             errors.extend(found);
             statics::Statics::empty()
         }
+    };
+    // A kept module's kept statics and thread locals, whose addresses the code reads from their slots.
+    let none = BTreeMap::new();
+    let (slots, thread_slots) = match &statics.kept {
+        Some(kept) => (&kept.slots, &kept.thread_slots),
+        None => (&none, &none),
     };
 
     // Every signature first, so that a call can be checked against its callee's.
@@ -136,8 +142,11 @@ pub fn module_of(
             signatures: &signatures,
             statics: &statics.addresses,
             thread_locals: &statics.thread_locals,
+            slots,
+            thread_slots,
             linking,
             in_runtime: reached.runtime.get(number).copied().unwrap_or(false),
+            in_kept_runtime: reached.kept_runtime.get(number).copied().unwrap_or(false),
         };
         match lower(it, &context, types) {
             Ok(function) => lowered.push(function),
@@ -160,9 +169,9 @@ pub fn module_of(
         };
     };
 
-    // A kept module: the guard and the start function follow the instances, the data is one passive segment that
-    // the start function copies from, the memory has its fixed first size, and the custom section says that the
-    // module keeps its memory.
+    // A kept module: the guard and the start function follow the instances, of which four are the kept runtime's,
+    // the data is one passive segment that the start function copies from, the memory has its fixed first size,
+    // and the custom section says that the module keeps its memory.
     if lowered.len() + 2 > program::MAX_INSTANCES {
         return Err(format!(
             "error: more than {} functions, with the two that a kept module adds",
@@ -171,6 +180,21 @@ pub fn module_of(
     }
     if linking.offset() as usize + lowered.len() != extra.guard as usize || extra.start != extra.guard + 1 {
         return Err(String::from("error: internal error: a kept module's functions are not after its instances"));
+    }
+    // The start function calls the kept runtime's four functions with addresses and counts, and takes no result.
+    for ((name, count), index) in program::KEPT_FUNCTIONS.iter().zip(extra.runtime.iter()) {
+        let number = index.checked_sub(linking.offset()).map(|it| it as usize);
+        let fits = match number.and_then(|it| signatures.get(it)) {
+            Some(Some(found)) => {
+                found.results.is_empty()
+                    && found.parameters.len() == *count
+                    && found.parameters.iter().all(|it| *it == ValType::I64)
+            }
+            _ => false,
+        };
+        if !fits {
+            return Err(format!("error: the kept runtime's {name} has another signature"));
+        }
     }
     let parts = kept::parts(&statics, extra)?;
     lowered.push(parts.guard);
@@ -203,11 +227,18 @@ struct Context<'c> {
     signatures: &'c [Option<Signature>],
     /// By static: its address and its size.
     statics: &'c BTreeMap<ItemId, (u64, u64)>,
+    /// By the id of a kept static of a kept module: the address of the slot that holds its address.
+    slots: &'c BTreeMap<ItemId, u64>,
+    /// The same for the thread locals of a kept module.
+    thread_slots: &'c BTreeMap<ItemId, u64>,
     /// By thread local: its address and its size.
     thread_locals: &'c BTreeMap<ItemId, (u64, u64)>,
     linking: &'c Linking,
     /// Whether the instance is one of the page runtime's (`BRIEF-step-7.md` section 4.2).
     in_runtime: bool,
+    /// Whether the kept runtime's functions reach the instance. It then runs before a kept static has an address,
+    /// and may not name one.
+    in_kept_runtime: bool,
 }
 
 /// The Wasm type of a function, by section 8.5: an aggregate result is written through a hidden first
@@ -793,6 +824,9 @@ impl<'c, 't, 'a> Lowering<'c, 't, 'a> {
                 Ok(Class::Int(IntTy::U64))
             }
             Rvalue::StaticPointer(id) => {
+                if let Some(&slot) = self.context.slots.get(&id) {
+                    return self.kept_address(slot);
+                }
                 let Some(&(address, _)) = self.context.statics.get(&id) else {
                     return Err(String::from("a pointer to a static that has no address"));
                 };
@@ -832,6 +866,9 @@ impl<'c, 't, 'a> Lowering<'c, 't, 'a> {
             Rvalue::TablePointer(..) => Err(String::from("TablePointer")),
             // Section 8.5 of `SPEC-step-6.md`: one thread, so the thread local's one copy, after the statics.
             Rvalue::ThreadLocalPointer(id) => {
+                if let Some(&slot) = self.context.thread_slots.get(&id) {
+                    return self.kept_address(slot);
+                }
                 let Some(&(address, _)) = self.context.thread_locals.get(&id) else {
                     return Err(String::from("a pointer to a thread local that has no address"));
                 };
@@ -839,6 +876,17 @@ impl<'c, 't, 'a> Lowering<'c, 't, 'a> {
                 Ok(Class::Pointer)
             }
         }
+    }
+
+    /// The address of a kept static or thread local of a kept module (`kept.rt`): the word in its slot, which the
+    /// start function wrote.
+    fn kept_address(&mut self, slot: u64) -> Result<Class, String> {
+        if self.context.in_kept_runtime {
+            return Err(String::from("a kept static in code that the kept runtime runs before the static has an address"));
+        }
+        self.code.i64_const(as_i64(slot)?);
+        self.code.memory(op::I64_LOAD);
+        Ok(Class::Pointer)
     }
 
     /// Evaluates an operand that has to have this type, and leaves nothing on the stack.
