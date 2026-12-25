@@ -4,7 +4,8 @@
 //! `vault`, version six (`../one/vault.rt`): version three with a `canister_pre_upgrade` that traps. No upgrade of
 //! it runs that hook and succeeds. In a kept module that is no loss: an upgrade with `keep` and
 //! `skip_pre_upgrade` keeps the memory and the state. A module without `--kept` whose `canister_pre_upgrade` traps
-//! can only be left without its state.
+//! can only be left without its state. After an upgrade it makes a save that it finds no save, as version three
+//! does.
 //!
 //! Arguments and replies are raw bytes, and a number is a `u64`, low byte first.
 
@@ -81,12 +82,15 @@ pub extern "C" fn pre_upgrade() {
 }
 
 /// Refuses a memory without a vault: the tool's guard calls it after an upgrade that kept the memory, and can't
-/// tell whose memory that is. A trap here makes the system refuse the upgrade.
+/// tell whose memory that is. A trap here makes the system refuse the upgrade. A memory with a vault has the
+/// state. A save that stable memory has then is another version's, written before an upgrade that kept the
+/// memory, and would be an old state from the next message on: it is made no save.
 #[unsafe(export_name = "canister_post_upgrade")]
 pub extern "C" fn post_upgrade() {
     if STATE.with(|state| state.is_none()) {
         ic0::trap(b"post_upgrade: the memory has no vault; install the vault instead");
     }
+    stable::discard();
 }
 
 /// Sets the amount of the key in the argument's first number to its second. Replies the count of the changes.

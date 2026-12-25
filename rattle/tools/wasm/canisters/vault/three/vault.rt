@@ -3,8 +3,9 @@
 
 //! `vault`, version three (`../one/vault.rt`): version one's state in a kept module, built with `--kept --keep
 //! vault::STATE`. It writes no save: an upgrade with `keep` keeps the memory. Its `canister_post_upgrade` asks for
-//! the state, as a kept canister with a state does. It can't get to a module that lays the state out in another
-//! way: such a module is refused on its memory, and it has no save for a new memory.
+//! the state, as a kept canister with a state does, and makes a save that it finds no save: version four may come
+//! before it, and writes one. It can't get to a module that lays the state out in another way: such a module is
+//! refused on its memory, and it has no save for a new memory.
 //!
 //! Arguments and replies are raw bytes, and a number is a `u64`, low byte first.
 
@@ -75,12 +76,15 @@ pub extern "C" fn init() {
 }
 
 /// Refuses a memory without a vault: the tool's guard calls it after an upgrade that kept the memory, and can't
-/// tell whose memory that is. A trap here makes the system refuse the upgrade.
+/// tell whose memory that is. A trap here makes the system refuse the upgrade. A memory with a vault has the
+/// state. A save that stable memory has then is another version's, written before an upgrade that kept the
+/// memory, and would be an old state from the next message on: it is made no save.
 #[unsafe(export_name = "canister_post_upgrade")]
 pub extern "C" fn post_upgrade() {
     if STATE.with(|state| state.is_none()) {
         ic0::trap(b"post_upgrade: the memory has no vault; install the vault instead");
     }
+    stable::discard();
 }
 
 /// Sets the amount of the key in the argument's first number to its second. Replies the count of the changes.

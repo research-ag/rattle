@@ -1409,6 +1409,31 @@ query vt stable - reply 01000000000000000100000000000000
 upgrade vt vault_five - keep
 query vt stable - reply 01000000000000000000000000000000
 query vt sum - reply 01000000000000000a000000000000000100000000000000
+# So does every kept version that has its state after an upgrade, also one that writes no save: the save is then
+# another version's. Version four saves before the upgrade to version three, which keeps the memory, and version
+# three makes that save none. If it stayed, the upgrade to a new memory after it would load it, since version
+# three has no `canister_pre_upgrade` to write the state of that time: here that upgrade is refused. The way to
+# version five is then the two upgrades, and the amount that was put last gets there.
+install vo vault_four 6f776e
+update vo put 01000000000000000a00000000000000 reply 0100000000000000
+upgrade vo vault_three - keep
+query vo stable - reply 01000000000000000000000000000000
+update vo put 01000000000000001400000000000000 reply 0200000000000000
+upgrade vo vault_five - replace refused vault: stable memory has no save
+status vo module vault_three
+query vo sum - reply 010000000000000014000000000000000200000000000000
+upgrade vo vault_four - keep
+upgrade vo vault_five - replace
+query vo sum - reply 010000000000000014000000000000000200000000000000
+# The same through version six, whose `canister_pre_upgrade` traps, so that the upgrade to a new memory skips it.
+install vp vault_four 6f776e
+update vp put 01000000000000000a00000000000000 reply 0100000000000000
+upgrade vp vault_six - keep
+query vp stable - reply 01000000000000000000000000000000
+update vp put 01000000000000001400000000000000 reply 0200000000000000
+upgrade vp vault_five - replace skip_pre_upgrade refused vault: stable memory has no save
+status vp module vault_six
+query vp sum - reply 010000000000000014000000000000000200000000000000
 # A `canister_pre_upgrade` that traps: the system refuses every upgrade that runs it. A kept module loses nothing
 # by an upgrade that skips it, since the memory is kept.
 install vx vault_six 6f776e

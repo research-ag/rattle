@@ -788,8 +788,9 @@ fi
 
 # Step 7 of the upgrades: stable memory. Its four imports are the last rows of the table of the system API, so a
 # module that calls them has them after its other imports, in the table's order, and only those that it calls: all
-# four in vault_one, which writes and reads a save, after `time`, the row before them, which it calls too; and two
-# in vault_three, which only looks whether there is a save. No other canister's module has one, on either path.
+# four in vault_one, which writes and reads a save, after `time`, the row before them, which it calls too; and three
+# in vault_three, which looks whether there is a save and makes one none, and never grows stable memory. No other
+# canister's module has one, on either path.
 imports_of() {
   wasm-tools print "$1" 2> /dev/null | sed -n 's/^ *(import "ic0" "\([a-z0-9_]*\)".*/\1/p' | tr '\n' ' '
 }
@@ -804,7 +805,7 @@ for build in default plain; do
   done
   if [ "$(imports_of "$scratch/$build/vault_one.wasm")" \
     = "${calls}performance_counter time stable64_size stable64_grow stable64_write stable64_read " ] \
-    && [ "$(imports_of "$scratch/$build/vault_three.wasm")" = "${calls}stable64_size stable64_read " ] \
+    && [ "$(imports_of "$scratch/$build/vault_three.wasm")" = "${calls}stable64_size stable64_write stable64_read " ] \
     && [ -z "$others" ]; then
     echo "ok imports (stable memory, $build)"
   else

@@ -312,7 +312,7 @@ pub extern "C" fn post_upgrade() {
 }
 ```
 
-The same word lets a module without `--kept` be followed by a kept one, by an upgrade without a word or with `replace`. A kept module that has its state makes a save that it finds none, as above: the save that a `canister_pre_upgrade` wrote before an upgrade that kept the memory is an old state from the next message on, and a later upgrade to a new memory that skips `canister_pre_upgrade` would load it.
+The same word lets a module without `--kept` be followed by a kept one, by an upgrade without a word or with `replace`. A kept module that has its state makes a save that it finds none, as above, whether the save is its own or another version's: the save that a `canister_pre_upgrade` wrote before an upgrade that kept the memory is an old state from the next message on, and a later upgrade to a new memory would load it, if it skips `canister_pre_upgrade` or the module that goes has none.
 
 [`vault`](canisters/vault/one/vault.rt) has a state of a map of amounts, in six versions, one crate in a folder each:
 
@@ -320,10 +320,10 @@ The same word lets a module without `--kept` be followed by a kept one, by an up
 |---|---|---|---|
 | one | Without `--kept` | Saves, format 1 | Loads format 1 |
 | two | Without `--kept`, with a stamp beside each amount | Saves, format 2 | Loads format 1 or 2 |
-| three | Kept | Nothing | Asks for the state in the memory |
+| three | Kept | Nothing | Asks for the state, and makes a save none |
 | four | Kept | Saves, format 1 | Asks for the state, and makes the save none |
 | five | Kept, with `--restores`, the state as in two | Nothing | Loads format 1 or 2 if the memory has no state |
-| six | Kept | Traps | Asks for the state |
+| six | Kept | Traps | Asks for the state, and makes a save none |
 
 Three to four with `keep` and four to five with `replace` are the two upgrades. Five is refused in the memory of three or four, whose state has another type, and in a new memory after three, which wrote no save. No way leads back from five to four.
 
