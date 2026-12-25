@@ -38,8 +38,8 @@ from Rattle.ledger_core.specs use account_of as account_of_key
 from Rattle.candid.specs.Lemmas.Received use TypedArgs, received-typed
 from Rattle.candid.specs.Lemmas.Rest use Bytes
 from Rattle.ledger_shell.specs use init_type
-from Rattle.ledger_shell.crate.needs use install-returns-clause-sendable-goal
-from Rattle.ledger_shell.crate.proofs.Install use installed-sendable
+from Rattle.ledger_shell.crate.needs use install-token_of-requires-clause-sendable-goal
+from Rattle.ledger_shell.crate.proofs.Install use init-sendable
 from Rattle.ledger_shell.crate.needs use
     account_reply-returns-clause-written-goal, account_value-returns-clause-done-goal,
     error_value-returns-clause-done-goal, error_value-returns-in_err-record-6-clause-done-goal,
@@ -131,7 +131,7 @@ from Rattle.ledger_core.specs use balance_of, key_of
 from Rattle.ledger_shell.types use Holding, Token
 from RattleGenerated.Prelude use
     List, None, Option, Some, [], cond, eqb, false, inl, inr, length, refl, true, ℕ, ◌%◌, ◌+◌, ◌++◌, ◌<◌, ◌∷◌, ◌≡◌,
-    ◌≤◌, ◌⊎◌
+    ◌≤◌
 from std.List use append-nil, append_assoc
 from std.Path use ap, subst, sym, ◌∙◌
 
@@ -1210,11 +1210,12 @@ install-returns-clause-made known token fuel hf is =
     let read : init_arg_of V n ≡ Some arg = known.init_arg.ensures.reads arg hb known.in_ok-init_arg.is in
     (d.0, arg, d.1, sym (init-arg-held V n d.0 d.2) ∙ read, known.token_of.ensures.made token is)
 
--- The token that an install makes can be sent: at the fuel 66, the tree that the argument is received as has the
--- argument's type 67 levels deep, which is more than the type is. That is Candid's `received-typed`, of the
--- argument's bytes alone: no clause of `read_one` says it.
-pub install-returns-clause-sendable {𝓁} : install-returns-clause-sendable-goal {𝓁}
-install-returns-clause-sendable known token is =
+-- What `token_of` asks, for the token's invariant: at the fuel 66, the tree that the argument is received as has
+-- the argument's type 67 levels deep, which is more than the type is. That is Candid's `received-typed`, of the
+-- argument's bytes alone: no clause of `read_one` says it. So the name and the symbol that `init_arg` read from
+-- the tree are UTF-8, and the decimals fit a `nat8`.
+pub install-token_of-requires-clause-sendable {𝓁} : install-token_of-requires-clause-sendable-goal {𝓁}
+install-token_of-requires-clause-sendable known =
     let hb = known.interface-built.ensures.value in
     let V = known.borrow-read_one.new in
     let n = known.in-Ok.field-0 in
@@ -1225,8 +1226,9 @@ install-returns-clause-sendable known token is =
     let bytes : Bytes known.args.argument = λ k b h. known.ranges.argument-facts.1 k b h in
     let typed : TypedArgs 67 interface (init_type ∷ []) (Trees.More d.0 Trees.End) =
         received-typed 66 interface (init_type ∷ []) known.args.argument (Trees.More d.0 Trees.End) bytes d.1 in
-    installed-sendable d.0 arg token typed.0 (sym (init-arg-held V n d.0 d.2) ∙ read)
-      (known.token_of.ensures.made token is)
+    let s = init-sendable d.0 arg typed.0 (sym (init-arg-held V n d.0 d.2) ∙ read) in
+    let small : arg.decimals < 256 = grind (s.2) in
+    (s.0, s.1, small)
 
 pub icrc1_balance_of-returns-clause-replied {𝓁} : icrc1_balance_of-returns-clause-replied-goal {𝓁}
 icrc1_balance_of-returns-clause-replied known bytes fuel hf is =
@@ -1475,64 +1477,46 @@ install-returns-clause-refused known text fuel hf is =
 pub icrc1_name-returns-in-Err-clause-rejected {𝓁} : icrc1_name-returns-in-Err-clause-rejected-goal {𝓁}
 icrc1_name-returns-in-Err-clause-rejected known text fuel hf is =
     let same : text.now ≡ known.text.result.now = cc is in
-    inl (unaccepted known.interface-built.result known.read_none.result known.in-Err.field-0 fuel
+    unaccepted known.interface-built.result known.read_none.result known.in-Err.field-0 fuel
       known.args.argument text.now known.interface-built.ensures.value hf known.read_none.ensures.means
-      known.in-Err.is (same ∙ known.text.ensures.value))
+      known.in-Err.is (same ∙ known.text.ensures.value)
 
+-- No reject once the argument is decoded: the name is UTF-8 by the token's invariant, so the encoder gives the
+-- reply, and the answer is that reply.
 pub icrc1_name-returns-clause-rejected {𝓁} : icrc1_name-returns-clause-rejected-goal {𝓁}
 icrc1_name-returns-clause-rejected known text fuel hf is =
-    let cases : (utf8 known.args.token.now.name ≡ true) ⊎ (utf8 known.args.token.now.name ≡ false) = grind in
-    elim cases [
-      inl good ↦
-        let sent = known.text_reply.ensures.written known.interface-built.ensures.value
-            (subst (λ t. utf8 t ≡ true) (sym known.as_slice.ensures.value) good) in
-        absurd (cc (is, known.answer.ensures.ok sent.0 sent.1))
-    | inr bad ↦
-        inr (accepted known.interface-built.result known.read_none.result known.in-Ok.field-0 fuel known.args.argument
-               known.interface-built.ensures.value hf known.read_none.ensures.means known.in-Ok.is,
-             known.answer.ensures.rejected text is, bad)
-    ]
+    let good : utf8 known.args.token.now.name ≡ true = known.ranges.token-invariant.sendable.0 in
+    let sent = known.text_reply.ensures.written known.interface-built.ensures.value
+        (subst (λ t. utf8 t ≡ true) (sym known.as_slice.ensures.value) good) in
+    absurd (cc (is, known.answer.ensures.ok sent.0 sent.1))
 
 pub icrc1_symbol-returns-in-Err-clause-rejected {𝓁} : icrc1_symbol-returns-in-Err-clause-rejected-goal {𝓁}
 icrc1_symbol-returns-in-Err-clause-rejected known text fuel hf is =
     let same : text.now ≡ known.text.result.now = cc is in
-    inl (unaccepted known.interface-built.result known.read_none.result known.in-Err.field-0 fuel
+    unaccepted known.interface-built.result known.read_none.result known.in-Err.field-0 fuel
       known.args.argument text.now known.interface-built.ensures.value hf known.read_none.ensures.means
-      known.in-Err.is (same ∙ known.text.ensures.value))
+      known.in-Err.is (same ∙ known.text.ensures.value)
 
 pub icrc1_symbol-returns-clause-rejected {𝓁} : icrc1_symbol-returns-clause-rejected-goal {𝓁}
 icrc1_symbol-returns-clause-rejected known text fuel hf is =
-    let cases : (utf8 known.args.token.now.symbol ≡ true) ⊎ (utf8 known.args.token.now.symbol ≡ false) = grind in
-    elim cases [
-      inl good ↦
-        let sent = known.text_reply.ensures.written known.interface-built.ensures.value
-            (subst (λ t. utf8 t ≡ true) (sym known.as_slice.ensures.value) good) in
-        absurd (cc (is, known.answer.ensures.ok sent.0 sent.1))
-    | inr bad ↦
-        inr (accepted known.interface-built.result known.read_none.result known.in-Ok.field-0 fuel known.args.argument
-               known.interface-built.ensures.value hf known.read_none.ensures.means known.in-Ok.is,
-             known.answer.ensures.rejected text is, bad)
-    ]
+    let good : utf8 known.args.token.now.symbol ≡ true = known.ranges.token-invariant.sendable.1 in
+    let sent = known.text_reply.ensures.written known.interface-built.ensures.value
+        (subst (λ t. utf8 t ≡ true) (sym known.as_slice.ensures.value) good) in
+    absurd (cc (is, known.answer.ensures.ok sent.0 sent.1))
 
 pub icrc1_decimals-returns-in-Err-clause-rejected {𝓁} : icrc1_decimals-returns-in-Err-clause-rejected-goal {𝓁}
 icrc1_decimals-returns-in-Err-clause-rejected known text fuel hf is =
     let same : text.now ≡ known.text.result.now = cc is in
-    inl (unaccepted known.interface-built.result known.read_none.result known.in-Err.field-0 fuel
+    unaccepted known.interface-built.result known.read_none.result known.in-Err.field-0 fuel
       known.args.argument text.now known.interface-built.ensures.value hf known.read_none.ensures.means
-      known.in-Err.is (same ∙ known.text.ensures.value))
+      known.in-Err.is (same ∙ known.text.ensures.value)
 
+-- The same for the decimals, which fit a `nat8` by the token's invariant.
 pub icrc1_decimals-returns-clause-rejected {𝓁} : icrc1_decimals-returns-clause-rejected-goal {𝓁}
 icrc1_decimals-returns-clause-rejected known text fuel hf is =
-    let cases : (known.args.token.now.decimals < 256) ⊎ (256 ≤ known.args.token.now.decimals) = omega in
-    elim cases [
-      inl small ↦
-        let sent = known.number_reply.ensures.written known.interface-built.ensures.value (inr (refl, small)) in
-        absurd (cc (is, known.answer.ensures.ok sent.0 sent.1))
-    | inr large ↦
-        inr (accepted known.interface-built.result known.read_none.result known.in-Ok.field-0 fuel known.args.argument
-               known.interface-built.ensures.value hf known.read_none.ensures.means known.in-Ok.is,
-             known.answer.ensures.rejected text is, large)
-    ]
+    let small : known.args.token.now.decimals < 256 = known.ranges.token-invariant.sendable.2 in
+    let sent = known.number_reply.ensures.written known.interface-built.ensures.value (inr (refl, small)) in
+    absurd (cc (is, known.answer.ensures.ok sent.0 sent.1))
 
 pub icrc1_fee-returns-in-Err-clause-rejected {𝓁} : icrc1_fee-returns-in-Err-clause-rejected-goal {𝓁}
 icrc1_fee-returns-in-Err-clause-rejected known text fuel hf is =
@@ -1576,29 +1560,18 @@ icrc1_minting_account-returns-clause-rejected known text fuel hf is =
 pub icrc1_metadata-returns-in-Err-clause-rejected {𝓁} : icrc1_metadata-returns-in-Err-clause-rejected-goal {𝓁}
 icrc1_metadata-returns-in-Err-clause-rejected known text fuel hf is =
     let same : text.now ≡ known.text.result.now = cc is in
-    inl (unaccepted known.interface-built.result known.read_none.result known.in-Err.field-0 fuel
+    unaccepted known.interface-built.result known.read_none.result known.in-Err.field-0 fuel
       known.args.argument text.now known.interface-built.ensures.value hf known.read_none.ensures.means
-      known.in-Err.is (same ∙ known.text.ensures.value))
+      known.in-Err.is (same ∙ known.text.ensures.value)
 
+-- The same for the metadata, whose two texts are UTF-8 by the token's invariant.
 pub icrc1_metadata-returns-clause-rejected {𝓁} : icrc1_metadata-returns-clause-rejected-goal {𝓁}
 icrc1_metadata-returns-clause-rejected known text fuel hf is =
-    let token = known.args.token.now in
-    let name : (utf8 token.name ≡ true) ⊎ (utf8 token.name ≡ false) = grind in
-    let symbol : (utf8 token.symbol ≡ true) ⊎ (utf8 token.symbol ≡ false) = grind in
-    let read = accepted known.interface-built.result known.read_none.result known.in-Ok.field-0 fuel
-        known.args.argument known.interface-built.ensures.value hf known.read_none.ensures.means known.in-Ok.is in
-    elim name [
-      inl good_name ↦
-        elim symbol [
-          inl good_symbol ↦
-            let sent = known.metadata_reply.ensures.written known.interface-built.ensures.value
-                (subst (λ t. utf8 t ≡ true) (sym known.as_slice.ensures.value) good_name)
-                (subst (λ t. utf8 t ≡ true) (sym known.as_slice-2.ensures.value) good_symbol) in
-            absurd (cc (is, known.answer.ensures.ok sent.0 sent.1))
-        | inr bad ↦ inr (read, known.answer.ensures.rejected text is, inr bad)
-        ]
-    | inr bad ↦ inr (read, known.answer.ensures.rejected text is, inl bad)
-    ]
+    let good = known.ranges.token-invariant.sendable in
+    let sent = known.metadata_reply.ensures.written known.interface-built.ensures.value
+        (subst (λ t. utf8 t ≡ true) (sym known.as_slice.ensures.value) good.0)
+        (subst (λ t. utf8 t ≡ true) (sym known.as_slice-2.ensures.value) good.1) in
+    absurd (cc (is, known.answer.ensures.ok sent.0 sent.1))
 
 pub icrc1_supported_standards-returns-in-Err-clause-rejected {𝓁} : icrc1_supported_standards-returns-in-Err-clause-rejected-goal {𝓁}
 icrc1_supported_standards-returns-in-Err-clause-rejected known text fuel hf is =

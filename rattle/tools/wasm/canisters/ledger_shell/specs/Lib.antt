@@ -7,7 +7,7 @@
 -- under that table.
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
-    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, eqb, false, leb, length, ltb, true, ℕ, ⊤, ◌&&◌, ◌++◌,
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, eqb, leb, length, ltb, true, ℕ, ⊤, ◌&&◌, ◌++◌,
     ◌-◌,
     ◌<◌, ◌^◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌⊎◌
 from Rattle.candid.specs use
@@ -35,10 +35,6 @@ abbrev pub Kept : Token → Token → Type 0
 Kept old new =
     (new.name ≡ old.name) × (new.symbol ≡ old.symbol) × (new.decimals ≡ old.decimals)
     × (new.minter_owner ≡ old.minter_owner) × (new.minter_subaccount ≡ old.minter_subaccount)
-
--- A token whose every reply Candid can carry: its name and its symbol are UTF-8, and its decimals fit a `nat8`.
-abbrev pub Sendable : Token → Type 0
-Sendable token = (utf8 token.name ≡ true) × (utf8 token.symbol ≡ true) × (token.decimals < 256)
 
 -- ---- A transfer
 
@@ -997,24 +993,6 @@ BalanceReply token fuel argument bytes =
 abbrev pub Unaccepted : ℕ → List ℕ → List ℕ → Type 0
 Unaccepted fuel argument text =
     (e : Error) × (text ≡ error_text e) × ((received fuel argument interface [] ≡ None) ⊎ (limit e ≡ true))
-
--- Why a query that replies with a text is rejected, with this text: the decoder refused the bytes; or they are a
--- Candid message, the text `reply` that the reply would be of isn't UTF-8, and the encoder refused it with an error
--- of Candid's.
-abbrev pub TextRejected : List ℕ → ℕ → List ℕ → List ℕ → Type 0
-TextRejected reply fuel argument text =
-    Unaccepted fuel argument text ⊎ (Accepted fuel argument × OfError text × (utf8 reply ≡ false))
-
--- The same for `icrc1_metadata`, whose reply has two texts: the name or the symbol isn't UTF-8.
-abbrev pub MetadataRejected : List ℕ → List ℕ → ℕ → List ℕ → List ℕ → Type 0
-MetadataRejected name symbol fuel argument text =
-    Unaccepted fuel argument text
-    ⊎ (Accepted fuel argument × OfError text × ((utf8 name ≡ false) ⊎ (utf8 symbol ≡ false)))
-
--- The same for `icrc1_decimals`: the decimals don't fit the reply's `nat8`.
-abbrev pub DecimalsRejected : ℕ → ℕ → List ℕ → List ℕ → Type 0
-DecimalsRejected decimals fuel argument text =
-    Unaccepted fuel argument text ⊎ (Accepted fuel argument × OfError text × (256 ≤ decimals))
 
 -- Why `icrc1_balance_of` is rejected, with this text: the decoder refused the bytes; or they are received as a tree
 -- whose fields are no `Account`; or the account has no key.

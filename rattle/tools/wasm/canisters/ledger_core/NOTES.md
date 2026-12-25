@@ -1872,7 +1872,8 @@ the balance, a `nat8` of the decimals, a `text` of the name or of the symbol.
 So a query for the fee, the supply or a balance that sends a Candid message of the right argument is always
 answered with a reply. For the name, the symbol and the decimals the contract names the one cause that is left,
 and it is a property of the token, not of the call: `install` read the name and the symbol as `text` and the
-decimals as a `nat8`, so they are UTF-8 and below 256, but nothing says so yet (below).
+decimals as a `nat8`, so they are UTF-8 and below 256, but nothing says so yet (below). (The type says so
+since "A token's invariant, and the canister's contracts (after H7)", and the two specs are gone.)
 
 ### What the contracts don't say (H7)
 
@@ -2280,7 +2281,9 @@ decimals (`specs.Kept`, which is what a transfer's reply says, and a reject says
 `TextRejected`, `DecimalsRejected` and `MetadataRejected` are `Unaccepted`. So of a token that an install made
 and transfers have changed since, every query is rejected for its argument only, and the metadata's `received`
 has its two premises. (The clause asks for neither since "The metadata without its premises (after H7)"
-below.)
+below. And `Sendable`, `install`'s clause and these lemmas are gone: the three facts are the invariant of the
+type `Token`, and `TextRejected`, `DecimalsRejected` and `MetadataRejected` are `Unaccepted`; see
+"A token's invariant, and the canister's contracts (after H7)" below.)
 
 ### What the contracts don't say (H7, second part)
 
@@ -2293,7 +2296,8 @@ below.)
   transfer, and the lemmas put them together one step at a time. That every token that the canister ever holds is
   `Sendable` is an induction over the calls, and nothing has a model of them. `ledger_canister`, which keeps the
   state in a thread local, is proved total, but no contract of it says that the state put is the state taken next
-  time; and the entry file `icrc1_ledger.rt`, which calls it, is not proved.
+  time; and the entry file `icrc1_ledger.rt`, which calls it, is not proved. (The first half is said now, by
+  the type: "A token's invariant, and the canister's contracts (after H7)" below. The second half stands.)
 - **`typed` is of the code, not of the bytes alone.** `ReceivedTyped` is true of every message, but the answer
   needs that what the header leaves is a part of the bytes, and the shell has that only from `Decoder::new`'s
   contract, where the decoder accepted the header. So the clause is for `result ≡ Ok`. (No longer: Candid's
@@ -2557,7 +2561,8 @@ has no reply. `metadata-typed` and `metadata-small` stay for its answer.
 ### What the contracts don't say (after H7, the metadata)
 
 One point less: "the metadata's `received` has two premises" of H7's second part is gone. What stands: one
-statement over a canister's life; the minting account's owner as it was installed; and H7's own.
+statement over a canister's life; the minting account's owner as it was installed; and H7's own. (Of the
+first, see "A token's invariant, and the canister's contracts (after H7)" below.)
 
 `reply-typed` is of any reply whose type isn't `reserved`, and no reply of the ledger has that type. Only the
 metadata's clause needs it: the minting account's, the standards' and a transfer's reply were proved typed from
@@ -2619,3 +2624,189 @@ change: `bazel build //tools/wasm/canisters/...` passes. `bazel test //tools/was
 module. The same five were run on `096c0c268` before the change, with the same counts (49 of the tests ran anew
 there), and on `4295fdf29` before the change, where there were 323 tests and 3713 cases. The planted mistakes
 were run on both tips, and are refused for the same reasons.
+
+## A token's invariant, and the canister's contracts (after H7)
+
+"One statement over a canister's life" of H7's second part has two halves. That every token is one whose replies
+Candid can carry is said now, as the invariant of the type `Token`. That the token of one call is the token that
+the call before left is not said, and can't be yet (below).
+
+### The invariant
+
+```
+pub struct Token {
+    name: Vec<u8>, symbol: Vec<u8>, decimals: u64,
+    minter_owner: Vec<u8>, minter_subaccount: Option<Vec<u8>>,
+    core: Ledger,
+    ghost sendable: { (utf8 name ≡ true) × (utf8 symbol ≡ true) × (decimals < 256) },
+}
+```
+
+A `ghost` field states a type's invariant: code that makes or changes a token proves it, and code that has one
+may assume it. The core's `Book` has two such fields. This one is `Sendable` of H7's second part, moved from a
+clause of `install` to the type.
+
+Three places prove it. `open` is the only code that writes `Token { … }`. It gets the goal
+`invariant_of-result-2`, which is false of arguments that nothing is known of, so it asks for the three facts.
+`token_of`, its only caller, asks for the same of its `InitArg`:
+
+```
+fn open(name, symbol, decimals, fee, minter_owner, minter_subaccount) -> Option<Token>
+    requires sendable { (utf8 name ≡ true) × (utf8 symbol ≡ true) × (decimals < 256) }
+fn token_of(arg: InitArg) -> Result<Token, &'static [u8]>
+    requires sendable { (utf8 arg.name ≡ true) × (utf8 arg.symbol ≡ true) × (arg.decimals < 256) }
+```
+
+Both are private and each has that one caller, so no caller outside the crate owes more than before. `install`,
+which is public and asks nothing of its bytes, proves `token_of`'s (`install-token_of-requires-clause-sendable`
+in `proofs/Lib.antt`) as it proved its clause `sendable` before: Candid's `received-typed` at the fuel 66, then
+`init-sendable`. And `mint_initial` and `icrc1_transfer`, which have a `&mut Token`, get goals named
+`invariant_of-token` for their returns. The tactic proves them: neither writes one of the three fields.
+
+### The four queries
+
+With the invariant, the clause `rejected` of `icrc1_name`, `icrc1_symbol`, `icrc1_decimals` and `icrc1_metadata`
+is that of the other four queries:
+
+```
+ensures rejected {
+    (text : _) (fuel : ℕ) → 65 < fuel → result ≡ types.Reject text → specs.Unaccepted fuel argument text.now
+}
+```
+
+A reject is the decoder's, for the argument alone, whatever token the function is handed. The answers read the
+invariant of that token (`known.ranges.token-invariant.sendable`) and give it to the writer's clause `written`:
+there is a reply, where the clause supposes a reject.
+
+What goes: the specs `Sendable`, `TextRejected`, `DecimalsRejected` and `MetadataRejected`; `install`'s clause
+`sendable`; and in `proofs/Install.antt` the seven lemmas `minted-kept`, `installed-sendable`, `sendable-kept`,
+`sendable-name`, `sendable-symbol`, `sendable-decimals` and `sendable-metadata`, which carried the three facts
+from an install over each transfer to each query, one step at a time and by the caller's hand. The type does
+that now, and the prover checks it wherever a token is changed, not only where those lemmas were used.
+`init-sendable` stays.
+
+### The canister's functions
+
+`ledger_canister` had no contract. Its eleven functions have 32 clauses now, in the words of a new
+`ledger_canister/specs/Lib.antt`. Each is of one call, and true whatever the thread local holds.
+
+| Function | `Reply bytes` | `Reject text` | `Trap text` |
+|---|---|---|---|
+| the seven queries of a token without arguments | `Replied`: the argument is a Candid message without arguments, and a receiver of the reply's type gets the shell's tree of some token | `Rejected`: `text` is `not_ready`, or the shell's `Unaccepted` | never |
+| `icrc1_supported_standards` | `StandardsReplied`: the same with the standards' tree, which is no token's | `Rejected` | never |
+| `icrc1_balance_of` | `BalanceReplied`: the shell's `BalanceReply` of some token | `BalanceRefused`: `not_ready`, or the shell's `BalanceRejected` | never |
+| `icrc1_transfer` | `TransferReplied`: the shell's `Answered` from some token to some token, for some caller of at most 29 bytes and some time | `TransferRefused`: `not_ready`, or the shell's `TransferRejected` for some such caller | only with the text `caller_too_long` |
+
+And `install`: `Ok` only where the argument makes some token (`Installed`, the shell's `Made`), and `Err text`
+with the shell's `NotMade` for the argument. `not_ready` and `caller_too_long` are the bytes of "the ledger is
+not initialized" and of "caller too long", written out, as a contract can't name a constant that is a text.
+
+"Some token" is
+
+```
+Whole token = (utf8 token.name ≡ true) × (utf8 token.symbol ≡ true) × (token.decimals < 256)
+Held P = (token : Token) × Whole token × P token
+```
+
+with the invariant's three facts written again. The shell says each clause of the token that it is handed; here
+that is the token that the thread local gave, which no clause can name.
+
+The default tactic proves 30 of the 32 from the shell's clauses and the invariant of the token that was taken.
+The two of a transfer have answers (`ledger_canister/proofs/Lib.antt`): they name the caller and the time of the
+host's message, whose caller has at most 29 bytes by `host`'s contract, and the token after the transfer has the
+invariant as the shell's reply says that its name, symbol and decimals are as they were (`Kept`). The crate now
+names Candid as a dependency in its `BUILD.bazel`, for the specs.
+
+### What the contracts don't say (after H7, the invariant)
+
+- **The state between calls.** No contract says that the state that one call put is the state that the next
+  takes. The thread local of `access` has no model: the macro's `replace` has no contract, and the library's
+  `ThreadLocal<T>` owns a value of which its model says nothing (`ghost Value = { Unit }` in
+  `library/os/src/thread_local.rt`). Saying it needs that model in the library, which is not the ledger's file
+  and means building the compiler anew; and under it, that a canister's memory at the start of a call is its
+  memory at the end of the last one, which is the platform's and the backend's to say. So a function here that
+  didn't put the state back would break no contract (T21 below).
+- **Which token.** `Held` says "some token with the invariant". So `NameReplied` and `SymbolReplied` say the
+  same in effect: a receiver of a text gets a text that is UTF-8, as a token with any such name exists. The
+  clauses say what shape a reply has and that the argument was a Candid message; whose name it is they don't.
+  (That the two are the same is by reading. The prover wasn't asked to show it, and the default tactic doesn't
+  find the other token: T9 below.)
+- **No state.** `not_ready` is a case of every reject. The canister doesn't get there, as `canister_init` runs
+  `install` and no upgrade to the module succeeds, but that is of the entry file and of the order of the calls,
+  and has no proof.
+- **A trap's cause.** `trapped` says which text a trap has, not that the caller was longer than 29 bytes: `host`'s
+  contract says only that a message's caller is short.
+- **The minting account's owner as it was installed** is not in the invariant. As before, no reply needs it.
+- H7's other points stand, and the entry file `icrc1_ledger.rt` is not proved.
+
+### The proofs bite (after H7, the invariant)
+
+Twenty-one mistakes were planted, one at a time, each run through the prover's trial and the tree put back with
+`git checkout`. Twenty are refused. One is not, and it is the first point above.
+
+| # | Mistake | Refused at |
+|---|---|---|
+| T1 | code: minting an initial balance sets the decimals to 300 | `mint_initial`: `invariant_of-token` (and `minted`) |
+| T7 | code: a transfer appends a byte to the token's name | `icrc1_transfer`: four goals `invariant_of-token…` (and the three of `rejected`) |
+| T2 | `open` asks nothing | `open`: `invariant_of-result-2` |
+| T3 | `token_of` asks only for decimals below 257 | `token_of`: `open`'s `requires` |
+| T5 | the invariant has the decimals below 257 | the answer of `icrc1_decimals`, `rejected` |
+| T6 | the invariant has the decimals below 255 | `open`: `invariant_of-result-2` (and the answer of `icrc1_decimals`) |
+| T11 | the invariant says nothing of the symbol | the answers of `icrc1_symbol`, `icrc1_decimals` and `icrc1_metadata`, `rejected` |
+| T8 | proof: `install`'s answer reads the argument at the fuel 65 | `install-token_of-requires-clause-sendable`: `omega`, for `65 < 65` |
+| T4 | specs: `Rejected` without `not_ready` | the eight queries, `rejected`, at the return for no state |
+| T16 | specs: `not_ready` is one byte shorter | all ten methods, `rejected`, at the return for no state |
+| T15 | specs: `caller_too_long` ends in another byte | `icrc1_transfer`, `trapped` |
+| T14 | the canister's transfer never traps | `icrc1_transfer`, at the return for no message |
+| T17 | specs: a replied transfer's caller has at most 28 bytes | the answer of `icrc1_transfer`, `replied` |
+| T18 | `icrc1_balance_of` is rejected as a query without arguments is | `icrc1_balance_of`, `rejected` |
+| T19 | `icrc1_fee` replies as `icrc1_decimals` does | `icrc1_fee`, `replied` |
+| T10 | specs: `Whole` has the decimals below 255 | `install`, `made`; `replied` of the seven queries and of `icrc1_balance_of`; the transfer's answer |
+| T20 | code: `install` gives `Ok` also where the shell made no token | `install`, `made`, at that return |
+| T24 | specs: `Installed` is of another argument's bytes | `install`, `made` |
+| T23 | proof: the token after a transfer has the invariant as the token before had it, with nothing of the reply | the answer of `icrc1_transfer`, `replied` |
+| T9 | code: the canister's `icrc1_name` calls the shell's `icrc1_symbol` | `icrc1_name`, `replied` |
+| T21 | code: the canister's `icrc1_fee` doesn't put the state back | **not refused**: the trial passes, and so does a build of the crate with its proofs |
+
+T21 is a real mistake: after one call of that `icrc1_fee` the ledger would answer "the ledger is not
+initialized" to every call. No contract here is of two calls, so none sees it. The canisters' cases call other
+methods after `icrc1_fee`, so they would; they were not run with the plant. T9 is refused, but not because its
+clause is false of the planted code (see "Which token" above): the tactic doesn't make another token. In the
+trial before this step, where the canister crate had only a reject's clause, the same plant was accepted. That
+a planted clause is false is by reading for the others (T4, T16: before an install the text is the 29 bytes;
+T14: `host::message()` may give `None`; T17: a principal may have 29 bytes; T18: an account without a key is
+rejected; T19: the reply's header names `nat`, and the clause's receiver expects a `nat8`). T5 and T11 make the
+invariant weaker, and then `rejected` is false of a token that they allow, one with 256 decimals or with a
+symbol that isn't UTF-8. T6 makes it stronger than what `open` asks for. The plants of the steps before are of
+text that this step leaves as it is, or of what it removed, and were not run again.
+
+### Numbers (after H7, the invariant)
+
+| File | Lines added | Lines removed |
+|---|---|---|
+| `ledger_shell/src/lib.rt` | 36 | 30 |
+| `ledger_shell/specs/Lib.antt` | 1 | 23 |
+| `ledger_shell/proofs/Lib.antt` | 40 | 67 |
+| `ledger_shell/proofs/Install.antt` | 5 | 57 |
+| `ledger_canister/src/lib.rt` | 111 | 16 |
+| `ledger_canister/specs/Lib.antt` (new) | 108 | 0 |
+| `ledger_canister/proofs/Lib.antt` | 30 | 0 |
+| `ledger_canister/BUILD.bazel` | 2 | 0 |
+| `../README.md` | 1 | 1 |
+
+The shell has four specs, one clause and seven lemmas less, and two `requires` more. One answer is replaced,
+four lose their two cases, and four lose an `inl`. The canister crate has 19 specs, 32 clauses and two answers,
+where it had none.
+
+### Same bytes (after H7, the invariant)
+
+Only contracts, a ghost field, specs, proofs and comments changed. The ledger's module is the same 439,713 bytes
+on the default path and 447,278 on the plain path as at H7, H6 and H4, before `wasm-opt`, and the release module
+is the same 176,664 bytes; all compared with `cmp`, before the change and after it.
+
+### The checks (after H7, the invariant)
+
+On the ledger branch's tip `3b7250ad6` with the change: `bazel build //tools/wasm/canisters/...` passes.
+`bazel test //tools/wasm/...`: 329 pass, none run anew. `tests/check.sh`: 397 ok. `canisters/check.sh`: 4098
+ok, none failed. DFINITY's suite: 8/8 on the release module. The same five were run on `3b7250ad6` before the
+change, with the same counts.
