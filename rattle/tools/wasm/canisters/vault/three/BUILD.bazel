@@ -1,0 +1,38 @@
+# Copyright 2026 Anthropic PBC
+# SPDX-License-Identifier: Apache-2.0
+
+# Version three of the canister `vault`, as a kept module (`../one/vault.rt`). The versions are one crate, by its
+# name, in one folder each.
+
+load("//bazel:rules.bzl", "rattle_library")
+load("//tools/wasm:defs.bzl", "canister_module")
+
+rattle_library(
+    name = "vault",
+    srcs = ["vault.rt"],
+    const_eval = True,
+    proved = False,
+    root = "vault.rt",
+    deps = [
+        "//library/alloc",
+        "//library/heap",
+        "//library/std",
+        "//tools/wasm/canisters:ic0",
+        "//tools/wasm/canisters:stable",
+    ],
+)
+
+canister_module(
+    name = "vault_wasm",
+    canister = ":vault",
+    keeps = ["vault::STATE"],
+    kept = True,
+)
+
+canister_module(
+    name = "vault_plain_wasm",
+    canister = ":vault",
+    keeps = ["vault::STATE"],
+    kept = True,
+    optimized = False,
+)
