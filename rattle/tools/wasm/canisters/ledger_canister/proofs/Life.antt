@@ -5,7 +5,7 @@
 -- a token with the invariant of its type, named as the install's argument. The life is an install that succeeded
 -- and then any calls, each handed the state that the one before left (`Lived`). Every start of a life is a life, so
 -- what holds of the last state holds of each.
-from RattleGenerated.Prelude use List, None, Ok, Option, Result, Some, [], inl, inr, refl, ℕ, ◌∷◌, ◌≡◌
+from RattleGenerated.Prelude use List, None, Ok, Option, Result, Some, [], inl, inr, refl, ℕ, ◌++◌, ◌∷◌, ◌≡◌
 from std.Path use ap, subst, sym
 from Rattle.candid.specs.Message use Tree
 from Rattle.candid.types use «Type»
@@ -100,6 +100,20 @@ life fuel argument first arguments last installed lived =
     let named = made-named made.1 made.1.holdings made.4.0 installed.0 made.4.1 made.4.2 in
     (made.0, made.1, made.2, made.3,
      lived-named made.1 first arguments last (installed.0, installed.1, installed.2, named) lived)
+
+-- ---- A life across an upgrade
+
+-- Two lives, one after the other, are one life. An upgrade that keeps the memory hands the module after it the state
+-- that the last call before it left, and runs no function of this crate on the way: the entry file's hook only asks
+-- whether the state holds a token. So the calls before an upgrade and the calls after it are one life, and `life`
+-- and the lemmas below hold of it as of any. That the upgrade hands the state on is assumed, as it is of two calls;
+-- and the module after it has to be of these crates as they are proved here, with this invariant of the token.
+pub lived-then : (first : Option Token) (before : List (List ℕ)) (middle : Option Token)
+    (after : List (List ℕ)) (last : Option Token)
+    → Lived first before middle → Lived middle after last → Lived first (before ++ after) last
+lived-then first [] middle after last here rest = subst (λ state. Lived state after last) here rest
+lived-then first (argument ∷ more) middle after last lived rest =
+    (lived.0, lived.1, lived-then lived.0 more middle after last lived.2 rest)
 
 -- ---- A query after a life
 
