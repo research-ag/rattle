@@ -1,0 +1,29 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! A crate that `canister --kept` refuses (step 5 of the upgrades that keep state): the type of the kept static
+//! `TITLE` holds a borrowed text. A text that the canister borrows is a constant of the module or a static's bytes,
+//! and an upgrade keeps neither. The static starts without one, so only its type says that it can hold one.
+//! `Persist` is not implemented for `&'static str`, so the crate says it of a type of its own, which the compiler
+//! can't check. Without `--kept` the tool builds it.
+
+use ic0::State;
+use persist::{Kept, Persist};
+
+struct Title(Option<&'static str>);
+
+// Not so: a `Title` can point to a constant of the module.
+unsafe impl Persist for Title {}
+
+static TITLE: Kept<State<Title>> = Kept::new(State::new(Title(None)));
+
+#[unsafe(export_name = "canister_update_set")]
+pub extern "C" fn set() {
+    TITLE.with(|title| title.0 = Some("a title"));
+    ic0::reply(&[]);
+}
+
+#[unsafe(export_name = "canister_query_get")]
+pub extern "C" fn get() {
+    TITLE.with(|title| ic0::reply(title.0.unwrap_or("none").as_bytes()));
+}

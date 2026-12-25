@@ -36,14 +36,15 @@ canisters=(hello echo counter library chain buffer journal buffer_heap journal_h
 # The modules written by hand, as text: `handmade`, two that keep their memory across an upgrade, and one that
 # reads and changes the memory that a kept module of the tool left.
 handwritten=(handmade kept kept_b kept_peek)
-# The kept modules (steps 2 to 4 of the upgrades), each with its crate, its built module without the suffix, and
-# the words of its command: three of the canisters above, and the versions of `keeper`, of `rooms` and of `locals`,
-# each one crate in a folder for each version. keeper_drops is a second module of version two of `keeper`, as
+# The kept modules (steps 2 to 5 of the upgrades), each with its crate, its built module without the suffix, and
+# the words of its command: three of the canisters above, and the versions of `keeper`, of `rooms`, of `locals` and
+# of `shapes`, each one crate in a folder for each version. keeper_drops is a second module of version two of `keeper`, as
 # keeper_eight_drops is of version eight, and rooms_half and rooms_strict are two more of version three of `rooms`:
 # they differ in the names that they drop.
 kept=(counter_kept hello_kept journal_heap_kept keeper_one keeper_two keeper_three keeper_four keeper_five keeper_six
   keeper_seven keeper_eight keeper_idle keeper_drops keeper_eight_drops rooms_one rooms_two rooms_three rooms_half
-  rooms_strict locals_one locals_two)
+  rooms_strict locals_one locals_two shapes_one shapes_two shapes_three shapes_four shapes_five shapes_six
+  shapes_seven shapes_eight shapes_nine shapes_ten)
 kept_folder() {
   case $1 in
     keeper_drops) echo keeper/two ;;
@@ -52,6 +53,7 @@ kept_folder() {
     rooms_half | rooms_strict) echo rooms/three ;;
     rooms_*) echo "rooms/${1#rooms_}" ;;
     locals_*) echo "locals/${1#locals_}" ;;
+    shapes_*) echo "shapes/${1#shapes_}" ;;
   esac
 }
 kept_crate() {
@@ -59,6 +61,7 @@ kept_crate() {
     keeper_*) echo "//$here/$(kept_folder "$1"):keeper" ;;
     rooms_*) echo "//$here/$(kept_folder "$1"):rooms" ;;
     locals_*) echo "//$here/$(kept_folder "$1"):locals" ;;
+    shapes_*) echo "//$here/$(kept_folder "$1"):shapes" ;;
     *) echo "//$here:${1%_kept}" ;;
   esac
 }
@@ -68,6 +71,7 @@ kept_built() {
     keeper_*) echo "$(kept_folder "$1")/keeper" ;;
     rooms_*) echo "$(kept_folder "$1")/rooms" ;;
     locals_*) echo "$(kept_folder "$1")/locals" ;;
+    shapes_*) echo "$(kept_folder "$1")/shapes" ;;
     *) echo "$1" ;;
   esac
 }
@@ -75,6 +79,7 @@ kept_words() {
   case $1 in
     keeper_drops) echo "--kept --drop keeper::EXTRA" ;;
     keeper_eight_drops) echo "--kept --drop keeper::COUNT" ;;
+    shapes_ten) echo "--kept --drop shapes::PAIR" ;;
     rooms_two) echo "--kept --drop rooms::C_BIG --drop rooms::A_BIG --drop rooms::C_BIG" ;;
     rooms_three) echo "--kept --drop rooms::A_BIG --drop rooms::C_BIG" ;;
     rooms_half) echo "--kept --drop rooms::A_BIG" ;;
@@ -83,7 +88,7 @@ kept_words() {
 }
 export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$HOME/.cache/rattle-wasm-runner}
 bazel build //tools/wasm:mir_to_wasm //tools/wasm/canisters:all //tools/wasm/canisters/keeper/... \
-  //tools/wasm/canisters/rooms/... //tools/wasm/canisters/locals/... || exit 1
+  //tools/wasm/canisters/rooms/... //tools/wasm/canisters/locals/... //tools/wasm/canisters/shapes/... || exit 1
 cargo build --quiet --release --manifest-path "$here/runner/Cargo.toml" || exit 1
 # The runner's own unit tests, in the profile just built, so that its dependencies are built once.
 cargo test --quiet --release --manifest-path "$here/runner/Cargo.toml" > /dev/null || exit 1
@@ -320,11 +325,11 @@ if [ -n "$(items_of keeper_one)" ] && [ "$(items_of keeper_one)" = "$(items_of k
     "$scratch/items-keeper_two" \
   && grep -qE '^kept: static keeper::UPGRADES, 8 bytes, aligned to 8, slot 14 at 1114224: 64( 00){7}$' \
     "$scratch/items-keeper_four" \
-  && grep -qE '^kept: static keeper::MARK, 16 bytes, aligned to 8, slot 14 at 1114224, has to start as 2b2fca9e40318602: 00( 00){7} 07( 00){7}$' \
+  && grep -qE '^kept: static keeper::MARK, 8 bytes, aligned to 8, slot 14 at 1114224, has to start as 4bd7a317074c5b62: 07( 00){7}$' \
     "$scratch/items-keeper_six" \
-  && grep -qE '^kept: static keeper::MARK, 16 bytes, aligned to 8, slot 14 at 1114224, has to start as [0-9a-f]{16}: 00( 00){7} 08( 00){7}$' \
+  && grep -qE '^kept: static keeper::MARK, 8 bytes, aligned to 8, slot 14 at 1114224, has to start as [0-9a-f]{16}: 08( 00){7}$' \
     "$scratch/items-keeper_seven" \
-  && ! grep -q 'has to start as 2b2fca9e40318602' "$scratch/items-keeper_seven" \
+  && ! grep -q 'has to start as 4bd7a317074c5b62' "$scratch/items-keeper_seven" \
   && [ "$(sed 's/: [0-9a-f ]*$//' "$scratch/items-keeper_idle" | tr '\n' '|')" \
   = "kept: static keeper::COUNT, 8 bytes, aligned to 8, slot 0 at 1114112|kept: static keeper::LOG, 32 bytes, aligned to 8, slot 1 at 1114120|kept: static keeper::UPGRADES, 8 bytes, aligned to 8, slot 2 at 1114128|" ] \
   && [ "$(grep '^kept: drops ' "$scratch/kept-keeper_drops")" = "kept: drops keeper::EXTRA" ] \
@@ -388,6 +393,149 @@ else
   lines=$(grep -h -e '^static [a-z_]*::[A-Z_]* at ' -e '^thread local ' -e '^kept: [a-z ]* [a-z_]*::[A-Z_]*,' \
     "$scratch/dump-keeper_one" "$scratch/dump-keeper_eight" "$scratch/dump-locals_one" | cut -c 1-90 | tr '\n' '|')
   echo "FAILED dump (what is kept, and what is not): $lines"
+  failed=1
+fi
+# Step 5: the type of a kept static. After the line of each kept static and thread local the dump has the
+# fingerprint of its type and the lines that describe the type. The fingerprint is the FNV-1a hash of 64 bits of
+# those lines, each with a line feed after it: `fnv` computes it here, apart from the tool. A kept module's start
+# function compares it with the one that the memory's record has for the static's name.
+fnv() {
+  local hash=-3750763034362895579 byte
+  while read -r byte; do
+    hash=$(((hash ^ byte) * 1099511628211))
+  done < <(od -An -v -tu1 -w1)
+  printf '%016x\n' "$hash"
+}
+# Whether every fingerprint of the dump $1 is the hash of the lines after it, and the dump has one.
+types_hold() {
+  local line name="" print="" text=""
+  while IFS= read -r line; do
+    case $line in
+      "kept: type of "*)
+        if [ -n "$name" ] && [ "$(printf '%s' "$text" | fnv)" != "$print" ]; then return 1; fi
+        name=${line#kept: type of }
+        print=${name##*, fingerprint }
+        name=${name%%, fingerprint *}
+        text="" ;;
+      *) text+="${line#kept:   }"$'\n' ;;
+    esac
+  done < <(grep -e '^kept: type of ' -e '^kept:   t[0-9]* = ' "$1")
+  [ -n "$name" ] && [ "$(printf '%s' "$text" | fnv)" = "$print" ]
+}
+for name in "${kept[@]}"; do
+  if keeps_none "$name"; then
+    continue
+  fi
+  if awk '/^kept: (static|thread local) / { if (want != "") bad = 1; want = ($2 == "static") ? $3 : $4; next }
+      /^kept: type of / { if ($4 != want) bad = 1; want = ""; next }
+      END { exit bad || want != "" }' "$scratch/kept-$name" \
+    && types_hold "$scratch/kept-$name"; then
+    echo "ok dump ($name, the types of the kept statics)"
+  else
+    echo "FAILED dump ($name, the types of the kept statics): $(grep '^kept: type of ' "$scratch/kept-$name" | head -n 4 | tr '\n' '|')"
+    failed=1
+  fi
+done
+# The lines that describe the type of the kept static $2 of the module $1, and its fingerprint.
+type_of() {
+  awk -v head="kept: type of $2, fingerprint " 'index($0, head) == 1 { on = 1; next }
+    on && /^kept:   t[0-9]+ = / { print substr($0, 9); next } { on = 0 }' "$scratch/kept-$1"
+}
+print_of() {
+  sed -n "s/^kept: type of $2, fingerprint \([0-9a-f]\{16\}\)$/\1/p" "$scratch/kept-$1"
+}
+# The versions of shapes. Each of two to eight differs from one in one type, and in the fingerprint of the one
+# static that has the type; six differs from one and from two in the name of `PAIR`'s type alone. Nine has every
+# static of one with its type, and one more, `WIDE`; ten has that and no `PAIR`, which its module drops. What a `Box` or a
+# `Vec` points to is described through the generic argument: `HEAD`'s lines name `Item`, which names the `Option`
+# of the `Box` again. `GRID`'s lines have a number among the generic arguments, a `MaybeUninit`, an array and a
+# tuple, whose type the compiler names by the number of its fields. The library's statics have the same types in
+# all versions. The lines here are those of the library as it is: a change of `ic0::State`, of `RefCell`, of
+# `Option`, of `Box` or of the tool's words changes them, and with them the fingerprint of every static that has
+# such a part, so that no module built after the change takes a memory from before it.
+same_print() {
+  local static=shapes::$1 first other
+  shift
+  first=$(print_of shapes_one "$static")
+  [ -n "$first" ] || return 1
+  for other in "$@"; do
+    [ "$(print_of "shapes_$other" "$static")" = "$first" ] || return 1
+  done
+}
+other_print() {
+  local static=shapes::$1 version=$2 it
+  it=$(print_of "shapes_$version" "$static")
+  [ -n "$it" ] && [ "$it" != "$(print_of shapes_one "$static")" ]
+}
+library_types() {
+  awk '/^kept: type of / { on = index($4, "shapes::") != 1 } /^kept: (static|thread local) / { on = 0 }
+    on && /^kept: (type of |  t[0-9]+ = )/' "$scratch/kept-$1"
+}
+if same_print PAIR three four five seven nine && other_print PAIR two && other_print PAIR six && other_print PAIR eight \
+  && [ "$(print_of shapes_two shapes::PAIR)" != "$(print_of shapes_six shapes::PAIR)" ] \
+  && [ "$(print_of shapes_two shapes::PAIR)" != "$(print_of shapes_eight shapes::PAIR)" ] \
+  && [ "$(print_of shapes_six shapes::PAIR)" != "$(print_of shapes_eight shapes::PAIR)" ] \
+  && same_print HEAD two four five six seven eight nine ten && other_print HEAD three \
+  && same_print ROWS two three five six seven eight nine ten && other_print ROWS four \
+  && same_print MODE two three four six seven eight nine ten && other_print MODE five \
+  && same_print SCALE two three four five six eight nine ten && other_print SCALE seven \
+  && same_print GRID two three four five six seven eight nine ten \
+  && [ -n "$(print_of shapes_nine shapes::WIDE)" ] \
+  && [ "$(print_of shapes_nine shapes::WIDE)" = "$(print_of shapes_ten shapes::WIDE)" ] \
+  && [ -z "$(print_of shapes_ten shapes::PAIR)" ] && [ -z "$(print_of shapes_one shapes::WIDE)" ] \
+  && [ "$(grep '^kept: drops ' "$scratch/kept-shapes_ten")" = "kept: drops shapes::PAIR" ] \
+  && ! grep -q '^kept: drops ' "$scratch/kept-shapes_nine" \
+  && [ "$(type_of shapes_nine shapes::WIDE | sed -n 3p)" = 't2 = shapes::Wide, 24 bytes, aligned to 8: (U64 at 0, U64 at 8, Bool at 16)' ] \
+  && [ -n "$(library_types shapes_one)" ] \
+  && [ "$(for version in two three four five six seven eight nine ten; do library_types "shapes_$version"; done)" \
+  = "$(for version in two three four five six seven eight nine ten; do library_types shapes_one; done)" ] \
+  && [ "$(type_of shapes_one shapes::HEAD)" = 't0 = persist::Kept<t1>, 16 bytes, aligned to 8: (t1 at 0)
+t1 = ic0::State<t2>, 16 bytes, aligned to 8: (t6 at 0)
+t2 = core::option::Option<t3>, 8 bytes, aligned to 8, tag of 8 bytes at 0: 0 () | other (t3 at 0)
+t3 = alloc::boxed::Box<t4, t5, impl>, 8 bytes, aligned to 8: (NonNull at 0, t5 at 8)
+t4 = shapes::Item, 16 bytes, aligned to 8: (U64 at 0, t2 at 8)
+t5 = alloc::alloc::Global, 0 bytes, aligned to 1: ()
+t6 = core::cell::ref_cell::RefCell<t2>, 16 bytes, aligned to 8: (t7 at 0, t8 at 8)
+t7 = core::cell::UnsafeCell<U32>, 4 bytes, aligned to 4: (U32 at 0)
+t8 = core::cell::UnsafeCell<t2>, 8 bytes, aligned to 8: (t2 at 0)' ] \
+  && [ "$(type_of shapes_three shapes::HEAD | sed -n 5p)" = 't4 = shapes::Item, 24 bytes, aligned to 8: (U64 at 0, U64 at 8, t2 at 16)' ] \
+  && [ "$(type_of shapes_one shapes::GRID)" = 't0 = persist::Kept<t1>, 16 bytes, aligned to 4: (t1 at 0)
+t1 = ic0::State<t2>, 16 bytes, aligned to 4: (t7 at 0)
+t2 = shapes::Grid<3>, 12 bytes, aligned to 4: (t3 at 0, t4 at 4, t6 at 8)
+t3 = [U8; 3], 3 bytes, aligned to 1
+t4 = core::mem::maybe_uninit::MaybeUninit<U32>, 4 bytes, aligned to 4: (t5 at 0)
+t5 = MaybeUninit<U32>, 4 bytes, aligned to 4
+t6 = generated_5515cc7a453fbe40<U16, U16>, 4 bytes, aligned to 2: (U16 at 0, U16 at 2)
+t7 = core::cell::ref_cell::RefCell<t2>, 16 bytes, aligned to 4: (t8 at 0, t9 at 4)
+t8 = core::cell::UnsafeCell<U32>, 4 bytes, aligned to 4: (U32 at 0)
+t9 = core::cell::UnsafeCell<t2>, 12 bytes, aligned to 4: (t2 at 0)' ] \
+  && [ "$(type_of shapes_one shapes::SCALE)" = 't0 = persist::Kept<t1>, 8 bytes, aligned to 8: (t1 at 0)
+t1 = shapes::Scale, 8 bytes, aligned to 8: (U64 at 0)' ] \
+  && [ "$(print_of shapes_one shapes::SCALE)" = 811c0bc95b25d599 ] \
+  && [ "$(type_of shapes_seven shapes::SCALE | sed -n 2p)" = 't1 = shapes::Scale, 8 bytes, aligned to 8: (I64 at 0)' ] \
+  && [ "$(type_of shapes_one shapes::MODE | sed -n 3p)" = 't2 = shapes::Mode, 8 bytes, aligned to 4, tag of 4 bytes at 0: 0 () | 1 (U32 at 4)' ] \
+  && [ "$(type_of shapes_five shapes::MODE | sed -n 3p)" = 't2 = shapes::Mode, 8 bytes, aligned to 4, tag of 4 bytes at 0: 0 () | 1 (U32 at 4) | 2 ()' ] \
+  && [ "$(type_of shapes_one shapes::PAIR | sed -n 3p)" = 't2 = shapes::Pair, 16 bytes, aligned to 8: (U32 at 8, U32 at 12, U64 at 0)' ] \
+  && [ "$(type_of shapes_two shapes::PAIR | sed -n 3p)" = 't2 = shapes::Pair, 16 bytes, aligned to 8: (U64 at 0, U64 at 8)' ] \
+  && [ "$(type_of shapes_six shapes::PAIR | sed -n 3p)" = 't2 = shapes::Couple, 16 bytes, aligned to 8: (U32 at 8, U32 at 12, U64 at 0)' ] \
+  && [ "$(type_of shapes_eight shapes::PAIR | sed -n 3p)" = 't2 = shapes::Pair, 16 bytes, aligned to 8: (U32 at 0, U32 at 4, U64 at 8)' ] \
+  && [ "$(type_of shapes_four shapes::ROWS | sed -n 4p)" = 't3 = shapes::Row, 8 bytes, aligned to 8: (U64 at 0)' ]; then
+  echo "ok dump (shapes, versions)"
+else
+  echo "FAILED dump (shapes, versions): $(grep -h '^kept: type of shapes::' "$scratch"/kept-shapes_* | sed 's/kept: type of shapes:://; s/, fingerprint / /' | tr '\n' '|')"
+  failed=1
+fi
+# The plain path describes the types as the default path does, so a module of either path takes the memory of a
+# module of the other: the lines of shapes's own statics are the same in both dumps.
+own_types() {
+  awk '/^kept: type of / { on = index($4, "shapes::") == 1 } /^kept: (static|thread local) / { on = 0 }
+    on && /^kept: (type of |  t[0-9]+ = )/'
+}
+plain=$("$tool" dump-canister-plain --kept $(kept_mir_of "$(kept_crate shapes_one)") 2> /dev/null | own_types)
+if [ "$(grep -c '^kept: type of ' <<< "$plain")" = 6 ] && [ "$plain" = "$(own_types < "$scratch/kept-shapes_one")" ]; then
+  echo "ok dump (shapes_one, the plain path's types)"
+else
+  echo "FAILED dump (shapes_one, the plain path's types): $(grep '^kept: type of ' <<< "$plain" | tr '\n' '|')"
   failed=1
 fi
 dump=$("$tool" dump-canister --kept $(kept_mir_of "$(kept_crate keeper_one)") 2> /dev/null)

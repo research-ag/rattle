@@ -11,6 +11,7 @@ use codegen::Unit;
 use layout::{Concrete, Environment, ItemMap, Types, View};
 use limits::CompilationConfig;
 use mir::{Declaration, Generics, IntTy, Ty};
+use std::collections::BTreeMap;
 use wasm_encoder::ValType;
 
 /// The largest alignment that a frame slot or a static may need.
@@ -354,4 +355,198 @@ fn holds(types: &mut Types<'_>, concrete: Concrete, marks: Option<&[ItemId]>) ->
         }
     }
     Ok(false)
+}
+
+/// The library's types that may hold a pointer in a kept static of a canister: each owns what its pointer points
+/// to, and that is a value, or values, of its first generic argument. `Vec`'s pointer is in its `Header`. The
+/// crate `persist` says `Persist` of `Box` and of `Vec`, and of no other type that holds a pointer.
+pub const OWNERS: [&str; 2] = ["alloc::boxed::Box", "alloc::vec::Header"];
+
+/// The name of every type that the units declare, by its id.
+pub fn names(units: &[Unit]) -> BTreeMap<ItemId, String> {
+    let mut found = BTreeMap::new();
+    for unit in units {
+        for it in unit.declarations() {
+            if let Declaration::Type(_) = it.item().get() {
+                found.insert(it.id(), String::from(it.name().as_str()));
+            }
+        }
+    }
+    found
+}
+
+/// The description of a type, for a kept static's fingerprint (`NOTES-upgrades-step-5.md`): a line for the type
+/// and for each type that it names, at the first sight of each, so that line `N` is of the type `tN`. A struct's or
+/// an enum's line has its name, its generic arguments, its size, its alignment, its tag, and for each variant the
+/// tag's number and each field's type and offset. A type is named by a field, by an array's element, by a
+/// `MaybeUninit`, and by a generic argument: a pointer has no type of what it points to, and the generic argument
+/// of a `Box` or a `Vec` is that type.
+///
+/// Two modules that describe a static's type with the same lines lay its value out the same way, and what its
+/// `Box`es and `Vec`s own. A field has no name here, since the MIR has none.
+pub fn describe(
+    types: &mut Types<'_>,
+    names: &BTreeMap<ItemId, String>,
+    concrete: Concrete,
+) -> Result<Vec<String>, String> {
+    let mut seen = Vec::new();
+    let mut lines = Vec::new();
+    let first = described(types, names, &mut seen, &mut lines, concrete)?;
+    // A static of a scalar type has the one line.
+    if lines.is_empty() {
+        lines.push(first);
+    }
+    Ok(lines)
+}
+
+/// The text for a type in another type's line: a scalar's name, a constant's number, or `tN` for the type of line
+/// `N`, which is written at the first sight of the type.
+fn described(
+    types: &mut Types<'_>,
+    names: &BTreeMap<ItemId, String>,
+    seen: &mut Vec<Concrete>,
+    lines: &mut Vec<String>,
+    it: Concrete,
+) -> Result<String, String> {
+    if !types.owns(it) {
+        return Err(String::from("a type that the table doesn't know"));
+    }
+    let Some(view) = types.try_view(it) else {
+        return Err(String::from("a type that the table can't show"));
+    };
+    match view {
+        View::Scalar(ty) => return Ok(crate::dump::ty(ty)),
+        View::Const(number) => return Ok(format!("{number}")),
+        // A witness is code, and not a part of a value.
+        View::Witness(_) => return Ok(String::from("impl")),
+        View::Simd(..) => return Err(String::from("a SIMD type")),
+        View::Array(..) | View::MaybeUninit(_) | View::Instance(_) => {}
+    }
+    for (number, other) in seen.iter().enumerate() {
+        if *other == it {
+            return Ok(format!("t{number}"));
+        }
+    }
+    let number = seen.len();
+    seen.push(it);
+    lines.push(String::new());
+    let (size, align) = crate::frame::size_and_align(class_of(types, it)?);
+    let mut line = match view {
+        View::Array(inner, count) => format!("[{}; {count}]", described(types, names, seen, lines, inner)?),
+        View::MaybeUninit(inner) => format!("MaybeUninit<{}>", described(types, names, seen, lines, inner)?),
+        View::Instance(id) => {
+            let Some(name) = names.get(&id) else {
+                return Err(String::from("a type without a name"));
+            };
+            let mut text = name.clone();
+            let arguments = crate::owned::arguments_of(types, it);
+            for (index, argument) in arguments.iter().enumerate() {
+                text.push_str(if index == 0 { "<" } else { ", " });
+                text.push_str(&described(types, names, seen, lines, *argument)?);
+            }
+            if !arguments.is_empty() {
+                text.push('>');
+            }
+            text
+        }
+        _ => String::new(),
+    };
+    line.push_str(&format!(", {size} bytes, aligned to {align}"));
+    if let (View::Instance(_), Class::Memory(whole)) = (view, class_of(types, it)?) {
+        let tags = tags(types, whole)?;
+        if tags.size != 0 {
+            line.push_str(&format!(", tag of {} bytes at {}", tags.size, tags.offset));
+        }
+        // The fields of every variant, before any of them is described: that may lay out other types.
+        let mut variants = Vec::new();
+        for variant in 0..variant_count(types, whole)? {
+            let mut fields = Vec::new();
+            for index in 0..field_count(types, whole, variant)? {
+                fields.push(field(types, whole, variant, index)?);
+            }
+            variants.push(fields);
+        }
+        for (variant, fields) in variants.iter().enumerate() {
+            line.push_str(if variant == 0 { ": " } else { " | " });
+            // With a tag, the variant's number, or `other` for the variant that every other number stands for.
+            if tags.size != 0 {
+                if let Some(pair) = tags.numbers.iter().find(|pair| pair.0 as usize == variant) {
+                    line.push_str(&format!("{} ", pair.1));
+                }
+                if tags.untagged.is_some_and(|other| other as usize == variant) {
+                    line.push_str("other ");
+                }
+            }
+            line.push('(');
+            for (index, (offset, ty)) in fields.iter().enumerate() {
+                if index != 0 {
+                    line.push_str(", ");
+                }
+                line.push_str(&format!("{} at {offset}", described(types, names, seen, lines, *ty)?));
+            }
+            line.push(')');
+        }
+    }
+    if let Some(place) = lines.get_mut(number) {
+        *place = format!("t{number} = {line}");
+    }
+    Ok(format!("t{number}"))
+}
+
+/// Where a value of the type holds a pointer that is not an owner's, if it has one: a part of it that is a
+/// `RawPointer` or a `NonNull`, reached through fields, the elements of an array that has any and `MaybeUninit`,
+/// and through the generic arguments of each of the `OWNERS`, whose own fields are not looked at. The place is
+/// the names of the structs and enums that the part is in, the innermost first, each in backticks, with ` in `
+/// before each, or ` behind ` where the next one is an owner and the part is of what it points to. A reference,
+/// a function pointer and a borrowed slice or text are such pointers. They point to what an upgrade does not
+/// keep: a constant, a function, or a static that isn't kept.
+pub fn holds_pointer(
+    types: &mut Types<'_>,
+    names: &BTreeMap<ItemId, String>,
+    concrete: Concrete,
+) -> Result<Option<String>, String> {
+    // Each with its place: the names of the structs and enums that it is a part of, after `in` or `behind`.
+    let mut work = vec![(concrete, String::new())];
+    let mut seen: Vec<Concrete> = Vec::new();
+    while let Some((it, place)) = work.pop() {
+        if seen.contains(&it) {
+            continue;
+        }
+        seen.push(it);
+        if !types.owns(it) {
+            return Err(String::from("a type that the table doesn't know"));
+        }
+        match types.try_view(it) {
+            Some(View::Scalar(Ty::RawPointer)) | Some(View::Scalar(Ty::NonNull)) => return Ok(Some(place)),
+            Some(View::Scalar(_)) | Some(View::Const(_)) | Some(View::Witness(_)) => {}
+            // An array of no elements has no part.
+            Some(View::Array(_, 0)) => {}
+            Some(View::Array(inner, _)) | Some(View::Simd(inner, _)) | Some(View::MaybeUninit(inner)) => {
+                work.push((inner, place));
+            }
+            Some(View::Instance(id)) => {
+                let Some(name) = names.get(&id) else {
+                    return Err(String::from("a type without a name"));
+                };
+                let holder = if place.is_empty() { format!("`{name}`") } else { format!("`{name}` {place}") };
+                if OWNERS.iter().any(|owner| *owner == name.as_str()) {
+                    // What it points to is of its generic arguments' types.
+                    for argument in crate::owned::arguments_of(types, it) {
+                        work.push((argument, format!("behind {holder}")));
+                    }
+                    continue;
+                }
+                let Class::Memory(whole) = class_of(types, it)? else {
+                    continue;
+                };
+                for variant in 0..variant_count(types, whole)? {
+                    for index in 0..field_count(types, whole, variant)? {
+                        work.push((field(types, whole, variant, index)?.1, format!("in {holder}")));
+                    }
+                }
+            }
+            None => return Err(String::from("a type that the table can't show")),
+        }
+    }
+    Ok(None)
 }

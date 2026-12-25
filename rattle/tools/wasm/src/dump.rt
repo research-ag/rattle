@@ -279,6 +279,15 @@ fn render(
                                 line.push_str(&format!(": {}", hex.join(" ")));
                             }
                             out.push_str(&format!("{line}\n"));
+                            // Its type, as the fingerprint has it: the hash, and the lines that it is the hash of.
+                            out.push_str(&format!(
+                                "kept: type of {}, fingerprint {:016x}\n",
+                                item.name,
+                                kept::fingerprint(&item.ty)
+                            ));
+                            for line in &item.ty {
+                                out.push_str(&format!("kept:   {line}\n"));
+                            }
                         }
                         for name in &extra.drops {
                             out.push_str(&format!("kept: drops {name}\n"));

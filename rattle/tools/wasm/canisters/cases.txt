@@ -602,28 +602,27 @@ update ke fill a086010000000000 reply 6010030000000000
 update ke clear - reply 0000000000000000
 update ke fill 2003000000000000 reply 2003000000000000
 query ke total - reply e673010000000000
-# Version six adds `MARK`, whose type holds a raw pointer and no cell: `mark` replies its number, 7, twice, plus 1 for
-# the null pointer. The tool can't tell whether the program writes such a static, so its bytes are kept, and a
-# module in which it starts with other bytes is refused: version seven, where the number is 8. The type has an
-# array of no cells too, which is no cell: if the tool took it for one, version seven would be taken.
+# Version six adds `MARK`, whose type holds no cell: `mark` replies its number, 7. Nothing writes such a static, so
+# a module in which it starts with other bytes is refused: version seven, where the number is 8. The type has an
+# array of no cells, which is no cell: if the tool took it for one, version seven would be taken.
 upgrade ke keeper_six - keep
-query ke mark - reply 0f00000000000000
+query ke mark - reply 0700000000000000
 upgrade ke keeper_seven - keep refused kept: a static of the memory starts with another value in this module: keeper::MARK
 status ke module keeper_six
 upgrade ke keeper_six - keep
-query ke mark - reply 0f00000000000000
+query ke mark - reply 0700000000000000
 query ke upgrades - reply 0f00000000000000
 upgrade ke keeper_six - replace refused kept: an upgrade to this module has to keep the memory of a kept module
 upgrade ke keeper_six - refused Missing upgrade option
 query ke upgrades - reply 0f00000000000000
 # kept_peek, written by hand, takes the memory over and shows it: the record starts with `ratlkept` and the format's
-# number, 2, and behind the module area of the module before nothing of a longer one is left.
+# number, 3, and behind the module area of the module before nothing of a longer one is left.
 upgrade ke kept_peek - keep
-query ke record - reply 7261746c6b6570740200000000000000
+query ke record - reply 7261746c6b6570740300000000000000
 query ke tail - reply 0000000000000000
 # `flip` changes one bit of a word of the record's head, and `poke` writes a word. The start function refuses the
-# memory for the mark, for the format's number, which was 1 in step 2, and for a length of the module area that is
-# longer than the area.
+# memory for the mark, for the format's number, which was 1 in step 2 and 2 in steps 3 and 4, and for a length of
+# the module area that is longer than the area. One bit of the number changed makes it 2.
 update ke flip 0000200000000000 reply -
 upgrade ke keeper_six - keep refused kept: the memory has no record and is not new
 update ke flip 0000200000000000 reply -
@@ -632,7 +631,7 @@ upgrade ke keeper_six - keep refused kept: the memory's record has another forma
 update ke flip 0800200000000000 reply -
 update ke poke 08002000000000000100000000000000 reply -
 upgrade ke keeper_six - keep refused kept: the memory's record has another format than this module's
-update ke poke 08002000000000000200000000000000 reply -
+update ke poke 08002000000000000300000000000000 reply -
 update ke flip 1b00200000000000 reply -
 upgrade ke keeper_six - keep refused kept: the memory's record has another format than this module's
 update ke flip 1b00200000000000 reply -
@@ -642,12 +641,12 @@ query ke peek 1000200000000000 reply 2000200000000000
 update ke flip 1000200000000000 reply -
 upgrade ke keeper_six - keep refused kept: the memory's record is damaged
 update ke flip 1000200000000000 reply -
-query ke record - reply 7261746c6b6570740200000000000000
+query ke record - reply 7261746c6b6570740300000000000000
 # With every word back, the memory is version six's again, with all that the canister had.
 upgrade ke keeper_six - keep
 query ke upgrades - reply 1000000000000000
 query ke get - reply 0e00000000000000
-query ke mark - reply 0f00000000000000
+query ke mark - reply 0700000000000000
 query ke len - reply 2003000000000000
 query ke total - reply e673010000000000
 update ke clear - reply 0000000000000000
@@ -663,10 +662,10 @@ query k3 get - reply 0b00000000000000
 query k3 total - reply e673010000000000
 update k3 extra - reply 0100000000000000
 install k7 keeper_seven -
-query k7 mark - reply 1100000000000000
+query k7 mark - reply 0800000000000000
 upgrade k7 keeper_six - keep refused kept: a static of the memory starts with another value in this module: keeper::MARK
 upgrade k7 keeper_seven - keep
-query k7 mark - reply 1100000000000000
+query k7 mark - reply 0800000000000000
 # What is not `Kept` (step 4). Besides its three kept statics, keeper has `CALLS`, which starts as 500 in version one
 # and as 700 in version two, and `DRAFT`, a second list of bytes on the heap. `call` adds one to `CALLS`, `draft`
 # appends bytes to `DRAFT`, and `draft_at` replies the address of the draft's bytes.
@@ -791,13 +790,13 @@ upgrade kr rooms_one - keep refused kept: the memory has a static that this modu
 # taken, though the room after `B_MID` is larger.
 upgrade kr kept_peek - keep
 query kr peek 1000200000000000 reply 2000200000000000
-query kr peek 2000200000000000 reply 10bc2d0000000000
-query kr peek 3000200000000000 reply 7000200000000000
+query kr peek 2000200000000000 reply 18bc2d0000000000
+query kr peek 3000200000000000 reply 7800200000000000
 query kr peek 3800200000000000 reply 0004000000000000
 query kr peek 5800200000000000 reply 0a00000000000000
-query kr peek 6200200000000000 reply 6f6d733a3a415f42
-query kr peek 50bc2d0000000000 reply 726f6f6d733a3a42
-query kr peek 10bc2d0000000000 reply 0000000000000000
+query kr peek 6a00200000000000 reply 6f6d733a3a415f42
+query kr peek 60bc2d0000000000 reply 726f6f6d733a3a42
+query kr peek 18bc2d0000000000 reply 0000000000000000
 upgrade kr rooms_three - keep
 # The memory has nothing left that the other two modules of version three would have to drop.
 upgrade kr rooms_strict - keep
@@ -813,22 +812,23 @@ update kw wide - reply 01
 upgrade kw rooms_three - keep refused kept: the memory has a static that this module neither has nor drops: rooms::D_WIDE
 # The record's entries, in the memory of rooms_one, which is the same on both paths: kept_peek shows the first, that
 # of `A_BIG`, and changes one word of it at a time. Its words are the next entry's address, a mark, the static's
-# address, its size, its alignment, its flags, the hash of its first bytes, and the length of its name, which
-# follows. The kept runtime checks the entries before it uses them.
+# address, its size, its alignment, its flags, the hash of its first bytes, the length of its name, and the
+# fingerprint of its type; the name follows. The kept runtime checks the entries before it uses them.
 install kd rooms_one -
 update kd fill - reply -
 upgrade kd kept_peek - keep
-query kd record - reply 7261746c6b6570740200000000000000
+query kd record - reply 7261746c6b6570740300000000000000
 query kd peek 1000200000000000 reply 2000200000000000
-query kd peek 2000200000000000 reply 10bc2d0000000000
-query kd peek 3000200000000000 reply 6c00200000000000
+query kd peek 2000200000000000 reply 18bc2d0000000000
+query kd peek 3000200000000000 reply 7400200000000000
 query kd peek 3800200000000000 reply a4bb0d0000000000
 query kd peek 4000200000000000 reply 0400000000000000
 query kd peek 4800200000000000 reply 0000000000000000
 query kd peek 5800200000000000 reply 0c00000000000000
-query kd peek 6000200000000000 reply 726f6f6d733a3a41
+query kd peek 6800200000000000 reply 726f6f6d733a3a41
 # A first entry before the end of the head, one without the room of an entry before the end of the kept area, and
-# one beyond the area.
+# one beyond the area. The second is 56 bytes before the area's end, which is the memory's end here: a runtime that
+# read the entry's eighth word would trap with another text.
 update kd poke 10002000000000001800200000000000 reply -
 upgrade kd rooms_one - keep refused kept: the memory's record is damaged
 update kd poke 1000200000000000c8ff3f0000000000 reply -
@@ -839,7 +839,7 @@ update kd poke 10002000000000002000200000000000 reply -
 # A next entry that is not after this entry's block: the entry itself.
 update kd poke 20002000000000002000200000000000 reply -
 upgrade kd rooms_one - keep refused kept: the memory's record is damaged
-update kd poke 200020000000000010bc2d0000000000 reply -
+update kd poke 200020000000000018bc2d0000000000 reply -
 # A name that is longer than the area, and one after which the static's address is not the next place.
 update kd poke 58002000000000000000200000000000 reply -
 upgrade kd rooms_one - keep refused kept: the memory's record is damaged
@@ -855,64 +855,146 @@ update kd poke 40002000000000000200000000000000 reply -
 upgrade kd rooms_one - keep refused kept: a static of the memory has another size or alignment in this module: rooms::A_BIG
 update kd poke 40002000000000000400000000000000 reply -
 # Another address of the static.
-update kd poke 30002000000000007000200000000000 reply -
+update kd poke 30002000000000007800200000000000 reply -
 upgrade kd rooms_one - keep refused kept: the memory's record is damaged
-update kd poke 30002000000000006c00200000000000 reply -
-# A size beyond the kept area, and one that reaches the next entry. With 4 bytes fewer the entry is sound, and not
-# this module's static.
+update kd poke 30002000000000007400200000000000 reply -
+# A size beyond the kept area, and one that reaches the next entry by one byte. With 4 bytes fewer the entry is
+# sound, and not this module's static.
 update kd poke 38002000000000000000400000000000 reply -
 upgrade kd rooms_one - keep refused kept: the memory's record is damaged
-update kd poke 3800200000000000b4bb0d0000000000 reply -
+update kd poke 3800200000000000a5bb0d0000000000 reply -
 upgrade kd rooms_one - keep refused kept: the memory's record is damaged
 update kd poke 3800200000000000a0bb0d0000000000 reply -
 upgrade kd rooms_one - keep refused kept: a static of the memory has another size or alignment in this module: rooms::A_BIG
 update kd poke 3800200000000000a4bb0d0000000000 reply -
+# The ninth word, the fingerprint of the static's type (step 5). With one bit changed the entry is sound, and its
+# static has another type than this module's. So has one whose size differs too, and the size is what the refusal
+# names then.
+update kd flip 6000200000000000 reply -
+upgrade kd rooms_one - keep refused kept: a static of the memory has another type in this module: rooms::A_BIG
+update kd poke 3800200000000000a0bb0d0000000000 reply -
+upgrade kd rooms_one - keep refused kept: a static of the memory has another size or alignment in this module: rooms::A_BIG
+update kd poke 3800200000000000a4bb0d0000000000 reply -
+update kd flip 6000200000000000 reply -
 # A name's length that wraps around to the address after the entry, and an alignment of 0 with the address 0, which
 # is what rounding up to a multiple of 0 gives.
 update kd poke 5800200000000000ffffffffffffffff reply -
-update kd poke 30002000000000006000200000000000 reply -
+update kd poke 30002000000000006800200000000000 reply -
 upgrade kd rooms_one - keep refused kept: the memory's record is damaged
 update kd poke 58002000000000000c00000000000000 reply -
 update kd poke 40002000000000000000000000000000 reply -
 update kd poke 30002000000000000000000000000000 reply -
 upgrade kd rooms_one - keep refused kept: the memory's record is damaged
 update kd poke 40002000000000000400000000000000 reply -
-update kd poke 30002000000000006c00200000000000 reply -
+update kd poke 30002000000000007400200000000000 reply -
 # The last entry, that of `C_BIG`. Its static may end where the kept area ends: the entry is sound then, and not this
 # module's static. One byte more is damage. So is an alignment of 2^40, which puts the static beyond the area.
-query kd peek 10bc2d0000000000 reply a0bc2d0000000000
-query kd peek a0bc2d0000000000 reply 0000000000000000
-query kd peek b0bc2d0000000000 reply ecbc2d0000000000
-query kd peek b8bc2d0000000000 reply a4bb0d0000000000
-update kd poke b8bc2d00000000001443120000000000 reply -
+query kd peek 18bc2d0000000000 reply b0bc2d0000000000
+query kd peek b0bc2d0000000000 reply 0000000000000000
+query kd peek c0bc2d0000000000 reply 04bd2d0000000000
+query kd peek c8bc2d0000000000 reply a4bb0d0000000000
+update kd poke c8bc2d0000000000fc42120000000000 reply -
 upgrade kd rooms_one - keep refused kept: a static of the memory has another size or alignment in this module: rooms::C_BIG
-update kd poke b8bc2d00000000001543120000000000 reply -
+update kd poke c8bc2d0000000000fd42120000000000 reply -
 upgrade kd rooms_one - keep refused kept: the memory's record is damaged
-update kd poke b8bc2d0000000000a4bb0d0000000000 reply -
+update kd poke c8bc2d0000000000a4bb0d0000000000 reply -
+update kd poke d0bc2d00000000000000000000010000 reply -
 update kd poke c0bc2d00000000000000000000010000 reply -
-update kd poke b0bc2d00000000000000000000010000 reply -
 upgrade kd rooms_one - keep refused kept: the memory's record is damaged
-update kd poke c0bc2d00000000000400000000000000 reply -
-update kd poke b0bc2d0000000000ecbc2d0000000000 reply -
+update kd poke d0bc2d00000000000400000000000000 reply -
+update kd poke c0bc2d000000000004bd2d0000000000 reply -
 # An entry after the last, in the room that is free: no name, and a static of no bytes. At a multiple of 8 it is
 # sound, a static that this module doesn't have. At an odd address it is damage.
-update kd poke a0783b0000000000d0783b0000000000 reply -
-update kd poke b0783b00000000000100000000000000 reply -
-update kd poke a0bc2d000000000090783b0000000000 reply -
+update kd poke b8783b0000000000f0783b0000000000 reply -
+update kd poke c8783b00000000000100000000000000 reply -
+update kd poke b0bc2d0000000000a8783b0000000000 reply -
 upgrade kd rooms_one - keep refused kept: the memory has a static that this module neither has nor drops:
-update kd poke 21793b000000000051793b0000000000 reply -
+update kd poke 21793b000000000059793b0000000000 reply -
 update kd poke 31793b00000000000100000000000000 reply -
-update kd poke a0bc2d000000000011793b0000000000 reply -
+update kd poke b0bc2d000000000011793b0000000000 reply -
 upgrade kd rooms_one - keep refused kept: the memory's record is damaged
-update kd poke a0bc2d00000000000000000000000000 reply -
-update kd poke a0783b00000000000000000000000000 reply -
-update kd poke b0783b00000000000000000000000000 reply -
+update kd poke b0bc2d00000000000000000000000000 reply -
+update kd poke b8783b00000000000000000000000000 reply -
+update kd poke c8783b00000000000000000000000000 reply -
 update kd poke 21793b00000000000000000000000000 reply -
 update kd poke 31793b00000000000000000000000000 reply -
 # With every word back, the memory is that of rooms_one again.
 upgrade kd rooms_one - keep
 query kd ends - reply ffff00cc
 query kd b - reply 0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f40
+# shapes (step 5): six kept statics, each of a type of the canister's own: a struct, a list on the heap whose items
+# each own the next one in a `Box`, a `Vec` of structs, an enum, a struct without a cell, and a grid. `add` adds its
+# argument to each but the fifth. `all` replies four numbers: of the pair, of the list, of the rows and of the mode.
+# `grid` replies the grid's three cells and its count of the calls of `add`.
+install ks shapes_one -
+query ks all - reply 0000000000000000000000000000000000000000000000000000000000000000
+update ks add 0500000000000000 reply -
+update ks add 0700000000000000 reply -
+query ks all - reply 0e000000000000000c0000000000000030000000000000000700000000000000
+query ks grid - reply 07000002
+# The same module again: each static's type has the fingerprint that the memory's entry has, and the list's items
+# are where the memory has them.
+upgrade ks shapes_one - keep
+query ks all - reply 0e000000000000000c0000000000000030000000000000000700000000000000
+query ks grid - reply 07000002
+# Each of the versions two to eight has one type that differs from version one's, and every static has the size and
+# the alignment that it has there. Two's `Pair` has one field of 8 bytes for two of 4. Three's `Item`, which is on
+# the heap and not in the static, has one more field. Four's `Row`, on the heap too, has one field for two. Five's
+# `Mode` has one more variant. Six's `Pair` has another name and the same fields. Seven's `Scale` has a signed
+# number for an unsigned one, and its static, which has no cell, starts with another number too: the type is what
+# the refusal names. Eight's `Pair` has the fields of version one's at other offsets: in the order of their
+# declaration, where the compiler puts the sum first. Each is refused with the name of the static whose type it
+# is, and version one runs on, with what it had.
+upgrade ks shapes_two - keep refused kept: a static of the memory has another type in this module: shapes::PAIR
+upgrade ks shapes_three - keep refused kept: a static of the memory has another type in this module: shapes::HEAD
+upgrade ks shapes_four - keep refused kept: a static of the memory has another type in this module: shapes::ROWS
+upgrade ks shapes_five - keep refused kept: a static of the memory has another type in this module: shapes::MODE
+upgrade ks shapes_six - keep refused kept: a static of the memory has another type in this module: shapes::PAIR
+upgrade ks shapes_seven - keep refused kept: a static of the memory has another type in this module: shapes::SCALE
+upgrade ks shapes_eight - keep refused kept: a static of the memory has another type in this module: shapes::PAIR
+status ks module shapes_one
+query ks version - reply 6f6e65
+query ks all - reply 0e000000000000000c0000000000000030000000000000000700000000000000
+update ks add 0100000000000000 reply -
+query ks all - reply 10000000000000000d0000000000000034000000000000000100000000000000
+query ks grid - reply 01000003
+# How a kept value gets another type, since nothing converts one: version nine has `PAIR` with the type that version
+# one has it with, and a new static, `WIDE`, of the new type. So it is taken. Its `canister_post_upgrade` moves the
+# pair's numbers to `WIDE`: the sum of 13, and the 3 calls. `add` and `all` go by `WIDE` from then on.
+upgrade ks shapes_nine - keep
+query ks version - reply 6e696e65
+query ks all - reply 10000000000000000d0000000000000034000000000000000100000000000000
+update ks add 0200000000000000 reply -
+query ks all - reply 13000000000000000f000000000000003c000000000000000200000000000000
+# Once: after a second upgrade `WIDE` has what it had, and not the pair's numbers again.
+upgrade ks shapes_nine - keep
+query ks all - reply 13000000000000000f000000000000003c000000000000000200000000000000
+# Version ten has no `PAIR`, and its module drops the memory's. `WIDE` and the others are kept.
+upgrade ks shapes_ten - keep
+query ks version - reply 74656e
+query ks all - reply 13000000000000000f000000000000003c000000000000000200000000000000
+query ks grid - reply 02000004
+# Version one no longer takes the memory, which has `WIDE` now.
+upgrade ks shapes_one - keep refused kept: the memory has a static that this module neither has nor drops: shapes::WIDE
+# Version nine takes it. Its `PAIR` is new, and zeros, and `WIDE` says that a pair was moved: it keeps its numbers.
+upgrade ks shapes_nine - keep
+query ks all - reply 13000000000000000f000000000000003c000000000000000200000000000000
+# Without version nine between them, the pair's numbers are lost: version ten on a memory of version one drops
+# `PAIR`, and its `WIDE` is new. The list, the rows and the mode are kept.
+install kx shapes_one -
+update kx add 0500000000000000 reply -
+query kx all - reply 0600000000000000050000000000000014000000000000000500000000000000
+upgrade kx shapes_ten - keep
+query kx all - reply 0000000000000000050000000000000014000000000000000500000000000000
+# The other way: version one is refused on a memory that version two made, and version two takes it.
+install kv shapes_two -
+update kv add 0500000000000000 reply -
+query kv all - reply 0600000000000000050000000000000014000000000000000500000000000000
+upgrade kv shapes_one - keep refused kept: a static of the memory has another type in this module: shapes::PAIR
+upgrade kv shapes_two - keep
+query kv version - reply 74776f
+query kv all - reply 0600000000000000050000000000000014000000000000000500000000000000
+query kv grid - reply 05000001
 # A kept module without a kept static: its record has no entry, and the head's third word is 0. counter_kept keeps
 # nothing either, and leaves it so. locals_one after it adds the first entries, those of its kept static and of its
 # kept thread local, and then hello_kept is a module that doesn't name a static of the memory.
@@ -921,7 +1003,7 @@ query kn greet - reply 68656c6c6f
 upgrade kn hello_kept - keep
 query kn greet - reply 68656c6c6f
 upgrade kn kept_peek - keep
-query kn record - reply 7261746c6b6570740200000000000000
+query kn record - reply 7261746c6b6570740300000000000000
 query kn peek 1000200000000000 reply 0000000000000000
 upgrade kn counter_kept - keep
 query kn get - reply 0000000000000000

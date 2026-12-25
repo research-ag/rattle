@@ -1,0 +1,26 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! A crate that `canister --kept` refuses (step 5 of the upgrades that keep state): the type of the kept thread
+//! local `LAST` holds a raw pointer. A thread local starts as zeros, so only its type says that the pointer is
+//! there. Without `--kept` the tool builds it.
+
+use core::cell::UnsafeCell;
+use persist::{Kept, Persist};
+
+#[derive(Drop)]
+struct Last(UnsafeCell<*const u8>);
+
+unsafe impl Sync for Last {}
+
+// Not so: nothing says what the pointer points to.
+unsafe impl Persist for Last {}
+
+#[thread_local]
+static LAST: Kept<Last>;
+
+#[unsafe(export_name = "canister_query_get")]
+pub extern "C" fn get() {
+    let is_null = unsafe { (*LAST.0.get()).is_null() };
+    ic0::reply(&[is_null as u8]);
+}

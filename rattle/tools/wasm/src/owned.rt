@@ -43,3 +43,10 @@ pub fn layout(types: &mut Types<'_>, ty: Concrete) -> Result<Layout, Error> {
     }
     types.layout(ty)
 }
+
+pub fn arguments_of(types: &Types<'_>, handle: Concrete) -> Vec<Concrete> {
+    if !types.owns(handle) {
+        return Vec::new();
+    }
+    types.arguments_of(handle)
+}
