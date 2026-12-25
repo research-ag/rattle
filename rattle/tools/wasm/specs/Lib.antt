@@ -1,0 +1,14 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- What the contracts of `mir_to_wasm` speak of.
+
+-- The numeric instructions by name.
+pub mod Opcodes
+-- What the lowering appends to a function's code.
+pub mod Lowered
+-- What follows from the definitions, for this crate's proofs.
+pub mod Lemmas
+
+pub from Rattle.mir_to_wasm_proved.specs.Opcodes use *
+pub from Rattle.mir_to_wasm_proved.specs.Lowered use *

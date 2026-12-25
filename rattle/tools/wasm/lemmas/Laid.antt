@@ -1,0 +1,22 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- A sequence that is built piece by piece is the code before it and then the instructions of its pieces. The
+-- proofs of the lowering's clauses turn their goal by this, and then follow the code step by step.
+
+from RattleGenerated.Prelude use List, ◌++◌, ◌∷◌, ◌≡◌, []
+from Rattle.mir_to_wasm_proved.specs.Lowered use Lit, Piece, Sub, each, flat, laid, piece
+from Rattle.wasm_encoder.specs.Instructions use Instruction
+from std.List use append-nil, append_assoc
+from std.Path use refl, sym, ◌∙◌
+
+pub each-appends : (code list : List Instruction) → each code list ≡ code ++ list
+each-appends code [] = sym (append-nil code)
+each-appends code (it ∷ rest) = grind (each-appends (code ++ [ it ]) rest, append_assoc)
+
+pub laid-flat : (code : List Instruction) (pieces : List Piece) → code ++ flat pieces ≡ laid code pieces
+unfolding flat
+laid-flat code [] = append-nil code
+laid-flat code (Lit list ∷ rest) =
+    grind (laid-flat (each code list) rest, each-appends code list, append_assoc)
+laid-flat code (Sub list ∷ rest) = grind (laid-flat (code ++ list) rest, append_assoc)
