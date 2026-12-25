@@ -3,11 +3,13 @@
 
 -- How a sequence runs: one part after another, and so piece by piece.
 
-from RattleGenerated.Prelude use List, None, Option, Some, [], refl, ◌∷◌, ◌≡◌
+from Prim.Native.Nat use ℕ
+from RattleGenerated.Prelude use List, None, Option, Some, [], cond, eqb, false, refl, ◌∷◌, ◌≡◌
 from Rattle.mir_to_wasm_proved.specs.Lowered use Lit, Piece, Sub, flat, piece
-from Rattle.mir_to_wasm_proved.specs.Machine use State, after, run, step
-from Rattle.wasm_encoder.specs.Instructions use Instruction
+from Rattle.mir_to_wasm_proved.specs.Machine use Locals, State, Val, after, push, put, run, step
+from Rattle.wasm_encoder.specs.Instructions use Instruction, local_set, local_tee
 from std.List use ◌++◌
+from std.Path use ap
 
 pub run-append : (a b : List Instruction) (st : State) → run (a ++ b) st ≡ after (run a st) (run b)
 unfolding ◌++◌
@@ -45,3 +47,26 @@ pub runs-cons : (it : Instruction) (rest : List Instruction) (st mid : State) (l
     → run (it ∷ rest) st ≡ last
 unfolding ◌++◌
 runs-cons it rest st mid last first tail = runs-append [ it ] rest st mid last first tail
+
+-- ---- Setting a local. No row of this step sets one: these say what the machine does there, for the rows that
+-- use the scratch locals.
+
+pub set-runs : (index : ℕ) (value : Val) (st : State)
+    → run [ local_set index ] (push value st)
+      ≡ Some (record { stack = st.stack; locals = put st.locals index value })
+set-runs index value st = refl
+
+-- `local.tee` leaves the value on the stack.
+pub tee-runs : (index : ℕ) (value : Val) (st : State)
+    → run [ local_tee index ] (push value st)
+      ≡ Some (record { stack = value ∷ st.stack; locals = put st.locals index value })
+tee-runs index value st = refl
+
+-- The local that was set has the value, and every other local has what it had.
+pub put-same : (locals : Locals) (index : ℕ) (value : Val) → put locals index value index ≡ Some value
+put-same locals index value = grind
+
+pub put-other : (locals : Locals) (index other : ℕ) (value : Val)
+    → eqb other index ≡ false
+    → put locals index value other ≡ locals other
+put-other locals index other value differs = ap (λ same. cond same (Some value) (locals other)) differs
