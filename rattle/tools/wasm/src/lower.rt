@@ -26,6 +26,7 @@ use wasm_encoder::{
 };
 
 ghost { from Rattle.wasm_encoder.specs.Instructions use begins };
+ghost { from native.List use get_elem? };
 
 /// The memory map of section 8.3 of `SPEC-step-2.md`. Below `STACK_LIMIT` nothing lives. The stack grows down
 /// from `STACK_TOP` to `STACK_LIMIT`. The statics start at `STATICS_BASE`.
@@ -406,12 +407,29 @@ struct Lowering<'c, 't, 'a> {
 }
 
 /// The width of an integer type of at most 64 bits.
-fn int_bits(it: IntTy) -> u32 {
+fn int_bits(it: IntTy) -> u32
+    ensures { result ≡ specs.int_bits it }
+{
     match it {
         IntTy::U8 | IntTy::I8 => 8,
         IntTy::U16 | IntTy::I16 => 16,
         IntTy::U32 | IntTy::I32 => 32,
         _ => 64,
+    }
+}
+
+/// The largest and the smallest value of an integer type of at most 64 bits, as an `i64`. The largest unsigned one
+/// of 64 bits is all ones, which is -1.
+fn bounds(it: IntTy) -> (i64, i64)
+    ensures { (result.0 ≡ specs.upper it) × (result.1 ≡ specs.lower it) }
+{
+    let width = int_bits(it);
+    if it.is_signed() {
+        (i64::MAX >> (64 - width), !(i64::MAX >> (64 - width)))
+    } else if width == 64 {
+        (-1, 0)
+    } else {
+        ((1i64 << width) - 1, 0)
     }
 }
 
@@ -469,7 +487,9 @@ fn op_name(op: BinaryOp) -> String {
 }
 
 impl<'c, 't, 'a> Lowering<'c, 't, 'a> {
-    fn class(&mut self, ty: Ty) -> Result<Class, String> {
+    fn class(&mut self, ty: Ty) -> Result<Class, String>
+        ensures { specs.Keeps self.old self.new }
+    {
         types::class(self.table, &self.environment, ty)
     }
 
@@ -479,7 +499,9 @@ impl<'c, 't, 'a> Lowering<'c, 't, 'a> {
         owned::layout(self.table, concrete).map_err(|error| format!("the layout of {}: {error:?}", crate::dump::ty(ty)))
     }
 
-    fn local(&self, local: u32) -> Result<(Class, Option<u32>), String> {
+    fn local(&self, local: u32) -> Result<(Class, Option<u32>), String>
+        ensures { (found : _) → result ≡ Ok found → get_elem? self.now.locals local ≡ Some found.1 }
+    {
         let scalar = self.types.get(local as usize).cloned();
         let index = self.locals.get(local as usize).copied();
         match (scalar, index) {
@@ -499,7 +521,13 @@ impl<'c, 't, 'a> Lowering<'c, 't, 'a> {
     }
 
     /// Pushes an operand, and gives its type.
-    fn operand(&mut self, operand: Operand) -> Result<Class, String> {
+    fn operand(&mut self, operand: Operand) -> Result<Class, String>
+        ensures {
+            (scalar : _) → result ≡ Ok scalar
+            → specs.Appends self.old self.new (specs.operand_code self.old.locals operand scalar)
+        }
+        ensures on_stack { (scalar : _) → result ≡ Ok scalar → specs.is_memory scalar ≡ false }
+    {
         match operand {
             Operand::Copy(local) => {
                 let (scalar, index) = self.local(local)?;
@@ -521,7 +549,10 @@ impl<'c, 't, 'a> Lowering<'c, 't, 'a> {
     }
 
     /// Pushes the canonical value of these bits, which are at the type's width.
-    fn constant(&mut self, scalar: Class, bits: u128) -> Result<(), String> {
+    fn constant(&mut self, scalar: Class, bits: u128) -> Result<(), String>
+        ensures { result ≡ Ok tt → specs.Appends self.old self.new (specs.constant_code scalar bits) }
+        ensures on_stack { result ≡ Ok tt → specs.is_memory scalar ≡ false }
+    {
         match scalar {
             Class::Unit => Ok(()),
             Class::Never => Err(String::from("a constant of an empty type")),
@@ -549,7 +580,9 @@ impl<'c, 't, 'a> Lowering<'c, 't, 'a> {
     }
 
     /// The same constant, at the Wasm type of `scalar`.
-    fn number(&mut self, scalar: Class, n: i64) {
+    fn number(&mut self, scalar: Class, n: i64)
+        ensures { specs.Appends self.old self.new (specs.number_code scalar n) }
+    {
         if scalar.is_wide() {
             self.code.i64_const(n);
         } else {
@@ -557,7 +590,9 @@ impl<'c, 't, 'a> Lowering<'c, 't, 'a> {
         }
     }
 
-    fn normalize(&mut self, scalar: Class) {
+    fn normalize(&mut self, scalar: Class)
+        ensures { specs.Appends self.old self.new (specs.normalize_code scalar) }
+    {
         match scalar {
             Class::Int(IntTy::U8) => {
                 self.code.i32_const(255);
@@ -853,16 +888,38 @@ impl<'c, 't, 'a> Lowering<'c, 't, 'a> {
     }
 
     /// Pushes an operand that has to have this type.
-    fn operand_of(&mut self, scalar: Class, operand: Operand) -> Result<(), String> {
+    fn operand_of(&mut self, scalar: Class, operand: Operand) -> Result<(), String>
+        ensures {
+            result ≡ Ok tt → specs.Appends self.old self.new (specs.operand_code self.old.locals operand scalar)
+        }
+    {
         let found = self.operand(operand)?;
-        if found != scalar {
+        if !found.is(scalar) {
             return Err(format!("an operand of {found:?} where {scalar:?} is expected"));
         }
         Ok(())
     }
 
-    fn unary(&mut self, op: UnaryOp, ty: Ty, a: Operand) -> Result<Class, String> {
+    fn unary(&mut self, op: UnaryOp, ty: Ty, a: Operand) -> Result<Class, String>
+        ensures {
+            (out : _) → result ≡ Ok out
+            → specs.Emits self.old self.new
+                (specs.unary_code op out (specs.scratch_of self.old) (specs.operand_code self.old.locals a out))
+        }
+    {
         let scalar = self.class(ty)?;
+        self.unary_of(op, scalar, a)
+    }
+
+    /// A unary operator on a value of the class `scalar`.
+    fn unary_of(&mut self, op: UnaryOp, scalar: Class, a: Operand) -> Result<Class, String>
+        ensures {
+            (out : _) → result ≡ Ok out
+            → specs.Emits self.old self.new
+                (specs.unary_code op scalar (specs.scratch_of self.old) (specs.operand_code self.old.locals a scalar))
+        }
+        ensures class { (out : _) → result ≡ Ok out → out ≡ scalar }
+    {
         if matches!(scalar, Class::Unit | Class::Never) {
             return Err(format!("Unary {op:?} on {scalar:?}"));
         }
@@ -983,8 +1040,26 @@ impl<'c, 't, 'a> Lowering<'c, 't, 'a> {
         Ok(scalar)
     }
 
-    fn binary(&mut self, op: BinaryOp, ty: Ty, a: Operand, b: Operand) -> Result<Class, String> {
+    fn binary(&mut self, op: BinaryOp, ty: Ty, a: Operand, b: Operand) -> Result<Class, String>
+        ensures { (out : _) → result ≡ Ok out → specs.Binary self.old self.new op a b out }
+    {
         let scalar = self.class(ty)?;
+        self.binary_of(op, scalar, a, b)
+    }
+
+    /// A binary operator on two values of the class `scalar`.
+    fn binary_of(&mut self, op: BinaryOp, scalar: Class, a: Operand, b: Operand) -> Result<Class, String>
+        ensures {
+            (out : _) → result ≡ Ok out → specs.takes_amount op ≡ false
+            → specs.Emits self.old self.new
+                (specs.binary_code op scalar (specs.scratch_of self.old)
+                  (specs.operand_code self.old.locals a scalar) (specs.operand_code self.old.locals b scalar))
+        }
+        ensures shifts {
+            (out : _) → result ≡ Ok out → specs.takes_amount op ≡ true → specs.Shifts self.old self.new op scalar a b
+        }
+        ensures class { (out : _) → result ≡ Ok out → out ≡ specs.binary_class op scalar }
+    {
         // Section 8.6 of `SPEC-step-3.md` allows comparisons of pointers, but no test program reaches one (rule R12).
         let is_value = matches!(scalar, Class::Bool | Class::Int(_));
         if !is_value {
@@ -1188,18 +1263,18 @@ impl<'c, 't, 'a> Lowering<'c, 't, 'a> {
 
     /// Saturating `Add`, `Sub` or `Mul` on a type other than `U64` (section 6.6 of `BRIEF-step-9.md`). `select` gives
     /// its first operand when the condition is not 0.
-    fn saturating(&mut self, binary: BinaryOp, scalar: Class, a: Operand, b: Operand) -> Result<(), String> {
+    fn saturating(&mut self, binary: BinaryOp, scalar: Class, a: Operand, b: Operand) -> Result<(), String>
+        ensures {
+            result ≡ Ok tt
+            → specs.Emits self.old self.new
+                (specs.saturating_of (specs.kind binary) scalar (specs.scratch_of self.old)
+                  (specs.operand_code self.old.locals a scalar) (specs.operand_code self.old.locals b scalar))
+        }
+    {
         let Class::Int(it) = scalar else {
             return Err(format!("{} on {scalar:?}", op_name(binary)));
         };
-        let width = int_bits(it);
-        let (max, min) = if it.is_signed() {
-            (i64::MAX >> (64 - width), !(i64::MAX >> (64 - width)))
-        } else if width == 64 {
-            (-1, 0)
-        } else {
-            ((1i64 << width) - 1, 0)
-        };
+        let (max, min) = bounds(it);
         let narrow_op = match binary {
             BinaryOp::Add(_) => op::I32_ADD,
             BinaryOp::Sub(_) => op::I32_SUB,
@@ -1361,7 +1436,13 @@ impl<'c, 't, 'a> Lowering<'c, 't, 'a> {
     }
 
     /// Pushes the operand of a sequence, or if there is none, the scratch local of the operand's width.
-    fn source(&mut self, scalar: Class, source: Option<Operand>) -> Result<(), String> {
+    fn source(&mut self, scalar: Class, source: Option<Operand>) -> Result<(), String>
+        ensures {
+            result ≡ Ok tt
+            → specs.Appends self.old self.new
+                (specs.source_code self.old.locals (specs.scratch_of self.old) scalar source)
+        }
+    {
         match source {
             Some(a) => self.operand_of(scalar, a),
             None => {
@@ -1373,7 +1454,13 @@ impl<'c, 't, 'a> Lowering<'c, 't, 'a> {
 
     /// Swaps the bytes of a 32-bit operand, or of `t32` (section 6.8 of `BRIEF-step-9.md`): the bytes rotated left by
     /// 8 that land in the odd places, and those rotated right by 8 in the even ones.
-    fn swap32(&mut self, scalar: Class, source: Option<Operand>) -> Result<(), String> {
+    fn swap32(&mut self, scalar: Class, source: Option<Operand>) -> Result<(), String>
+        ensures {
+            result ≡ Ok tt
+            → specs.Appends self.old self.new
+                (specs.swap32_code (specs.source_code self.old.locals (specs.scratch_of self.old) scalar source))
+        }
+    {
         self.source(scalar, source)?;
         self.code.i32_const(8);
         self.code.op(op::I32_ROTL);
@@ -1390,7 +1477,14 @@ impl<'c, 't, 'a> Lowering<'c, 't, 'a> {
 
     /// `SWAP64` of section 6.8: swaps the bytes of a 64-bit operand, or of `t64`, by bytes, then pairs of bytes, then
     /// halves. Uses `t64`.
-    fn swap64(&mut self, scalar: Class, source: Option<Operand>) -> Result<(), String> {
+    fn swap64(&mut self, scalar: Class, source: Option<Operand>) -> Result<(), String>
+        ensures {
+            result ≡ Ok tt
+            → specs.Appends self.old self.new
+                (specs.swap64_code (specs.scratch_of self.old).t64
+                  (specs.source_code self.old.locals (specs.scratch_of self.old) scalar source))
+        }
+    {
         let bytes = 0x00ff00ff00ff00ffi64;
         let pairs = 0x0000ffff0000ffffi64;
         self.source(scalar, source)?;
@@ -1423,7 +1517,14 @@ impl<'c, 't, 'a> Lowering<'c, 't, 'a> {
 
     /// The three rounds of `ReverseBits` (section 6.8): they swap neighbouring groups of 1, 2 and 4 bits, the first
     /// of the operand and the others of the scratch local of its width, and leave the result there.
-    fn reverse_rounds(&mut self, scalar: Class, a: Operand) -> Result<(), String> {
+    fn reverse_rounds(&mut self, scalar: Class, a: Operand) -> Result<(), String>
+        ensures {
+            result ≡ Ok tt
+            → specs.Appends self.old self.new
+                (specs.reverse_rounds_code scalar (specs.scratch_of self.old)
+                  (specs.operand_code self.old.locals a scalar))
+        }
+    {
         let wide = scalar.is_wide();
         let shifts = [1i64, 2, 4];
         let masks = [0x5555555555555555i64, 0x3333333333333333, 0x0f0f0f0f0f0f0f0f];
@@ -1464,7 +1565,9 @@ impl<'c, 't, 'a> Lowering<'c, 't, 'a> {
     }
 
     /// Pushes a shift's amount at the Wasm type of the shifted value, reduced to its width.
-    fn shift_amount(&mut self, scalar: Class, amount: Operand) -> Result<(), String> {
+    fn shift_amount(&mut self, scalar: Class, amount: Operand) -> Result<(), String>
+        ensures { result ≡ Ok tt → specs.PushesAmount self.old self.new scalar amount }
+    {
         let found = self.operand(amount)?;
         if !matches!(found, Class::Int(_)) {
             return Err(format!("a shift by a {found:?}"));
@@ -2094,7 +2197,10 @@ impl<'c, 't, 'a> Lowering<'c, 't, 'a> {
 
     /// The two `i64` locals of a 64-bit product's high half, `X1` and `X2` of section 6.3 of `BRIEF-step-9.md`. They
     /// come after all the locals that the function has by then, and are added on first use.
-    fn high_locals(&mut self) -> (u32, u32) {
+    fn high_locals(&mut self) -> (u32, u32)
+        ensures { specs.Keeps self.old self.new }
+        ensures pair { (result.0 ≡ (specs.scratch_of self.old).x1) × (result.1 ≡ (specs.scratch_of self.old).x2) }
+    {
         if let Some(locals) = self.high_locals {
             return locals;
         }
@@ -2108,7 +2214,18 @@ impl<'c, 't, 'a> Lowering<'c, 't, 'a> {
 
     /// `HIGH(a, b)` of section 6.3: leaves the high half of the unsigned 128-bit product in `X1`, from four products
     /// of 32-bit halves. Uses `t64` and `X2`. Gives `(X1, X2)`.
-    fn high(&mut self, scalar: Class, a: Operand, b: Operand) -> Result<(u32, u32), String> {
+    fn high(&mut self, scalar: Class, a: Operand, b: Operand) -> Result<(u32, u32), String>
+        ensures {
+            (pair : _) → result ≡ Ok pair
+            → specs.Appends self.old self.new
+                (specs.high_code (specs.scratch_of self.old) (specs.operand_code self.old.locals a scalar)
+                  (specs.operand_code self.old.locals b scalar))
+        }
+        ensures pair {
+            (pair : _) → result ≡ Ok pair
+            → (pair.0 ≡ (specs.scratch_of self.old).x1) × (pair.1 ≡ (specs.scratch_of self.old).x2)
+        }
+    {
         let (x1, x2) = self.high_locals();
         let low = 0xffffffffi64;
         // The two cross products.
@@ -2173,7 +2290,14 @@ impl<'c, 't, 'a> Lowering<'c, 't, 'a> {
 
     /// `SIGNED(a, b)` of section 6.3: turns `X1` into the high half of the signed product, by taking away `b` if `a`
     /// is negative and `a` if `b` is.
-    fn signed_high(&mut self, scalar: Class, a: Operand, b: Operand) -> Result<(), String> {
+    fn signed_high(&mut self, scalar: Class, a: Operand, b: Operand) -> Result<(), String>
+        ensures {
+            result ≡ Ok tt
+            → specs.Appends self.old self.new
+                (specs.signed_high_code (specs.scratch_of self.old) (specs.operand_code self.old.locals a scalar)
+                  (specs.operand_code self.old.locals b scalar))
+        }
+    {
         let (x1, _) = self.high_locals();
         self.code.local_get(x1);
         self.operand_of(scalar, a)?;
@@ -2802,7 +2926,9 @@ impl<'c, 't, 'a> Lowering<'c, 't, 'a> {
     }
 
     /// The scratch local for a value of this class.
-    fn scratch(&self, class: Class) -> u32 {
+    fn scratch(&self, class: Class) -> u32
+        ensures { result ≡ specs.scratch_local class (specs.scratch_of self.now) }
+    {
         if class.is_wide() {
             self.t64
         } else {
@@ -2854,7 +2980,9 @@ fn rvalue_name(rvalue: &Rvalue<'_>) -> &'static str {
 }
 
 /// The canonical value of bits at a type's width: sign-extended for a signed type.
-fn canonical(it: IntTy, bits: u128) -> i64 {
+fn canonical(it: IntTy, bits: u128) -> i64
+    ensures { result ≡ specs.canonical it bits }
+{
     let width = it.width();
     let mask: u64 = if width >= 64 { u64::MAX } else { (1u64 << width) - 1 };
     let mut value = (bits as u64) & mask;
