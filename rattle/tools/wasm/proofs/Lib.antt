@@ -11,7 +11,8 @@ pub mod Steps
 from Rattle.goal_lemmas.specs.Bridge use usual
 from Rattle.mir_to_wasm_proved.crate.needs use
     lower-impl-Lowering-c-t-a-binary_of-returns-then-matches-2-clause-shifts-goal,
-    lower-impl-Lowering-c-t-a-saturating-returns-2-goal, lower-impl-Lowering-c-t-a-shift_amount-returns-goal
+    lower-impl-Lowering-c-t-a-saturating-returns-2-goal, lower-impl-Lowering-c-t-a-shift_amount-returns-goal,
+    lower-impl-Lowering-c-t-a-statement-returns-goal
 from Rattle.mir_to_wasm_proved.specs.Lemmas.Laid use laid-flat
 from std.List use append-nil, append_assoc
 
@@ -41,4 +42,40 @@ lower-impl-Lowering-c-t-a-saturating-returns-2 known =
     | inr (inr (inr (inr (inr (inl way))))) ↦ grind laid-flat
     | inr (inr (inr (inr (inr (inr (inl way)))))) ↦ grind laid-flat
     | inr (inr (inr (inr (inr (inr (inr way)))))) ↦ grind laid-flat
+    ]
+
+-- An assignment: `rvalue` leaves the lowering that the clause calls `mid`, and then the local is set, if it has a
+-- WebAssembly local. Of every other statement the clause says nothing.
+pub lower-impl-Lowering-c-t-a-statement-returns {𝓁} : lower-impl-Lowering-c-t-a-statement-returns-goal {𝓁}
+lower-impl-Lowering-c-t-a-statement-returns known returned =
+    elim known.match-statement.branch [
+      inl way ↦
+        rw way.in-Assign.is
+          (λ expected has_class not_memory.
+            (way.in_ok-found.field-0, way.in_ok-expected.field-0.1, way.borrow-rvalue.new,
+              way.rvalue-found.ensures.value way.in_ok-found.field-0 way.in_ok-found.is,
+              elim way.after-match-index.branch [
+                inl set ↦ grind default_tactic
+              | inr unset ↦ grind default_tactic
+              ],
+              way.local-expected.ensures.value way.in_ok-expected.field-0 way.in_ok-expected.is))
+    | inr (inl way) ↦ rw way.in-Store.is tt
+    | inr (inr (inl way)) ↦ rw way.in-Call.is tt
+    | inr (inr (inr (inl way))) ↦ rw way.in-WithStorage.is tt
+    | inr (inr (inr (inr (inl way)))) ↦ rw way.in-Cond.is tt
+    | inr (inr (inr (inr (inr (inl way))))) ↦ rw way.in-Switch.is tt
+    | inr (inr (inr (inr (inr (inr (inl way)))))) ↦ rw way.in-Block.is tt
+    | inr (inr (inr (inr (inr (inr (inr (inl way))))))) ↦ rw way.in-Loop.is tt
+    | inr (inr (inr (inr (inr (inr (inr (inr (inl way)))))))) ↦ rw way.in-Exit.is tt
+    | inr (inr (inr (inr (inr (inr (inr (inr (inr (inl way))))))))) ↦ rw way.in-Return.is tt
+    | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl way)))))))))) ↦
+        elim way.in-Abort.is [ inl abort ↦ rw abort.is tt | inr unreachable ↦ rw unreachable.is tt ]
+    | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl way))))))))))) ↦ rw way.in-Vector.is tt
+    | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl way)))))))))))) ↦ rw way.in-Bulk.is tt
+    | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl way))))))))))))) ↦
+        rw way.in-ReadConstant.is tt
+    | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl way)))))))))))))) ↦
+        rw way.in-WithWitness.is tt
+    | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr way)))))))))))))) ↦
+        rw way.in-Label.is tt
     ]
