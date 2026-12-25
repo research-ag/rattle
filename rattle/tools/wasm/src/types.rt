@@ -360,8 +360,8 @@ fn holds(types: &mut Types<'_>, concrete: Concrete, marks: Option<&[ItemId]>) ->
 /// The library's types that may hold a pointer in a kept static of a canister: each owns what its pointer points
 /// to, and that is a value, or values, of its generic arguments' types. `Vec`'s pointer is in its `Header`, a
 /// `BoxSlice`'s in its `Slots`, and a `BTreeMap`'s in the `Block` of each node's keys and values; a node's
-/// children are a `Vec` of nodes. The crate `persist` says `Persist` of `Box`, of `Vec` and of `BoxSlice`, and a
-/// canister says it of its own type that has a map.
+/// children are a `Vec` of nodes. The crate `persist` says `Persist` of `Box` and of `Vec`, and a canister says it
+/// of its own type that has a `BoxSlice` or a map.
 pub const OWNERS: [&str; 4] =
     ["alloc::boxed::Box", "alloc::vec::Header", "alloc::vec::block::Slots", "std::collections::btree_map::block::Block"];
 

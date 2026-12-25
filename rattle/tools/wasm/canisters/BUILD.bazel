@@ -24,6 +24,17 @@ rattle_library(
     visibility = ["//tools/wasm/canisters:__subpackages__"],
 )
 
+# Step 7 of the upgrades: a save in stable memory, written before an upgrade and read after it.
+rattle_library(
+    name = "stable",
+    srcs = ["stable.rt"],
+    proved = False,
+    root = "stable.rt",
+    rust_deps = [],
+    visibility = ["//tools/wasm/canisters:__subpackages__"],
+    deps = [":ic0"],
+)
+
 # Step 4 of the upgrades: `Kept` and `Persist`, for the canisters that a kept module keeps statics of.
 rattle_library(
     name = "persist",
@@ -661,6 +672,23 @@ KEPT_WORDS_REFUSED = [
         with_runtime = with_runtime,
     )
     for name, canister, drops, keeps, with_runtime, error in KEPT_WORDS_REFUSED
+    for optimized in [
+        True,
+        False,
+    ]
+]
+
+# Step 7 of the upgrades: `--restores` asks the guard to call the canister's `canister_post_upgrade` in a new memory
+# too, and `counter` has none. On both paths.
+[
+    canister_refusal_test(
+        name = "refuses_restores_no_hook" + ("_test" if optimized else "_plain"),
+        canister = ":counter",
+        error = "error: --restores: the canister has no canister_post_upgrade, which is what restores its state in a new memory",
+        kept = True,
+        optimized = optimized,
+        restores = True,
+    )
     for optimized in [
         True,
         False,

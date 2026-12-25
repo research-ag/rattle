@@ -33,10 +33,10 @@ const USAGE: &str = "usage: mir_to_wasm list MIR...
        mir_to_wasm dump-plain CRATE MIR...
        mir_to_wasm compile CRATE OUTPUT MIR...
        mir_to_wasm compile-plain CRATE OUTPUT MIR...
-       mir_to_wasm dump-canister [--kept [--drop NAME | --keep NAME]...] MIR...
-       mir_to_wasm dump-canister-plain [--kept [--drop NAME | --keep NAME]...] MIR...
-       mir_to_wasm canister [--kept [--drop NAME | --keep NAME]...] OUTPUT MIR...
-       mir_to_wasm canister-plain [--kept [--drop NAME | --keep NAME]...] OUTPUT MIR...";
+       mir_to_wasm dump-canister [--kept [--drop NAME | --keep NAME | --restores]...] MIR...
+       mir_to_wasm dump-canister-plain [--kept [--drop NAME | --keep NAME | --restores]...] MIR...
+       mir_to_wasm canister [--kept [--drop NAME | --keep NAME | --restores]...] OUTPUT MIR...
+       mir_to_wasm canister-plain [--kept [--drop NAME | --keep NAME | --restores]...] OUTPUT MIR...";
 
 fn main() -> ExitCode {
     let Ok(mut arguments) = std::env::try_args() else {
@@ -62,7 +62,7 @@ fn print(text: &str) {
 
 /// The words after a canister command. If the first is `--kept`, which asks for a kept module (`kept.rt`): the
 /// names that follow it, each after `--drop`, which the module drops, or after `--keep`, which it keeps without
-/// the mark, and the words after those. If not: `None`, and the words.
+/// the mark, whether `--restores` is among them, and the words after those. If not: `None`, and the words.
 fn kept_flag(words: &[String]) -> (Option<kept::Words>, &[String]) {
     let [first, rest @ ..] = words else {
         return (None, words);
@@ -72,16 +72,26 @@ fn kept_flag(words: &[String]) -> (Option<kept::Words>, &[String]) {
     }
     let mut drops = Vec::new();
     let mut keeps = Vec::new();
+    let mut restores = false;
     let mut rest = rest;
-    while let [flag, name, after @ ..] = rest {
-        match flag.as_str() {
-            "--drop" => drops.push(name.clone()),
-            "--keep" => keeps.push(name.clone()),
+    loop {
+        match rest {
+            [flag, after @ ..] if flag.as_str() == "--restores" => {
+                restores = true;
+                rest = after;
+            }
+            [flag, name, after @ ..] if flag.as_str() == "--drop" => {
+                drops.push(name.clone());
+                rest = after;
+            }
+            [flag, name, after @ ..] if flag.as_str() == "--keep" => {
+                keeps.push(name.clone());
+                rest = after;
+            }
             _ => break,
         }
-        rest = after;
     }
-    (Some(kept::Words { drops, keeps }), rest)
+    (Some(kept::Words { drops, keeps, restores }), rest)
 }
 
 fn run(words: &[String]) -> Result<(), String> {

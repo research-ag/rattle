@@ -33,7 +33,23 @@ here=tools/wasm/canisters
 WASM_OPT_FLAGS=(-O3 --optimize-instructions --enable-memory64 --enable-bulk-memory)
 # The canisters that the tool builds, in the order of cases.txt. icrc1_ledger_unkept is the ledger's crate in a
 # module without `--kept`; the ledger's own modules are kept modules, below.
-canisters=(hello echo counter library chain buffer journal buffer_heap journal_heap pool sorts context candid_demo icrc1_ledger_unkept upgrade_trap upgrade_mark upgrade_guard)
+canisters=(hello echo counter library chain buffer journal buffer_heap journal_heap pool sorts context candid_demo icrc1_ledger_unkept upgrade_trap upgrade_mark upgrade_guard
+  vault_one vault_two)
+# The first two versions of `vault` (step 7 of the upgrades) are modules without `--kept` of a crate that has a
+# folder for each version, as a kept canister's crate has: where the module of such a canister is built, and its
+# crate.
+plain_built() {
+  case $1 in
+    vault_*) echo "vault/${1#vault_}/vault" ;;
+    *) echo "$1" ;;
+  esac
+}
+plain_crate() {
+  case $1 in
+    vault_*) echo "//$here/vault/${1#vault_}:vault" ;;
+    *) echo "$1" ;;
+  esac
+}
 # The modules written by hand, as text: `handmade`, two that keep their memory across an upgrade, and one that
 # reads and changes the memory that a kept module of the tool left.
 handwritten=(handmade kept kept_b kept_peek)
@@ -45,12 +61,13 @@ handwritten=(handmade kept kept_b kept_peek)
 # with its static kept by the command's word. icrc1_ledger is the ledger, whose state the command's word keeps,
 # icrc1_ledger_two the same with one more method, and icrc1_ledger_wordless the ledger's crate without the word.
 # icrc1_ledger_drops is the ledger's crate, and counter_drops_ledger `counter`, with a word that drops that state.
+# The last four are the kept versions of `vault`, of which version five has the word `--restores`.
 kept=(counter_kept hello_kept journal_heap_kept keeper_one keeper_two keeper_three keeper_four keeper_five keeper_six
   keeper_seven keeper_eight keeper_idle keeper_drops keeper_eight_drops rooms_one rooms_two rooms_three rooms_half
   rooms_strict locals_one locals_two shapes_one shapes_two shapes_three shapes_four shapes_five shapes_six
   shapes_seven shapes_eight shapes_nine shapes_ten counter_keep visits_one visits_two till_one till_two till_three
   till_four till_five till_six icrc1_ledger icrc1_ledger_two icrc1_ledger_wordless icrc1_ledger_drops
-  counter_drops_ledger)
+  counter_drops_ledger vault_three vault_four vault_five vault_six)
 kept_folder() {
   case $1 in
     keeper_drops) echo keeper/two ;;
@@ -62,6 +79,7 @@ kept_folder() {
     shapes_*) echo "shapes/${1#shapes_}" ;;
     visits_*) echo "visits/${1#visits_}" ;;
     till_*) echo "till/${1#till_}" ;;
+    vault_*) echo "vault/${1#vault_}" ;;
   esac
 }
 kept_crate() {
@@ -72,6 +90,7 @@ kept_crate() {
     shapes_*) echo "//$here/$(kept_folder "$1"):shapes" ;;
     visits_*) echo "//$here/$(kept_folder "$1"):visits" ;;
     till_*) echo "//$here/$(kept_folder "$1"):till" ;;
+    vault_*) echo "//$here/$(kept_folder "$1"):vault" ;;
     counter_keep | counter_drops_ledger) echo "//$here:counter" ;;
     icrc1_ledger_two) echo "//$here:icrc1_ledger.two" ;;
     icrc1_ledger_wordless | icrc1_ledger_drops) echo "//$here:icrc1_ledger" ;;
@@ -87,6 +106,7 @@ kept_built() {
     shapes_*) echo "$(kept_folder "$1")/shapes" ;;
     visits_*) echo "$(kept_folder "$1")/visits" ;;
     till_*) echo "$(kept_folder "$1")/till" ;;
+    vault_*) echo "$(kept_folder "$1")/vault" ;;
     *) echo "$1" ;;
   esac
 }
@@ -105,13 +125,15 @@ kept_words() {
     till_six) echo "--kept --keep till::STATE" ;;
     icrc1_ledger | icrc1_ledger_two) echo "--kept --keep icrc1_ledger::STATE" ;;
     icrc1_ledger_drops | counter_drops_ledger) echo "--kept --drop icrc1_ledger::STATE" ;;
+    vault_five) echo "--kept --keep vault::STATE --restores" ;;
+    vault_*) echo "--kept --keep vault::STATE" ;;
     *) echo "--kept" ;;
   esac
 }
 export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$HOME/.cache/rattle-wasm-runner}
 bazel build //tools/wasm:mir_to_wasm //tools/wasm/canisters:all //tools/wasm/canisters/keeper/... \
   //tools/wasm/canisters/rooms/... //tools/wasm/canisters/locals/... //tools/wasm/canisters/shapes/... \
-  //tools/wasm/canisters/visits/... //tools/wasm/canisters/till/... || exit 1
+  //tools/wasm/canisters/visits/... //tools/wasm/canisters/till/... //tools/wasm/canisters/vault/... || exit 1
 cargo build --quiet --release --manifest-path "$here/runner/Cargo.toml" || exit 1
 # The runner's own unit tests, in the profile just built, so that its dependencies are built once.
 cargo test --quiet --release --manifest-path "$here/runner/Cargo.toml" > /dev/null || exit 1
@@ -126,8 +148,8 @@ mkdir "$scratch/default" "$scratch/plain"
 for name in "${canisters[@]}"; do
   for suffix in _wasm _plain_wasm; do
     dir=$([ $suffix = _wasm ] && echo default || echo plain)
-    if ! cp "$out/${name}${suffix}.wasm" "$scratch/$dir/$name.wasm" 2> "$scratch/errors"; then
-      echo "FAILED: can't stage ${name}${suffix}.wasm: $(head -n 1 "$scratch/errors")"
+    if ! cp "$out/$(plain_built "$name")${suffix}.wasm" "$scratch/$dir/$name.wasm" 2> "$scratch/errors"; then
+      echo "FAILED: can't stage $(plain_built "$name")${suffix}.wasm: $(head -n 1 "$scratch/errors")"
       failed=1
     fi
   done
@@ -240,7 +262,7 @@ fi
 
 # The same input gives the same bytes: on the default path for each canister, and on the plain path for counter.
 for name in "${canisters[@]}"; do
-  mir=$(mir_of "$name")
+  mir=$(mir_of "$(plain_crate "$name")")
   if [ -n "$mir" ] && "$tool" canister "$scratch/first.wasm" $mir && "$tool" canister "$scratch/second.wasm" $mir \
     && cmp -s "$scratch/first.wasm" "$scratch/second.wasm" && cmp -s "$scratch/first.wasm" "$scratch/default/$name.wasm"; then
     echo "ok determinism ($name)"
@@ -799,6 +821,61 @@ if [ "$first" = "$expected" ]; then
   echo "ok dump (hello, plain)"
 else
   echo "FAILED dump (hello, plain): it starts with $(printf '%s' "$first" | tr '\n' '|')"
+  failed=1
+fi
+
+# Step 7 of the upgrades: stable memory. Its four imports are the last rows of the table of the system API, so a
+# module that calls them has them after its other imports, in the table's order, and only those that it calls: all
+# four in vault_one, which writes and reads a save, after `time`, the row before them, which it calls too; and three
+# in vault_three, which looks whether there is a save and makes one none, and never grows stable memory. No other
+# canister's module has one, on either path.
+imports_of() {
+  wasm-tools print "$1" 2> /dev/null | sed -n 's/^ *(import "ic0" "\([a-z0-9_]*\)".*/\1/p' | tr '\n' ' '
+}
+calls="trap msg_arg_data_size msg_arg_data_copy msg_reply_data_append msg_reply "
+for build in default plain; do
+  others=""
+  for name in "${canisters[@]}" "${kept[@]}"; do
+    case $name in
+      vault_*) ;;
+      *) grep -q stable64 <<< "$(imports_of "$scratch/$build/$name.wasm")" && others="$others $name" ;;
+    esac
+  done
+  if [ "$(imports_of "$scratch/$build/vault_one.wasm")" \
+    = "${calls}performance_counter time stable64_size stable64_grow stable64_write stable64_read " ] \
+    && [ "$(imports_of "$scratch/$build/vault_three.wasm")" = "${calls}stable64_size stable64_write stable64_read " ] \
+    && [ -z "$others" ]; then
+    echo "ok imports (stable memory, $build)"
+  else
+    echo "FAILED imports (stable memory, $build): vault_one has $(imports_of "$scratch/$build/vault_one.wasm"), vault_three $(imports_of "$scratch/$build/vault_three.wasm"); others with one:$others"
+    failed=1
+  fi
+done
+# The word `--restores`: the dump of vault_five says of the guard that it calls the canister's own
+# `canister_post_upgrade` in a new memory too, and the dump of vault_three, without the word, does not. The word may
+# come before the names or after them: the module has the same bytes.
+guard_of() {
+  grep '^  export canister_post_upgrade = ' "$scratch/dump-$1"
+}
+if grep -qE '^  export canister_post_upgrade = fn [0-9]+, the guard of a kept module, which calls fn [0-9]+ vault::post_upgrade, on a new memory too$' \
+  <<< "$(guard_of vault_five)" \
+  && grep -qE '^  export canister_post_upgrade = fn [0-9]+, the guard of a kept module, which calls fn [0-9]+ vault::post_upgrade$' \
+    <<< "$(guard_of vault_three)"; then
+  echo "ok dump (vault, the guard and --restores)"
+else
+  echo "FAILED dump (vault, the guard and --restores): $(guard_of vault_five)|$(guard_of vault_three)"
+  failed=1
+fi
+mir=$(kept_mir_of "$(kept_crate vault_five)")
+if [ -n "$mir" ] && "$tool" canister --kept --restores --keep vault::STATE "$scratch/first.wasm" $mir \
+  && cmp -s "$scratch/first.wasm" "$scratch/default/vault_five.wasm" \
+  && "$tool" canister-plain --kept --restores --keep vault::STATE "$scratch/first.wasm" $mir \
+  && cmp -s "$scratch/first.wasm" "$scratch/plain/vault_five.wasm" \
+  && "$tool" canister --kept --keep vault::STATE "$scratch/first.wasm" $mir \
+  && ! cmp -s "$scratch/first.wasm" "$scratch/default/vault_five.wasm"; then
+  echo "ok words (vault_five, --restores before the names)"
+else
+  echo "FAILED words (vault_five, --restores before the names): not the built module's bytes, or the same bytes without the word"
   failed=1
 fi
 

@@ -3,7 +3,8 @@
 
 //! The Internet Computer's system API, for a canister with a 64-bit memory: the imports of section 8.4 of
 //! `SPEC-step-4.md`, and safe helpers on them. It is test support for the canisters of this package, and holds only
-//! what they use.
+//! what they use. The four imports of stable memory are from step 7 of the upgrades (`NOTES-upgrades-step-7.md`);
+//! the crate `stable` writes and reads a save with them.
 
 use core::cell::RefCell;
 
@@ -30,6 +31,14 @@ unsafe extern "C" {
     fn ic0_msg_caller_copy(target: *mut u8, offset: usize, size: usize);
     #[link_name = "ic0_time"]
     fn ic0_time() -> u64;
+    #[link_name = "ic0_stable64_size"]
+    fn ic0_stable64_size() -> u64;
+    #[link_name = "ic0_stable64_grow"]
+    fn ic0_stable64_grow(pages: u64) -> u64;
+    #[link_name = "ic0_stable64_write"]
+    fn ic0_stable64_write(offset: u64, start: *const u8, size: usize);
+    #[link_name = "ic0_stable64_read"]
+    fn ic0_stable64_read(target: *mut u8, offset: u64, size: usize);
 }
 
 /// The longest principal, in bytes.
@@ -118,6 +127,42 @@ pub fn trap(text: &[u8]) -> ! {
         ic0_trap(text.as_ptr(), text.len());
     }
     core::process::abort()
+}
+
+/// The size of a page of stable memory, in bytes.
+pub const STABLE_PAGE: u64 = 65536;
+
+/// The size of the stable memory, in pages. Stable memory is the one memory that an upgrade hands to the next
+/// module whatever that module is. A canister starts with none, and a reinstall takes it away.
+pub fn stable_size() -> u64 {
+    unsafe { ic0_stable64_size() }
+}
+
+/// Asks for `pages` more pages of stable memory, which are zeros. `false` if the system gives no more: the stable
+/// memory is then as it was. It never gets smaller.
+pub fn stable_grow(pages: u64) -> bool {
+    // The system gives the size before, or -1.
+    unsafe { ic0_stable64_grow(pages) != u64::MAX }
+}
+
+/// Writes these bytes to stable memory, from `offset` on. The system traps if they would end after the stable
+/// memory's end.
+pub fn stable_write(offset: u64, bytes: &[u8]) {
+    if !bytes.is_empty() {
+        unsafe {
+            ic0_stable64_write(offset, bytes.as_ptr(), bytes.len());
+        }
+    }
+}
+
+/// Fills `buffer` with the bytes of stable memory from `offset` on. The system traps if the stable memory has
+/// fewer.
+pub fn stable_read(offset: u64, buffer: &mut [u8]) {
+    if !buffer.is_empty() {
+        unsafe {
+            ic0_stable64_read(buffer.as_mut_ptr(), offset, buffer.len());
+        }
+    }
 }
 
 /// `value` as 8 bytes, least significant first.

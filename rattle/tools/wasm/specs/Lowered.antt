@@ -17,6 +17,7 @@ from Rattle.mir.types use
     body-Statement as Statement-variants, operator-BinaryOp as BinaryOp, operator-Mode as Mode,
     operator-UnaryOp as UnaryOp, rvalue-Operand as Operand, rvalue-Rvalue as Rvalue-variants, ty-IntTy as IntTy
 from Rattle.mir_to_wasm_proved.types use lower-Lowering as Lowering, types-Class as Class
+from Rattle.std.contracts use string-String-Value as String
 from Rattle.mir_to_wasm_proved.specs.Opcodes use
     drop, select, i32_eqz, i32_eq, i32_ne, i32_lt_s, i32_lt_u, i32_gt_s, i32_gt_u, i32_le_s, i32_le_u, i32_ge_s,
     i32_ge_u, i64_eqz, i64_eq, i64_ne, i64_lt_s, i64_lt_u, i64_gt_s, i64_gt_u, i64_le_s, i64_le_u, i64_ge_s,
@@ -31,7 +32,7 @@ from Rattle.wasm_encoder.types use I32, I64, ValType
 from RattleLanguage.Operators use wrap
 from RattleLanguage.Syntax use i32, i64
 from RattleLanguage.Value use is_signed as signed_type, width
-from native.List use get_elem?
+from native.List use drop as from_index, get_elem?
 
 -- ---- Classes
 
@@ -1067,3 +1068,46 @@ Assigns old new target rvalue =
 abbrev pub Assigned : Lowering → Lowering → Statement → Type 0
 Assigned old new (Statement-variants.Assign target rvalue) = Assigns old new target rvalue
 Assigned old new _ = ⊤
+
+-- ---- The table of the locals
+
+-- `Lowering::locals` has the WebAssembly local of each MIR local that has one, and `Lowering::types` the class of
+-- each, or the error of its type. `lower` builds both before it makes the `Lowering`. `Tabled` below is the
+-- invariant of the type `Lowering`, a ghost field of the struct: the compiler makes it a goal where a `Lowering`
+-- is made and after a method writes or lends a field, and a fact wherever a `Lowering` is used.
+
+-- No two MIR locals have the same WebAssembly local.
+abbrev pub Distinct : List (Option ℕ) → Type 0
+Distinct table =
+    (a b index : ℕ) → get_elem? table a ≡ Some (Some index) → get_elem? table b ≡ Some (Some index) → a ≡ b
+
+-- A MIR local whose class has a WebAssembly type has a WebAssembly local.
+abbrev pub Covers : List (Result Class String) → List (Option ℕ) → Type 0
+Covers types table =
+    (local : ℕ) (class : Class) (type : ValType)
+      → get_elem? types local ≡ Some (Ok class)
+      → val class ≡ Some type
+      → (index : ℕ) × (get_elem? table local ≡ Some (Some index))
+
+-- Each WebAssembly local of the table is below `bound`.
+abbrev pub Below : List (Option ℕ) → ℕ → Type 0
+Below table bound = (local index : ℕ) → get_elem? table local ≡ Some (Some index) → index < bound
+
+-- What holds of the table of every `Lowering`: the three, with the frame pointer's local as the bound. So the
+-- frame pointer and the scratch locals, which come after it, are the local of no MIR local.
+abbrev pub Tabled : List (Result Class String) → List (Option ℕ) → ℕ → Type 0
+Tabled types table bound = Distinct table × Covers types table × Below table bound
+
+-- ---- How `lower` builds the table
+
+-- The loop of `lower` over the classes of the MIR locals, at its head: `table` has an entry for each class before
+-- `rest`, and `next` is the next free WebAssembly local. The entries so far are distinct and below `next`, and
+-- each class so far that has a WebAssembly type has a local.
+abbrev pub Building : List (Result Class String) → List (Option ℕ) → ℕ → List (Result Class String) → Type 0
+Building types table next rest =
+    Distinct table × Below table next × (from_index (length table) types ≡ rest)
+      × ((local : ℕ) (class : Class) (type : ValType)
+          → local < length table
+          → get_elem? types local ≡ Some (Ok class)
+          → val class ≡ Some type
+          → (index : ℕ) × (get_elem? table local ≡ Some (Some index)))
