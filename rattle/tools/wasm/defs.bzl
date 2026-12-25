@@ -24,19 +24,26 @@ def _with_runtime(ctx, crate):
     return mir
 
 def _kept_words(ctx):
-    """The words that ask for a kept module, with the names that it drops, or none."""
+    """The words that ask for a kept module, with the names that it drops and those that it keeps, or none."""
     if not ctx.attr.kept:
         if ctx.attr.drops:
             fail("drops needs kept = True")
+        if ctx.attr.keeps:
+            fail("keeps needs kept = True")
         return []
     words = ["--kept"]
     for name in ctx.attr.drops:
         words.extend(["--drop", name])
+    for name in ctx.attr.keeps:
+        words.extend(["--keep", name])
     return words
 
 _RUNTIME = attr.label(default = "//tools/wasm/runtime:wasm_runtime", providers = [CrateInfo])
 _KEPT_RUNTIME = attr.label(default = "//tools/wasm/runtime:wasm_kept", providers = [CrateInfo])
 _DROPS = attr.string_list(doc = "The statics that a kept module drops, each by its name: `--drop NAME`.")
+_KEEPS = attr.string_list(
+    doc = "The canister's statics and thread locals that a kept module keeps without the mark, each by its name: `--keep NAME`.",
+)
 
 def _wasm_module_impl(ctx):
     mir = _with_runtime(ctx, ctx.attr.program)
@@ -94,6 +101,7 @@ canister_module = rule(
     attrs = {
         "canister": attr.label(providers = [CrateInfo], mandatory = True),
         "drops": _DROPS,
+        "keeps": _KEEPS,
         "kept": attr.bool(
             default = False,
             doc = "Whether the module keeps its memory across an upgrade, `--kept`.",
@@ -154,6 +162,7 @@ _canister_refusal_test = rule(
     attrs = {
         "canister": attr.label(providers = [CrateInfo], mandatory = True),
         "drops": _DROPS,
+        "keeps": _KEEPS,
         "error": attr.string(doc = "Text that the tool's errors have to contain.", mandatory = True),
         "kept": attr.bool(default = False, doc = "Whether the command has `--kept`."),
         "optimized": attr.bool(default = True, doc = "Whether the command is `canister` or `canister-plain`."),
@@ -170,8 +179,8 @@ _canister_refusal_test = rule(
 
 def canister_refusal_test(name, canister, error, **kwargs):
     """Checks that `mir_to_wasm canister`, or `canister-plain` with `optimized = False`, refuses the crate, writes
-    nothing, and says `error` as one whole line. With `kept = True` the command has `--kept`, and `--drop` for each
-    name in `drops`."""
+    nothing, and says `error` as one whole line. With `kept = True` the command has `--kept`, `--drop` for each
+    name in `drops` and `--keep` for each name in `keeps`."""
     _canister_refusal_test(name = name, canister = canister, error = error, **dict({"size": "small"}, **kwargs))
 
 def _crate_mir_impl(ctx):

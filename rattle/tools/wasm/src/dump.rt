@@ -31,11 +31,11 @@ pub fn program_plain(units: &[Unit], limits: CompilationConfig, name: &str) -> R
 }
 
 /// `dump-canister-plain`: the dump of a canister's MIR as given, by section 8.9 of `SPEC-step-4.md`, or the errors
-/// found before the walk. With `kept`, of its kept module, which drops those names.
+/// found before the walk. With `kept`, of its kept module, with those names of its command.
 pub fn canister_plain(
     units: &[Unit],
     limits: CompilationConfig,
-    kept: Option<&[String]>,
+    kept: Option<&kept::Words>,
 ) -> Result<(String, Vec<String>), String> {
     let functions = program::index(units);
     let items = types::items(units, limits);
@@ -48,7 +48,7 @@ pub fn canister_plain(
 pub fn canister(
     units: &[Unit],
     limits: CompilationConfig,
-    kept: Option<&[String]>,
+    kept: Option<&kept::Words>,
 ) -> Result<(String, Vec<String>), String> {
     let entries = canister::entries(units, limits)?;
     let (roots, runtime) = canister::optimizer_roots(units, &entries, kept.is_some())?;
@@ -66,7 +66,7 @@ fn canister_from(
     functions: &program::Functions<'_>,
     table: &mut Types<'_>,
     plan: &canister::Plan<'_>,
-    kept: Option<&[String]>,
+    kept: Option<&kept::Words>,
     optimized: bool,
 ) -> Result<(String, Vec<String>), String> {
     let type_names = declared_names(units);
@@ -78,15 +78,15 @@ fn canister_from(
         }
         lines
     };
-    if let Some(drops) = kept {
-        let drops = kept::drops(drops)?;
+    if let Some(words) = kept {
+        let words = kept::words(words)?;
         let roots = canister::kept_roots(plan, functions, optimized)?;
         let reached = program::walk(functions, &roots, &plan.imports, table, &type_names);
         let linking = canister::linking(plan, &reached);
         let mut lines = header(&linking);
         // A kept module's export `canister_post_upgrade` is the guard, which is no instance. The numbers here are
         // instance numbers, as everywhere in a dump: the guard and the start function have the two after the last.
-        let (exports, extra) = canister::kept_exports(plan, &linking, &reached, &drops);
+        let (exports, extra) = canister::kept_exports(plan, &linking, &reached, &words);
         lines.push(format!("exports: {}", exports.len()));
         for it in &exports {
             let number = it.function - linking.offset();
@@ -203,7 +203,7 @@ fn render(
         errors.push(line.clone());
     }
     // The reached statics, in address order.
-    match statics::lay_out(units, &distinct, table, extra.map(|it| it.drops.as_slice())) {
+    match statics::lay_out(units, &distinct, table, extra.map(|it| (it.drops.as_slice(), it.keeps.as_slice()))) {
         Ok(laid_out) => {
             for (name, id) in &laid_out.order {
                 let Some(&(address, size)) = laid_out.addresses.get(id) else {
@@ -267,6 +267,9 @@ fn render(
                             );
                             if kept::of_library(&item.name) {
                                 line.push_str(", of the library");
+                            }
+                            if extra.keeps.contains(&item.name) {
+                                line.push_str(", by the command's word");
                             }
                             if item.checked {
                                 line.push_str(&format!(", has to start as {:016x}", kept::start_hash(&item.image)));

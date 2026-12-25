@@ -134,19 +134,24 @@ fn marks(units: &[Unit]) -> Vec<ItemId> {
 }
 
 /// Whether a kept module keeps a static or a thread local of this name and type (`NOTES-upgrades-step-4.md`).
-/// One of the library's is kept if it is a thread local or the compiler calls it `writable`. One of the canister's
-/// is kept if its type is the mark's, whatever the compiler calls it. A mark inside another type keeps nothing, so
-/// it is refused and not passed over.
+/// One of the library's is kept if it is a thread local or the compiler calls it `writable`, and it is not the
+/// thread's list (`kept::is_list`, `NOTES-upgrades-step-6.md`). One of the canister's is kept if the command names
+/// it after `--keep`, or if its type is the mark's, whatever the compiler calls it. A mark inside another type
+/// keeps nothing, so it is refused and not passed over.
 fn is_kept(
     table: &mut Types<'_>,
     marks: &[ItemId],
+    keeps: &[String],
     name: &str,
     environment: &Environment,
     ty: Ty,
     writable: bool,
 ) -> Result<bool, String> {
     if kept::of_library(name) {
-        return Ok(writable);
+        return Ok(writable && !kept::is_list(name));
+    }
+    if keeps.iter().any(|it| it.as_str() == name) {
+        return Ok(true);
     }
     let concrete = types::resolve(table, environment, ty)?;
     if types::is_one_of(table, concrete, marks) {
@@ -162,7 +167,8 @@ fn is_kept(
 /// of an owner's, at `place` (`types::holds_pointer`).
 fn unowned(place: &str) -> String {
     format!(
-        "the type of what is kept holds a pointer that isn't a `Box`'s or a `Vec`'s, {place}: an upgrade keeps the heap, and not a constant, a function or a static without the mark"
+        "the type of what is kept holds a pointer that isn't {}, {place}: an upgrade keeps the heap, and not a constant, a function or a static that isn't kept",
+        types::OWNED
     )
 }
 
@@ -235,7 +241,8 @@ fn static_of(it: &Named<PackedDeclaration>) -> Option<Static<'_>> {
 
 /// Collects the reached statics, gives them addresses and writes their bytes. The errors name the statics.
 ///
-/// In a kept module, `drops` is given: the names that the module drops. The statics and the thread locals that
+/// In a kept module, `words` is given: the names that the module drops, and those that it keeps by the command's
+/// word. The statics and the thread locals that
 /// aren't kept (`is_kept`) follow the tool's own data in the module area, in the order in which every static and
 /// thread local of another module is. The kept ones each have a slot, which the start function fills with the
 /// address, and no address here. Each group is in the order of its names, so that the slots, and the places in a
@@ -244,9 +251,11 @@ pub fn lay_out(
     units: &[Unit],
     functions: &[&Named<PackedFunction>],
     table: &mut Types<'_>,
-    drops: Option<&[String]>,
+    words: Option<(&[String], &[String])>,
 ) -> Result<Statics, Vec<String>> {
-    let kept = drops.is_some();
+    let kept = words.is_some();
+    let drops = words.map(|it| it.0);
+    let keeps = words.map(|it| it.1).unwrap_or(&[]);
     let declared = declared(units);
 
     // The statics that the functions name, at their first sight, and then those that the statics name.
@@ -289,7 +298,7 @@ pub fn lay_out(
                 continue;
             };
             let found = environment(table, &own)
-                .and_then(|environment| is_kept(table, &marks, name, &environment, own.ty, own.writable));
+                .and_then(|environment| is_kept(table, &marks, keeps, name, &environment, own.ty, own.writable));
             match found {
                 Ok(true) => kept_statics.push((name.clone(), *id, number)),
                 Ok(false) => {}
@@ -310,7 +319,7 @@ pub fn lay_out(
             // Its terms are those its type names, as a static's are: a thread local has no generic parameters.
             let generics = Generics { parameter_count: 0, terms: own.terms.clone() };
             let found = types::environment(table, &generics)
-                .and_then(|environment| is_kept(table, &marks, name, &environment, own.ty, true));
+                .and_then(|environment| is_kept(table, &marks, keeps, name, &environment, own.ty, true));
             match found {
                 Ok(true) => kept_locals.push((name.clone(), *id, number)),
                 Ok(false) => {}
@@ -318,6 +327,15 @@ pub fn lay_out(
             }
         }
         kept_locals.sort_by(by_name);
+        // A name after `--keep` that names nothing of the module is a mistake of the command, and not a word
+        // without an effect: the state that it was to keep would start anew after the upgrade.
+        for name in keeps {
+            if !kept_statics.iter().chain(kept_locals.iter()).any(|it| it.0 == *name) {
+                errors.push(format!(
+                    "error: --keep {name}: the module has no static or thread local of this name"
+                ));
+            }
+        }
         // The record finds a kept static by its name, and a thread local is one of them.
         let mut all: Vec<&str> = kept_statics.iter().chain(kept_locals.iter()).map(|it| it.0.as_str()).collect();
         all.sort_by(|a, b| a.as_bytes().cmp(b.as_bytes()));
