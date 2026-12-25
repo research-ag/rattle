@@ -98,8 +98,8 @@ reply-received ty headed fuel t bytes back r =
     subst (λ b. Received fuel b ty t) (sym whole) (message-received ty headed fuel one.0 read.0 t read.1 read.2)
 
 -- A reply's tree has the reply's type, and its numbers are small: the encoder gave the value's bytes, and Candid's
--- `enc-typed` says what it takes. The type is one level deeper than the encoder's 65. No type of the interface is
--- `reserved`, which the table shows by computing.
+-- `enc-typed` says what it takes. The type is one level deeper than the encoder's 65. The table holds no `reserved`,
+-- which computes; that the reply's type isn't one is asked for, as the encoder takes any node there.
 pub reply-typed : (ty : «Type») (t : Tree) (bytes : List ℕ) → is_reserved ty ≡ false → Reply interface ty t bytes
   → Typed 66 interface ty t × Small t
 reply-typed ty t bytes clear r =
