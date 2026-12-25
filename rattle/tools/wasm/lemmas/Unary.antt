@@ -1,0 +1,278 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The unary operators: `Neg` and `Not`, and the three counts of bits on the types that are as wide as their value.
+
+from Prim.Native.Nat use bit_xor, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from RattleGenerated.Prelude use Bool, List, Some, [], cond, eqb, false, not, pos, true, ℤ, ◌∷◌
+from RattleIntegers.Integer use negsuc, neg_ℤ, ◌-ℤ◌
+from RattleIntegers.Proofs.Integer use integers
+from Rattle.mir.specs.Meaning use int_ty_of
+from Rattle.mir.types use ty-IntTy as IntTy
+from Rattle.mir_to_wasm_proved.specs.Computes use Leaves, Pushes, sized, stands, typed, word
+from Rattle.mir_to_wasm_proved.specs.Lemmas.Arithmetic use
+    narrowed-leaves, picked-runs, sub-congruent, subs, within_word, wrapping-leaves
+from Rattle.mir_to_wasm_proved.specs.Lemmas.Bitwise use xor-bounded, xors
+from Rattle.mir_to_wasm_proved.specs.Lemmas.Normal use normal, normal-wraps, wrap-fits
+from Rattle.mir_to_wasm_proved.specs.Lemmas.Runs use runs-nil, runs-piece
+from Rattle.mir_to_wasm_proved.specs.Lemmas.Words use to_bits-from_bits-narrow, to_bits-narrow, to_bits-wrap-narrow
+from Rattle.mir_to_wasm_proved.specs.Lowered use
+    Lit, Piece, Sub, applied_narrowed, flat, guard_bit, leading_fix, long, narrowing, normalize_int, number_code,
+    pick
+from Rattle.mir_to_wasm_proved.specs.Machine use Locals, State, Val, clz, ctz, popcnt, push, run, truth, w32, w64
+from Rattle.mir_to_wasm_proved.specs.Opcodes use
+    i32_clz, i32_ctz, i32_eqz, i32_popcnt, i32_sub, i32_xor, i64_clz, i64_ctz, i64_popcnt, i64_sub, i64_xor
+from Rattle.mir_to_wasm_proved.types use types-Class as Class
+from Rattle.wasm_encoder.specs.Instructions use I32Const, I64Const, Instruction
+from RattleLanguage.Bits use bit_at, count_places
+from RattleLanguage.Operators use bitwise, wrap
+from RattleLanguage.Proofs.Value use to_bits-lt
+use RattleLanguage.Syntax
+from RattleLanguage.Syntax use i32, i64
+from RattleLanguage.Value use fits, from_bits, to_bits, width
+from RattleSep.Proofs.Operators use count_places-le, fits-bit_xor, fits-small, fits-wrap, to_bits-wrap
+from native.Bits use bit_not, bit_not_of_lt, bit_xor-mod-two-pow, bit_xor-two-pow-sub-one
+from native.Nat use mod-eq_of_lt
+from std.Bool use false≢true
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- A number
+
+pub number-runs : (wide : Bool) (n : ℤ) (st : State)
+    → run (cond wide [ I64Const n ] [ I32Const (wrap i32 n) ]) st ≡ Some (push (typed wide (wrap (word wide) n)) st)
+number-runs true n st = refl
+number-runs false n st = ap (λ v. Some (push (w32 v) st)) (wrap-fits i32 (wrap i32 n) (fits-wrap i32 n))
+
+-- `number_code` pushes the value that stands for the number.
+pub number-pushes : (Keep : Locals → Type 0) (it : IntTy) (n : ℤ)
+    → Pushes Keep (number_code (Class.Int it) n) (stands it n)
+number-pushes Keep it n st keep = number-runs (long it) n st
+
+-- ---- `Not` of a boolean
+
+flips : (p : Bool) (st : State) → run [ i32_eqz ] (push (w32 (truth p)) st) ≡ Some (push (w32 (truth (not p))) st)
+flips true st = refl
+flips false st = refl
+
+pub bool-not-leaves : (Keep : Locals → Type 0) (x : List Instruction) (p : Bool)
+    → Pushes Keep x (w32 (truth p))
+    → Leaves Keep (flat [ Sub x, Lit [ i32_eqz ] ]) (w32 (truth (not p)))
+bool-not-leaves Keep x p pushes_p st keep =
+    (st.locals, keep,
+      runs-piece (Sub x) _ st (push (w32 (truth p)) st) _ (pushes_p st keep)
+        (runs-piece (Lit [ i32_eqz ]) [] (push (w32 (truth p)) st) (push (w32 (truth (not p))) st) _ (flips p st)
+          (runs-nil (push (w32 (truth (not p))) st))))
+
+-- ---- `Neg` and `Not` of an integer
+
+zero-sub : (a : ℤ) → pos 0 -ℤ a ≡ neg_ℤ a
+zero-sub a = grind integers
+
+-- All ones, at the width of a value and cut to the width of a type.
+ones : (wide : Bool) → to_bits (word wide) (wrap (word wide) (negsuc 0)) ≡ 2 ^ width (word wide) - 1
+ones true = refl
+ones false = refl
+
+low_ones : (it : IntTy)
+    → sized it ≡ true
+    → (2 ^ width (word (long it)) - 1) % 2 ^ width (int_ty_of it) ≡ 2 ^ width (int_ty_of it) - 1
+low_ones IntTy.U8 _ = refl
+low_ones IntTy.U16 _ = refl
+low_ones IntTy.U32 _ = refl
+low_ones IntTy.U64 _ = refl
+low_ones IntTy.U128 large = absurd (false≢true large)
+low_ones IntTy.I8 _ = refl
+low_ones IntTy.I16 _ = refl
+low_ones IntTy.I32 _ = refl
+low_ones IntTy.I64 _ = refl
+low_ones IntTy.I128 large = absurd (false≢true large)
+
+mod _ (it : IntTy) (a : ℤ) (small : sized it ≡ true) where
+  -- The exclusive or with all ones, made canonical, is the value of the number with every bit of the type turned.
+  pub not-value :
+      normal it (bitwise bit_xor (word (long it)) (wrap (word (long it)) a) (wrap (word (long it)) (negsuc 0)))
+        ≡ wrap (word (long it)) (from_bits (int_ty_of it) (2 ^ width (int_ty_of it) - 1 - to_bits (int_ty_of it) a))
+  not-value =
+      let ty = int_ty_of it in
+      let big = word (long it) in
+      let w = width ty in
+      let within = within_word it small in
+      let x = to_bits big (wrap big a) in
+      let o = to_bits big (wrap big (negsuc 0)) in
+      let low_x : x % 2 ^ w ≡ to_bits ty a = to_bits-narrow ty big within (wrap big a) ∙ to_bits-wrap-narrow ty big within a in
+      let low_o : o % 2 ^ w ≡ 2 ^ w - 1 = ap (λ m. m % 2 ^ w) (ones (long it)) ∙ low_ones it small in
+      let turned : bit_xor (to_bits ty a) (2 ^ w - 1) ≡ 2 ^ w - 1 - to_bits ty a =
+        ap (λ m. bit_xor m (2 ^ w - 1)) (sym (mod-eq_of_lt (to_bits-lt ty a)))
+          ∙ bit_xor-two-pow-sub-one w (to_bits ty a) ∙ bit_not_of_lt w (to_bits ty a) (to_bits-lt ty a) in
+      normal-wraps it (bitwise bit_xor big (wrap big a) (wrap big (negsuc 0))) small
+          (fits-bit_xor big (wrap big a) (wrap big (negsuc 0)))
+        ∙ ap (λ bits. wrap big (from_bits ty bits))
+            (to_bits-from_bits-narrow ty big within (bit_xor x o)
+                (xor-bounded (width big) x o (to_bits-lt big (wrap big a)) (to_bits-lt big (wrap big (negsuc 0))))
+              ∙ bit_xor-mod-two-pow w x o
+              ∙ ap (λ m. bit_xor m (o % 2 ^ w)) low_x
+              ∙ ap (λ m. bit_xor (to_bits ty a) m) low_o
+              ∙ turned)
+
+mod _ (Keep : Locals → Type 0) (it : IntTy) (x : List Instruction) (a : ℤ) (small : sized it ≡ true)
+    (pushes_a : Pushes Keep x (stands it a)) where
+  -- `Neg`: 0 less the number, wrapped at the type.
+  pub neg-leaves :
+      Leaves Keep
+        (flat
+          [ Sub (number_code (Class.Int it) (pos 0)), Sub x, Lit [ pick (Class.Int it) i32_sub i64_sub ],
+            Sub (normalize_int it) ])
+        (stands it (wrap (int_ty_of it) (neg_ℤ a)))
+  neg-leaves =
+      subst
+        (λ n.
+          Leaves Keep (applied_narrowed it (number_code (Class.Int it) (pos 0)) x (pick (Class.Int it) i32_sub i64_sub))
+            (stands it (wrap (int_ty_of it) n)))
+        (zero-sub a)
+        (wrapping-leaves Keep it (number_code (Class.Int it) (pos 0)) x i32_sub i64_sub (λ m n. m -ℤ n) (pos 0) a
+          subs sub-congruent small (number-pushes Keep it (pos 0)) pushes_a)
+
+  -- `Not`: every bit of the type turned.
+  pub not-leaves :
+      Leaves Keep
+        (flat
+          [ Sub x, Sub (number_code (Class.Int it) (negsuc 0)), Lit [ pick (Class.Int it) i32_xor i64_xor ],
+            Sub (normalize_int it) ])
+        (stands it (from_bits (int_ty_of it) (2 ^ width (int_ty_of it) - 1 - to_bits (int_ty_of it) a)))
+  not-leaves =
+      let big = word (long it) in
+      let code = applied_narrowed it x (number_code (Class.Int it) (negsuc 0)) (pick (Class.Int it) i32_xor i64_xor) in
+      subst (λ v. Leaves Keep code (typed (long it) v)) (not-value it a small)
+        (narrowed-leaves Keep it x (number_code (Class.Int it) (negsuc 0)) (pick (Class.Int it) i32_xor i64_xor)
+          (stands it a) (stands it (negsuc 0)) (bitwise bit_xor big (wrap big a) (wrap big (negsuc 0))) pushes_a
+          (number-pushes Keep it (negsuc 0))
+          (picked-runs (long it) i32_xor i64_xor (bitwise bit_xor) (wrap big a) (wrap big (negsuc 0)) xors))
+
+-- ---- The counts of bits
+
+-- An instruction of one number, at both widths.
+abbrev pub Once : Instruction → Instruction → (Syntax.IntTy → ℤ → ℤ) → Type 0
+Once narrow long_one f =
+    ((a : ℤ) (st : State) → run [ narrow ] (push (w32 a) st) ≡ Some (push (w32 (f i32 a)) st))
+      × ((a : ℤ) (st : State) → run [ long_one ] (push (w64 a) st) ≡ Some (push (w64 (f i64 a)) st))
+
+pub counts_leading : Once i32_clz i64_clz clz
+counts_leading = (λ a st. refl, λ a st. refl)
+
+pub counts_trailing : Once i32_ctz i64_ctz ctz
+counts_trailing = (λ a st. refl, λ a st. refl)
+
+pub counts_ones : Once i32_popcnt i64_popcnt popcnt
+counts_ones = (λ a st. refl, λ a st. refl)
+
+-- The types whose numbers have all the bits of their value. On them the counts need no care for the bits above.
+abbrev pub whole : IntTy → Bool
+whole IntTy.U8 = false
+whole IntTy.U16 = false
+whole IntTy.U32 = true
+whole IntTy.U64 = true
+whole IntTy.U128 = false
+whole IntTy.I8 = false
+whole IntTy.I16 = false
+whole IntTy.I32 = true
+whole IntTy.I64 = true
+whole IntTy.I128 = false
+
+-- A count is at most the width, so it is the number of its value.
+count-value : (big : Syntax.IntTy) (test : ℕ → ℕ → Bool) (a : ℤ)
+    → pos (count_places (width big) (test (to_bits big (wrap big a))))
+      ≡ wrap big (pos (count_places (width big) (test (to_bits big a))))
+count-value big test a =
+    ap (λ bits. pos (count_places (width big) (test bits))) (to_bits-wrap big a)
+      ∙ sym
+        (wrap-fits big (pos (count_places (width big) (test (to_bits big a))))
+          (fits-small big (count_places (width big) (test (to_bits big a)))
+            (count_places-le (width big) (test (to_bits big a)))))
+
+-- One instruction on the operand, between code that does nothing.
+mod _ (Keep : Locals → Type 0) (x before : List Instruction) (c : Instruction) (rest : List Piece) (value result : Val)
+    (idle_before : (st : State) → run before st ≡ Some st)
+    (idle_rest : (st : State) → run (flat rest) st ≡ Some st) (pushes : Pushes Keep x value)
+    (computes : (st : State) → run [ c ] (push value st) ≡ Some (push result st)) where
+  one-leaves : Leaves Keep (flat (Sub x ∷ Lit before ∷ Lit [ c ] ∷ rest)) result
+  one-leaves st keep =
+      (st.locals, keep,
+        runs-piece (Sub x) _ st (push value st) _ (pushes st keep)
+          (runs-piece (Lit before) _ (push value st) (push value st) _ (idle_before (push value st))
+            (runs-piece (Lit [ c ]) rest (push value st) (push result st) _ (computes st)
+              (idle_rest (push result st)))))
+
+idle : (st : State) → run (flat [ Lit [] ]) st ≡ Some st
+idle st = runs-piece (Lit []) [] st st _ refl (runs-nil st)
+
+mod _ (Keep : Locals → Type 0) (x : List Instruction) (a : ℤ) (narrow long_one : Instruction)
+    (f : Syntax.IntTy → ℤ → ℤ) (test : ℕ → ℕ → Bool) (once : Once narrow long_one f)
+    (counts : (ty : Syntax.IntTy) (v : ℤ) → f ty v ≡ pos (count_places (width ty) (test (to_bits ty v)))) where
+  once-runs : (wide : Bool) (v : ℤ) (st : State)
+      → run [ cond wide long_one narrow ] (push (typed wide v) st) ≡ Some (push (typed wide (f (word wide) v)) st)
+  once-runs true v st = once.1 v st
+  once-runs false v st = once.0 v st
+
+  count-of : (wide : Bool) (rest : List Piece)
+      → ((st : State) → run (flat rest) st ≡ Some st)
+      → Pushes Keep x (typed wide (wrap (word wide) a))
+      → Leaves Keep (flat (Sub x ∷ Lit [] ∷ Lit [ cond wide long_one narrow ] ∷ rest))
+          (typed wide (wrap (word wide) (pos (count_places (width (word wide)) (test (to_bits (word wide) a))))))
+  count-of wide rest idle_rest pushes =
+      subst (λ v. Leaves Keep (flat (Sub x ∷ Lit [] ∷ Lit [ cond wide long_one narrow ] ∷ rest)) (typed wide v))
+        (counts (word wide) (wrap (word wide) a) ∙ count-value (word wide) test a)
+        (one-leaves Keep x [] (cond wide long_one narrow) rest (typed wide (wrap (word wide) a))
+          (typed wide (f (word wide) (wrap (word wide) a))) (λ st. refl) idle_rest pushes
+          (once-runs wide (wrap (word wide) a)))
+
+  -- The shape of `LeadingZeros`, on a type that is as wide as its value.
+  pub padded-leaves : (it : IntTy)
+      → whole it ≡ true
+      → Pushes Keep x (stands it a)
+      → Leaves Keep
+          (flat [ Sub x, Lit (narrowing it), Lit [ pick (Class.Int it) narrow long_one ], Lit (leading_fix it) ])
+          (stands it (pos (count_places (width (int_ty_of it)) (test (to_bits (int_ty_of it) a)))))
+  padded-leaves IntTy.U8 wrong _ = absurd (false≢true wrong)
+  padded-leaves IntTy.U16 wrong _ = absurd (false≢true wrong)
+  padded-leaves IntTy.U32 _ pushes = count-of false [ Lit [] ] idle pushes
+  padded-leaves IntTy.U64 _ pushes = count-of true [ Lit [] ] idle pushes
+  padded-leaves IntTy.U128 wrong _ = absurd (false≢true wrong)
+  padded-leaves IntTy.I8 wrong _ = absurd (false≢true wrong)
+  padded-leaves IntTy.I16 wrong _ = absurd (false≢true wrong)
+  padded-leaves IntTy.I32 _ pushes = count-of false [ Lit [] ] idle pushes
+  padded-leaves IntTy.I64 _ pushes = count-of true [ Lit [] ] idle pushes
+  padded-leaves IntTy.I128 wrong _ = absurd (false≢true wrong)
+
+  -- The shape of `TrailingZeros`.
+  pub guarded-leaves : (it : IntTy)
+      → whole it ≡ true
+      → Pushes Keep x (stands it a)
+      → Leaves Keep (flat [ Sub x, Lit (guard_bit it), Lit [ pick (Class.Int it) narrow long_one ] ])
+          (stands it (pos (count_places (width (int_ty_of it)) (test (to_bits (int_ty_of it) a)))))
+  guarded-leaves IntTy.U8 wrong _ = absurd (false≢true wrong)
+  guarded-leaves IntTy.U16 wrong _ = absurd (false≢true wrong)
+  guarded-leaves IntTy.U32 _ pushes = count-of false [] runs-nil pushes
+  guarded-leaves IntTy.U64 _ pushes = count-of true [] runs-nil pushes
+  guarded-leaves IntTy.U128 wrong _ = absurd (false≢true wrong)
+  guarded-leaves IntTy.I8 wrong _ = absurd (false≢true wrong)
+  guarded-leaves IntTy.I16 wrong _ = absurd (false≢true wrong)
+  guarded-leaves IntTy.I32 _ pushes = count-of false [] runs-nil pushes
+  guarded-leaves IntTy.I64 _ pushes = count-of true [] runs-nil pushes
+  guarded-leaves IntTy.I128 wrong _ = absurd (false≢true wrong)
+
+  -- The shape of `CountOnes`.
+  pub cut-leaves : (it : IntTy)
+      → whole it ≡ true
+      → Pushes Keep x (stands it a)
+      → Leaves Keep (flat [ Sub x, Lit (narrowing it), Lit [ pick (Class.Int it) narrow long_one ] ])
+          (stands it (pos (count_places (width (int_ty_of it)) (test (to_bits (int_ty_of it) a)))))
+  cut-leaves IntTy.U8 wrong _ = absurd (false≢true wrong)
+  cut-leaves IntTy.U16 wrong _ = absurd (false≢true wrong)
+  cut-leaves IntTy.U32 _ pushes = count-of false [] runs-nil pushes
+  cut-leaves IntTy.U64 _ pushes = count-of true [] runs-nil pushes
+  cut-leaves IntTy.U128 wrong _ = absurd (false≢true wrong)
+  cut-leaves IntTy.I8 wrong _ = absurd (false≢true wrong)
+  cut-leaves IntTy.I16 wrong _ = absurd (false≢true wrong)
+  cut-leaves IntTy.I32 _ pushes = count-of false [] runs-nil pushes
+  cut-leaves IntTy.I64 _ pushes = count-of true [] runs-nil pushes
+  cut-leaves IntTy.I128 wrong _ = absurd (false≢true wrong)

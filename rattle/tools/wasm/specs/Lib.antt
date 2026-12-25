@@ -7,6 +7,10 @@
 pub mod Opcodes
 -- What the lowering appends to a function's code.
 pub mod Lowered
+-- What the instructions of the descriptions do.
+pub mod Machine
+-- What it is for a sequence to compute a value.
+pub mod Computes
 -- What follows from the definitions, for this crate's proofs.
 pub mod Lemmas
 
