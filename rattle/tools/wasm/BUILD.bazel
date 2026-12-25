@@ -46,8 +46,10 @@ rattle_binary(
 # appended leaves the value of the language's operator (NOTES-proof-step-a10.md), the shifts and the rotations
 # included (NOTES-proof-step-a11.md). `Lowering::statement` has a clause on what an assignment to a local appends,
 # and from it the code is proved to keep an invariant: the WebAssembly locals hold the values of the MIR locals
-# (`lemmas/Assigns.antt`, NOTES-proof-step-a12.md). It is a library
-# because a proved binary gets a verdict, which also checks the proofs of every compiler crate below.
+# (`lemmas/Assigns.antt`, NOTES-proof-step-a12.md). In the table of the locals of every `Lowering`, each MIR local
+# whose class has a WebAssembly type has a WebAssembly local of its own: it is the invariant of the type, and
+# `lower`, which builds the table, is proved to give it (`lemmas/Tables.antt`, NOTES-proof-step-a13.md). It is a
+# library because a proved binary gets a verdict, which also checks the proofs of every compiler crate below.
 # `mir_to_wasm_proved.dev` rechecks it in seconds while `src/` is edited. The logic is the compiler's whole one:
 # `backend`, `mir_optimizer` and `apply` are made in it, and a proof can't mix two.
 rattle_library(
