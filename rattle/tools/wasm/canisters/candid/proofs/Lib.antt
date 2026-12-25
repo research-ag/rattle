@@ -194,6 +194,8 @@ pub mod Message
 pub mod Arguments
 pub mod Building
 pub mod Ledger
+pub mod Sent
+pub mod Received
 
 pub ruleset default_tactic = (auto, append-nil, append_assoc)
 
