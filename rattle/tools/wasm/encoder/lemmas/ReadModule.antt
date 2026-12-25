@@ -2,34 +2,34 @@
 -- SPDX-License-Identifier: Apache-2.0
 
 -- The reader of `specs/Reader.antt` reads the bytes of a module (`specs/Module.antt`) back, and finds the sections
--- that `sections` says.
+-- that `binary_sections` says. Each section's writer is paired with its reader here, and then the whole module.
 
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
-    Bool, List, None, Option, Some, cond, eqb, false, length, ltb, refl, true, ℕ, ⊤, ◌+◌, ◌++◌, ◌<◌, ◌^◌, ◌∷◌, ◌≡◌,
-    ◌≤◌, []
-from RattleIntegers.Integer use negsuc, pos, ℤ
+    Bool, List, None, Option, Some, cond, eqb, false, length, ltb, refl, true, ℕ, ◌+◌, ◌++◌, ◌^◌, ◌∷◌, ◌≡◌, ◌≤◌, []
+from RattleIntegers.Integer use pos, ℤ
 from Rattle.wasm_encoder.specs.Instructions use
-    AllWhole, I32Const, I64Const, Instruction, Plain, after_fixed, instruction, instructions, read_instructions
+    AllWhole, I32Const, I64Const, Instruction, Plain, instruction, instructions
 from Rattle.wasm_encoder.specs.Lemmas.Leb use uleb-small
 from Rattle.wasm_encoder.specs.Lemmas.Read use read-sleb, read-uleb
 from Rattle.wasm_encoder.specs.Lemmas.ReadBack use after-fixed, read-instructions
 from Rattle.wasm_encoder.specs.Lemmas.Whole use instructions-append, whole-append
 from Rattle.wasm_encoder.specs.Module use
-    Function, after, binary, body, bodies, both, code_section, first_pages, header, custom_section, custom_sections, data_count_section, data_section,
-    each_value_type, element_indices, element_section, export_entries, export_entry, export_section,
-    function_section, function_type, function_types, global_section, import_entries, import_entry,
-    import_section, import_types, indices, local_declarations, memory_name, memory_section, section, section_of,
-    size, sized, start_section, table_section, type_section, value_type, value_types
+    Function, Module, after, binary, bodies, body, both, code_section, custom_section, custom_sections,
+    data_count_section, data_section, each_value_type, element_indices, element_section, export_entries,
+    export_entry, export_section, first_pages, function_section, function_type, function_types, global_section,
+    header, import_entries, import_entry, import_section, import_types, indices, local_declarations, memory_name,
+    memory_section, module_binary, section, section_of, sized, start_section, table_section, type_section,
+    value_type, value_types
 from Rattle.wasm_encoder.specs.Numbers use read_sleb, read_uleb, sleb, uleb
 from Rattle.wasm_encoder.specs.Reader use
-    EachWhole, Reader, read_module, sections, all_of, before, code_of, custom_of, data_count_of, declared, each, ended,
-    export_of_function, from, import_type, imports_of, listed, mapped, next_is, optional, pair, read_body,
-    read_byte, read_code, read_constant, read_custom, read_customs, read_data, read_data_count, read_element,
-    read_elements, read_export, read_exports, read_function_type, read_functions, read_globals, read_import,
-    read_imports, read_many, read_memories, read_segment, read_size, read_sized, read_start, read_tables,
-    read_types, read_value_type, read_vector, section_as, segments_of, sized_as, skip, split, type_of,
-    without_end, active, passive
+    EachWhole, Reader, active, all_of, before, binary_sections, code_of, custom_of, data_count_of, declared, each,
+    export_of_function, export_of_memory, from, import_type, imports_of, listed, mapped, module_sections, next_is,
+    optional, pair, read_body, read_byte, read_code, read_constant, read_custom, read_customs, read_data,
+    read_data_count, read_element, read_elements, read_export, read_exports, read_function_type, read_functions,
+    read_globals, read_import, read_imports, read_many, read_memories, read_module, read_segment, read_sized,
+    read_start, read_tables, read_types, read_value_type, read_vector, section_as, segments_of, sized_as, skip,
+    split, type_of, without_end
 from Rattle.wasm_encoder.types use Active, Custom, Data, Export, I32, I64, Import, Memory, Passive, ValType
 from native.List use length-append
 from std.List use append-nil, append_assoc
@@ -105,7 +105,6 @@ reads-each {item = item} (a ∷ list) bytes (suc count) same is rest =
 
 pub each-joined : {A : Type 0} {item : Reader A} (first second : List A) (one other : List ℕ)
     → Each item first one → Each item second other → Each item (first ++ second) (one ++ other)
-unfolding Reads
 each-joined [] second one other p q = rw p q
 each-joined {item = item} (a ∷ first) second one other p q =
     (p.0, p.1 ++ other, rw p.2 (append_assoc p.0 p.1 other), p.3,
@@ -113,7 +112,6 @@ each-joined {item = item} (a ∷ first) second one other p q =
 
 pub each-one : {A : Type 0} {item : Reader A} {bytes : List ℕ} {a : A}
     → Reads item bytes a → Each item [ a ] bytes
-unfolding Reads
 each-one {bytes} p = (bytes, [], sym (append-nil bytes), p, refl)
 
 pub reads-vector : {A : Type 0} {item : Reader A} {count : ℕ} {bytes : List ℕ} {list : List A}
@@ -407,7 +405,7 @@ export-entries-each (it ∷ rest) is =
     (parts.0, parts.1, parts.4, reads-export it parts.2, export-entries-each rest parts.3)
 
 -- The export of the memory.
-reads-memory-export : Reads read_export (uleb 6 ++ memory_name ++ [ 0x02 ] ++ uleb 0) (memory_name, (2, 0))
+reads-memory-export : Reads read_export (uleb 6 ++ memory_name ++ [ 0x02 ] ++ uleb 0) export_of_memory
 reads-memory-export =
     let name : sized memory_name ≡ Some (uleb 6 ++ memory_name) = refl in
     reads-as (append_assoc (uleb 6 ++ memory_name) [ 0x02 ] (uleb 0))
@@ -415,19 +413,19 @@ reads-memory-export =
 
 pub export-section-read : (exports : List Export) {s : List ℕ}
     → export_section exports ≡ Some s
-    → Reads (listed 7 read_exports) s (each export_of_function exports ++ [ (memory_name, (2, 0)) ])
+    → Reads (listed 7 read_exports) s (each export_of_function exports ++ [ export_of_memory ])
 export-section-read exports is =
     listed-vector read_export 7 (length exports + 1)
       (both (export_entries exports) (Some (uleb 6 ++ memory_name ++ [ 0x02 ] ++ uleb 0)))
-      (each export_of_function exports ++ [ (memory_name, (2, 0)) ]) is
-      (omega (length-append (each export_of_function exports) [ (memory_name, (2, 0)) ],
+      (each export_of_function exports ++ [ export_of_memory ]) is
+      (omega (length-append (each export_of_function exports) [ export_of_memory ],
               length-each export_of_function exports))
       (λ bytes entries.
         let parts =
               both-some (export_entries exports) (Some (uleb 6 ++ memory_name ++ [ 0x02 ] ++ uleb 0)) entries in
         let same : bytes ≡ parts.0 ++ (uleb 6 ++ memory_name ++ [ 0x02 ] ++ uleb 0) = cc (parts.4, parts.3) in
         rw same
-          (each-joined (each export_of_function exports) [ (memory_name, (2, 0)) ] parts.0
+          (each-joined (each export_of_function exports) [ export_of_memory ] parts.0
             (uleb 6 ++ memory_name ++ [ 0x02 ] ++ uleb 0) (export-entries-each exports parts.2)
             (each-one reads-memory-export)))
 
@@ -733,17 +731,21 @@ after-joined : (so_far : Option (List ℕ)) (parts : List (Option (List ℕ)))
 after-joined so_far [] = sym (both-nil so_far)
 after-joined so_far (part ∷ rest) = after-joined (both so_far part) rest ∙ both-assoc so_far part (joined rest)
 
--- The reader reads the bytes of a module back, and finds the sections that `sections` says, if the instructions
--- of the functions are whole and the memory has `size` pages.
-pub read-binary : (imports : List Import) (functions : List Function) (table : List ℕ) (exports : List Export)
-    (memory : Memory) (start : Option ℕ) (kind : Data) (custom : List Custom) (given : Option ℕ) (size : ℕ)
+-- A memory section has a size.
+memory-some : (pages : Option ℕ) {s : List ℕ} → memory_section pages ≡ Some s → (size : ℕ) × (pages ≡ Some size)
+memory-some None is = absurd (cc is)
+memory-some (Some size) is = (size, refl)
+
+-- The reader reads the bytes of a module back, and finds the sections that `binary_sections` says, if the
+-- instructions of the functions are whole.
+pub binary-read : (imports : List Import) (functions : List Function) (table : List ℕ) (exports : List Export)
+    (memory : Memory) (start : Option ℕ) (kind : Data) (custom : List Custom) (given : Option ℕ)
     {bytes : List ℕ}
     → EachWhole functions
-    → first_pages given memory ≡ Some size
     → binary imports functions table exports memory start kind custom given ≡ Some bytes
-    → read_module bytes ≡ Some (sections imports functions table exports memory start kind custom size)
+    → read_module bytes ≡ binary_sections imports functions table exports memory start kind custom given
 unfolding Reads
-read-binary imports functions table exports memory start kind custom given size {bytes = bytes} whole pages is =
+binary-read imports functions table exports memory start kind custom given {bytes = bytes} whole is =
     let s1 = type_section imports functions in
     let s2 = import_section imports in
     let s3 = function_section (length imports) (length functions) in
@@ -794,7 +796,8 @@ read-binary imports functions table exports memory start kind custom given size 
     let r3 = function-section-read (length imports) (length functions) p3.2 p3.1 in
     let r4 =
           table-section-read (length table) p4.2 p4.1 (next-memory {id = 4} (first_pages given memory) p4.3) in
-    let r5 = memory-section-read size (ap memory_section (sym pages) ∙ p5.2) p5.1 in
+    let size = memory-some (first_pages given memory) p5.2 in
+    let r5 = memory-section-read size.0 (ap memory_section (sym size.1) ∙ p5.2) p5.1 in
     let r6 = global-section-read memory.stack_top p6.2 p6.1 in
     let r7 = export-section-read exports p7.2 p7.1 in
     let r8 =
@@ -805,6 +808,20 @@ read-binary imports functions table exports memory start kind custom given size 
     let r12 =
           data-section-read kind memory.data_base memory.«data» p12.2 p12.1
             (next-customs {id = 11} custom customs refl) in
-    rw (p0.4, h0, p1.4, r1, p2.4, r2, p3.4, r3, p4.4, r4, p5.4, r5, p6.4, r6, p7.4, r7, p8.4, r8, p9.4, r9,
+    rw (size.1, p0.4, h0, p1.4, r1, p2.4, r2, p3.4, r3, p4.4, r4, p5.4, r5, p6.4, r6, p7.4, r7, p8.4, r8, p9.4, r9,
         p10.4, r10, p11.4, r11, p12.4, r12, custom-sections-read custom customs)
       refl
+
+-- The same of a `Module`.
+pub module-read : (it : Module) {bytes : List ℕ}
+    → EachWhole it.functions.now → module_binary it ≡ Some bytes → read_module bytes ≡ module_sections it
+module-read it whole is =
+    binary-read it.imports.now it.functions.now it.table.now it.exports.now it.memory.now it.start it.«data»
+      it.custom.now it.pages whole is
+
+-- Two modules with the same bytes have the same sections.
+pub same-sections : (one other : Module) {bytes : List ℕ}
+    → EachWhole one.functions.now → EachWhole other.functions.now
+    → module_binary one ≡ Some bytes → module_binary other ≡ Some bytes
+    → module_sections one ≡ module_sections other
+same-sections one other first second is also = sym (module-read one first is) ∙ module-read other second also

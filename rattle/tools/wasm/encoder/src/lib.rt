@@ -396,6 +396,7 @@ impl Function {
     #[total]
     fn body(&self) -> Vec<u8>
         ensures { result ≡ specs.body self.now }
+        ensures whole { specs.AllWhole self.now.code }
     {
         let mut out = Vec::new();
         // Each local is declared on its own, with the count 1.
@@ -436,6 +437,12 @@ pub fn module(functions: &[Function], export: &str, memory: &Memory) -> Option<V
         result
             ≡ specs.binary [] functions.now [] [ specs.export_of export.now 0 ] memory.now None types.Active [] None
     }
+    ensures read {
+        (bytes : List ℕ) → result ≡ Some bytes
+        → specs.read_module bytes
+            ≡ specs.binary_sections [] functions.now [] [ specs.export_of export.now 0 ] memory.now None
+                types.Active [] None
+    }
 {
     let export = Export { name: String::from(export), function: 0 };
     module_with(&[], functions, &[export], memory)
@@ -446,6 +453,11 @@ pub fn module(functions: &[Function], export: &str, memory: &Memory) -> Option<V
 /// has type `K + j`: equal types are not merged. `None` as for [`module`].
 pub fn module_with(imports: &[Import], functions: &[Function], exports: &[Export], memory: &Memory) -> Option<Vec<u8>>
     ensures { result ≡ specs.binary imports.now functions.now [] exports.now memory.now None types.Active [] None }
+    ensures read {
+        (bytes : List ℕ) → result ≡ Some bytes
+        → specs.read_module bytes
+            ≡ specs.binary_sections imports.now functions.now [] exports.now memory.now None types.Active [] None
+    }
     total_if { ⊤ }
     panics_only_if { specs.too_many imports.now functions.now exports.now }
 {
@@ -465,6 +477,12 @@ pub fn module_with_table(
     ensures {
         result
             ≡ specs.binary imports.now functions.now table.now exports.now memory.now None types.Active [] None
+    }
+    ensures read {
+        (bytes : List ℕ) → result ≡ Some bytes
+        → specs.read_module bytes
+            ≡ specs.binary_sections imports.now functions.now table.now exports.now memory.now None types.Active []
+                None
     }
     total_if { ⊤ }
     panics_only_if { specs.too_many imports.now functions.now exports.now }
@@ -698,6 +716,7 @@ fn data_count_section(out: &mut Vec<u8>, kind: Data) -> Option<()>
 #[total]
 fn code_section(out: &mut Vec<u8>, functions: &[Function]) -> Option<()>
     ensures { specs.outcome result out.new ≡ specs.both (Some out.old) (specs.code_section functions.now) }
+    ensures whole { result ≡ Some tt → specs.EachWhole functions.now }
 {
     let mut code = Vec::new();
     count(&mut code, functions.len());
@@ -762,6 +781,9 @@ fn custom_sections(out: &mut Vec<u8>, custom: &[Custom]) -> Option<()>
 /// allow.
 pub fn encode(module: &Module) -> Option<Vec<u8>>
     ensures { result ≡ specs.module_binary module.now }
+    ensures read {
+        (bytes : List ℕ) → result ≡ Some bytes → specs.read_module bytes ≡ specs.module_sections module.now
+    }
     total_if { ⊤ }
     panics_only_if { specs.too_many module.now.imports.now module.now.functions.now module.now.exports.now }
 {

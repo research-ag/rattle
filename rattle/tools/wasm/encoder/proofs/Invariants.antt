@@ -11,6 +11,7 @@ from Rattle.wasm_encoder.crate.given use
 use Rattle.wasm_encoder.specs.Instructions as code
 use Rattle.wasm_encoder.specs.Module as spec
 from Rattle.wasm_encoder.specs.Numbers use sleb, uleb
+from Rattle.wasm_encoder.specs.Reader use EachWhole
 from RattleGenerated.Prelude use List, Some, length, ℕ, ℤ, ◌+◌, ◌++◌, ◌∷◌, ◌≡◌, []
 from RattleIntegers.Integer use negsuc, pos
 
@@ -93,8 +94,9 @@ element_section = record {
 abbrev pub code_section {𝓁} : code_section-given {𝓁, _}
 code_section = record {
   loop-function = λ now.
-      spec.both (Some now.code) (spec.bodies now.function-iterator)
-        ≡ spec.both (Some (uleb (length now.functions.now))) (spec.bodies now.functions.now);
+      (spec.both (Some now.code) (spec.bodies now.function-iterator)
+        ≡ spec.both (Some (uleb (length now.functions.now))) (spec.bodies now.functions.now))
+      × (EachWhole now.function-iterator → EachWhole now.functions.now);
 }
 
 abbrev pub custom_sections {𝓁} : custom_sections-given {𝓁, _}

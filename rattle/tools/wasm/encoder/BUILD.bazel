@@ -8,8 +8,9 @@ load("//bazel:rules.bzl", "rattle_library", "rattle_test")
 # every method of `Code` end and write the bytes that `specs/` gives (../NOTES-proof-step-a1.md,
 # ../NOTES-proof-step-a2.md), that `encode` ends and gives the bytes that `specs/Module.antt` gives for its
 # `Module` (../NOTES-proof-step-a3.md), that the bytes of every `Code` are those of whole instructions
-# (../NOTES-proof-step-a4.md), and that the spec reads them back, so that a clause sees a `Code` as the list of its
-# instructions (../NOTES-proof-step-a5.md).
+# (../NOTES-proof-step-a4.md), that the spec reads them back, so that a clause sees a `Code` as the list of its
+# instructions (../NOTES-proof-step-a5.md), and that the spec's reader of a module reads the bytes of `encode` back
+# as the sections of its `Module` (../NOTES-proof-step-a6.md).
 rattle_library(
     name = "wasm_encoder",
     deps = ["//library/std"],

@@ -9,7 +9,7 @@ pub mod Numbers
 pub mod Instructions
 -- The bytes of a module.
 pub mod Module
--- The bytes of a module, read back.
+-- A module's bytes, read back into what its sections hold.
 pub mod Reader
 -- What follows from the definitions, for this crate's proofs and for others'.
 pub mod Lemmas
@@ -17,3 +17,5 @@ pub mod Lemmas
 pub from Rattle.wasm_encoder.specs.Numbers use above, read_sleb, read_uleb, sleb, uleb
 pub from Rattle.wasm_encoder.specs.Instructions use *
 pub from Rattle.wasm_encoder.specs.Module use *
+pub from Rattle.wasm_encoder.specs.Reader use
+    EachWhole, Sections, binary_sections, module_sections, read_module, sections

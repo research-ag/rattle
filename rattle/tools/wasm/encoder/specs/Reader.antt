@@ -3,16 +3,22 @@
 
 -- A module's bytes, read back. The reader goes by the grammar of the binary format (the WebAssembly specification,
 -- its section on modules): the header, then the sections in the format's order, each with its id and the length of
--- its contents, and the contents by the grammar of that section. It reads the modules that this crate writes, with
--- function imports, one memory with 64-bit addresses and constant expressions of one instruction, and gives what
--- it finds in the format's terms: types, indices and segments. `specs/Module.antt` writes; nothing here does.
+-- its contents, and the contents by the grammar of that section. It gives what it finds in the format's terms:
+-- types, indices and segments. `specs/Module.antt` writes; nothing here does. The reader takes no byte from that
+-- file, and reads numbers and instructions with the readers of `specs/Numbers.antt` and `specs/Instructions.antt`.
+--
+-- It reads the part of the format that this crate writes, and no more: the value types `i32` and `i64`; imports
+-- of functions; tables of function references and memories with 64-bit addresses, both without a maximum; globals
+-- that start with an `i64.const`; active element segments in table 0 that start at an `i32.const`; data segments
+-- that are passive, or active in memory 0 at an `i64.const`; custom sections at the end. It checks no index and
+-- no type, so what it reads need not be a valid module.
 
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
     Bool, List, None, Option, Some, cond, eqb, false, length, ltb, ℕ, ℤ, ◌+◌, ◌++◌, ◌^◌, ◌∷◌, ⊤, []
 from RattleIntegers.Integer use pos
 from Rattle.wasm_encoder.specs.Instructions use AllWhole, Instruction, Plain, after_fixed, read_instructions
-from Rattle.wasm_encoder.specs.Module use Function, Module, first_pages, header, memory_name
+from Rattle.wasm_encoder.specs.Module use Function, Module, first_pages
 from Rattle.wasm_encoder.specs.Numbers use read_sleb, read_uleb
 from Rattle.wasm_encoder.types use Active, Custom, Data, Export, I32, I64, Import, Memory, Passive, ValType
 
@@ -281,16 +287,23 @@ pub record Sections : Type 0 where
   -- For each custom section: its name and its contents.
   pub custom : List (List ℕ × List ℕ)
 
+-- `\0asm`, and the version 1 of the format.
+abbrev pub magic : List ℕ
+magic = [ 0x00, 0x61, 0x73, 0x6d ]
+
+abbrev pub version : List ℕ
+version = [ 0x01, 0x00, 0x00, 0x00 ]
+
 -- What `first` reads, and then what `next` makes of it and of the bytes that follow.
 abbrev pub then : {A B : Type 0} → Reader A → (A → List ℕ → Option B) → List ℕ → Option B
 then first next bytes = elim (first bytes) [ None ↦ None | Some it ↦ next it.0 it.1 ]
 
--- A module: the header, and then the sections in the format's order, each at most once. The data count section
--- (12) comes before the code section. Custom sections are read at the end only, where this crate writes them; the
--- format has them between any two sections.
+-- A module: the magic number and the version, and then the sections in the format's order, each at most once. The
+-- data count section (12) comes before the code section (10). Custom sections are read at the end only, where this
+-- crate writes them; the format has them between any two sections.
 abbrev pub read_module : List ℕ → Option Sections
 read_module =
-    then (skip header (λ rest. Some (tt, rest))) (λ _.
+    then (skip magic (skip version (λ rest. Some (tt, rest)))) (λ _.
     then (listed 1 read_types) (λ types.
     then (listed 2 read_imports) (λ imports.
     then (listed 3 read_functions) (λ functions.
@@ -338,6 +351,10 @@ from first (suc count) = first ∷ from (first + 1) count
 abbrev pub export_of_function : Export → List ℕ × (ℕ × ℕ)
 export_of_function it = (it.name, (0, it.function))
 
+-- The export of memory 0 under the name `memory`, in UTF-8.
+abbrev pub export_of_memory : List ℕ × (ℕ × ℕ)
+export_of_memory = ([ 0x6d, 0x65, 0x6d, 0x6f, 0x72, 0x79 ], (2, 0))
+
 -- Each local is declared on its own.
 abbrev pub declared : ValType → ℕ × ValType
 declared ty = (1, ty)
@@ -370,7 +387,7 @@ sections imports functions table exports memory start kind custom size =
       tables = cond (eqb (length table) 0) [] [ length table + 1 ];
       memories = [ size ];
       globals = [ (I64, (1, memory.stack_top)) ];
-      exports = each export_of_function exports ++ [ (memory_name, (2, 0)) ];
+      exports = each export_of_function exports ++ [ export_of_memory ];
       start = start;
       elements = cond (eqb (length table) 0) [] [ (pos 1, table) ];
       data_count = data_count_of kind;
@@ -378,6 +395,23 @@ sections imports functions table exports memory start kind custom size =
       segments = segments_of kind memory.data_base memory.«data»;
       custom = each custom_of custom
     }
+
+-- The same as `binary` has it: with the size that the module gives, or else what the data and the stack need. None
+-- for a memory that is too large to describe, of which `binary` has no bytes.
+abbrev pub binary_sections :
+    List Import → List Function → List ℕ → List Export → Memory → Option ℕ → Data → List Custom → Option ℕ
+    → Option Sections
+binary_sections imports functions table exports memory start kind custom given =
+    elim (first_pages given memory) [
+      None ↦ None
+    | Some size ↦ Some (sections imports functions table exports memory start kind custom size)
+    ]
+
+-- The sections of a `Module`.
+abbrev pub module_sections : Module → Option Sections
+module_sections it =
+    binary_sections it.imports.now it.functions.now it.table.now it.exports.now it.memory.now it.start it.«data»
+      it.custom.now it.pages
 
 -- The functions whose instructions are all whole. Those of a `Code` are.
 abbrev pub EachWhole : List Function → Type 0

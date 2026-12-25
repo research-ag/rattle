@@ -6,8 +6,9 @@ mod proofs ⦃this_target : ThisTarget⦄ where
 
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.wasm_encoder.crate.needs use
-    encode-returns-goal, function_section-loop-j-preserved-goal, signed-loop-is_done-preserved-goal,
-    signed-returns-then-is_done-goal, unsigned-loop-rest-preserved-goal, unsigned-returns-then-rest-eq0-goal
+    encode-returns-clause-read-goal, encode-returns-goal, function_section-loop-j-preserved-goal,
+    signed-loop-is_done-preserved-goal, signed-returns-then-is_done-goal, unsigned-loop-rest-preserved-goal,
+    unsigned-returns-then-rest-eq0-goal
 from Rattle.wasm_encoder.crate.needs use
     impl-Code-op-invariant_of-self-goal, impl-Code-op-returns-goal,
     impl-Code-op_index-invariant_of-self-goal, impl-Code-op_index-returns-goal,
@@ -26,6 +27,7 @@ from Rattle.wasm_encoder.specs.Instructions use
     Access, Begin, I32Const, I64Const, Indexed, MemoryCopy, MemoryFill, MemoryGrow, MemoryInit, MemorySize, Plain,
     instructions
 from Rattle.wasm_encoder.specs.Lemmas.ReadBack use code-appended, code-bytes, code-whole, code-written
+from Rattle.wasm_encoder.specs.Lemmas.ReadModule use module-read
 from Rattle.wasm_encoder.specs.Lemmas.Whole use encoded-as, encoded-joined, encoded-more
 from Rattle.wasm_encoder.crate.proofs.Sections use indices-next, written, written_as
 use Rattle.wasm_encoder.specs.Module as spec
@@ -139,6 +141,14 @@ encode-returns known =
     let segment = written code known.data_section.ensures.value known.in_ok-data_section.is in
     sym (written segment known.custom_sections.ensures.value known.in_ok-custom_sections.is)
 
+-- So the reader reads them back as the sections of the module. Each function's instructions are whole, as the code
+-- section's function says once it has gone through them.
+pub encode-returns-clause-read {𝓁} : encode-returns-clause-read-goal {𝓁}
+encode-returns-clause-read known bytes gave =
+    let it = known.args.module.now in
+    let wrote : known.code_section.result ≡ Some tt = known.in_ok-code_section.is in
+    module-read it (known.code_section.ensures.whole wrote) (sym (encode-returns known) ∙ gave)
+
 -- ---- `Code`
 
 -- A clause sees a `Code` as the list that the spec reads from its bytes. So each method has two things to show
@@ -213,8 +223,8 @@ impl-Code-begin-invariant_of-self known =
 
 pub impl-Code-begin-returns {𝓁} : impl-Code-begin-returns-goal {𝓁}
 impl-Code-begin-returns known =
-    code-written {new = known.borrow-push-2.new} (Begin known.args.opcode) known.requires known.invariant_of-self.encoded
-      known.fields_of-self.is known.end-self
+    code-written {new = known.borrow-push-2.new} (Begin known.args.opcode) known.requires
+      known.invariant_of-self.encoded known.fields_of-self.is known.end-self
       (grind (known.push.ensures.value, known.push-2.ensures.value, append_assoc))
 
 pub impl-Code-memory-invariant_of-self {𝓁} : impl-Code-memory-invariant_of-self-goal {𝓁}
@@ -229,8 +239,8 @@ impl-Code-memory-invariant_of-self known =
 
 pub impl-Code-memory-returns {𝓁} : impl-Code-memory-returns-goal {𝓁}
 impl-Code-memory-returns known =
-    code-written {new = known.borrow-push-3.new} (Access known.args.opcode) known.requires known.invariant_of-self.encoded
-      known.fields_of-self.is known.end-self
+    code-written {new = known.borrow-push-3.new} (Access known.args.opcode) known.requires
+      known.invariant_of-self.encoded known.fields_of-self.is known.end-self
       (grind (known.push.ensures.value, known.push-2.ensures.value, known.push-3.ensures.value,
         append_assoc))
 
