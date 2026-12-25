@@ -1,8 +1,9 @@
 -- Copyright 2026 Anthropic PBC
 -- SPDX-License-Identifier: Apache-2.0
 
--- A number written by its places, and the rotation of a number that repeats a shorter one. The compiler has
--- `doubled_bit` in `backend/codegen/quick/rules/lemmas/Rotations.antt`, for its own crate and by the same proof.
+-- A number written by its places, and the rotation of a number that repeats a shorter one. `doubled_bit` is
+-- also in the library's `library/core/proofs/Numbers/Integers/Moving.antt` and in the compiler's
+-- `compiler/backend/codegen/quick/rules/lemmas/Rotations.antt`, by the same proof. It is private in both.
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
 from RattleLanguage.Bits use bit_at, from_places, rotated_right
