@@ -1,7 +1,7 @@
 -- Copyright 2026 Anthropic PBC
 -- SPDX-License-Identifier: Apache-2.0
 
--- What a receiver gets has the type that it expects: `taken-typed`.
+-- What a receiver gets has the type that it expects: `taken-typed` and `received-typed`.
 
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use Bool, Err, List, None, Ok, Option, Result, Some, [], cond, eqb, false, inl, inr, leb,
@@ -15,15 +15,17 @@ from Rattle.candid.specs use ⊤, field_at, fits, is_byte, shape, utf8
 from Rattle.candid.specs.Lemmas.Fitting use find-sound
 from Rattle.candid.specs.Lemmas.Header use some-inj
 from Rattle.candid.specs.Lemmas.Reading use and-some, if-some
-from Rattle.candid.specs.Lemmas.Rest use Bytes, bytes-tail, keeps-uleb, keeps-value
+from Rattle.candid.specs.Lemmas.Rest use Bytes, bytes-tail, header-bytes, keeps-uleb, keeps-value
 from Rattle.candid.specs.Lemmas.Sent use byte-is, not-byte
 from Rattle.candid.specs.Lemmas.Sleb use bool-cases
 from Rattle.candid.specs.Lemmas.Sound use provided-is
+from Rattle.candid.specs.Lemmas.Taking use received-taken
 from Rattle.candid.specs.Lemmas.Typed use Leaf, Typed, TypedFields, TypedItems, TypedShape
 from Rattle.candid.specs.Message use Fit, Read, as_blob, Tree, Trees, and_then, as_list, byte_items, find_id, fit,
     fit_args, fit_case, fit_field, fit_fields, fit_items, fit_opt, fit_primitive, fit_shape, fit_then, kept, missing,
     of_le, optional, provided, rank, read_args, read_blob, read_byte, read_bytes, read_fields, read_items,
-    read_primitive, read_principal, read_shape, read_sleb, read_text, read_uleb, read_value, signed_of, taken, tree_at
+    read_primitive, read_principal, read_shape, read_sleb, read_text, read_uleb, read_value, read_header, received,
+    signed_of, taken, tree_at
 from Rattle.candid.types use Service as KindService
 from Rattle.candid.types use Error, Field, Shape, Types, «Type»
 
@@ -471,6 +473,17 @@ taken-typed fuel W T ts us bs ws b h =
     unkept (Fit.Fits x) k = ap (λ t. Fit.Fits t) (some-inj x ws k)
     unkept Fit.Misfit k = absurd (cc k)
     unkept Fit.Undefined k = absurd (cc k)
+
+-- The same of a whole message, with its header.
+pub received-typed : (fuel : ℕ) (types : Types) (us : List «Type») (bs : List ℕ) (ws : Trees) → Bytes bs
+  → received fuel bs types us ≡ Some ws → TypedArgs (suc fuel) types us ws
+received-typed fuel T us bs ws b h = go (read_header bs) refl
+  where
+    go : (o : Read (Types × List «Type»)) → read_header bs ≡ o → TypedArgs (suc fuel) T us ws
+    go None q = absurd (cc (rw q at h))
+    go (Some r) q =
+        taken-typed fuel r.0.0 T r.0.1 us r.1 ws (header-bytes bs r.1 r.0 b q)
+          (sym (received-taken fuel T us r.0.1 r.0.0 bs r.1 q) ∙ h)
 
 -- ---- The tree of a type that is written out, from `Typed` at a tree that isn't
 

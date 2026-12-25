@@ -800,15 +800,18 @@ number received; one level of depth for a record, which takes two; ids that aren
   one level deeper than the fuel. It asks that every byte is below 256, `Bytes`, which `grind` proves of a slice of `u8`,
   and nothing of either table. It says nothing of `Small`: a `nat` can be larger than 64 bits in a message, though
   the decoder refuses those.
+- **`received-typed`**: the same of a whole message, from `received`, with nothing known of its header.
 - **One level deeper**, as a missing field is `null` or absent without a value to read, also where the fuel is at its end.
 - **Taking a tree apart**: `record-tree`, `field-tree`, `fields-end`, `text-tree`, `principal-tree` and `nat8-tree` go from
   `Typed` at a tree that is a variable to the form that it has. `tree-typed` gives one field's tree and its type, without
   the fields before it.
-- `lemmas/Rest.antt`: what a reader of the specification leaves unread is still bytes, for each reader.
+- `lemmas/Rest.antt`: what a reader of the specification leaves unread is still bytes, for each reader, also those of the
+  header (`header-bytes`).
 
 `proofs/Received.antt` takes a record of a `nat8` and a text apart. The same in a crate of its own, not kept, proved it of a
 function's `&[u8]`. Refused there: a `nat8` below 2^7; bytes that can be 256; a `nat16` expected, claimed below 2^8; a table
-whose record has one field, claimed to give two.
+whose record has one field, claimed to give two. The same with `received` and `received-typed`, and refused: a `nat8` below
+2^7; bytes that can be 256; another table in the message than the one claimed of.
 
 ## Checks
 
@@ -823,8 +826,8 @@ refuses 136 messages that Candid reads: with a float where one is expected (116)
 bits, or more bytes than those need (19); and one that reaches the depth limit before it fails to fit an `opt`. Before
 the types below were read it refused 188 more.
 
-On this branch, with `wasm-backend` at bdbfba8a9 and each stage's wall time: `bazel test //tools/wasm/...` 311 pass
-(11 s, most of them cached); then at the same time `tests/check.sh` 397 ok (17 s) and `canisters/check.sh` 2179 ok (75 s).
+On this branch, with `wasm-backend` at 4c6b8b97d and each stage's wall time: `bazel test //tools/wasm/...` 323 pass
+(13 s, most of them cached); then at the same time `tests/check.sh` 397 ok (24 s) and `canisters/check.sh` 3040 ok (191 s).
 
 The demo's modules before `wasm-opt`, by the changes of the code:
 
@@ -839,6 +842,6 @@ The demo's modules before `wasm-opt`, by the changes of the code:
 ## For `BACKEND.md`
 
 It has what the decoder's proof needs, the lemmas for a caller that builds a value (`lemmas/Building.antt`), and
-`lemmas/Fuel.antt`, by which the specification gives one tree for every fuel that is enough. New on this branch:
+`lemmas/Fuel.antt`, by which the specification gives one tree for every fuel that is enough,
 `lemmas/Sent.antt`, by which a value that has its type is sent and read back, and `lemmas/Received.antt`, by which what a
 receiver gets has its type. No code changed, and no canister in `wasm-backend` uses them yet.
