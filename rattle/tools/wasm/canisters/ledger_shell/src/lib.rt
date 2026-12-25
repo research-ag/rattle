@@ -44,7 +44,7 @@
 //! calls for a token: what a receiver gets from the install argument has the argument's type, by Candid's
 //! `received-typed`, so its texts are UTF-8 and its `nat8` is below 256. No code changes the three, which the
 //! prover checks wherever a token is changed. So whatever token a function here is handed, and wherever it was
-//! kept since `install` made it, these four queries reply to every Candid message.
+//! kept since `install` made it, these four queries are rejected only for their argument, as the other four are.
 
 #![total]
 
