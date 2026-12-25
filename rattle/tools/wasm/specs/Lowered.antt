@@ -1047,16 +1047,21 @@ abbrev pub set_code : Option ℕ → List Instruction
 set_code None = []
 set_code (Some index) = [ local_set index ]
 
--- What `Lowering::statement` appends for an assignment to the MIR local `target`, if the class of the local is not
--- one that lives in memory. `rvalue` runs first, and `mid` is the lowering after it, with `found` the class that
--- `rvalue` gave; then the local is set.
+-- What `Lowering::statement` appends for an assignment to the MIR local `target` whose class is not one that lives
+-- in memory. `rvalue` runs first: `mid` is the lowering after it, and `found` the class that it gave. Then the
+-- local is set. `index` is the WebAssembly local of `target`, if it has one.
+abbrev pub Sets : Lowering → Lowering → ℕ → Rvalue → Type 0
+Sets old new target rvalue =
+    (found : Class) × (index : Option ℕ) × (mid : Lowering) × Evaluates old mid rvalue found
+      × Appends mid new (set_code index) × (get_elem? old.locals target ≡ Some index)
+
+-- The same, with what it takes: the local has a class, and it is not one that lives in memory.
 abbrev pub Assigns : Lowering → Lowering → ℕ → Rvalue → Type 0
 Assigns old new target rvalue =
     (expected : Class)
       → get_elem? old.types target ≡ Some (Ok expected)
       → is_memory expected ≡ false
-      → (found : Class) × (index : Option ℕ) × (mid : Lowering) × (get_elem? old.locals target ≡ Some index)
-        × Evaluates old mid rvalue found × Appends mid new (set_code index)
+      → Sets old new target rvalue
 
 -- The same from the statement. Of a statement that is no assignment nothing is said.
 abbrev pub Assigned : Lowering → Lowering → Statement → Type 0

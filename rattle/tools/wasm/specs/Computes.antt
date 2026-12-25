@@ -4,17 +4,19 @@
 -- What it is for a sequence to compute a value, and which WebAssembly value stands for a value of the language.
 -- `lemmas/` has what is proved with these words.
 
+from RattleDenotation.Expressions use Locals as LocalValues, update
 from RattleGenerated.Prelude use Bool, List, None, Option, Some, cond, leb, ℕ, ℤ, ⊤, ◌∷◌, ◌≡◌
-from Rattle.mir.specs.Meaning use int_ty_of
-from Rattle.mir.types use ty-IntTy as IntTy
+from Rattle.mir.specs.Meaning use int_ty_of, ty_of
+from Rattle.mir.types use rvalue-Operand as Operand, ty-IntTy as IntTy
 from Rattle.mir_to_wasm_proved.specs.Lowered use Appends, Scratch, long
 from Rattle.mir_to_wasm_proved.specs.Machine use Locals, State, Val, push, put, run, truth, w32, w64
 from Rattle.mir_to_wasm_proved.types use lower-Lowering as Lowering
 from Rattle.wasm_encoder.specs.Instructions use Instruction
-from RattleLanguage.Operators use wrap
+from RattleLanguage.Operators use constant_value, wrap
 use RattleLanguage.Syntax
 from RattleLanguage.Syntax use i32, i64
 from RattleLanguage.Value use Value, bool, int, width
+from native.List use get_elem?
 
 -- ---- Which value stands for which
 
@@ -91,3 +93,49 @@ Computed Keep old new result = (list : List Instruction) × Appends old new list
 -- A step for an operand: the list that it appended supplies the operand's value.
 abbrev pub Supplied : (Locals → Type 0) → Lowering → Lowering → Option Value → Type 0
 Supplied Keep old new result = (list : List Instruction) × Appends old new list × Supplies Keep list result
+
+-- ---- The locals of a function
+
+-- `LocalValues` is how the language's account of a function has the values of its locals: for each MIR local its
+-- value, if it has one. `update` there gives a local a value.
+
+-- The WebAssembly locals hold the values of the MIR locals. `table` has the WebAssembly local of each MIR local,
+-- as `Lowering` has it. Each MIR local whose value has a WebAssembly value that stands for it has a WebAssembly
+-- local, and that local has that value. Of a value that nothing stands for, such as one in memory, it says
+-- nothing.
+abbrev pub Holds : List (Option ℕ) → LocalValues → Locals → Type 0
+Holds table values state =
+    (local : ℕ) (value : Value) (stood : Val)
+      → values local ≡ Some value
+      → stand value ≡ Some stood
+      → (index : ℕ) × (get_elem? table local ≡ Some (Some index)) × (state index ≡ Some stood)
+
+-- No two MIR locals have the same WebAssembly local.
+abbrev pub Distinct : List (Option ℕ) → Type 0
+Distinct table =
+    (a b index : ℕ) → get_elem? table a ≡ Some (Some index) → get_elem? table b ≡ Some (Some index) → a ≡ b
+
+-- The value that the language reads from an operand, where the locals have `values`. For a local it is what `read`
+-- of the language's account gives. For a constant it is the language's `constant_value` at the constant's type;
+-- `read` there also resolves the type and checks the value against it, which this leaves out. A constant of more
+-- than 64 bits has none here.
+abbrev pub operand_value : LocalValues → Operand → Option Value
+operand_value values (Operand.Copy local) = values local
+operand_value values (Operand.Constant ty bits) = constant_value (ty_of ty) bits
+operand_value values (Operand.WideConstant ty bits) = None
+
+-- The code does not trap, and leaves the stack as it was. From locals that are as `Before` asks, it ends with
+-- locals that are as `After` asks. What a statement appends is such code.
+abbrev pub Moves : (Locals → Type 0) → (Locals → Type 0) → List Instruction → Type 0
+Moves Before After code =
+    (st : State)
+      → Before st.locals
+      → (locals : Locals) × After locals × (run code st ≡ Some (record { stack = st.stack; locals = locals }))
+
+-- A step for an assignment, in values. The step appended a list to the code and changed nothing else of what
+-- `Appends` names. From WebAssembly locals that hold `values`, the list ends with locals that hold them with
+-- `result` as the value of the MIR local `target`.
+abbrev pub Updated : LocalValues → ℕ → Value → Lowering → Lowering → Type 0
+Updated values target result old new =
+    (list : List Instruction) × Appends old new list
+      × Moves (Holds old.locals values) (Holds old.locals (update values target result)) list

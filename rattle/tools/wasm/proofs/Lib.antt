@@ -53,12 +53,12 @@ lower-impl-Lowering-c-t-a-statement-returns known returned =
         rw way.in-Assign.is
           (λ expected has_class not_memory.
             (way.in_ok-found.field-0, way.in_ok-expected.field-0.1, way.borrow-rvalue.new,
-              way.local-expected.ensures.value way.in_ok-expected.field-0 way.in_ok-expected.is,
               way.rvalue-found.ensures.value way.in_ok-found.field-0 way.in_ok-found.is,
               elim way.after-match-index.branch [
                 inl set ↦ grind default_tactic
               | inr unset ↦ grind default_tactic
-              ]))
+              ],
+              way.local-expected.ensures.value way.in_ok-expected.field-0 way.in_ok-expected.is))
     | inr (inl way) ↦ rw way.in-Store.is tt
     | inr (inr (inl way)) ↦ rw way.in-Call.is tt
     | inr (inr (inr (inl way))) ↦ rw way.in-WithStorage.is tt
