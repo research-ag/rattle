@@ -36,10 +36,12 @@ rattle_binary(
 # The tool's sources as a proved crate (NOTES-proof-step-0.md). Building it checks that no function of the tool has
 # undefined behaviour and that every call meets its `requires`, those of the compiler's crates included, and those
 # of the encoder: each opcode that the tool passes to `Code` is one of the form that the method writes
-# (NOTES-proof-step-a4.md; the one loop invariant for it is in `proofs/Invariants.antt`). It is a
-# library because a proved binary gets a verdict, which also checks the proofs of every compiler crate below.
-# `mir_to_wasm_proved.dev` rechecks it in seconds while `src/` is edited. The logic is the compiler's whole one:
-# `backend`, `mir_optimizer` and `apply` are made in it, and a proof can't mix two.
+# (NOTES-proof-step-a4.md; the one loop invariant for it is in `proofs/Invariants.antt`). The lowering's functions
+# for an operand and for a unary and a binary operator also have contracts on the instructions that they append,
+# which `specs/Lowered.antt` lists (NOTES-proof-step-a7.md). It is a library because a proved binary gets a verdict,
+# which also checks the proofs of every compiler crate below. `mir_to_wasm_proved.dev` rechecks it in seconds while
+# `src/` is edited. The logic is the compiler's whole one: `backend`, `mir_optimizer` and `apply` are made in it, and
+# a proof can't mix two.
 rattle_library(
     name = "mir_to_wasm_proved",
     const_eval = True,
