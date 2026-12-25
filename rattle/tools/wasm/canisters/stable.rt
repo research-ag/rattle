@@ -24,6 +24,11 @@
 //! message on. `Writer::new` writes the same zeros, and `Writer::finish` writes the head last: a save is whole or
 //! it is none.
 //!
+//! There is one save, and a canister has one `Writer` or one `Reader` at a time. Neither knows of another one: a
+//! second writer writes over the bytes of the first, and a reader that finishes makes the save none that is there
+//! then, also one that a writer finished after the reader opened its own. A canister starts the next one when the
+//! one before is finished or dropped. Nothing checks that.
+//!
 //! Stable memory never gets smaller: the pages of a save stay the canister's after the save was read.
 //!
 //! Both have a buffer of 4096 bytes in their own bytes, and call the system once for that many. They need no

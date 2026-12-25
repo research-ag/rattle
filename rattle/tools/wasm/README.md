@@ -331,6 +331,7 @@ What the author has to see to, and nothing checks:
 
 - **`canister_pre_upgrade` runs in the module that goes.** A fault in it can't be mended by the module that comes. If it traps, the system refuses every upgrade that runs it. An upgrade can skip it (`skip_pre_upgrade` among the flags of `install_code`): a kept module loses nothing by that, as version six shows, and a module without `--kept` is then left with no save to load.
 - **A save is the state when it was written.** Only `canister_pre_upgrade` writes it at the right time. `Reader::finish` and `discard` are there so that an old one is not taken for the state.
+- **One writer or one reader at a time.** The crate has one save, at the start of stable memory, and a `Writer` or a `Reader` knows of no other one: two that are open at once write over each other's bytes, or make each other's save none.
 - **An upgrade has the system's limit of instructions,** and a save and a load take some for each entry of the state. For `vault` with amounts of 16 bytes each, as whole messages that save or load and do nothing else of size:
 
   | Amounts | Save, release build | Load, release build | Save, no `wasm-opt` | Load, no `wasm-opt` |
