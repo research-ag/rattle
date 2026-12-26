@@ -1,6 +1,6 @@
 # What is supported
 
-The forms of the language that the tool compiles, how generic code becomes functions, and how a module uses its memory. [`BACKEND.md`](../BACKEND.md) has the rule for each form.
+The forms of the language that the tool compiles, how generic code becomes functions, and how a module uses its memory. [Inside the tool](internals.md) has the rule for each form.
 
 ## The forms
 
