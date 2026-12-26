@@ -10,8 +10,8 @@
 # have it. Two runs of each command give the built bytes, the dumps start as they should, and the replies of the two
 # paths are the same. The runner fails each case of wrong-cases.txt that is wrong, with the output of
 # wrong-expected.txt. The kept modules, which `canister --kept` builds, are in each build too, and each has the parts
-# of a kept module. Last, the cases are played across wasm-opt on each path: every upgrade is to the module after
-# wasm-opt where the installed one is without it, and to the one without it where the installed one is after it.
+# of a kept module. Last, the cases are played across wasm-opt on each path, and across the two paths: every upgrade
+# is to the module after wasm-opt where the installed one is without it, or to the other path's, and back.
 # Run it from `rattle/`, with `POCKET_IC_BIN` naming the PocketIC server. It runs outside Bazel's sandbox, so that it
 # finds wasm-tools, wasm-opt, Cargo and the server. The runner's build output goes to `CARGO_TARGET_DIR`, which is
 # outside the repository: `~/.cache/rattle-wasm-runner` if it isn't set.
@@ -857,37 +857,60 @@ else
   failed=1
 fi
 
-# Across wasm-opt (upgrades 8). What a kept module finds in the memory does not go by the build of the module that
-# left it: a module after wasm-opt takes the memory of one without it, of the same version or of another, and the
-# other way round. In each of the four runs above the two modules of an upgrade are of one build. Here a folder has
-# every module twice, NAME__raw without wasm-opt and NAME__opt after it, and the cases are played with every upgrade
-# to the kind that the canister does not run; every install is of one kind, raw in the first run and opt in the
-# second. A `status` case asks for the kind that is installed: the hash that the system gives then says which of the
-# two files the upgrade took.
-# crossed RAW OPT PATH: the cases on the modules of the folders RAW and OPT, once with RAW's installed and once with
-# OPT's. A line for each of the two, and before it the runner's line for each case that failed.
+# Across wasm-opt and across the two paths (upgrades 8). What a kept module finds in the memory does not go by the
+# build of the module that left it: a module after wasm-opt takes the memory of one without it, of the same version
+# or of another, and so does a module of one path the memory of a module of the other. In each of the four runs
+# above the two modules of an upgrade are of one build. Here a folder has every module twice, as NAME__ONE and
+# NAME__OTHER for the two kinds, and the cases are played with every upgrade to the kind that the canister does not
+# run; every install is of one kind, ONE in the first run and OTHER in the second. A `status` case asks for the
+# kind that is installed: the hash that the system gives then says which of the two files the upgrade took.
+#
+# The kinds are raw and opt, without wasm-opt and after it, or default and plain, the two paths.
+kind_words() {
+  case $1 in
+    raw) echo "without wasm-opt" ;;
+    opt) echo "after wasm-opt" ;;
+    default) echo "the default path" ;;
+    plain) echo "the plain path" ;;
+  esac
+}
+# crossed FOLDER_ONE FOLDER_OTHER WHAT ONE OTHER [same]: the cases on the modules of the two folders, which are of
+# the kinds ONE and OTHER; WHAT says what both are. A line for each of the two runs, and before it the runner's line
+# for each case that failed. The count of a line is of the upgrades with `keep` that are taken where both modules,
+# the one that goes and the one that comes, have other bytes in the other kind: a run without one fails. A module
+# with the same bytes in both kinds fails the check too, unless the last word is `same`: wasm-opt changes every
+# module, but the hand-written modules are the same files on both paths, and a small module can come out of wasm-opt
+# the same on both, as `hello` does.
 crossed() {
-  local raw=$1 opt=$2 path=$3 name first mark status taken passed
+  local folder_one=$1 folder_other=$2 what=$3 one=$4 other=$5 may=${6:-} name first mark status taken passed alike=""
   rm -rf "$scratch/crossed"
   mkdir "$scratch/crossed"
   for name in "${handwritten[@]}" "${canisters[@]}" "${kept[@]}"; do
-    if cmp -s "$raw/$name.wasm" "$opt/$name.wasm"; then
-      echo "FAILED crossed ($name, $path): wasm-opt left the module's bytes as they were, so its upgrades cross nothing"
-      failed=1
+    if cmp -s "$folder_one/$name.wasm" "$folder_other/$name.wasm"; then
+      alike="$alike $name"
+      if [ "$may" != same ]; then
+        echo "FAILED crossed ($name, $what): the same bytes $(kind_words $one) and $(kind_words $other)"
+        failed=1
+      fi
     fi
-    cp "$raw/$name.wasm" "$scratch/crossed/${name}__raw.wasm" 2> /dev/null
-    cp "$opt/$name.wasm" "$scratch/crossed/${name}__opt.wasm" 2> /dev/null
+    cp "$folder_one/$name.wasm" "$scratch/crossed/${name}__$one.wasm" 2> /dev/null
+    cp "$folder_other/$name.wasm" "$scratch/crossed/${name}__$other.wasm" 2> /dev/null
   done
-  for first in raw opt; do
-    mark="$path, first $([ $first = raw ] && echo "without wasm-opt" || echo "after wasm-opt")"
-    awk -v first=$first -v count="$scratch/crossed-count" '
+  for first in $one $other; do
+    mark="$what, first $(kind_words $first)"
+    awk -v first=$first -v one=$one -v other=$other -v same="$alike" -v count="$scratch/crossed-count" '
+      BEGIN {
+        n = split(same, names, " ")
+        for (i = 1; i <= n; i++) alike[names[i]] = 1
+      }
       $1 == "install" {
         kind[$2] = first
+        module[$2] = $3
         sub(/^install[ \t]+[^ \t]+[ \t]+[^ \t]+/, "&__" first)
       }
       $1 == "upgrade" {
         from = kind[$2]
-        to = from == "raw" ? "opt" : "raw"
+        to = from == one ? other : one
         keep = 0
         refused = 0
         for (i = 5; i <= NF && !refused; i++) {
@@ -895,8 +918,9 @@ crossed() {
           else if ($i == "keep") keep = 1
         }
         if (!refused) {
+          if (keep && to != from && !(module[$2] in alike) && !($3 in alike)) taken++
           kind[$2] = to
-          if (keep && to != from) taken++
+          module[$2] = $3
         }
         sub(/^upgrade[ \t]+[^ \t]+[ \t]+[^ \t]+/, "&__" to)
       }
@@ -919,7 +943,9 @@ crossed() {
     fi
   done
 }
-crossed "$scratch/default" "$scratch/release" "default path"
-crossed "$scratch/plain" "$scratch/plain-opt" "plain path"
+crossed "$scratch/default" "$scratch/release" "default path" raw opt
+crossed "$scratch/plain" "$scratch/plain-opt" "plain path" raw opt
+crossed "$scratch/default" "$scratch/plain" "without wasm-opt" default plain same
+crossed "$scratch/release" "$scratch/plain-opt" "after wasm-opt" default plain same
 
 exit $failed
