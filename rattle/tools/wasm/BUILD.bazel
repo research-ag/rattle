@@ -23,7 +23,7 @@ DEPS = [
     "//tools/wasm/encoder:wasm_encoder",
 ]
 
-# The tool. Building it proves nothing, so run it only in a sandbox.
+# The tool. Building it proves nothing, so run it on MIR that you trust, or in a sandbox.
 rattle_binary(
     name = "mir_to_wasm",
     const_eval = True,

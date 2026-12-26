@@ -4,6 +4,8 @@
 # The hand-written module of section 9.2.
 install h handmade -
 query h greet - reply 68656c6c6f
+# A method that the canister hasn't. Outside Candid text, `$NOW` is those characters for the runner.
+query h $NOW - reject 5 has no query method '$NOW'
 query h echo 010203 reply 010203
 query h get - reply 0a00000000000000
 update h inc - reply 0b00000000000000
@@ -227,6 +229,10 @@ query cd sum (vec { 9223372036854775807 : int; 1 : int }) reject 4 sum: the sum 
 query cd sum (vec { 9223372036854775808 : int }) reject 4 candid: a number out of range
 query cd reverse (blob "abc") reply (blob "cba")
 query cd reverse (vec { 1 : nat8; 2 : nat8 }) reply (blob "\02\01")
+# A blob costs one and one for each byte. A blob of one byte and an extra vec null, in 16 bytes, whose budget is 1,088:
+# with 1,085 items they cost all of it, with 1,086 one more.
+query cd reverse 4449444c026d7b6d7f0200010100bd08 reply (blob "\00")
+query cd reverse 4449444c026d7b6d7f0200010100be08 reject 4 candid: too many values
 # An empty `vec` of any type is a blob, an empty one: of empty, int, bool, nat and a record. One with items isn't.
 query cd reverse 4449444c016d6f010000 reply (blob "")
 query cd reverse 4449444c016d7c010000 reply (blob "")
@@ -351,6 +357,9 @@ query so unstable 27a0aeb3fee9232f8af2211f9ee491c5b10becb5563bfc1e6f93427ecbc8fe
 query so stable 27a0aeb3fee9232f8af2211f9ee491c5b10becb5563bfc1e6f93427ecbc8fe2955e5cd8e46dc8ed4b7c2764d2a5a4d767706f85d8690024ad6bda3401be9c8cbccc935f6cd1f61226ae15338ae1a34004d33ba0d246ac04c81b1baf23e3bf9eef5f79f2b4934af87f5520b69b94b0d982e85bb55b672a872637acd7466fcb60e0e8ff18463b0e4b2ba29703474f064ac68f700f5b02b3dc666f45bdeaa2ccaedcd2b5157410e4dee4af2b34f430a073447de636c0e806c957ba684d6431fb5ead7424d09e15d024c reply 000002020607090a0b0b0d0d0e0e0e0e1a1b1e1f1f1f212223242729292a2b2b2b2c2e2f333434343435383b3b3d3e4041424243434647494a4a4b4c4c4d4d4d4d4d4f515253555556575a5b5d5d6163636364666668696a6a6c6c6f70727274747676777a7b7e808184848586878a8e8e8f90919395989e9fa0a3a6a8aaacaeaeafb0b0b1b1b2b3b3b5b5b6b6b7b9babababbbdc0c2c5c6c8c8c9cacbcbcccdcdcdcdd4d6d6d7dcdedee1e1e4e4e5e9e9eaecedeeeef0f1f2f2f2f4f5f5f5f6f7f7f8f9fcfcfefe
 query so unstable_by 27a0aeb3fee9232f8af2211f9ee491c5b10becb5563bfc1e6f93427ecbc8fe2955e5cd8e46dc8ed4b7c2764d2a5a4d767706f85d8690024ad6bda3401be9c8cbccc935f6cd1f61226ae15338ae1a34004d33ba0d246ac04c81b1baf23e3bf9eef5f79f2b4934af87f5520b69b94b0d982e85bb55b672a872637acd7466fcb60e0e8ff18463b0e4b2ba29703474f064ac68f700f5b02b3dc666f45bdeaa2ccaedcd2b5157410e4dee4af2b34f430a073447de636c0e806c957ba684d6431fb5ead7424d09e15d024c reply fefefcfcf9f8f7f7f6f5f5f5f4f2f2f2f1f0eeeeedeceae9e9e5e4e4e1e1dededcd7d6d6d4cdcdcdcdcccbcbcac9c8c8c6c5c2c0bdbbbababab9b7b6b6b5b5b3b3b2b1b1b0b0afaeaeacaaa8a6a3a09f9e98959391908f8e8e8a878685848481807e7b7a77767674747272706f6c6c6a6a6968666664636363615d5d5b5a575655555352514f4d4d4d4d4d4c4c4b4a4a4947464343424241403e3d3b3b383534343434332f2e2c2b2b2b2a292927242322211f1f1f1e1b1a0e0e0e0e0d0d0b0b0a09070602020000
 query so nth 002a reply 2a01
+# No argument, and an index without an item.
+query so nth - reject 5 nth: no index or no item
+query so nth 00 reject 5 nth: no index or no item
 query so nth 20a54dca182530bb1d6d132cded6237b2ed91e3f721fcb1971174494d6493c9d5c3460be31201e69fedaa0eee8b9997f5c7c2999fdafe593253cd654af4dfad714 reply 7101
 query so nth 0027a0aeb3fee9232f8af2211f9ee491c5b10becb5563bfc1e6f93427ecbc8fe2955e5cd8e46dc8ed4b7c2764d2a5a4d767706f85d8690024ad6bda3401be9c8cbccc935f6cd1f61226ae15338ae1a34004d33ba0d246ac04c81b1baf23e3bf9eef5f79f2b4934af87f5520b69b94b0d982e85bb55b672a872637acd7466fcb60e0e8ff18463b0e4b2ba29703474f064ac68f700f5b02b3dc666f45bdeaa2ccaedcd2b5157410e4dee4af2b34f430a073447de636c0e806c957ba684d6431fb5ead7424d09e15d024c reply 0001
 query so nth c727a0aeb3fee9232f8af2211f9ee491c5b10becb5563bfc1e6f93427ecbc8fe2955e5cd8e46dc8ed4b7c2764d2a5a4d767706f85d8690024ad6bda3401be9c8cbccc935f6cd1f61226ae15338ae1a34004d33ba0d246ac04c81b1baf23e3bf9eef5f79f2b4934af87f5520b69b94b0d982e85bb55b672a872637acd7466fcb60e0e8ff18463b0e4b2ba29703474f064ac68f700f5b02b3dc666f45bdeaa2ccaedcd2b5157410e4dee4af2b34f430a073447de636c0e806c957ba684d6431fb5ead7424d09e15d024c reply fe01
@@ -460,6 +469,23 @@ upgrade kh kept -
 status kh module kept
 query kh get - reply 0000000000000000
 query kh hooks - reply 000100
+
+# A sum of amounts that doesn't fit in 64 bits is refused, in the two forms of `sum`, and in `till`. The largest that
+# fits is not.
+install oa vault_one -
+update oa put 0000000000000000ffffffffffffffff reply 0100000000000000
+query oa sum - reply 0100000000000000ffffffffffffffff0100000000000000
+update oa put 01000000000000000100000000000000 reply 0200000000000000
+query oa sum - reject 5 sum: the amounts don't fit in 64 bits
+install ob vault_two -
+update ob put 0000000000000000ffffffffffffffff reply 0100000000000000
+query ob sum - reply 0100000000000000ffffffffffffffff0100000000000000
+update ob put 01000000000000000100000000000000 reply 0200000000000000
+query ob sum - reject 5 sum: the amounts don't fit in 64 bits
+install oc till_one -
+update oc set 00000000ffffffffffffffff reply *
+update oc set 010000000100000000000000 reply *
+query oc sum - reject 5 sum: the amounts don't fit in 64 bits
 
 # The kept modules, which the tool builds with `--kept` (steps 2 to 4 of the upgrades): counter_kept, hello_kept and
 # journal_heap_kept are counter, hello and journal_heap built that way, and keeper_one to keeper_eight, keeper_idle,

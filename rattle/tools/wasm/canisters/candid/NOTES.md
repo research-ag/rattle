@@ -20,10 +20,11 @@ canister that does; its cases are in [`../cases.txt`](../cases.txt).
 error a refusal gives is in the code, not the contracts. The crate reads and writes no floats, and takes a `nat` or an
 `int` only if it fits in 64 bits.
 
-That a message with another table of types than the expected one is read correctly isn't proved either: types in another
-order or unused, extra or missing fields, a `nat` for an `int`, a value that doesn't fit its `opt`. The contracts of
-`Decoder` give the values only for a message written with the expected table, as `encode` writes it. For any other they
-say that it doesn't trap or loop; what it is read as is only tested, against Candid's conformance vectors.
+A message with another table of types than the expected one is covered too: types in another order or unused, extra or
+missing fields, a `nat` for an `int`, a value that doesn't fit its `opt`. What `Decoder::arguments` gives for it is what
+the specification has ("A whole message read as specified (F7)"), if the receiver's table is `Sound` and has the expected
+types. An error of a limit stays allowed there, and when one comes isn't proved. That the specification is Candid's isn't
+proved either: it is tested, against Candid's conformance vectors.
 
 The crate was written with an ICRC-1 ledger, on another branch, and the sections follow its steps there, named S4a to
 S4b3 (S4 of the proof of that ledger). "Bites" are mistakes planted in the code or a proof, one at a time, to see that
@@ -783,8 +784,9 @@ No code changed. `variant-made` takes the case's index as it is: that the index 
 - **What the encoder writes is read back** by the specification (`lemmas/Back.antt`): `uleb`, `sleb`, the fixed sizes, and
   a length with its bytes. The proofs of the decoder's loops have this for the code, not for the specification.
 
-`enc` counts what reading costs too. That this is within the decoder's limits isn't part of `enc-sent`: `encode` checks it,
-and refuses a message that is over them. The header isn't either: `enc-sent` is about one argument's bytes. No type
+`enc` counts what reading costs too. That this is within the decoder's budget isn't part of `enc-sent`, and `encode`
+doesn't check it: it checks the depth and a principal's length, and writes a `vec null` of 2,000 items, which the decoder
+refuses with `TooMany`. The budget is a hypothesis of `round_trip`. The header isn't part of `enc-sent` either: `enc-sent` is about one argument's bytes. No type
 has a float's value here, as no node holds one.
 
 `proofs/Sent.antt` has examples. A crate of its own, not kept, built a record of a text and a number, and proved with
@@ -852,6 +854,12 @@ The demo's modules before `wasm-opt`, by the changes of the code:
 | the table checked | 307,226 | 265,584 |
 | three more cases in the demo itself | 308,362 | 266,672 |
 | `func`, `service` and later types skipped, and the demo's `who` | 322,299 | 273,996 |
+
+**A blob's bytes count against the budget** since the review of pull request 65, as the specification's cost has it: one
+for the blob and one for each byte. Before that `decode` compared the length with the budget and took off only the one,
+so that a message a little over the budget was read. The proofs hold as they were, since the contract asks that no more
+than the cost is taken off; one that sets the budget to 0 there is refused. Two cases of `reverse` are at the budget's
+edge: a blob of one byte and a `vec null` of 1,085 items is read, one of 1,086 is refused.
 
 ## For `BACKEND.md`
 

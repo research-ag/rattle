@@ -31,7 +31,7 @@ usage: mir_to_wasm list MIR...
 | `--restores`, after `--kept`, in any order with the names | The kept module may come to a new memory by an upgrade: its guard then calls the canister's own `canister_post_upgrade` there too, which restores the state from stable memory or traps (see [Stable memory](upgrades.md#stable-memory)). A canister without that function is an error. |
 | `dump-plain`, `compile-plain`, `dump-canister-plain`, `canister-plain` | The same on the plain path (see [Two paths](#two-paths)), with the arguments of their default twins. |
 
-On an error the tool prints lines that start with `error: ` and exits with status 1, and `compile` then writes nothing. Any construct that it doesn't support is an error, as in `error: f: unsupported MIR: WithStorage`.
+On an error the tool prints lines that start with `error: ` and exits with status 1, and `compile` then writes nothing. Any construct that it doesn't support is an error, as in `error: f: unsupported MIR: Vector`.
 
 ## From Bazel
 
