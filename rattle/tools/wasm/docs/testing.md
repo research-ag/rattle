@@ -37,6 +37,8 @@ Last it takes `encoded.wasm`, a module that [`tests/encoded.rt`](../tests/encode
 
 It builds the canisters of [`canisters`](../canisters) and the [runner](../canisters/runner), with Cargo's output in `CARGO_TARGET_DIR` (by default `~/.cache/rattle-wasm-runner`).
 
+Its parts run several at once: up to four runs of the tool, of `wasm-opt` or of `wasm-tools`, and up to three plays of the cases, each with a PocketIC server of its own; fewer on a machine with fewer than four processors. The lines come in the same order in any case. With everything built, it takes about three minutes on four processors.
+
 It checks the same four builds, the release build first without a mark, then ` (no wasm-opt)`, ` (plain)` and ` (plain, wasm-opt)`: in each it validates the nineteen canister modules, the fifty-two kept modules and the four hand-written ones and runs the cases of [`cases.txt`](../canisters/cases.txt) in PocketIC: install a module, call a method as a query or an update, and compare the reply or the reject code and message.
 
 An argument or a reply may be written in Candid's text form, such as `("Ada", 36 : nat8)`: the runner encodes the one with the `candid_parser` crate, and compares the other once decoded, as text with each field's name made its id when the expected value has no type of its own to encode it with, such as a `vec` of variants of different cases.
