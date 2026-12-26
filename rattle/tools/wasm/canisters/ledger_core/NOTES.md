@@ -3980,8 +3980,9 @@ Outside `ledger_count` the step changes these files: `src/lib.rt` of the core (`
 and the new `lemmas/Count.antt`; `ledger_shell/src/lib.rt` (`transactions`); `ledger_canister/BUILD.bazel`, where
 the two crates are now visible to the packages under `canisters/`, so that `ledger_count` can be built on them;
 `../BUILD.bazel` and the new `../icrc1_ledger_four.part`; the ledger's cases in `../cases.txt`; in `../check.sh`
-the list of kept modules, version four's crate and words, and the check of its dump; and in `../../README.md` the
-ledger's paragraph and the two counts of kept modules. Nothing of the library, the compiler or Candid's crate.
+the list of kept modules, version four's crate and words, and the check of its dump; and of the tool's pages, a
+paragraph on version four in `../../docs/ledger.md`, and the two counts of kept modules and version four's clause
+in `../../docs/testing.md`. Nothing of the library, the compiler or Candid's crate.
 
 ### What is not done (version four)
 
@@ -3993,7 +3994,7 @@ ledger's paragraph and the two counts of kept modules. Nothing of the library, t
 - The count is not the number of the token's transactions, and no method gives that number. `ledger_shell::
   transactions` reads it, so a method could.
 - `../../BACKEND.md` counts the kept modules that `canisters/check.sh` checks; that file is the backend's and was
-  not edited. The README's count is 52, from 51.
+  not edited. The count in `../../docs/testing.md` is 52, from 51.
 
 ### The checks (version four)
 
@@ -4009,3 +4010,8 @@ The 18 modules of the ledger that the tree built before are the bytes that they 
 counter that drops the ledger's state, and the ledger over the crates without proofs, each on both paths. Version
 four's modules are the same bytes with and without the proofs, on both paths. `vectors-spec.sh`,
 `tests/machine.sh` and `measure.sh` were not run.
+
+The ledger branch then moved to `1e418b660`, which against `015d3618e` changes no file but the tool's
+documentation: `README.md` is one page, and its sections are pages of `../../docs/`. With that tip merged in, the
+build with every proof passes, and the three give the same numbers: 355, 397 and 7,109, none failed. The 18
+modules are still the bytes of `015d3618e`, and version four's the same with and without the proofs.
