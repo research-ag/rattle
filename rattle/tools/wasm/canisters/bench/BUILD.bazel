@@ -1,0 +1,47 @@
+# Copyright 2026 Anthropic PBC
+# SPDX-License-Identifier: Apache-2.0
+
+# A benchmark of instruction counts: Rattle against Motoko on six tasks without a heap. `run.sh` builds both, runs
+# `wasm-opt` and plays `cases.txt` in PocketIC. See `README.md`.
+
+load("//bazel:rules.bzl", "rattle_library")
+load("//tools/wasm:defs.bzl", "canister_module")
+
+rattle_library(
+    name = "bench",
+    srcs = ["bench.rt"],
+    proved = False,
+    root = "bench.rt",
+    deps = ["//tools/wasm/canisters:ic0"],
+)
+
+# The release build's module comes from the default path; the plain path's is a comparison.
+canister_module(
+    name = "bench_wasm",
+    canister = ":bench",
+)
+
+canister_module(
+    name = "bench_plain_wasm",
+    canister = ":bench",
+    optimized = False,
+)
+
+rattle_library(
+    name = "sha256",
+    srcs = ["sha256.rt"],
+    proved = False,
+    root = "sha256.rt",
+    deps = ["//tools/wasm/canisters:ic0"],
+)
+
+canister_module(
+    name = "sha256_wasm",
+    canister = ":sha256",
+)
+
+canister_module(
+    name = "sha256_plain_wasm",
+    canister = ":sha256",
+    optimized = False,
+)
