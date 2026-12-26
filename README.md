@@ -81,6 +81,7 @@ pub extern "C" fn greet() {
 | [Canisters](rattle/tools/wasm/docs/canisters.md) | Methods, the system API, state, panics |
 | [Upgrades](rattle/tools/wasm/docs/upgrades.md) | Kept modules, which keep their memory, and stable memory |
 | [Candid](rattle/tools/wasm/docs/candid.md) | The Candid crate and its demo canister |
+| [An ICRC-1 ledger](rattle/tools/wasm/docs/ledger.md) | The example ledger: its methods, what is proved of it, its upgrades |
 | [Tests](rattle/tools/wasm/docs/testing.md) | The test scripts and the tools they need |
 | [Pull request 9](https://github.com/research-ag/rattle-wasm/pull/9), a draft | The proof of the tool, which is under way on the branch [`wasm-backend`](https://github.com/research-ag/rattle-wasm/tree/wasm-backend) |
 | [`BACKEND.md`](rattle/tools/wasm/BACKEND.md) | The complete specification of the backend as it is now |

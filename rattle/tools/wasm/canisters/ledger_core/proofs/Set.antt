@@ -1,0 +1,58 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- `set`: an `insert` of a value other than 0, or a `remove`, sets one balance, keeps the others, changes the total
+-- by the difference, and keeps every stored balance other than 0.
+from RattleGenerated.Prelude use ThisTarget
+mod Set ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use
+    List, None, Some, false, inl, inr, refl, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Traits.Cmp use text_total
+from Rattle.core.specs.Traits.Cmp use is_eq
+from Rattle.std.specs.Collections.BTree use Alters
+from Rattle.std.specs.Lemmas.Ordered use lookup-removed
+from Rattle.ledger_core.crate.needs use set-returns-goal
+from Rattle.ledger_core.crate.proofs.Balances use key-itself, key-same, not-equal, put-other, put-same, put-total
+from Rattle.ledger_core.crate.proofs.Sums use nonzero-put, nonzero-removed, total-removed
+from Rattle.ledger_core.specs use NoZero, Puts, balance_of, key_cmp, total
+from std.Path use ap, sym
+
+-- What a `remove` of `key` leaves.
+mod _ (key : List ℕ) (old new : List (List ℕ × ℕ)) (alters : Alters key_cmp old new (key_cmp key) None None) where
+  removed-total : total new + balance_of key old ≡ total old
+  removed-total = rw alters.1 (total-removed (key_cmp key) old)
+
+  removed-same : balance_of key new ≡ 0
+  removed-same =
+    let found = lookup-removed text_total key key old alters.0.0.ascends in
+    let itself = key-itself key in
+    rw alters.1 (grind (found, itself))
+
+  removed-other : (other : List ℕ) → other ≢ key → balance_of other new ≡ balance_of other old
+  removed-other other apart =
+    let found = lookup-removed text_total key other old alters.0.0.ascends in
+    let differ : is_eq (key_cmp other key) ≡ false =
+      not-equal (key_cmp other key) (λ e. apart (key-same other key e)) in
+    rw alters.1 (grind (found, differ))
+
+pub set-returns {𝓁} : set-returns-goal {𝓁}
+set-returns known = elim known.if-value-eq0.branch [
+    inl way ↦
+      let key = known.args.key.now in
+      let old = known.args.balances.old in
+      let new = known.args.balances.new in
+      let alters : Alters key_cmp old new (key_cmp key) None None = way.remove.ensures.removes.1 in
+      let zero = way.if-value-eq0.is in
+      rw zero
+        (grind (removed-total key old new alters), removed-same key old new alters,
+          removed-other key old new alters, λ all. rw alters.1 (nonzero-removed (key_cmp key) old all))
+  | inr way ↦
+      let key = known.args.key.now in
+      let value = known.args.value in
+      let old = known.args.balances.old in
+      let new = known.args.balances.new in
+      let alters = way.insert.ensures.value.1 in
+      let positive : 1 ≤ value = grind (way.if-value-eq0.is) in
+      (put-total key value old new alters, put-same key value old new alters, put-other key value old new alters,
+        λ all. rw alters.1 (nonzero-put (key_cmp key) key value old positive all)) ]

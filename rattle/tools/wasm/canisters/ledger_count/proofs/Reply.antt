@@ -1,0 +1,79 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The count's reply: a message of one `nat64` under the table without types, as a receiver of one `nat64` gets
+-- it. The header is written and read back by computing. The value is Candid's to read back, by `enc-sent`: a `u64`
+-- has the type `nat64`, so the encoder has bytes for it, and a reader of them gets the number.
+from RattleGenerated.Prelude use
+    List, None, Option, Some, [], inl, inr, ltb, refl, true, ℕ, ◌+◌, ◌++◌, ◌<◌, ◌^◌, ◌∷◌, ◌≡◌
+from Rattle.candid.specs use WellFormed, args_from, enc, header_bytes, join, nat_value, node_at
+from Rattle.candid.specs.Lemmas.Sent use enc-sent
+from Rattle.candid.specs.Lemmas.Typed use Typed
+from Rattle.candid.specs.Message use Fit, Tree, Trees, fit, read_header, read_value, received
+from Rattle.candid.types use Types, Values
+from Rattle.ledger_count.specs use CountMessage, CountReplied, nat64_type, plain
+from std.List use append-nil
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- A table whose entries and fields are none is the table without types.
+pub plain-is : (T : Types) → T.entries ≡ [] → T.fields ≡ [] → T ≡ plain
+plain-is T none nothing =
+    subst (λ es. T ≡ record { entries = es; fields = [] }) none
+      (subst (λ fs. T ≡ record { entries = T.entries; fields = fs }) nothing refl)
+
+-- It has no record and no variant, so each one's fields are in order.
+plain-formed : WellFormed plain
+plain-formed i first count which = elim which [ inl is ↦ absurd (cc is) | inr is ↦ absurd (cc is) ]
+
+-- The header of a message of one `nat64` under that table: `DIDL`, no types, and the one type.
+abbrev pub header : List ℕ
+header = elim (header_bytes plain (nat64_type ∷ [])) [ None ↦ [] | Some hb ↦ hb ]
+
+-- The encoder writes this header, which is what `encode` asks for. A reader of it gets the table, the one type,
+-- and what follows: `read_header` computes on these seven bytes, whatever follows them.
+pub count-headed : header_bytes plain (nat64_type ∷ []) ≡ Some header
+count-headed = refl
+
+header-read : (rest : List ℕ) → read_header (header ++ rest) ≡ Some ((plain, nat64_type ∷ []), rest)
+header-read rest = refl
+
+-- A message's one value: what `args_from` gives for one argument is what `enc` gives for it.
+one-value : (o : Option (List ℕ × ℕ)) (value : List ℕ) (cost : ℕ) → join o (Some ([], 0)) ≡ Some (value, cost)
+  → (bs : List ℕ) × (c : ℕ) × (o ≡ Some (bs, c)) × (value ≡ bs)
+one-value None value cost h = absurd (cc h)
+one-value (Some x) value cost h =
+    (x.0, x.1, refl, sym (ap (λ o. elim o [ None ↦ value | Some z ↦ z.0 ]) h) ∙ append-nil x.0)
+
+-- A number of a program's `u64` has the type `nat64`.
+count-typed : (k : ℕ) → k < 2 ^ 64 → Typed 65 plain nat64_type (Tree.Nat k)
+count-typed k small = let fits : ltb k (2 ^ 64) ≡ true = grind in fits
+
+-- Where the value's bytes are read as `s` with nothing left, and `s` fits a `nat64` as `t`, a receiver of one
+-- `nat64` gets `t` from the header and those bytes. The header's reading computes, as `header-read` says.
+message-received : (fuel : ℕ) (bs : List ℕ) (s t : Tree)
+  → read_value fuel plain nat64_type bs ≡ Some (s, [])
+  → fit fuel plain plain nat64_type nat64_type s ≡ Fit.Fits t
+  → received fuel (header ++ bs) plain (nat64_type ∷ []) ≡ Some (Trees.More t Trees.End)
+message-received fuel bs s t hvalue hfit = rw (hvalue, hfit) refl
+
+-- So a receiver of one `nat64` gets the count from a message of it.
+pub count-received : (fuel k : ℕ) (bytes : List ℕ) → 65 < fuel → k < 2 ^ 64 → CountMessage k bytes
+  → CountReplied k fuel bytes
+count-received fuel k bytes hf small r =
+    let m = r.3 in
+    let same : m.0 ≡ header = cc (m.3, count-headed) in
+    let one = one-value (enc 65 plain nat64_type r.0 r.1) m.1 m.2 m.4 in
+    let sent = enc-sent 65 plain nat64_type r.0 r.1 (Tree.Nat k) plain-formed r.2 (count-typed k small) small in
+    let are : one.0 ≡ sent.0 = ap (λ o. elim o [ None ↦ one.0 | Some z ↦ z.0 ]) (sym one.2 ∙ sent.2) in
+    let read = sent.3 fuel [] (omega hf) in
+    let value : read_value fuel plain nat64_type one.0 ≡ Some (read.0, []) =
+        subst (λ l. read_value fuel plain nat64_type l ≡ Some (read.0, [])) (append-nil sent.0 ∙ sym are) read.1 in
+    let whole : bytes ≡ header ++ one.0 = m.5 ∙ ap (λ h. h ++ m.1) same ∙ ap (λ v. header ++ v) one.3 in
+    subst (λ b. CountReplied k fuel b) (sym whole) (message-received fuel one.0 read.0 (Tree.Nat k) value read.2)
+
+-- And the encoder has the value's bytes, which is what `encode` asks of the one value.
+pub count-written : (V : Values) (n k : ℕ) → node_at V n ≡ Some (nat_value k) → k < 2 ^ 64
+  → (bs : List ℕ) × (c : ℕ) × (args_from plain (nat64_type ∷ []) V (n ∷ []) 0 1 ≡ Some (bs ++ [], c + 0))
+count-written V n k held small =
+    let sent = enc-sent 65 plain nat64_type V n (Tree.Nat k) plain-formed held (count-typed k small) small in
+    (sent.0, sent.1, rw sent.2 refl)

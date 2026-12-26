@@ -1,0 +1,157 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- What the canister's functions promise of the state that they are handed: no token until an install has made one,
+-- and a token from then on. A clause names the state before the call and, of an install and a transfer, the state
+-- after it. So where the shell's clause is of the token that it is handed, the clause here is of the token that the
+-- state holds (`Held`). The last part says what a canister's life is, each call handed the state that the one before
+-- left; `proofs/Life.antt` proves what holds of every state of a life.
+from RattleGenerated.Prelude use List, None, Option, Some, [], length, true, ℕ, ◌<◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌⊎◌
+from Rattle.candid.specs use utf8
+from Rattle.candid.specs.Message use Tree
+from Rattle.candid.types use «Type»
+from Rattle.ledger_core.specs use key_of
+from Rattle.ledger_shell.specs use
+    Accepted, Answered, BalanceRejected, BalanceReply, Kept, Made, Received, TransferRejected, Unaccepted,
+    maybe_account_type, metadata_tree, metadata_type, minter_tree, nat8_type, nat_type, standards_tree,
+    standards_type, text_type
+from Rattle.ledger_shell.types use InitArg, Token
+
+-- ---- The texts
+
+-- "the ledger is not initialized": what every method answers until an install has put a state.
+abbrev pub not_ready : List ℕ
+not_ready =
+    116 ∷ 104 ∷ 101 ∷ 32 ∷ 108 ∷ 101 ∷ 100 ∷ 103 ∷ 101 ∷ 114 ∷ 32 ∷ 105 ∷ 115 ∷ 32 ∷ 110 ∷ 111 ∷ 116 ∷ 32 ∷ 105 ∷
+    110 ∷ 105 ∷ 116 ∷ 105 ∷ 97 ∷ 108 ∷ 105 ∷ 122 ∷ 101 ∷ 100 ∷ []
+
+-- "caller too long": the trap of a transfer whose caller the host gives with more than 29 bytes.
+abbrev pub caller_too_long : List ℕ
+caller_too_long =
+    99 ∷ 97 ∷ 108 ∷ 108 ∷ 101 ∷ 114 ∷ 32 ∷ 116 ∷ 111 ∷ 111 ∷ 32 ∷ 108 ∷ 111 ∷ 110 ∷ 103 ∷ []
+
+-- ---- The state
+
+-- What the type `Token` has as its invariant: the name and the symbol are UTF-8, the decimals fit a `nat8`, and the
+-- key in the core's rules is the key of the minting account as the token has it.
+abbrev pub Whole : Token → Type 0
+Whole token =
+    (utf8 token.name ≡ true) × (utf8 token.symbol ≡ true) × (token.decimals < 256)
+    × (key_of token.minter_owner token.minter_subaccount ≡ Some token.core.book.rules.minter)
+
+-- Of the token that the state holds, which has that invariant.
+abbrev pub Held : Option Token → (Token → Type 0) → Type 0
+Held state P = (token : Token) × (state ≡ Some token) × Whole token × P token
+
+-- Why a method is rejected, with this text: the state holds no token, as no install has made one, and the text says
+-- that; or it holds one, and the reason is the shell's. So for a state without a token a reject has that text:
+-- every other reject is of a token that the state holds.
+abbrev pub Refused : Option Token → List ℕ → Type 0 → Type 0
+Refused state text reason = ((state ≡ None) × (text ≡ not_ready)) ⊎ Held state (λ token. reason)
+
+-- ---- The queries without arguments
+
+-- Why one is rejected, with this text: the state holds no token, or the decoder refused the bytes. Nothing else:
+-- by its invariant the encoder gives each of a token's replies.
+abbrev pub Rejected : Option Token → ℕ → List ℕ → List ℕ → Type 0
+Rejected state fuel argument text = Refused state text (Unaccepted fuel argument text)
+
+-- A reply: the argument's bytes are a Candid message, and a receiver of the type `ty` gets from the reply the tree
+-- `tree` of the token that the state holds.
+abbrev pub Replied : Option Token → ℕ → List ℕ → List ℕ → «Type» → (Token → Tree) → Type 0
+Replied state fuel argument bytes ty tree =
+    Accepted fuel argument × Held state (λ token. Received fuel bytes ty (tree token))
+
+abbrev pub NameReplied : Option Token → ℕ → List ℕ → List ℕ → Type 0
+NameReplied state fuel argument bytes =
+    Replied state fuel argument bytes text_type (λ token. Tree.Text token.name)
+
+abbrev pub SymbolReplied : Option Token → ℕ → List ℕ → List ℕ → Type 0
+SymbolReplied state fuel argument bytes =
+    Replied state fuel argument bytes text_type (λ token. Tree.Text token.symbol)
+
+abbrev pub DecimalsReplied : Option Token → ℕ → List ℕ → List ℕ → Type 0
+DecimalsReplied state fuel argument bytes =
+    Replied state fuel argument bytes nat8_type (λ token. Tree.Nat token.decimals)
+
+abbrev pub FeeReplied : Option Token → ℕ → List ℕ → List ℕ → Type 0
+FeeReplied state fuel argument bytes =
+    Replied state fuel argument bytes nat_type (λ token. Tree.Nat token.core.book.rules.fee)
+
+abbrev pub SupplyReplied : Option Token → ℕ → List ℕ → List ℕ → Type 0
+SupplyReplied state fuel argument bytes =
+    Replied state fuel argument bytes nat_type (λ token. Tree.Nat token.core.book.supply)
+
+-- The account of the key in that token's rules: by `Whole`, the key of the minting account as the token has it.
+abbrev pub MinterReplied : Option Token → ℕ → List ℕ → List ℕ → Type 0
+MinterReplied state fuel argument bytes =
+    Replied state fuel argument bytes maybe_account_type (λ token. minter_tree token.core.book.rules.minter)
+
+abbrev pub MetadataReplied : Option Token → ℕ → List ℕ → List ℕ → Type 0
+MetadataReplied state fuel argument bytes =
+    Replied state fuel argument bytes metadata_type
+      (λ token. metadata_tree token.name token.symbol token.decimals token.core.book.rules.fee)
+
+-- The standards are no token's, and the reply is said in full. It is still given only where the state holds a
+-- token.
+abbrev pub StandardsReplied : Option Token → ℕ → List ℕ → List ℕ → Type 0
+StandardsReplied state fuel argument bytes =
+    Replied state fuel argument bytes standards_type (λ token. standards_tree)
+
+-- ---- A balance
+
+abbrev pub BalanceReplied : Option Token → ℕ → List ℕ → List ℕ → Type 0
+BalanceReplied state fuel argument bytes = Held state (λ token. BalanceReply token fuel argument bytes)
+
+-- Why `icrc1_balance_of` is rejected: the state holds no token, or the shell's reasons, which are of the argument.
+abbrev pub BalanceRefused : Option Token → ℕ → List ℕ → List ℕ → Type 0
+BalanceRefused state fuel argument text = Refused state text (BalanceRejected fuel argument text)
+
+-- ---- A transfer
+
+-- A reply: the shell's transfer from the token that the state held to the token that it holds now, both with the
+-- invariant, for a caller of at most 29 bytes and a time. The host gave the two, and nothing models the host.
+abbrev pub TransferReplied : Option Token → Option Token → ℕ → List ℕ → List ℕ → Type 0
+TransferReplied old new fuel argument bytes =
+    (before after : Token) × (old ≡ Some before) × (new ≡ Some after) × (caller : List ℕ) × (time : ℕ)
+    × Whole before × Whole after × (length caller ≤ 29) × Answered before after caller time fuel argument bytes
+
+-- A reject leaves the state as it was. Why a transfer is rejected: the state holds no token, or the shell's reasons
+-- for such a caller.
+abbrev pub TransferRefused : Option Token → Option Token → ℕ → List ℕ → List ℕ → Type 0
+TransferRefused old new fuel argument text =
+    (new ≡ old)
+    × Refused old text ((caller : List ℕ) × (length caller ≤ 29) × TransferRejected caller fuel argument text)
+
+-- What a transfer does to the state whatever it answers: it leaves it as it was, or it replied.
+abbrev pub Stepped : Option Token → Option Token → List ℕ → Type 0
+Stepped old new argument =
+    (new ≡ old) ⊎ ((fuel : ℕ) × (bytes : List ℕ) × TransferReplied old new fuel argument bytes)
+
+-- ---- An install
+
+-- An install that succeeds: the state holds the token that the argument makes.
+abbrev pub Installed : Option Token → ℕ → List ℕ → Type 0
+Installed state fuel argument = Held state (λ token. Made fuel argument token)
+
+-- ---- A canister's life
+
+-- The state `last` that the calls of a life leave from the state `first`, each call handed the state that the one
+-- before left. Only the transfers are in the list, by their arguments: a query is handed the state by `&` and so
+-- leaves it, and so does an install that fails. That the entry file hands each call the state that the call before
+-- left is not said here, nor is it proved: it is what this statement rests on.
+abbrev pub Lived : Option Token → List (List ℕ) → Option Token → Type 0
+Lived first [] last = last ≡ first
+Lived first (argument ∷ rest) last = (next : Option Token) × Stepped first next argument × Lived next rest last
+
+-- A token named as an install argument: its name, symbol, decimals, fee and minting account are the argument's.
+abbrev pub Named : InitArg → Token → Type 0
+Named arg token =
+    (token.name ≡ arg.name) × (token.symbol ≡ arg.symbol) × (token.decimals ≡ arg.decimals)
+    × (token.core.book.rules.fee ≡ arg.fee)
+    × (token.minter_owner ≡ arg.minter_owner) × (token.minter_subaccount ≡ arg.minter_subaccount)
+
+-- The same ledger at another time: all of the token but its core is as it was, and so are the core's rules, which
+-- are the fee and the minting account's key.
+abbrev pub Same : Token → Token → Type 0
+Same old new = Kept old new × (new.core.book.rules ≡ old.core.book.rules)

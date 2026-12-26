@@ -1,0 +1,218 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! A ledger of the ICRC-1 standard, with Candid from the crate `candid`. Its interface:
+//!
+//! ```candid
+//! type Account = record { owner : principal; subaccount : opt blob };
+//! type Value = variant { Nat : nat; Int : int; Text : text; Blob : blob };
+//! type TransferArg = record {
+//!   from_subaccount : opt blob; to : Account; amount : nat; fee : opt nat; memo : opt blob;
+//!   created_at_time : opt nat64;
+//! };
+//! type TransferError = variant {
+//!   BadFee : record { expected_fee : nat };
+//!   BadBurn : record { min_burn_amount : nat };
+//!   InsufficientFunds : record { balance : nat };
+//!   TooOld;
+//!   CreatedInFuture : record { ledger_time : nat64 };
+//!   TemporarilyUnavailable;
+//!   Duplicate : record { duplicate_of : nat };
+//!   GenericError : record { error_code : nat; message : text };
+//! };
+//! type InitArgs = record {
+//!   token_name : text; token_symbol : text; decimals : nat8; transfer_fee : nat; minting_account : Account;
+//!   initial_balances : vec record { Account; nat };
+//! };
+//! service : (InitArgs) -> {
+//!   icrc1_name : () -> (text) query;
+//!   icrc1_symbol : () -> (text) query;
+//!   icrc1_decimals : () -> (nat8) query;
+//!   icrc1_fee : () -> (nat) query;
+//!   icrc1_metadata : () -> (vec record { text; Value }) query;
+//!   icrc1_total_supply : () -> (nat) query;
+//!   icrc1_minting_account : () -> (opt Account) query;
+//!   icrc1_balance_of : (Account) -> (nat) query;
+//!   icrc1_supported_standards : () -> (vec record { name : text; url : text }) query;
+//!   icrc1_transfer : (TransferArg) -> (variant { Ok : nat; Err : TransferError });
+//! }
+//! ```
+//!
+//! A transfer from the minting account mints, and one to it burns; neither has a fee, and a burn has to be at least
+//! the fee. Any other transfer pays the fee, which is burned. A transfer with `created_at_time` is refused as
+//! `TooOld` more than a day and a minute in the past, as `CreatedInFuture` more than a minute ahead, and as a
+//! `Duplicate` of an earlier transfer with the same fields within that window. A memo has at most 32 bytes, and a
+//! subaccount exactly 32. Amounts, balances and the supply are `u64`s: a `nat` that doesn't fit is rejected, and a
+//! mint that would make the supply overflow is a `GenericError`.
+//!
+//! A transfer is decided and carried out whole by the proved crate `ledger_core`, in one call: the memo, the time,
+//! the rules, a duplicate, then the balances, in that order. It holds the balances, the supply, the number of
+//! transactions and the recent transfers with a `created_at_time`, and it is the only code that changes them. Two
+//! transfers are the same when the caller and every field of the argument are equal as they came: a subaccount left
+//! out and one of 32 zeros are the same account but not the same transfer. The initial balances are mints that it
+//! judges like any other, so the minting account can't have one.
+//!
+//! Each method is a function of the proved crate `ledger_shell`, from the state, the caller and the time, and the
+//! bytes of the argument, to an answer: the bytes of a reply, or the text of a reject or of a trap. It decodes the
+//! argument, hands the fields to the core, and encodes the reply. The proved crate `ledger_canister` has one total
+//! function for each method, which is handed the canister's state: no token until the install has made one, and
+//! that token from then on. It calls the shell's function on the token; for a transfer it reads the caller and the
+//! time from the host itself, through the proved imports of `host`. Its contracts name the state that a function
+//! was handed and the state that it left, so they say what holds over the calls of a canister's life, each handed
+//! the state that the one before left. Both crates are proved total, and the shell's contracts say what an install
+//! makes, what a transfer does to the state, which value each reply carries, which fields each method takes of the
+//! tree that the argument's bytes are received as by Candid's rules, and what each reject means.
+//!
+//! This file keeps that state, in the static `STATE`. For each call it reads the argument's bytes from the host,
+//! hands them and the state to that one function, and answers the call with what it gave. Nothing here is proved,
+//! and two things that the proofs rest on are this file's and the platform's to keep. Every call is handed the one
+//! `STATE`, which nothing else here reads or changes, so that a call finds what the call before left. And the
+//! Internet Computer keeps a canister's memory from one message to the next, and undoes all that a message did to
+//! it if the message traps.
+//!
+//! The ledger keeps all of it in `STATE` and in the heap, and its module is a kept module (`../BACKEND.md`, 11.10),
+//! built with `--kept --keep icrc1_ledger::STATE`: an upgrade with `keep` to a module of this crate hands it the
+//! memory, and it finds the heap and `STATE` as the module before left them. The static is kept by its name and with
+//! its type, so a module that renames it, or whose state has another type, is refused the memory. There is no
+//! `canister_pre_upgrade`. `canister_post_upgrade` runs on the incoming module and traps if `STATE` holds no token,
+//! and the trap makes the Internet Computer refuse the upgrade and keep the module and the memory from before. That
+//! is so for the memory of another kept canister, and for a ledger whose module was built without `--kept` or
+//! without the word, whose state no upgrade keeps. The controllers can still put another canister in the ledger's
+//! place: an upgrade that says `replace`, to a module that is no kept module, starts from a new memory, as a
+//! reinstall does, and a kept module whose command drops `icrc1_ledger::STATE` is handed the memory with `keep` and
+//! leaves the state out.
+//!
+//! The recent transfers are in a map in the order of their times, and dropped from the front once out of the window.
+
+use std::vec::Vec;
+use heap::Heap;
+use ic0::State;
+use ledger_shell::{Answer, Token};
+
+#[global_allocator]
+static HEAP: Heap = Heap;
+
+/// The canister's state between calls: no token until `canister_init` has made one, and that token from then on.
+/// `install`, `query` and `update` below each hand it to one function of `ledger_canister`, and `post_upgrade` asks
+/// only whether it holds a token. Nothing else names it. The module's command keeps it by this name,
+/// `icrc1_ledger::STATE`, and with this type (`BUILD.bazel`): neither can change once a ledger is installed.
+static STATE: State<Option<Token>> = State::new(None);
+
+/// The argument's bytes.
+fn collected() -> Vec<u8> {
+    let mut bytes = Vec::new();
+    let size = ic0::argument_size();
+    let mut chunk = [0u8; 64];
+    let mut start = 0;
+    while start < size {
+        let count = ic0::argument_part(start, &mut chunk);
+        let mut i = 0;
+        while i < count {
+            if let Some(byte) = chunk.get(i) {
+                bytes.push(*byte);
+            }
+            i += 1;
+        }
+        start += count;
+    }
+    bytes
+}
+
+/// Answers the call with what the proved part gave: a reply, a reject or a trap.
+fn respond(answer: Answer) {
+    match answer {
+        Answer::Reply(bytes) => ic0::reply(bytes.as_slice()),
+        Answer::Reject(text) => ic0::reject(text),
+        Answer::Trap(text) => ic0::trap(text),
+    }
+}
+
+/// A query: hands the state as it is, and the argument's bytes, to the method's function, and answers the call.
+/// The function gets the state by `&`, so it leaves it.
+fn query(method: impl FnOnce(&Option<Token>, Vec<u8>) -> Answer) {
+    let argument = collected();
+    respond(STATE.with(|state| method(state, argument)));
+}
+
+/// An update: the same, with the state by `&mut`. What the function leaves in it is the state of the next call.
+fn update(method: impl FnOnce(&mut Option<Token>, Vec<u8>) -> Answer) {
+    let argument = collected();
+    respond(STATE.with(|state| method(state, argument)));
+}
+
+// ---- Install
+
+#[unsafe(export_name = "canister_init")]
+pub extern "C" fn init() {
+    let argument = collected();
+    if let Err(text) = STATE.with(|state| ledger_canister::install(state, argument)) {
+        ic0::trap(text);
+    }
+}
+
+// ---- Upgrade
+
+/// Runs on the incoming module, once its start function has taken the memory of the module before. An upgrade
+/// doesn't run `canister_init`, so a memory without a ledger's state would give a ledger that rejects every call
+/// from then on. It traps then, and the upgrade is refused: the canister before keeps its module and its memory.
+/// A kept module takes the memory of any kept module that has no static in its way, so the tool can't refuse this.
+#[unsafe(export_name = "canister_post_upgrade")]
+pub extern "C" fn post_upgrade() {
+    if STATE.with(|state| state.is_none()) {
+        ic0::trap(b"post_upgrade: the memory has no ledger's state; install the ledger instead");
+    }
+}
+
+// ---- Queries
+
+#[unsafe(export_name = "canister_query_icrc1_name")]
+pub extern "C" fn name() {
+    query(ledger_canister::icrc1_name);
+}
+
+#[unsafe(export_name = "canister_query_icrc1_symbol")]
+pub extern "C" fn symbol() {
+    query(ledger_canister::icrc1_symbol);
+}
+
+#[unsafe(export_name = "canister_query_icrc1_decimals")]
+pub extern "C" fn decimals() {
+    query(ledger_canister::icrc1_decimals);
+}
+
+#[unsafe(export_name = "canister_query_icrc1_fee")]
+pub extern "C" fn fee() {
+    query(ledger_canister::icrc1_fee);
+}
+
+#[unsafe(export_name = "canister_query_icrc1_total_supply")]
+pub extern "C" fn total_supply() {
+    query(ledger_canister::icrc1_total_supply);
+}
+
+#[unsafe(export_name = "canister_query_icrc1_minting_account")]
+pub extern "C" fn minting_account() {
+    query(ledger_canister::icrc1_minting_account);
+}
+
+#[unsafe(export_name = "canister_query_icrc1_metadata")]
+pub extern "C" fn metadata() {
+    query(ledger_canister::icrc1_metadata);
+}
+
+#[unsafe(export_name = "canister_query_icrc1_supported_standards")]
+pub extern "C" fn supported_standards() {
+    query(ledger_canister::icrc1_supported_standards);
+}
+
+#[unsafe(export_name = "canister_query_icrc1_balance_of")]
+pub extern "C" fn balance_of() {
+    query(ledger_canister::icrc1_balance_of);
+}
+
+// ---- Transfers
+
+#[unsafe(export_name = "canister_update_icrc1_transfer")]
+pub extern "C" fn icrc1_transfer() {
+    update(ledger_canister::icrc1_transfer);
+}
