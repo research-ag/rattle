@@ -1,0 +1,10 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The lemmas of `lemmas/`, which the proofs of a crate that uses `ledger_core` can import too. `Keys`: what
+-- `key_of` is, and that `account_of` gives a key's account back. `Rules`: a transfer leaves the rules as they are.
+-- `Count`: the number of transactions moves exactly when the core accepts a transfer.
+
+pub mod Count
+pub mod Keys
+pub mod Rules

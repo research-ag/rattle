@@ -1,0 +1,1010 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- What the shell promises. Of a transfer: the request that it hands the core, if the two accounts have keys, and the
+-- core's answer to it. Of an install: the token that it makes, as initial balances minted one after the other. Of the
+-- table of types: each entry and each field of the interface. Of a query's reply: the value that the message carries,
+-- under that table.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, eqb, leb, length, ltb, true, ℕ, ⊤, ◌&&◌, ◌++◌,
+    ◌-◌,
+    ◌<◌, ◌^◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌⊎◌
+from Rattle.candid.specs use
+    Grows, Increasing, KnownTypes, Sound, args_from, at_type, blob_entry, bytes_of, count_of, error_text, field_at,
+    hash_of, header_bytes, item_of, named, nat_of, nat_value, node_at, opt_entry, opt_of, piece, record_entry,
+    record_shape, shape, sorted, text_of, utf8, variant_entry, variant_shape, vec_entry
+from Rattle.candid.specs.Message use Holds, Takes, Tree, Trees, limit, received, tree_at
+from Rattle.candid.types use Entry, Error, Field, Types, Values, «Type»
+from Rattle.ledger_core.specs use
+    Ledger, Request, Transferred, account_of as account_of_key, balance_of, key_of, or_zeros, request_of
+from Rattle.ledger_core.types use Refused
+from Rattle.ledger_shell.types use Built, Holding, InitArg, Refusal, Token, TransferArg
+
+-- A transfer's outcome: none and the ledger as it was if the request has no keys, and otherwise the core's answer to
+-- the request at `now`.
+abbrev pub Handled : Ledger → Ledger → Option Request → ℕ → Option (Result ℕ Refused) → Type 0
+Handled old new None now result = (result ≡ None) × (new ≡ old)
+Handled old new (Some request) now None = ⊥
+Handled old new (Some request) now (Some outcome) = Transferred old new request now outcome
+
+-- ---- The state
+
+-- All of the token but its core is as it was.
+abbrev pub Kept : Token → Token → Type 0
+Kept old new =
+    (new.name ≡ old.name) × (new.symbol ≡ old.symbol) × (new.decimals ≡ old.decimals)
+    × (new.minter_owner ≡ old.minter_owner) × (new.minter_subaccount ≡ old.minter_subaccount)
+
+-- ---- A transfer
+
+-- The request of a caller with an argument's fields as they came, none if an account has no key.
+abbrev pub request : List ℕ → TransferArg → Option Request
+request caller arg =
+    request_of caller arg.from_subaccount arg.to_owner arg.to_subaccount arg.amount arg.fee arg.memo
+      arg.created_at_time
+
+-- ---- An install
+
+-- No balances and no transactions: what the core's `open` gives.
+abbrev pub Empty : Ledger → Type 0
+Empty ledger =
+    (ledger.book.supply ≡ 0) × ((key : List ℕ) → balance_of key ledger.book.balances ≡ 0) × (ledger.count ≡ 0)
+    × (ledger.recent ≡ [])
+
+-- A token of these fields before its initial balances: an empty ledger under this fee and the key of this minting
+-- account.
+abbrev pub Fresh : List ℕ → List ℕ → ℕ → ℕ → List ℕ → Option (List ℕ) → Token → Type 0
+Fresh name symbol decimals fee minter_owner minter_subaccount token =
+    (token.name ≡ name) × (token.symbol ≡ symbol) × (token.decimals ≡ decimals)
+    × (token.minter_owner ≡ minter_owner) × (token.minter_subaccount ≡ minter_subaccount)
+    × (key_of minter_owner minter_subaccount ≡ Some token.core.book.rules.minter)
+    × (token.core.book.rules.fee ≡ fee) × Empty token.core
+
+abbrev pub Opened : InitArg → Token → Type 0
+Opened arg token = Fresh arg.name arg.symbol arg.decimals arg.fee arg.minter_owner arg.minter_subaccount token
+
+abbrev pub holding : List ℕ → Option (List ℕ) → ℕ → Holding
+holding owner subaccount amount = record { owner = owner; subaccount = subaccount; amount = amount }
+
+-- The request of an initial balance: a transfer of the amount from the minting account as it came, which names no
+-- fee, no memo and no time.
+abbrev pub initial : Token → Holding → Option Request
+initial token holding =
+    request_of token.minter_owner token.minter_subaccount holding.owner holding.subaccount holding.amount None None
+      None
+
+-- An initial balance minted: the core carried its request out, at time 0, and nothing else of the token changed.
+abbrev pub Minted : Token → Token → Holding → Type 0
+Minted old new holding =
+    (index : ℕ) × Handled old.core new.core (initial old holding) 0 (Some (Ok index)) × Kept old new
+
+-- Initial balances minted one after the other, in their order.
+abbrev pub MintedAll : Token → Token → List Holding → Type 0
+MintedAll old new [] = new ≡ old
+MintedAll old new (first ∷ rest) = (between : Token) × Minted old between first × MintedAll between new rest
+
+-- The token of an install argument once the initial balances `done` are minted: opened with the argument's fields,
+-- then those.
+abbrev pub Installed : InitArg → List Holding → Token → Type 0
+Installed arg done token = (opened : Token) × Opened arg opened × MintedAll opened token done
+
+-- An initial balance that can't be minted: an account has no key, or the core refuses the request.
+abbrev pub Unminted : Token → Holding → Type 0
+Unminted token holding =
+    (initial token holding ≡ None)
+    ⊎ ((why : Refused) × (after : Ledger) × Handled token.core after (initial token holding) 0 (Some (Err why)))
+
+-- Why an install argument makes no token: the minting account has no key, or after some of the initial balances
+-- the next one can't be minted.
+abbrev pub Unmade : InitArg → Type 0
+Unmade arg =
+    (key_of arg.minter_owner arg.minter_subaccount ≡ None)
+    ⊎ ((done : List Holding) × (next : Holding) × (rest : List Holding) × (token : Token)
+       × (arg.holdings ≡ done ++ (next ∷ rest)) × Installed arg done token × Unminted token next)
+
+-- ---- The interface's table
+
+-- The names of the interface's fields and cases, as their bytes.
+abbrev pub name_owner : List ℕ
+name_owner = 111 ∷ 119 ∷ 110 ∷ 101 ∷ 114 ∷ []
+abbrev pub name_subaccount : List ℕ
+name_subaccount = 115 ∷ 117 ∷ 98 ∷ 97 ∷ 99 ∷ 99 ∷ 111 ∷ 117 ∷ 110 ∷ 116 ∷ []
+abbrev pub name_from_subaccount : List ℕ
+name_from_subaccount = 102 ∷ 114 ∷ 111 ∷ 109 ∷ 95 ∷ 115 ∷ 117 ∷ 98 ∷ 97 ∷ 99 ∷ 99 ∷ 111 ∷ 117 ∷ 110 ∷ 116 ∷ []
+abbrev pub name_to : List ℕ
+name_to = 116 ∷ 111 ∷ []
+abbrev pub name_amount : List ℕ
+name_amount = 97 ∷ 109 ∷ 111 ∷ 117 ∷ 110 ∷ 116 ∷ []
+abbrev pub name_fee : List ℕ
+name_fee = 102 ∷ 101 ∷ 101 ∷ []
+abbrev pub name_memo : List ℕ
+name_memo = 109 ∷ 101 ∷ 109 ∷ 111 ∷ []
+abbrev pub name_created_at_time : List ℕ
+name_created_at_time = 99 ∷ 114 ∷ 101 ∷ 97 ∷ 116 ∷ 101 ∷ 100 ∷ 95 ∷ 97 ∷ 116 ∷ 95 ∷ 116 ∷ 105 ∷ 109 ∷ 101 ∷ []
+abbrev pub name_expected_fee : List ℕ
+name_expected_fee = 101 ∷ 120 ∷ 112 ∷ 101 ∷ 99 ∷ 116 ∷ 101 ∷ 100 ∷ 95 ∷ 102 ∷ 101 ∷ 101 ∷ []
+abbrev pub name_min_burn_amount : List ℕ
+name_min_burn_amount = 109 ∷ 105 ∷ 110 ∷ 95 ∷ 98 ∷ 117 ∷ 114 ∷ 110 ∷ 95 ∷ 97 ∷ 109 ∷ 111 ∷ 117 ∷ 110 ∷ 116 ∷ []
+abbrev pub name_balance : List ℕ
+name_balance = 98 ∷ 97 ∷ 108 ∷ 97 ∷ 110 ∷ 99 ∷ 101 ∷ []
+abbrev pub name_ledger_time : List ℕ
+name_ledger_time = 108 ∷ 101 ∷ 100 ∷ 103 ∷ 101 ∷ 114 ∷ 95 ∷ 116 ∷ 105 ∷ 109 ∷ 101 ∷ []
+abbrev pub name_duplicate_of : List ℕ
+name_duplicate_of = 100 ∷ 117 ∷ 112 ∷ 108 ∷ 105 ∷ 99 ∷ 97 ∷ 116 ∷ 101 ∷ 95 ∷ 111 ∷ 102 ∷ []
+abbrev pub name_error_code : List ℕ
+name_error_code = 101 ∷ 114 ∷ 114 ∷ 111 ∷ 114 ∷ 95 ∷ 99 ∷ 111 ∷ 100 ∷ 101 ∷ []
+abbrev pub name_message : List ℕ
+name_message = 109 ∷ 101 ∷ 115 ∷ 115 ∷ 97 ∷ 103 ∷ 101 ∷ []
+abbrev pub name_BadFee : List ℕ
+name_BadFee = 66 ∷ 97 ∷ 100 ∷ 70 ∷ 101 ∷ 101 ∷ []
+abbrev pub name_BadBurn : List ℕ
+name_BadBurn = 66 ∷ 97 ∷ 100 ∷ 66 ∷ 117 ∷ 114 ∷ 110 ∷ []
+abbrev pub name_InsufficientFunds : List ℕ
+name_InsufficientFunds =
+    73 ∷ 110 ∷ 115 ∷ 117 ∷ 102 ∷ 102 ∷ 105 ∷ 99 ∷ 105
+  ∷ 101 ∷ 110 ∷ 116 ∷ 70 ∷ 117 ∷ 110 ∷ 100 ∷ 115 ∷ []
+abbrev pub name_TooOld : List ℕ
+name_TooOld = 84 ∷ 111 ∷ 111 ∷ 79 ∷ 108 ∷ 100 ∷ []
+abbrev pub name_CreatedInFuture : List ℕ
+name_CreatedInFuture = 67 ∷ 114 ∷ 101 ∷ 97 ∷ 116 ∷ 101 ∷ 100 ∷ 73 ∷ 110 ∷ 70 ∷ 117 ∷ 116 ∷ 117 ∷ 114 ∷ 101 ∷ []
+abbrev pub name_TemporarilyUnavailable : List ℕ
+name_TemporarilyUnavailable =
+    84 ∷ 101 ∷ 109 ∷ 112 ∷ 111 ∷ 114 ∷ 97 ∷ 114 ∷ 105 ∷ 108 ∷ 121
+  ∷ 85 ∷ 110 ∷ 97 ∷ 118 ∷ 97 ∷ 105 ∷ 108 ∷ 97 ∷ 98 ∷ 108 ∷ 101 ∷ []
+abbrev pub name_Duplicate : List ℕ
+name_Duplicate = 68 ∷ 117 ∷ 112 ∷ 108 ∷ 105 ∷ 99 ∷ 97 ∷ 116 ∷ 101 ∷ []
+abbrev pub name_GenericError : List ℕ
+name_GenericError = 71 ∷ 101 ∷ 110 ∷ 101 ∷ 114 ∷ 105 ∷ 99 ∷ 69 ∷ 114 ∷ 114 ∷ 111 ∷ 114 ∷ []
+abbrev pub name_Ok : List ℕ
+name_Ok = 79 ∷ 107 ∷ []
+abbrev pub name_Err : List ℕ
+name_Err = 69 ∷ 114 ∷ 114 ∷ []
+abbrev pub name_token_name : List ℕ
+name_token_name = 116 ∷ 111 ∷ 107 ∷ 101 ∷ 110 ∷ 95 ∷ 110 ∷ 97 ∷ 109 ∷ 101 ∷ []
+abbrev pub name_token_symbol : List ℕ
+name_token_symbol = 116 ∷ 111 ∷ 107 ∷ 101 ∷ 110 ∷ 95 ∷ 115 ∷ 121 ∷ 109 ∷ 98 ∷ 111 ∷ 108 ∷ []
+abbrev pub name_decimals : List ℕ
+name_decimals = 100 ∷ 101 ∷ 99 ∷ 105 ∷ 109 ∷ 97 ∷ 108 ∷ 115 ∷ []
+abbrev pub name_transfer_fee : List ℕ
+name_transfer_fee = 116 ∷ 114 ∷ 97 ∷ 110 ∷ 115 ∷ 102 ∷ 101 ∷ 114 ∷ 95 ∷ 102 ∷ 101 ∷ 101 ∷ []
+abbrev pub name_minting_account : List ℕ
+name_minting_account = 109 ∷ 105 ∷ 110 ∷ 116 ∷ 105 ∷ 110 ∷ 103 ∷ 95 ∷ 97 ∷ 99 ∷ 99 ∷ 111 ∷ 117 ∷ 110 ∷ 116 ∷ []
+abbrev pub name_initial_balances : List ℕ
+name_initial_balances = 105 ∷ 110 ∷ 105 ∷ 116 ∷ 105 ∷ 97 ∷ 108 ∷ 95 ∷ 98 ∷ 97 ∷ 108 ∷ 97 ∷ 110 ∷ 99 ∷ 101 ∷ 115 ∷ []
+abbrev pub name_Nat : List ℕ
+name_Nat = 78 ∷ 97 ∷ 116 ∷ []
+abbrev pub name_Int : List ℕ
+name_Int = 73 ∷ 110 ∷ 116 ∷ []
+abbrev pub name_Text : List ℕ
+name_Text = 84 ∷ 101 ∷ 120 ∷ 116 ∷ []
+abbrev pub name_Blob : List ℕ
+name_Blob = 66 ∷ 108 ∷ 111 ∷ 98 ∷ []
+abbrev pub name_name : List ℕ
+name_name = 110 ∷ 97 ∷ 109 ∷ 101 ∷ []
+abbrev pub name_url : List ℕ
+name_url = 117 ∷ 114 ∷ 108 ∷ []
+
+-- The types that the interface names, each the entry of `interface_entries` at its number.
+abbrev pub blob_type : «Type»
+blob_type = at_type 0
+abbrev pub subaccount_type : «Type»
+subaccount_type = at_type 1
+abbrev pub account_type : «Type»
+account_type = at_type 2
+abbrev pub maybe_nat_type : «Type»
+maybe_nat_type = at_type 3
+abbrev pub maybe_nat64_type : «Type»
+maybe_nat64_type = at_type 4
+abbrev pub transfer_arg_type : «Type»
+transfer_arg_type = at_type 5
+abbrev pub bad_fee_type : «Type»
+bad_fee_type = at_type 6
+abbrev pub bad_burn_type : «Type»
+bad_burn_type = at_type 7
+abbrev pub insufficient_type : «Type»
+insufficient_type = at_type 8
+abbrev pub in_future_type : «Type»
+in_future_type = at_type 9
+abbrev pub duplicate_type : «Type»
+duplicate_type = at_type 10
+abbrev pub generic_type : «Type»
+generic_type = at_type 11
+abbrev pub error_type : «Type»
+error_type = at_type 12
+abbrev pub result_type : «Type»
+result_type = at_type 13
+abbrev pub holding_type : «Type»
+holding_type = at_type 14
+abbrev pub holdings_type : «Type»
+holdings_type = at_type 15
+abbrev pub init_type : «Type»
+init_type = at_type 16
+abbrev pub value_type : «Type»
+value_type = at_type 17
+abbrev pub entry_type : «Type»
+entry_type = at_type 18
+abbrev pub metadata_type : «Type»
+metadata_type = at_type 19
+abbrev pub standard_type : «Type»
+standard_type = at_type 20
+abbrev pub standards_type : «Type»
+standards_type = at_type 21
+abbrev pub maybe_account_type : «Type»
+maybe_account_type = at_type 22
+
+-- The field of a tuple at this position, as `position` makes it.
+abbrev pub placed : ℕ → «Type» → Field
+placed index ty = record { id = index; ty = ty }
+
+-- The fields of each record and the cases of each variant, as `../../icrc1_ledger.did` writes them.
+
+-- Account = record { owner : principal; subaccount : opt blob }
+abbrev pub account_fields : List Field
+account_fields = named name_owner «Type».Principal ∷ named name_subaccount subaccount_type ∷ []
+
+-- TransferArg = record { from_subaccount : opt blob; to : Account; amount : nat; fee : opt nat; memo : opt blob;
+-- created_at_time : opt nat64 }
+abbrev pub transfer_arg_fields : List Field
+transfer_arg_fields =
+    named name_from_subaccount subaccount_type ∷ named name_to account_type ∷ named name_amount «Type».Nat
+  ∷ named name_fee maybe_nat_type ∷ named name_memo subaccount_type
+  ∷ named name_created_at_time maybe_nat64_type ∷ []
+
+-- The records of TransferError's cases.
+abbrev pub bad_fee_fields : List Field
+bad_fee_fields = named name_expected_fee «Type».Nat ∷ []
+abbrev pub bad_burn_fields : List Field
+bad_burn_fields = named name_min_burn_amount «Type».Nat ∷ []
+abbrev pub insufficient_fields : List Field
+insufficient_fields = named name_balance «Type».Nat ∷ []
+abbrev pub in_future_fields : List Field
+in_future_fields = named name_ledger_time «Type».Nat64 ∷ []
+abbrev pub duplicate_fields : List Field
+duplicate_fields = named name_duplicate_of «Type».Nat ∷ []
+abbrev pub generic_fields : List Field
+generic_fields = named name_error_code «Type».Nat ∷ named name_message «Type».Text ∷ []
+
+-- TransferError = variant { BadFee : record { .. }; BadBurn : record { .. }; InsufficientFunds : record { .. }; TooOld;
+-- CreatedInFuture : record { .. }; TemporarilyUnavailable; Duplicate : record { .. }; GenericError : record { .. } }
+abbrev pub error_cases : List Field
+error_cases =
+    named name_BadFee bad_fee_type ∷ named name_BadBurn bad_burn_type
+  ∷ named name_InsufficientFunds insufficient_type ∷ named name_TooOld «Type».Null
+  ∷ named name_CreatedInFuture in_future_type ∷ named name_TemporarilyUnavailable «Type».Null
+  ∷ named name_Duplicate duplicate_type ∷ named name_GenericError generic_type ∷ []
+
+-- variant { Ok : nat; Err : TransferError }
+abbrev pub result_cases : List Field
+result_cases = named name_Ok «Type».Nat ∷ named name_Err error_type ∷ []
+
+-- record { Account; nat }
+abbrev pub holding_fields : List Field
+holding_fields = placed 0 account_type ∷ placed 1 «Type».Nat ∷ []
+
+-- InitArgs = record { token_name : text; token_symbol : text; decimals : nat8; transfer_fee : nat;
+-- minting_account : Account; initial_balances : vec record { Account; nat } }
+abbrev pub init_fields : List Field
+init_fields =
+    named name_token_name «Type».Text ∷ named name_token_symbol «Type».Text ∷ named name_decimals «Type».Nat8
+  ∷ named name_transfer_fee «Type».Nat ∷ named name_minting_account account_type
+  ∷ named name_initial_balances holdings_type ∷ []
+
+-- Value = variant { Nat : nat; Int : int; Text : text; Blob : blob }
+abbrev pub value_cases : List Field
+value_cases =
+    named name_Nat «Type».Nat ∷ named name_Int «Type».Int ∷ named name_Text «Type».Text
+  ∷ named name_Blob blob_type ∷ []
+
+-- record { text; Value }
+abbrev pub entry_fields : List Field
+entry_fields = placed 0 «Type».Text ∷ placed 1 value_type ∷ []
+
+-- record { name : text; url : text }
+abbrev pub standard_fields : List Field
+standard_fields = named name_name «Type».Text ∷ named name_url «Type».Text ∷ []
+
+-- The table's entries. A record or a variant has its fields in `interface_fields`, from the first number on.
+abbrev pub interface_entries : List Entry
+interface_entries =
+    blob_entry                        -- 0, blob
+  ∷ opt_entry blob_type               -- 1, opt blob
+  ∷ record_entry 0 2                  -- 2, Account
+  ∷ opt_entry «Type».Nat              -- 3, opt nat
+  ∷ opt_entry «Type».Nat64            -- 4, opt nat64
+  ∷ record_entry 2 6                  -- 5, TransferArg
+  ∷ record_entry 8 1                  -- 6, BadFee's record
+  ∷ record_entry 9 1                  -- 7, BadBurn's
+  ∷ record_entry 10 1                 -- 8, InsufficientFunds'
+  ∷ record_entry 11 1                 -- 9, CreatedInFuture's
+  ∷ record_entry 12 1                 -- 10, Duplicate's
+  ∷ record_entry 13 2                 -- 11, GenericError's
+  ∷ variant_entry 15 8                -- 12, TransferError
+  ∷ variant_entry 23 2                -- 13, a transfer's result
+  ∷ record_entry 25 2                 -- 14, an initial balance
+  ∷ vec_entry holding_type            -- 15, the initial balances
+  ∷ record_entry 27 6                 -- 16, InitArgs
+  ∷ variant_entry 33 4                -- 17, Value
+  ∷ record_entry 37 2                 -- 18, an entry of the metadata
+  ∷ vec_entry entry_type              -- 19, the metadata
+  ∷ record_entry 39 2                 -- 20, a standard
+  ∷ vec_entry standard_type           -- 21, the standards
+  ∷ opt_entry account_type            -- 22, opt Account
+  ∷ []
+
+-- The table's fields: each record's and each variant's in the order of their ids, one after the other.
+abbrev pub interface_fields : List Field
+interface_fields =
+    sorted account_fields ++ sorted transfer_arg_fields ++ sorted bad_fee_fields ++ sorted bad_burn_fields
+    ++ sorted insufficient_fields ++ sorted in_future_fields ++ sorted duplicate_fields ++ sorted generic_fields
+    ++ sorted error_cases ++ sorted result_cases ++ sorted holding_fields ++ sorted init_fields
+    ++ sorted value_cases ++ sorted entry_fields ++ sorted standard_fields
+
+-- The interface's table: every type of `../../icrc1_ledger.did`.
+abbrev pub interface : Types
+interface = record { entries = interface_entries; fields = interface_fields }
+
+-- What `interface` gives: the table, and the type of each that a method names.
+abbrev pub built : Built
+built = record {
+  types = interface;
+  blob = blob_type;
+  subaccount = subaccount_type;
+  account = account_type;
+  transfer_arg = transfer_arg_type;
+  error = error_type;
+  result = result_type;
+  init = init_type;
+  metadata = metadata_type;
+  value = value_type;
+  standard = standard_type;
+  standards = standards_type;
+  maybe_account = maybe_account_type;
+  bad_fee = bad_fee_type;
+  bad_burn = bad_burn_type;
+  insufficient = insufficient_type;
+  in_future = in_future_type;
+  duplicate = duplicate_type;
+  generic = generic_type;
+}
+
+-- ---- Decoding an argument
+
+-- The table is one that Candid's decoder has a contract for, and it has each expected type.
+abbrev pub CanRead : Types → List «Type» → Type 0
+CanRead types expected = Sound types × KnownTypes types expected
+
+-- The decoding step: the nodes hold the trees that a receiver of the types `expected`, under the table `types`, gets
+-- from the bytes by Candid's rules (`received` of `candid/specs/Message.antt`, with `fuel` levels); or an error, where
+-- a receiver gets nothing or the decoder is at one of its limits.
+abbrev pub ReadAs : Result (List ℕ) Error → ℕ → List ℕ → Types → List «Type» → Values → Type 0
+ReadAs result fuel bytes types expected values = Takes result (received fuel bytes types expected) values
+
+-- The same for one expected type: there is one tree, and the node holds it.
+abbrev pub ReadOne : Result ℕ Error → ℕ → List ℕ → Types → «Type» → Values → Type 0
+ReadOne (Ok n) fuel bytes types ty values =
+    (w : Tree) × (received fuel bytes types (ty ∷ []) ≡ Some (Trees.More w Trees.End)) × Holds values n w
+ReadOne (Err e) fuel bytes types ty values = (received fuel bytes types (ty ∷ []) ≡ None) ⊎ (limit e ≡ true)
+
+-- And for none: the bytes are a message, whatever arguments it has.
+abbrev pub ReadNone : Result ⊤ Error → ℕ → List ℕ → Types → Type 0
+ReadNone (Ok _) fuel bytes types = received fuel bytes types [] ≡ Some Trees.End
+ReadNone (Err e) fuel bytes types = (received fuel bytes types [] ≡ None) ⊎ (limit e ≡ true)
+
+-- ---- Reading an argument
+
+-- The next step of a reading that can fail.
+abbrev pub and_then : {A B : Type 0} → Option A → (A → Option B) → Option B
+and_then None next = None
+and_then (Some a) next = next a
+
+-- What an option of a view shows: for bytes that a function gives as a reference, the bytes.
+abbrev pub seen : {A B : Type 0} → (A → B) → Option A → Option B
+seen show None = None
+seen show (Some a) = Some (show a)
+
+abbrev pub seen_opt : {A B : Type 0} → (A → B) → Option (Option A) → Option (Option B)
+seen_opt show None = None
+seen_opt show (Some inner) = Some (seen show inner)
+
+-- The item `k` of the list or record value at `node`.
+abbrev pub item_at : Values → ℕ → ℕ → Option ℕ
+item_at values node k = item_of values (node_at values node) k
+
+-- What the two references of an account show.
+abbrev pub account_seen : {A : Type 0} → (A → List ℕ) → Option (A × Option A) → Option (List ℕ × Option (List ℕ))
+account_seen show None = None
+account_seen show (Some pair) = Some (show pair.0, seen show pair.1)
+
+-- The bytes of the text, blob or principal at a node that a reading gave, and the number there.
+abbrev pub bytes_at : Values → Option ℕ → Option (List ℕ)
+bytes_at values at = and_then at (λ node. bytes_of values (node_at values node))
+
+abbrev pub nat_at : Values → Option ℕ → Option ℕ
+nat_at values at = and_then at (λ node. nat_of (node_at values node))
+
+-- The bytes of the `opt blob` at a node: `Some None` for `null`, and none if the value isn't an `opt` of bytes.
+abbrev pub bytes_in : Values → Option ℕ → Option (Option (List ℕ))
+bytes_in values None = Some None
+bytes_in values (Some blob) = and_then (bytes_of values (node_at values blob)) (λ bytes. Some (Some bytes))
+
+abbrev pub opt_bytes_of : Values → ℕ → Option (Option (List ℕ))
+opt_bytes_of values node = and_then (opt_of (node_at values node)) (bytes_in values)
+
+-- The number of the `opt nat` or `opt nat64` at a node, in the same way.
+abbrev pub nat_in : Values → Option ℕ → Option (Option ℕ)
+nat_in values None = Some None
+nat_in values (Some number) = and_then (nat_of (node_at values number)) (λ n. Some (Some n))
+
+abbrev pub opt_nat_of : Values → ℕ → Option (Option ℕ)
+opt_nat_of values node = and_then (opt_of (node_at values node)) (nat_in values)
+
+-- The field `name` is at the place `k` of the record type `ty` of the table `types`, whose fields' ids rise: what
+-- `Values::field` asks, to give the item `k` of a record value.
+abbrev pub FieldAt : Types → «Type» → List ℕ → ℕ → Type 0
+FieldAt types ty name k =
+    (first count : ℕ) × (f : Field) × (shape types ty ≡ record_shape first count) × (k < count)
+    × Increasing types first count × (field_at types first k ≡ Ok f) × (hash_of name ≡ f.id)
+
+-- Where the field with this id stands among `fs`, counted from `k`.
+abbrev pub place_from : ℕ → List Field → ℕ → Option ℕ
+place_from id [] k = None
+place_from id (f ∷ fs) k = cond (eqb id f.id) (Some k) (place_from id fs (suc k))
+
+-- The node of the field `name` of the record value at `node`, for a record type of the fields `fs`: the item at the
+-- name's place among them in the order of their ids.
+abbrev pub field_of : List Field → List ℕ → Values → ℕ → Option ℕ
+field_of fs name values node =
+    and_then (place_from (hash_of name) (sorted fs) 0) (item_at values node)
+
+-- The owner and the subaccount of the `Account` value at `node`, as they came.
+abbrev pub account_of : Values → ℕ → Option (List ℕ × Option (List ℕ))
+account_of values node =
+    and_then (field_of account_fields name_owner values node) (λ owner.
+    and_then (field_of account_fields name_subaccount values node) (λ sub.
+    and_then (opt_bytes_of values sub) (λ subaccount.
+    and_then (bytes_of values (node_at values owner)) (λ bytes. Some (bytes, subaccount)))))
+
+-- The fields of the `TransferArg` value at `node`, as they came, or none if one can't be read.
+abbrev pub transfer_arg_of : Values → ℕ → Option TransferArg
+transfer_arg_of values node =
+    and_then (field_of transfer_arg_fields name_from_subaccount values node) (λ from.
+    and_then (opt_bytes_of values from) (λ from_subaccount.
+    and_then (field_of transfer_arg_fields name_to values node) (λ to.
+    and_then (account_of values to) (λ account.
+    and_then (nat_at values (field_of transfer_arg_fields name_amount values node)) (λ amount.
+    and_then (field_of transfer_arg_fields name_fee values node) (λ fee_node.
+    and_then (opt_nat_of values fee_node) (λ fee.
+    and_then (field_of transfer_arg_fields name_memo values node) (λ memo_node.
+    and_then (opt_bytes_of values memo_node) (λ memo.
+    and_then (field_of transfer_arg_fields name_created_at_time values node) (λ time_node.
+    and_then (opt_nat_of values time_node) (λ created_at_time.
+    Some (record {
+      from_subaccount = from_subaccount;
+      to_owner = account.0;
+      to_subaccount = account.1;
+      amount = amount;
+      fee = fee;
+      memo = memo;
+      created_at_time = created_at_time;
+    }))))))))))))
+
+-- An initial balance: the item `k` of the list at `list`, a record of an account and an amount at 0 and 1.
+abbrev pub holding_of : Values → ℕ → ℕ → Option Holding
+holding_of values list k =
+    and_then (item_at values list k) (λ pair.
+    and_then (item_at values pair 0) (λ account.
+    and_then (nat_at values (item_at values pair 1)) (λ amount.
+    and_then (account_of values account) (λ parts.
+    Some (record { owner = parts.0; subaccount = parts.1; amount = amount })))))
+
+-- The initial balances from the item `k` on, `left` of them, in their order.
+abbrev pub holdings_from : Values → ℕ → ℕ → ℕ → Option (List Holding)
+holdings_from values list k zero = Some []
+holdings_from values list k (suc left) =
+    and_then (holding_of values list k) (λ first.
+    and_then (holdings_from values list (suc k) left) (λ rest. Some (first ∷ rest)))
+
+-- The loop that reads the initial balances has read `done`, the first `k` of the `count` at `list`: what is left to
+-- read, after `done`, makes all of them.
+abbrev pub ReadSoFar : Values → ℕ → ℕ → ℕ → List Holding → Type 0
+ReadSoFar values list count k done =
+    (k ≤ count)
+    × (holdings_from values list 0 count
+        ≡ and_then (holdings_from values list k (count - k)) (λ rest. Some (done ++ rest)))
+
+-- The fields of the `InitArgs` value at `node`, as they came, or none if one can't be read.
+abbrev pub init_arg_of : Values → ℕ → Option InitArg
+init_arg_of values node =
+    and_then (bytes_at values (field_of init_fields name_token_name values node)) (λ name.
+    and_then (bytes_at values (field_of init_fields name_token_symbol values node)) (λ symbol.
+    and_then (nat_at values (field_of init_fields name_decimals values node)) (λ decimals.
+    and_then (nat_at values (field_of init_fields name_transfer_fee values node)) (λ fee.
+    and_then (field_of init_fields name_minting_account values node) (λ minting.
+    and_then (account_of values minting) (λ minter.
+    and_then (field_of init_fields name_initial_balances values node) (λ list.
+    and_then (count_of (node_at values list)) (λ count.
+    and_then (holdings_from values list 0 count) (λ holdings.
+    Some (record {
+      name = name;
+      symbol = symbol;
+      decimals = decimals;
+      fee = fee;
+      minter_owner = minter.0;
+      minter_subaccount = minter.1;
+      holdings = holdings;
+    }))))))))))
+
+-- ---- An argument as a tree
+--
+-- The same readings, of the tree that a receiver gets from the bytes (`candid/specs/Message.antt`) where the ones
+-- above are of the values that the decoder made. They take what the getters take: the bytes of a text, a blob or a
+-- principal alike, and an item of a record or of a list.
+
+abbrev pub tree_bytes : Tree → Option (List ℕ)
+tree_bytes (Tree.Text p) = Some p
+tree_bytes (Tree.Blob p) = Some p
+tree_bytes (Tree.Principal p) = Some p
+tree_bytes _ = None
+
+abbrev pub tree_nat : Tree → Option ℕ
+tree_nat (Tree.Nat n) = Some n
+tree_nat _ = None
+
+abbrev pub tree_items : Tree → Option Trees
+tree_items (Tree.Record vs) = Some vs
+tree_items (Tree.Vec vs) = Some vs
+tree_items _ = None
+
+abbrev pub tree_item : Tree → ℕ → Option Tree
+tree_item w k = and_then (tree_items w) (λ vs. tree_at vs k)
+
+-- The bytes of an `opt blob`: `Some None` for `null`, and none if the tree isn't an option of bytes.
+abbrev pub opt_bytes_in : Tree → Option (Option (List ℕ))
+opt_bytes_in Tree.Absent = Some None
+opt_bytes_in (Tree.Present v) = and_then (tree_bytes v) (λ bytes. Some (Some bytes))
+opt_bytes_in _ = None
+
+-- The number of an `opt nat` or `opt nat64`, in the same way.
+abbrev pub opt_nat_in : Tree → Option (Option ℕ)
+opt_nat_in Tree.Absent = Some None
+opt_nat_in (Tree.Present v) = and_then (tree_nat v) (λ n. Some (Some n))
+opt_nat_in _ = None
+
+-- The field `name` of a record's tree, for a record type of the fields `fs`: a tree's fields go by their places in
+-- the type, which are in the order of their ids.
+abbrev pub field_in : List Field → List ℕ → Tree → Option Tree
+field_in fs name w = and_then (place_from (hash_of name) (sorted fs) 0) (tree_item w)
+
+-- The owner and the subaccount of an `Account`'s tree.
+abbrev pub account_in : Tree → Option (List ℕ × Option (List ℕ))
+account_in w =
+    and_then (field_in account_fields name_owner w) (λ owner.
+    and_then (field_in account_fields name_subaccount w) (λ sub.
+    and_then (opt_bytes_in sub) (λ subaccount.
+    and_then (tree_bytes owner) (λ bytes. Some (bytes, subaccount)))))
+
+-- The fields of a `TransferArg`'s tree, or none if one can't be read.
+abbrev pub transfer_arg_in : Tree → Option TransferArg
+transfer_arg_in w =
+    and_then (field_in transfer_arg_fields name_from_subaccount w) (λ from.
+    and_then (opt_bytes_in from) (λ from_subaccount.
+    and_then (field_in transfer_arg_fields name_to w) (λ to.
+    and_then (account_in to) (λ account.
+    and_then (and_then (field_in transfer_arg_fields name_amount w) tree_nat) (λ amount.
+    and_then (field_in transfer_arg_fields name_fee w) (λ fee_tree.
+    and_then (opt_nat_in fee_tree) (λ fee.
+    and_then (field_in transfer_arg_fields name_memo w) (λ memo_tree.
+    and_then (opt_bytes_in memo_tree) (λ memo.
+    and_then (field_in transfer_arg_fields name_created_at_time w) (λ time_tree.
+    and_then (opt_nat_in time_tree) (λ created_at_time.
+    Some (record {
+      from_subaccount = from_subaccount;
+      to_owner = account.0;
+      to_subaccount = account.1;
+      amount = amount;
+      fee = fee;
+      memo = memo;
+      created_at_time = created_at_time;
+    }))))))))))))
+
+-- An initial balance: a record of an account and an amount at 0 and 1.
+abbrev pub holding_in : Tree → Option Holding
+holding_in pair =
+    and_then (tree_item pair 0) (λ account.
+    and_then (and_then (tree_item pair 1) tree_nat) (λ amount.
+    and_then (account_in account) (λ parts.
+    Some (record { owner = parts.0; subaccount = parts.1; amount = amount }))))
+
+-- The initial balances of these trees, in their order.
+abbrev pub holdings_in : Trees → Option (List Holding)
+holdings_in Trees.End = Some []
+holdings_in (Trees.More pair pairs) =
+    and_then (holding_in pair) (λ first.
+    and_then (holdings_in pairs) (λ rest. Some (first ∷ rest)))
+
+-- The fields of an `InitArgs`' tree, or none if one can't be read.
+abbrev pub init_arg_in : Tree → Option InitArg
+init_arg_in w =
+    and_then (and_then (field_in init_fields name_token_name w) tree_bytes) (λ name.
+    and_then (and_then (field_in init_fields name_token_symbol w) tree_bytes) (λ symbol.
+    and_then (and_then (field_in init_fields name_decimals w) tree_nat) (λ decimals.
+    and_then (and_then (field_in init_fields name_transfer_fee w) tree_nat) (λ fee.
+    and_then (field_in init_fields name_minting_account w) (λ minting.
+    and_then (account_in minting) (λ minter.
+    and_then (field_in init_fields name_initial_balances w) (λ list.
+    and_then (tree_items list) (λ pairs.
+    and_then (holdings_in pairs) (λ holdings.
+    Some (record {
+      name = name;
+      symbol = symbol;
+      decimals = decimals;
+      fee = fee;
+      minter_owner = minter.0;
+      minter_subaccount = minter.1;
+      holdings = holdings;
+    }))))))))))
+
+-- ---- The value of a reply
+--
+-- What a reply carries is written as a tree of Candid's (`../candid/specs/Message.antt`): the value as a receiver of
+-- the interface's type has it, whatever table the values are built in.
+
+-- The fields of a record, each with its name, in the order of their ids. That is the order of the record type's
+-- fields, so the tree at a place is the one of the field there.
+abbrev pub put : ℕ → Tree → List (ℕ × Tree) → List (ℕ × Tree)
+put id tree [] = (id, tree) ∷ []
+put id tree (e ∷ es) = cond (ltb id e.0) ((id, tree) ∷ e ∷ es) (e ∷ put id tree es)
+
+abbrev pub by_id : List (List ℕ × Tree) → List (ℕ × Tree)
+by_id [] = []
+by_id (e ∷ es) = put (hash_of e.0) e.1 (by_id es)
+
+abbrev pub trees_of : List (ℕ × Tree) → Trees
+trees_of [] = Trees.End
+trees_of (e ∷ es) = Trees.More e.1 (trees_of es)
+
+-- A record of these fields: each one's name and tree.
+abbrev pub record_tree : List (List ℕ × Tree) → Tree
+record_tree fields = Tree.Record (trees_of (by_id fields))
+
+-- A record of fields without names, at the positions 0 and 1.
+abbrev pub pair_tree : Tree → Tree → Tree
+pair_tree a b = Tree.Record (Trees.More a (Trees.More b Trees.End))
+
+-- The case of this name, of a variant of these cases, with this tree: a variant's cases are numbered in the order of
+-- their ids.
+abbrev pub case_at : List Field → List ℕ → ℕ
+case_at cases name = elim (place_from (hash_of name) (sorted cases) 0) [ Some k ↦ k | None ↦ 0 ]
+
+abbrev pub case_tree : List Field → List ℕ → Tree → Tree
+case_tree cases name tree = Tree.Variant (case_at cases name) tree
+
+abbrev pub all_zero : List ℕ → Bool
+all_zero [] = true
+all_zero (b ∷ bs) = eqb b 0 && all_zero bs
+
+-- An `Account` as a reply has it: the owner, and the subaccount unless it is all zeros.
+abbrev pub account_tree : List ℕ → List ℕ → Tree
+account_tree owner sub =
+    record_tree
+      ( (name_owner, Tree.Principal owner)
+      ∷ (name_subaccount, cond (all_zero sub) Tree.Absent (Tree.Present (Tree.Blob sub))) ∷ [])
+
+-- The minting account's: the `opt Account` of the account of this key, which is there.
+abbrev pub minter_tree : List ℕ → Tree
+minter_tree key = Tree.Present (account_tree (account_of_key key).0 (account_of_key key).1)
+
+-- The minting account's, of an owner and a subaccount as a token has them: the `opt Account` of that owner, with
+-- that subaccount unless it is missing or all zeros.
+abbrev pub minter_fields_tree : List ℕ → Option (List ℕ) → Tree
+minter_fields_tree owner subaccount = Tree.Present (account_tree owner (or_zeros subaccount))
+
+-- "icrc1:name"
+abbrev pub key_name : List ℕ
+key_name =
+    105 ∷ 99 ∷ 114 ∷ 99 ∷ 49 ∷ 58 ∷ 110 ∷ 97 ∷ 109 ∷ 101 ∷ []
+
+-- "icrc1:symbol"
+abbrev pub key_symbol : List ℕ
+key_symbol =
+    105 ∷ 99 ∷ 114 ∷ 99 ∷ 49 ∷ 58 ∷ 115 ∷ 121 ∷ 109 ∷ 98 ∷ 111 ∷ 108 ∷ []
+
+-- "icrc1:decimals"
+abbrev pub key_decimals : List ℕ
+key_decimals =
+    105 ∷ 99 ∷ 114 ∷ 99 ∷ 49 ∷ 58 ∷ 100 ∷ 101 ∷ 99 ∷ 105 ∷ 109 ∷ 97 ∷ 108 ∷ 115 ∷ []
+
+-- "icrc1:fee"
+abbrev pub key_fee : List ℕ
+key_fee =
+    105 ∷ 99 ∷ 114 ∷ 99 ∷ 49 ∷ 58 ∷ 102 ∷ 101 ∷ 101 ∷ []
+
+-- An entry of the metadata: its key, and its value as the case of `Value` of this name.
+abbrev pub entry_tree : List ℕ → List ℕ → Tree → Tree
+entry_tree key case value = pair_tree (Tree.Text key) (case_tree value_cases case value)
+
+-- The metadata: the name, the symbol, the decimals and the fee, in this order.
+abbrev pub metadata_tree : List ℕ → List ℕ → ℕ → ℕ → Tree
+metadata_tree name symbol decimals fee =
+    Tree.Vec
+      (Trees.More (entry_tree key_name name_Text (Tree.Text name))
+      (Trees.More (entry_tree key_symbol name_Text (Tree.Text symbol))
+      (Trees.More (entry_tree key_decimals name_Nat (Tree.Nat decimals))
+      (Trees.More (entry_tree key_fee name_Nat (Tree.Nat fee)) Trees.End))))
+
+-- "ICRC-1"
+abbrev pub text_standard : List ℕ
+text_standard =
+    73 ∷ 67 ∷ 82 ∷ 67 ∷ 45 ∷ 49 ∷ []
+
+-- "https://github.com/dfinity/ICRC-1/tree/main/standards/ICRC-1"
+abbrev pub text_standard_url : List ℕ
+text_standard_url =
+    104 ∷ 116 ∷ 116 ∷ 112 ∷ 115 ∷ 58 ∷ 47 ∷ 47 ∷ 103 ∷ 105 ∷ 116 ∷ 104 ∷ 117 ∷ 98 ∷ 46 ∷ 99 ∷ 111 ∷ 109 ∷ 47 ∷ 100 ∷
+    102 ∷ 105 ∷ 110 ∷ 105 ∷ 116 ∷ 121 ∷ 47 ∷ 73 ∷ 67 ∷ 82 ∷ 67 ∷ 45 ∷ 49 ∷ 47 ∷ 116 ∷ 114 ∷ 101 ∷ 101 ∷ 47 ∷ 109 ∷
+    97 ∷ 105 ∷ 110 ∷ 47 ∷ 115 ∷ 116 ∷ 97 ∷ 110 ∷ 100 ∷ 97 ∷ 114 ∷ 100 ∷ 115 ∷ 47 ∷ 73 ∷ 67 ∷ 82 ∷ 67 ∷ 45 ∷ 49 ∷ []
+
+-- The standards that the ledger supports: ICRC-1 alone.
+abbrev pub standards_tree : Tree
+standards_tree =
+    Tree.Vec
+      (Trees.More
+        (record_tree ((name_name, Tree.Text text_standard) ∷ (name_url, Tree.Text text_standard_url) ∷ []))
+        Trees.End)
+
+-- "a memo has at most 32 bytes"
+abbrev pub text_memo_too_long : List ℕ
+text_memo_too_long =
+    97 ∷ 32 ∷ 109 ∷ 101 ∷ 109 ∷ 111 ∷ 32 ∷ 104 ∷ 97 ∷ 115 ∷ 32 ∷ 97 ∷ 116 ∷ 32 ∷ 109 ∷ 111 ∷ 115 ∷ 116 ∷ 32 ∷ 51 ∷
+    50 ∷ 32 ∷ 98 ∷ 121 ∷ 116 ∷ 101 ∷ 115 ∷ []
+
+-- "the minting account can't send to itself"
+abbrev pub text_minter_to_itself : List ℕ
+text_minter_to_itself =
+    116 ∷ 104 ∷ 101 ∷ 32 ∷ 109 ∷ 105 ∷ 110 ∷ 116 ∷ 105 ∷ 110 ∷ 103 ∷ 32 ∷ 97 ∷ 99 ∷ 99 ∷ 111 ∷ 117 ∷ 110 ∷ 116 ∷ 32
+    ∷ 99 ∷ 97 ∷ 110 ∷ 39 ∷ 116 ∷ 32 ∷ 115 ∷ 101 ∷ 110 ∷ 100 ∷ 32 ∷ 116 ∷ 111 ∷ 32 ∷ 105 ∷ 116 ∷ 115 ∷ 101 ∷ 108 ∷
+    102 ∷ []
+
+-- "the supply would not fit in 64 bits"
+abbrev pub text_supply_overflow : List ℕ
+text_supply_overflow =
+    116 ∷ 104 ∷ 101 ∷ 32 ∷ 115 ∷ 117 ∷ 112 ∷ 112 ∷ 108 ∷ 121 ∷ 32 ∷ 119 ∷ 111 ∷ 117 ∷ 108 ∷ 100 ∷ 32 ∷ 110 ∷ 111 ∷
+    116 ∷ 32 ∷ 102 ∷ 105 ∷ 116 ∷ 32 ∷ 105 ∷ 110 ∷ 32 ∷ 54 ∷ 52 ∷ 32 ∷ 98 ∷ 105 ∷ 116 ∷ 115 ∷ []
+
+-- "the ledger has no index left for a transaction"
+abbrev pub text_no_index_left : List ℕ
+text_no_index_left =
+    116 ∷ 104 ∷ 101 ∷ 32 ∷ 108 ∷ 101 ∷ 100 ∷ 103 ∷ 101 ∷ 114 ∷ 32 ∷ 104 ∷ 97 ∷ 115 ∷ 32 ∷ 110 ∷ 111 ∷ 32 ∷ 105 ∷ 110
+    ∷ 100 ∷ 101 ∷ 120 ∷ 32 ∷ 108 ∷ 101 ∷ 102 ∷ 116 ∷ 32 ∷ 102 ∷ 111 ∷ 114 ∷ 32 ∷ 97 ∷ 32 ∷ 116 ∷ 114 ∷ 97 ∷ 110 ∷
+    115 ∷ 97 ∷ 99 ∷ 116 ∷ 105 ∷ 111 ∷ 110 ∷ []
+
+-- A record of one field, a `nat`.
+abbrev pub one_nat : List ℕ → ℕ → Tree
+one_nat name number = record_tree ((name, Tree.Nat number) ∷ [])
+
+-- A `TransferError`: the case of this name with this tree.
+abbrev pub error_case : List ℕ → Tree → Tree
+error_case name tree = case_tree error_cases name tree
+
+-- `GenericError` with this code and this message.
+abbrev pub generic_tree : ℕ → List ℕ → Tree
+generic_tree code message =
+    error_case name_GenericError
+      (record_tree ((name_error_code, Tree.Nat code) ∷ (name_message, Tree.Text message) ∷ []))
+
+-- The `TransferError` of what the core refuses a transfer with. Four of them have no case of their own in ICRC-1 and
+-- are a `GenericError`, with the codes 1 to 4.
+abbrev pub error_tree : Refused → Tree
+error_tree Refused.MemoTooLong = generic_tree 1 text_memo_too_long
+error_tree Refused.MinterToItself = generic_tree 2 text_minter_to_itself
+error_tree Refused.SupplyOverflow = generic_tree 3 text_supply_overflow
+error_tree Refused.NoIndexLeft = generic_tree 4 text_no_index_left
+error_tree (Refused.BadFee expected) = error_case name_BadFee (one_nat name_expected_fee expected)
+error_tree (Refused.BadBurn least) = error_case name_BadBurn (one_nat name_min_burn_amount least)
+error_tree (Refused.InsufficientFunds balance) = error_case name_InsufficientFunds (one_nat name_balance balance)
+error_tree Refused.TooOld = error_case name_TooOld Tree.Null
+error_tree (Refused.CreatedInFuture now) = error_case name_CreatedInFuture (one_nat name_ledger_time now)
+error_tree (Refused.Duplicate index) = error_case name_Duplicate (one_nat name_duplicate_of index)
+
+-- The same of the shell's own form of a refusal.
+abbrev pub refusal_tree : Refusal → Tree
+refusal_tree (Refusal.BadFee expected) = error_case name_BadFee (one_nat name_expected_fee expected)
+refusal_tree (Refusal.BadBurn least) = error_case name_BadBurn (one_nat name_min_burn_amount least)
+refusal_tree (Refusal.InsufficientFunds balance) = error_case name_InsufficientFunds (one_nat name_balance balance)
+refusal_tree Refusal.TooOld = error_case name_TooOld Tree.Null
+refusal_tree (Refusal.CreatedInFuture now) = error_case name_CreatedInFuture (one_nat name_ledger_time now)
+refusal_tree (Refusal.Duplicate index) = error_case name_Duplicate (one_nat name_duplicate_of index)
+refusal_tree (Refusal.Generic code message) = generic_tree code message.now
+
+-- What a transfer that the core answered replies: `Ok` with the transaction's index, or `Err` with the error.
+abbrev pub outcome_tree : Result ℕ Refused → Tree
+outcome_tree (Ok index) = case_tree result_cases name_Ok (Tree.Nat index)
+outcome_tree (Err refused) = case_tree result_cases name_Err (error_tree refused)
+
+-- The numbers of a refusal are a program's `u64`: below `2 ^ 64`.
+abbrev pub Bounded : Refused → Type 0
+Bounded (Refused.BadFee expected) = expected < 2 ^ 64
+Bounded (Refused.BadBurn least) = least < 2 ^ 64
+Bounded (Refused.InsufficientFunds balance) = balance < 2 ^ 64
+Bounded (Refused.CreatedInFuture now) = now < 2 ^ 64
+Bounded (Refused.Duplicate index) = index < 2 ^ 64
+Bounded _ = ⊤
+
+-- The same of the core's answer to a transfer: the index, or the refusal's numbers.
+abbrev pub Within : Result ℕ Refused → Type 0
+Within (Ok index) = index < 2 ^ 64
+Within (Err refused) = Bounded refused
+
+-- A Candid message of one argument of the type `ty`: the header under the table `types`, then the value at `node`.
+abbrev pub Message : Types → «Type» → Values → ℕ → List ℕ → Type 0
+Message types ty values node bytes =
+    (header value : List ℕ) × (cost : ℕ) × (header_bytes types [ ty ] ≡ Some header)
+    × (args_from types [ ty ] values [ node ] 0 1 ≡ Some (value, cost)) × (bytes ≡ header ++ value)
+
+-- A writer's step: the node holds this tree, and what the values held before they still hold.
+abbrev pub Wrote : Values → Values → ℕ → Tree → Type 0
+Wrote old new node tree = Holds new node tree × Grows old new
+
+-- The record type `ty` has one field, of the name `name`: what `Values::record_named` asks, to fill it.
+abbrev pub OneField : Types → «Type» → List ℕ → Type 0
+OneField types ty name =
+    (first : ℕ) × (f : Field) × (shape types ty ≡ record_shape first 1) × (field_at types first 0 ≡ Ok f)
+    × (hash_of name ≡ f.id)
+
+-- The case `name` is at the place `k` of the variant type `ty` of the table `types`, whose cases' ids rise: what
+-- `Types::case` asks, to give `k`.
+abbrev pub CaseAt : Types → «Type» → List ℕ → ℕ → Type 0
+CaseAt types ty name k =
+    (first count : ℕ) × (f : Field) × (shape types ty ≡ variant_shape first count) × (k < count)
+    × Increasing types first count × (field_at types first k ≡ Ok f) × (hash_of name ≡ f.id)
+
+-- A reply of this tree: a message, under the table `types`, of one value of the type `ty` that holds it.
+abbrev pub Reply : Types → «Type» → Tree → List ℕ → Type 0
+Reply types ty tree bytes =
+    (values : Values) × (node : ℕ) × Holds values node tree × Message types ty values node bytes
+
+-- ---- What a method does with its argument
+
+-- The argument's bytes are a Candid message that a receiver of the one type `ty` of the interface gets as the tree
+-- `w`: Candid's `received`, which reads the message under its own table and fits each value to the expected type,
+-- `fuel` levels deep.
+abbrev pub Received : ℕ → List ℕ → «Type» → Tree → Type 0
+Received fuel argument ty w = received fuel argument interface (ty ∷ []) ≡ Some (Trees.More w Trees.End)
+
+-- The same of a method without arguments: the bytes are a Candid message, whatever arguments it has.
+abbrev pub Accepted : ℕ → List ℕ → Type 0
+Accepted fuel argument = received fuel argument interface [] ≡ Some Trees.End
+
+-- The text of one of Candid's errors.
+abbrev pub OfError : List ℕ → Type 0
+OfError text = (e : Error) × (text ≡ error_text e)
+
+-- The decoder refused the bytes with an error of this text: a receiver of the type `ty` gets nothing from them, or
+-- the error is one of the decoder's limits (`limit` of `candid/specs/Message.antt`), which says nothing of them.
+abbrev pub Undecoded : ℕ → List ℕ → «Type» → List ℕ → Type 0
+Undecoded fuel argument ty text =
+    (e : Error) × (text ≡ error_text e)
+    × ((received fuel argument interface (ty ∷ []) ≡ None) ⊎ (limit e ≡ true))
+
+-- "icrc1_transfer: a malformed argument"
+abbrev pub text_transfer_malformed : List ℕ
+text_transfer_malformed =
+    105 ∷ 99 ∷ 114 ∷ 99 ∷ 49 ∷ 95 ∷ 116 ∷ 114 ∷ 97 ∷ 110 ∷ 115 ∷ 102 ∷ 101 ∷ 114 ∷ 58 ∷ 32 ∷ 97 ∷ 32 ∷ 109 ∷ 97 ∷
+    108 ∷ 102 ∷ 111 ∷ 114 ∷ 109 ∷ 101 ∷ 100 ∷ 32 ∷ 97 ∷ 114 ∷ 103 ∷ 117 ∷ 109 ∷ 101 ∷ 110 ∷ 116 ∷ []
+
+-- "icrc1_transfer: a subaccount has to be 32 bytes"
+abbrev pub text_transfer_subaccount : List ℕ
+text_transfer_subaccount =
+    105 ∷ 99 ∷ 114 ∷ 99 ∷ 49 ∷ 95 ∷ 116 ∷ 114 ∷ 97 ∷ 110 ∷ 115 ∷ 102 ∷ 101 ∷ 114 ∷ 58 ∷ 32 ∷ 97 ∷ 32 ∷ 115 ∷ 117 ∷
+    98 ∷ 97 ∷ 99 ∷ 99 ∷ 111 ∷ 117 ∷ 110 ∷ 116 ∷ 32 ∷ 104 ∷ 97 ∷ 115 ∷ 32 ∷ 116 ∷ 111 ∷ 32 ∷ 98 ∷ 101 ∷ 32 ∷ 51 ∷ 50 ∷
+    32 ∷ 98 ∷ 121 ∷ 116 ∷ 101 ∷ 115 ∷ []
+
+-- "icrc1_balance_of: a malformed argument"
+abbrev pub text_balance_malformed : List ℕ
+text_balance_malformed =
+    105 ∷ 99 ∷ 114 ∷ 99 ∷ 49 ∷ 95 ∷ 98 ∷ 97 ∷ 108 ∷ 97 ∷ 110 ∷ 99 ∷ 101 ∷ 95 ∷ 111 ∷ 102 ∷ 58 ∷ 32 ∷ 97 ∷ 32 ∷ 109 ∷
+    97 ∷ 108 ∷ 102 ∷ 111 ∷ 114 ∷ 109 ∷ 101 ∷ 100 ∷ 32 ∷ 97 ∷ 114 ∷ 103 ∷ 117 ∷ 109 ∷ 101 ∷ 110 ∷ 116 ∷ []
+
+-- "icrc1_balance_of: a subaccount has to be 32 bytes"
+abbrev pub text_balance_subaccount : List ℕ
+text_balance_subaccount =
+    105 ∷ 99 ∷ 114 ∷ 99 ∷ 49 ∷ 95 ∷ 98 ∷ 97 ∷ 108 ∷ 97 ∷ 110 ∷ 99 ∷ 101 ∷ 95 ∷ 111 ∷ 102 ∷ 58 ∷ 32 ∷ 97 ∷ 32 ∷ 115 ∷
+    117 ∷ 98 ∷ 97 ∷ 99 ∷ 99 ∷ 111 ∷ 117 ∷ 110 ∷ 116 ∷ 32 ∷ 104 ∷ 97 ∷ 115 ∷ 32 ∷ 116 ∷ 111 ∷ 32 ∷ 98 ∷ 101 ∷ 32 ∷ 51 ∷
+    50 ∷ 32 ∷ 98 ∷ 121 ∷ 116 ∷ 101 ∷ 115 ∷ []
+
+-- Why a transfer is rejected, with this text: the decoder refused the bytes; or they are received as a tree whose
+-- fields are no `TransferArg`; or one of the two accounts of the argument has no key, which is a subaccount that
+-- isn't 32 bytes or an owner that is too long.
+abbrev pub TransferRejected : List ℕ → ℕ → List ℕ → List ℕ → Type 0
+TransferRejected caller fuel argument text =
+    Undecoded fuel argument transfer_arg_type text
+    ⊎ ((w : Tree) × Received fuel argument transfer_arg_type w
+        × (((transfer_arg_in w ≡ None) × (text ≡ text_transfer_malformed))
+            ⊎ ((arg : TransferArg) × (transfer_arg_in w ≡ Some arg) × (request caller arg ≡ None)
+                × (text ≡ text_transfer_subaccount))))
+
+-- A transfer that got a reply: its argument's bytes are received as a tree, whose fields are a `TransferArg`; the
+-- core answered the request of this caller with it, at this time; nothing else of the token changed; and the reply
+-- is that answer as the interface's result: `Ok` with the index, or `Err` with the error of the refusal. A receiver
+-- of that result's type gets the answer's tree from the reply.
+abbrev pub Answered : Token → Token → List ℕ → ℕ → ℕ → List ℕ → List ℕ → Type 0
+Answered old new caller now fuel argument bytes =
+    (w : Tree) × (arg : TransferArg) × (outcome : Result ℕ Refused)
+    × Received fuel argument transfer_arg_type w × (transfer_arg_in w ≡ Some arg)
+    × Handled old.core new.core (request caller arg) now (Some outcome) × Kept old new
+    × Reply interface result_type (outcome_tree outcome) bytes
+    × Received fuel bytes result_type (outcome_tree outcome)
+
+-- What an install makes: the token of the `InitArgs` that the argument's bytes are received as, with all its
+-- initial balances minted.
+abbrev pub Made : ℕ → List ℕ → Token → Type 0
+Made fuel argument token =
+    (w : Tree) × (arg : InitArg) × Received fuel argument init_type w × (init_arg_in w ≡ Some arg)
+    × Installed arg arg.holdings token
+
+-- Why an install makes no token: the decoder refused the bytes; or they are received as a tree whose fields are no
+-- `InitArgs`; or the argument makes no token (`Unmade`).
+abbrev pub NotMade : ℕ → List ℕ → List ℕ → Type 0
+NotMade fuel argument text =
+    Undecoded fuel argument init_type text
+    ⊎ ((w : Tree) × Received fuel argument init_type w
+        × ((init_arg_in w ≡ None) ⊎ ((arg : InitArg) × (init_arg_in w ≡ Some arg) × Unmade arg)))
+
+-- ---- A query's reply
+
+-- A message of this number, as the type `ty`, under the table `types`.
+abbrev pub NumberReply : Types → «Type» → ℕ → List ℕ → Type 0
+NumberReply types ty number bytes =
+    (values : Values) × (node : ℕ) × (node_at values node ≡ Some (nat_value number))
+    × Message types ty values node bytes
+
+-- A message of this text, under the table `types`.
+abbrev pub TextReply : Types → List ℕ → List ℕ → Type 0
+TextReply types text bytes =
+    (values : Values) × (node first : ℕ) × (node_at values node ≡ Some (text_of first (length text)))
+    × (piece values.bytes first (length text) ≡ Some text) × Message types «Type».Text values node bytes
+
+-- A text as Candid takes it: UTF-8.
+abbrev pub IsText : List ℕ → Type 0
+IsText bytes = utf8 bytes ≡ true
+
+-- An owner as Candid takes it, as a principal: at most 29 bytes.
+abbrev pub Short : List ℕ → Type 0
+Short owner = leb (length owner) 29 ≡ true
+
+abbrev pub nat_type : «Type»
+nat_type = «Type».Nat
+
+abbrev pub nat8_type : «Type»
+nat8_type = «Type».Nat8
+
+abbrev pub text_type : «Type»
+text_type = «Type».Text
+
+-- The balance that `icrc1_balance_of` replies with: that of the key of the `Account` that the argument's bytes are
+-- received as, under the interface's table. The reply is the encoder's message of that number, and a receiver of a
+-- `nat` gets the number from it.
+abbrev pub BalanceReply : Token → ℕ → List ℕ → List ℕ → Type 0
+BalanceReply token fuel argument bytes =
+    (w : Tree) × (owner : List ℕ) × (subaccount : Option (List ℕ)) × (key : List ℕ)
+    × Received fuel argument account_type w × (account_in w ≡ Some (owner, subaccount))
+    × (key_of owner subaccount ≡ Some key)
+    × NumberReply interface nat_type (balance_of key token.core.book.balances) bytes
+    × Received fuel bytes nat_type (Tree.Nat (balance_of key token.core.book.balances))
+
+-- The decoder refused the bytes of a method without arguments, with an error of this text: they are no Candid
+-- message, or the error is one of the decoder's limits.
+abbrev pub Unaccepted : ℕ → List ℕ → List ℕ → Type 0
+Unaccepted fuel argument text =
+    (e : Error) × (text ≡ error_text e) × ((received fuel argument interface [] ≡ None) ⊎ (limit e ≡ true))
+
+-- Why `icrc1_balance_of` is rejected, with this text: the decoder refused the bytes; or they are received as a tree
+-- whose fields are no `Account`; or the account has no key.
+abbrev pub BalanceRejected : ℕ → List ℕ → List ℕ → Type 0
+BalanceRejected fuel argument text =
+    Undecoded fuel argument account_type text
+    ⊎ ((w : Tree) × Received fuel argument account_type w
+        × (((account_in w ≡ None) × (text ≡ text_balance_malformed))
+            ⊎ ((owner : List ℕ) × (subaccount : Option (List ℕ)) × (account_in w ≡ Some (owner, subaccount))
+                × (key_of owner subaccount ≡ None) × (text ≡ text_balance_subaccount))))

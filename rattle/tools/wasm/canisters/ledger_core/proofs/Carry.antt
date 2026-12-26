@@ -1,0 +1,72 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- What `carry_out` ensures when it succeeds, from the facts of each kind: the supply is the sum of the balances,
+-- `set` changes the map at one key, and the numbers that the body checked.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Traits.Cmp use Equal, Greater, Less, Ordering
+from Rattle.ledger_core.specs use Book, Puts, Rules, Burned, Minted, Moved, balance_of, key_cmp, total
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub minted : (rules : Rules) (balances after : List (List ℕ × ℕ)) (supply to : _) (amount funds : ℕ)
+    → total balances ≡ supply
+    → supply + amount < 2 ^ 64
+    → funds ≡ balance_of to balances
+    → Puts balances after to (funds + amount)
+    → Minted (record { balances = balances; supply = supply; rules = rules }) (record { balances = after; supply = supply + amount ; rules = rules })
+        to amount (Ok tt)
+minted rules balances after supply to amount funds sums fits funds-is alters =
+    let fits-test : ltb (supply + amount) (2 ^ 64) ≡ true = grind in
+    rw fits-test
+      (refl, refl, grind (alters.1),
+        λ other apart _. alters.2 other apart)
+
+pub burned : (rules : Rules) (balances after : List (List ℕ × ℕ)) (supply from : _) (amount funds : ℕ)
+    → total balances ≡ supply
+    → funds ≡ balance_of from balances
+    → amount ≤ funds
+    → Puts balances after from (funds - amount)
+    → Burned (record { balances = balances; supply = supply; rules = rules }) (record { balances = after; supply = supply - amount ; rules = rules })
+        from amount (Ok tt)
+burned rules balances after supply from amount funds sums funds-is enough alters =
+    let enough-test : leb amount (balance_of from balances) ≡ true = grind in
+    rw enough-test
+      (refl, refl, grind (alters.1),
+        λ other apart _. alters.2 other apart)
+
+-- A transfer puts the payer's balance first, then reads the receiver's and puts it, so that a transfer to oneself
+-- reads the balance that the first put left.
+pub moved : (rules : Rules) (balances mid after : List (List ℕ × ℕ)) (supply from to : _) (amount fee cost funds received : ℕ)
+    → total balances ≡ supply
+    → cost ≡ amount + fee
+    → cost < 2 ^ 64
+    → funds ≡ balance_of from balances
+    → cost ≤ funds
+    → Puts balances mid from (funds - cost)
+    → received ≡ balance_of to mid
+    → Puts mid after to (received + amount)
+    → Moved (record { balances = balances; supply = supply; rules = rules }) (record { balances = after; supply = supply - fee ; rules = rules })
+        from to amount fee (Ok tt)
+moved rules balances mid after supply from to amount fee cost funds received sums cost-is fits funds-is enough first received-is
+      second =
+    let test : (ltb (amount + fee) (2 ^ 64) && leb (amount + fee) (balance_of from balances)) ≡ true = grind in
+    let left = funds - cost in
+    let payer-mid : balance_of from mid ≡ left = first.1 in
+    let receiver-after : balance_of to after ≡ received + amount = second.1 in
+    rw test
+      (refl, refl,
+        λ apart.
+          let payer-after = second.2 from apart in
+          let receiver-mid = first.2 to (λ e. apart (sym e)) in
+          (grind (payer-after, payer-mid, funds-is), grind (receiver-after, receiver-mid, received-is)),
+        λ e.
+          let at-after : balance_of from after ≡ balance_of to after = ap (λ k. balance_of k after) e in
+          let at-mid : balance_of from mid ≡ balance_of to mid = ap (λ k. balance_of k mid) e in
+          grind (at-after, at-mid, receiver-after, payer-mid, received-is, funds-is, enough, cost-is),
+        λ other not-from not-to.
+          second.2 other not-to
+          ∙ first.2 other not-from)

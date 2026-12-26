@@ -317,6 +317,452 @@ query cd encode (13 : nat8) reject 4 candid: a malformed type
 query cd encode (14 : nat8) reject 4 candid: a malformed type
 query cd encode (15 : nat8) reply (record { 1 : nat8; 2 : nat8 })
 
+# icrc1_ledger: an ICRC-1 ledger. alice is uuc56-gyb, bob hqgi5-iic, carol jmf34-nyd, and the minting account
+# z6277-2iq. The initial balance is transaction 0.
+install L icrc1_ledger (record { token_name = "Test Token"; token_symbol = "TT"; decimals = 8 : nat8; transfer_fee = 10 : nat; minting_account = record { owner = principal "z6277-2iq" }; initial_balances = vec { record { record { owner = principal "uuc56-gyb" }; 1000 : nat } } })
+query L icrc1_name () reply ("Test Token")
+query L icrc1_symbol () reply ("TT")
+query L icrc1_decimals () reply (8 : nat8)
+query L icrc1_fee () reply (10 : nat)
+query L icrc1_total_supply () reply (1000 : nat)
+query L icrc1_minting_account () reply (opt record { owner = principal "z6277-2iq"; subaccount = null : opt blob })
+query L icrc1_metadata () reply (vec { record { "icrc1:name"; variant { Text = "Test Token" } }; record { "icrc1:symbol"; variant { Text = "TT" } }; record { "icrc1:decimals"; variant { Nat = 8 : nat } }; record { "icrc1:fee"; variant { Nat = 10 : nat } } } : vec record { text; variant { Nat : nat; Int : int; Text : text; Blob : blob } })
+query L icrc1_supported_standards () reply (vec { record { name = "ICRC-1"; url = "https://github.com/dfinity/ICRC-1/tree/main/standards/ICRC-1" } })
+query L icrc1_balance_of (record { owner = principal "uuc56-gyb" }) reply (1000 : nat)
+query L icrc1_balance_of (record { owner = principal "hqgi5-iic" }) reply (0 : nat)
+update@uuc56-gyb L icrc1_transfer (record { to = record { owner = principal "hqgi5-iic" }; amount = 100 : nat }) reply (variant { Ok = 1 : nat })
+query L icrc1_balance_of (record { owner = principal "uuc56-gyb" }) reply (890 : nat)
+query L icrc1_balance_of (record { owner = principal "hqgi5-iic" }) reply (100 : nat)
+query L icrc1_total_supply () reply (990 : nat)
+update@uuc56-gyb L icrc1_transfer (record { to = record { owner = principal "hqgi5-iic" }; amount = 100 : nat; fee = opt (5 : nat) }) reply (variant { Err = variant { BadFee = record { expected_fee = 10 : nat } } })
+update@hqgi5-iic L icrc1_transfer (record { to = record { owner = principal "uuc56-gyb" }; amount = 95 : nat }) reply (variant { Err = variant { InsufficientFunds = record { balance = 100 : nat } } })
+update@hqgi5-iic L icrc1_transfer (record { to = record { owner = principal "uuc56-gyb" }; amount = 90 : nat; fee = opt (10 : nat) }) reply (variant { Ok = 2 : nat })
+query L icrc1_balance_of (record { owner = principal "hqgi5-iic" }) reply (0 : nat)
+query L icrc1_balance_of (record { owner = principal "uuc56-gyb" }) reply (980 : nat)
+update L icrc1_transfer (record { to = record { owner = principal "uuc56-gyb" }; amount = 1 : nat }) reply (variant { Err = variant { InsufficientFunds = record { balance = 0 : nat } } })
+update@z6277-2iq L icrc1_transfer (record { to = record { owner = principal "jmf34-nyd" }; amount = 500 : nat }) reply (variant { Ok = 3 : nat })
+update@z6277-2iq L icrc1_transfer (record { to = record { owner = principal "jmf34-nyd" }; amount = 500 : nat; fee = opt (10 : nat) }) reply (variant { Err = variant { BadFee = record { expected_fee = 0 : nat } } })
+query L icrc1_total_supply () reply (1480 : nat)
+update@jmf34-nyd L icrc1_transfer (record { to = record { owner = principal "z6277-2iq" }; amount = 5 : nat }) reply (variant { Err = variant { BadBurn = record { min_burn_amount = 10 : nat } } })
+update@jmf34-nyd L icrc1_transfer (record { to = record { owner = principal "z6277-2iq" }; amount = 50 : nat; fee = opt (0 : nat) }) reply (variant { Ok = 4 : nat })
+query L icrc1_balance_of (record { owner = principal "jmf34-nyd" }) reply (450 : nat)
+query L icrc1_total_supply () reply (1430 : nat)
+update@z6277-2iq L icrc1_transfer (record { to = record { owner = principal "z6277-2iq" }; amount = 1 : nat }) reply (variant { Err = variant { GenericError = record { error_code = 2 : nat; message = "the minting account can't send to itself" } } })
+update@uuc56-gyb L icrc1_transfer (record { to = record { owner = principal "uuc56-gyb"; subaccount = opt blob "\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01" }; amount = 10 : nat }) reply (variant { Ok = 5 : nat })
+query L icrc1_balance_of (record { owner = principal "uuc56-gyb"; subaccount = opt blob "\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01" }) reply (10 : nat)
+query L icrc1_balance_of (record { owner = principal "uuc56-gyb" }) reply (960 : nat)
+update@uuc56-gyb L icrc1_transfer (record { from_subaccount = opt blob "\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01"; to = record { owner = principal "hqgi5-iic" }; amount = 1 : nat }) reply (variant { Err = variant { InsufficientFunds = record { balance = 10 : nat } } })
+update@uuc56-gyb L icrc1_transfer (record { to = record { owner = principal "hqgi5-iic"; subaccount = opt blob "\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01" }; amount = 1 : nat }) reject 4 icrc1_transfer: a subaccount has to be 32 bytes
+query L icrc1_balance_of (record { owner = principal "hqgi5-iic"; subaccount = opt blob "\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01" }) reject 4 icrc1_balance_of: a subaccount has to be 32 bytes
+update@uuc56-gyb L icrc1_transfer (record { to = record { owner = principal "hqgi5-iic" }; amount = 1 : nat; created_at_time = opt (0 : nat64) }) reply (variant { Err = variant { TooOld } })
+update@uuc56-gyb L icrc1_transfer (record { to = record { owner = principal "hqgi5-iic" }; amount = 1 : nat; created_at_time = opt (18446744073709551615 : nat64) }) reply (variant { Err = variant { CreatedInFuture = record { ledger_time = $ANY } } })
+update@uuc56-gyb L icrc1_transfer (record { to = record { owner = principal "hqgi5-iic" }; amount = 1 : nat; created_at_time = opt $START }) reply (variant { Ok = 6 : nat })
+update@uuc56-gyb L icrc1_transfer (record { to = record { owner = principal "hqgi5-iic" }; amount = 1 : nat; created_at_time = opt $START }) reply (variant { Err = variant { Duplicate = record { duplicate_of = 6 : nat } } })
+update@uuc56-gyb L icrc1_transfer (record { to = record { owner = principal "hqgi5-iic" }; amount = 1 : nat; created_at_time = opt $START; memo = opt blob "x" }) reply (variant { Ok = 7 : nat })
+update@uuc56-gyb L icrc1_transfer (record { to = record { owner = principal "hqgi5-iic" }; amount = 1 : nat; created_at_time = opt $START; fee = opt (10 : nat) }) reply (variant { Ok = 8 : nat })
+update@uuc56-gyb L icrc1_transfer (record { to = record { owner = principal "hqgi5-iic" }; amount = 1 : nat }) reply (variant { Ok = 9 : nat })
+update@uuc56-gyb L icrc1_transfer (record { to = record { owner = principal "hqgi5-iic" }; amount = 1 : nat }) reply (variant { Ok = 10 : nat })
+update@uuc56-gyb L icrc1_transfer (record { to = record { owner = principal "hqgi5-iic" }; amount = 1 : nat; memo = opt blob "mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm" }) reply (variant { Err = variant { GenericError = record { error_code = 1 : nat; message = "a memo has at most 32 bytes" } } })
+query L icrc1_balance_of (record { owner = principal "hqgi5-iic" }) reply (5 : nat)
+query L icrc1_balance_of (record { owner = principal "uuc56-gyb" }) reply (905 : nat)
+query L icrc1_total_supply () reply (1370 : nat)
+update@uuc56-gyb L icrc1_transfer (record { to = record { owner = principal "hqgi5-iic" }; amount = 18446744073709551616 : nat }) reject 4 candid: a number out of range
+update@uuc56-gyb L icrc1_transfer (record { to = record { owner = principal "hqgi5-iic" } }) reject 4 candid: a missing field or argument
+update L icrc1_transfer 00 reject 4 candid: the message doesn't start with DIDL
+query L icrc1_balance_of ("alice") reject 4 candid: a value of the wrong type
+# 20 more accounts and 21 transfers with created_at_time, and a day and two minutes later the transfers kept for
+# duplicates are out of the window and dropped.
+advance 86520
+update@uuc56-gyb L icrc1_transfer (record { to = record { owner = principal "hqgi5-iic" }; amount = 1 : nat; created_at_time = opt $START }) reply (variant { Err = variant { TooOld } })
+update@uuc56-gyb L icrc1_transfer (record { to = record { owner = principal "hqgi5-iic" }; amount = 1 : nat; created_at_time = opt $NOW }) reply (variant { Ok = 11 : nat })
+update@uuc56-gyb L icrc1_transfer (record { to = record { owner = principal "hqgi5-iic" }; amount = 1 : nat; created_at_time = opt $NOW }) reply (variant { Err = variant { Duplicate = record { duplicate_of = 11 : nat } } })
+update@z6277-2iq L icrc1_transfer (record { to = record { owner = principal "jmf34-nyd"; subaccount = opt blob "\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\01" }; amount = 101 : nat; created_at_time = opt $NOW }) reply (variant { Ok = 12 : nat })
+update@z6277-2iq L icrc1_transfer (record { to = record { owner = principal "jmf34-nyd"; subaccount = opt blob "\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\02" }; amount = 102 : nat; created_at_time = opt $NOW }) reply (variant { Ok = 13 : nat })
+update@z6277-2iq L icrc1_transfer (record { to = record { owner = principal "jmf34-nyd"; subaccount = opt blob "\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\03" }; amount = 103 : nat; created_at_time = opt $NOW }) reply (variant { Ok = 14 : nat })
+update@z6277-2iq L icrc1_transfer (record { to = record { owner = principal "jmf34-nyd"; subaccount = opt blob "\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\04" }; amount = 104 : nat; created_at_time = opt $NOW }) reply (variant { Ok = 15 : nat })
+update@z6277-2iq L icrc1_transfer (record { to = record { owner = principal "jmf34-nyd"; subaccount = opt blob "\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\05" }; amount = 105 : nat; created_at_time = opt $NOW }) reply (variant { Ok = 16 : nat })
+update@z6277-2iq L icrc1_transfer (record { to = record { owner = principal "jmf34-nyd"; subaccount = opt blob "\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\06" }; amount = 106 : nat; created_at_time = opt $NOW }) reply (variant { Ok = 17 : nat })
+update@z6277-2iq L icrc1_transfer (record { to = record { owner = principal "jmf34-nyd"; subaccount = opt blob "\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\07" }; amount = 107 : nat; created_at_time = opt $NOW }) reply (variant { Ok = 18 : nat })
+update@z6277-2iq L icrc1_transfer (record { to = record { owner = principal "jmf34-nyd"; subaccount = opt blob "\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\08" }; amount = 108 : nat; created_at_time = opt $NOW }) reply (variant { Ok = 19 : nat })
+update@z6277-2iq L icrc1_transfer (record { to = record { owner = principal "jmf34-nyd"; subaccount = opt blob "\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\09" }; amount = 109 : nat; created_at_time = opt $NOW }) reply (variant { Ok = 20 : nat })
+update@z6277-2iq L icrc1_transfer (record { to = record { owner = principal "jmf34-nyd"; subaccount = opt blob "\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\0a" }; amount = 110 : nat; created_at_time = opt $NOW }) reply (variant { Ok = 21 : nat })
+update@z6277-2iq L icrc1_transfer (record { to = record { owner = principal "jmf34-nyd"; subaccount = opt blob "\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\0b" }; amount = 111 : nat; created_at_time = opt $NOW }) reply (variant { Ok = 22 : nat })
+update@z6277-2iq L icrc1_transfer (record { to = record { owner = principal "jmf34-nyd"; subaccount = opt blob "\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\0c" }; amount = 112 : nat; created_at_time = opt $NOW }) reply (variant { Ok = 23 : nat })
+update@z6277-2iq L icrc1_transfer (record { to = record { owner = principal "jmf34-nyd"; subaccount = opt blob "\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\0d" }; amount = 113 : nat; created_at_time = opt $NOW }) reply (variant { Ok = 24 : nat })
+update@z6277-2iq L icrc1_transfer (record { to = record { owner = principal "jmf34-nyd"; subaccount = opt blob "\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\0e" }; amount = 114 : nat; created_at_time = opt $NOW }) reply (variant { Ok = 25 : nat })
+update@z6277-2iq L icrc1_transfer (record { to = record { owner = principal "jmf34-nyd"; subaccount = opt blob "\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\0f" }; amount = 115 : nat; created_at_time = opt $NOW }) reply (variant { Ok = 26 : nat })
+update@z6277-2iq L icrc1_transfer (record { to = record { owner = principal "jmf34-nyd"; subaccount = opt blob "\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\10" }; amount = 116 : nat; created_at_time = opt $NOW }) reply (variant { Ok = 27 : nat })
+update@z6277-2iq L icrc1_transfer (record { to = record { owner = principal "jmf34-nyd"; subaccount = opt blob "\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\11" }; amount = 117 : nat; created_at_time = opt $NOW }) reply (variant { Ok = 28 : nat })
+update@z6277-2iq L icrc1_transfer (record { to = record { owner = principal "jmf34-nyd"; subaccount = opt blob "\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\12" }; amount = 118 : nat; created_at_time = opt $NOW }) reply (variant { Ok = 29 : nat })
+update@z6277-2iq L icrc1_transfer (record { to = record { owner = principal "jmf34-nyd"; subaccount = opt blob "\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\13" }; amount = 119 : nat; created_at_time = opt $NOW }) reply (variant { Ok = 30 : nat })
+update@z6277-2iq L icrc1_transfer (record { to = record { owner = principal "jmf34-nyd"; subaccount = opt blob "\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\14" }; amount = 120 : nat; created_at_time = opt $NOW }) reply (variant { Ok = 31 : nat })
+update@z6277-2iq L icrc1_transfer (record { to = record { owner = principal "jmf34-nyd"; subaccount = opt blob "\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\01" }; amount = 101 : nat; created_at_time = opt $NOW }) reply (variant { Err = variant { Duplicate = record { duplicate_of = 12 : nat } } })
+update@z6277-2iq L icrc1_transfer (record { to = record { owner = principal "jmf34-nyd"; subaccount = opt blob "\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\0d" }; amount = 113 : nat; created_at_time = opt $NOW }) reply (variant { Err = variant { Duplicate = record { duplicate_of = 24 : nat } } })
+update@z6277-2iq L icrc1_transfer (record { to = record { owner = principal "jmf34-nyd"; subaccount = opt blob "\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\14" }; amount = 120 : nat; created_at_time = opt $NOW }) reply (variant { Err = variant { Duplicate = record { duplicate_of = 31 : nat } } })
+query L icrc1_balance_of (record { owner = principal "jmf34-nyd"; subaccount = opt blob "\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\01" }) reply (101 : nat)
+query L icrc1_balance_of (record { owner = principal "jmf34-nyd"; subaccount = opt blob "\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\02" }) reply (102 : nat)
+query L icrc1_balance_of (record { owner = principal "jmf34-nyd"; subaccount = opt blob "\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\03" }) reply (103 : nat)
+query L icrc1_balance_of (record { owner = principal "jmf34-nyd"; subaccount = opt blob "\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\04" }) reply (104 : nat)
+query L icrc1_balance_of (record { owner = principal "jmf34-nyd"; subaccount = opt blob "\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\05" }) reply (105 : nat)
+query L icrc1_balance_of (record { owner = principal "jmf34-nyd"; subaccount = opt blob "\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\06" }) reply (106 : nat)
+query L icrc1_balance_of (record { owner = principal "jmf34-nyd"; subaccount = opt blob "\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\07" }) reply (107 : nat)
+query L icrc1_balance_of (record { owner = principal "jmf34-nyd"; subaccount = opt blob "\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\08" }) reply (108 : nat)
+query L icrc1_balance_of (record { owner = principal "jmf34-nyd"; subaccount = opt blob "\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\09" }) reply (109 : nat)
+query L icrc1_balance_of (record { owner = principal "jmf34-nyd"; subaccount = opt blob "\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\0a" }) reply (110 : nat)
+query L icrc1_balance_of (record { owner = principal "jmf34-nyd"; subaccount = opt blob "\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\0b" }) reply (111 : nat)
+query L icrc1_balance_of (record { owner = principal "jmf34-nyd"; subaccount = opt blob "\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\0c" }) reply (112 : nat)
+query L icrc1_balance_of (record { owner = principal "jmf34-nyd"; subaccount = opt blob "\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\0d" }) reply (113 : nat)
+query L icrc1_balance_of (record { owner = principal "jmf34-nyd"; subaccount = opt blob "\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\0e" }) reply (114 : nat)
+query L icrc1_balance_of (record { owner = principal "jmf34-nyd"; subaccount = opt blob "\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\0f" }) reply (115 : nat)
+query L icrc1_balance_of (record { owner = principal "jmf34-nyd"; subaccount = opt blob "\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\10" }) reply (116 : nat)
+query L icrc1_balance_of (record { owner = principal "jmf34-nyd"; subaccount = opt blob "\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\11" }) reply (117 : nat)
+query L icrc1_balance_of (record { owner = principal "jmf34-nyd"; subaccount = opt blob "\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\12" }) reply (118 : nat)
+query L icrc1_balance_of (record { owner = principal "jmf34-nyd"; subaccount = opt blob "\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\13" }) reply (119 : nat)
+query L icrc1_balance_of (record { owner = principal "jmf34-nyd"; subaccount = opt blob "\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\14" }) reply (120 : nat)
+query L icrc1_balance_of (record { owner = principal "jmf34-nyd"; subaccount = opt blob "\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\15" }) reply (0 : nat)
+query L icrc1_balance_of (record { owner = principal "uuc56-gyb" }) reply (894 : nat)
+query L icrc1_balance_of (record { owner = principal "uuc56-gyb"; subaccount = opt blob "\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01\01" }) reply (10 : nat)
+query L icrc1_balance_of (record { owner = principal "hqgi5-iic" }) reply (6 : nat)
+query L icrc1_balance_of (record { owner = principal "jmf34-nyd" }) reply (450 : nat)
+query L icrc1_total_supply () reply (3570 : nat)
+advance 86520
+update@z6277-2iq L icrc1_transfer (record { to = record { owner = principal "jmf34-nyd"; subaccount = opt blob "\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\01" }; amount = 101 : nat; created_at_time = opt $NOW }) reply (variant { Ok = 32 : nat })
+update@z6277-2iq L icrc1_transfer (record { to = record { owner = principal "jmf34-nyd"; subaccount = opt blob "\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\01" }; amount = 101 : nat; created_at_time = opt $NOW }) reply (variant { Err = variant { Duplicate = record { duplicate_of = 32 : nat } } })
+update@z6277-2iq L icrc1_transfer (record { to = record { owner = principal "jmf34-nyd"; subaccount = opt blob "\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\02" }; amount = 102 : nat; created_at_time = opt $NOW }) reply (variant { Ok = 33 : nat })
+query L icrc1_balance_of (record { owner = principal "jmf34-nyd"; subaccount = opt blob "\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\01" }) reply (202 : nat)
+# An upgrade of this ledger, with its accounts and the transfers of the last minutes: to version two, which has one
+# more method, and back. The ledger's module is a kept module, and each upgrade hands the next module the memory:
+# the balances, the supply, the count of the transactions and the recent transfers are what they were.
+query L version - reject 5 *
+upgrade L icrc1_ledger_two - keep
+status L module icrc1_ledger_two
+query L version - reply 74776f
+query L icrc1_balance_of (record { owner = principal "jmf34-nyd"; subaccount = opt blob "\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\01" }) reply (202 : nat)
+query L icrc1_balance_of (record { owner = principal "jmf34-nyd"; subaccount = opt blob "\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\14" }) reply (120 : nat)
+query L icrc1_balance_of (record { owner = principal "uuc56-gyb" }) reply (894 : nat)
+query L icrc1_total_supply () reply (3773 : nat)
+update@z6277-2iq L icrc1_transfer (record { to = record { owner = principal "jmf34-nyd"; subaccount = opt blob "\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\02" }; amount = 102 : nat; created_at_time = opt $NOW }) reply (variant { Err = variant { Duplicate = record { duplicate_of = 33 : nat } } })
+upgrade L icrc1_ledger - keep
+status L module icrc1_ledger
+query L version - reject 5 *
+query L icrc1_name () reply ("Test Token")
+query L icrc1_total_supply () reply (3773 : nat)
+update@z6277-2iq L icrc1_transfer (record { to = record { owner = principal "jmf34-nyd"; subaccount = opt blob "\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\02" }; amount = 102 : nat; created_at_time = opt $NOW }) reply (variant { Err = variant { Duplicate = record { duplicate_of = 33 : nat } } })
+
+# icrc1_ledger, the paths of ledger_core that the cases above don't take: a transfer to oneself, a transfer and a
+# burn of exactly the balance, amounts of 0, an amount and a fee that don't fit in 64 bits, mints up to and past the
+# largest supply, and a duplicate that is also short of funds. A second ledger: alice 1000, carol 100.
+install L2 icrc1_ledger (record { token_name = "Two"; token_symbol = "TWO"; decimals = 8 : nat8; transfer_fee = 10 : nat; minting_account = record { owner = principal "z6277-2iq" }; initial_balances = vec { record { record { owner = principal "uuc56-gyb" }; 1000 : nat }; record { record { owner = principal "jmf34-nyd" }; 100 : nat } } })
+# To oneself: only the fee goes, and the amount and the fee have to be there.
+update@uuc56-gyb L2 icrc1_transfer (record { to = record { owner = principal "uuc56-gyb" }; amount = 100 : nat }) reply (variant { Ok = 2 : nat })
+query L2 icrc1_balance_of (record { owner = principal "uuc56-gyb" }) reply (990 : nat)
+query L2 icrc1_total_supply () reply (1090 : nat)
+update@uuc56-gyb L2 icrc1_transfer (record { to = record { owner = principal "uuc56-gyb" }; amount = 981 : nat }) reply (variant { Err = variant { InsufficientFunds = record { balance = 990 : nat } } })
+# Exactly the balance: a transfer with the fee, then a burn.
+update@jmf34-nyd L2 icrc1_transfer (record { to = record { owner = principal "hqgi5-iic" }; amount = 90 : nat }) reply (variant { Ok = 3 : nat })
+query L2 icrc1_balance_of (record { owner = principal "jmf34-nyd" }) reply (0 : nat)
+query L2 icrc1_balance_of (record { owner = principal "hqgi5-iic" }) reply (90 : nat)
+update@hqgi5-iic L2 icrc1_transfer (record { to = record { owner = principal "z6277-2iq" }; amount = 90 : nat }) reply (variant { Ok = 4 : nat })
+query L2 icrc1_balance_of (record { owner = principal "hqgi5-iic" }) reply (0 : nat)
+query L2 icrc1_total_supply () reply (990 : nat)
+# Amounts of 0: a transfer pays the fee, a mint changes nothing, a burn is below the fee.
+update@uuc56-gyb L2 icrc1_transfer (record { to = record { owner = principal "hqgi5-iic" }; amount = 0 : nat }) reply (variant { Ok = 5 : nat })
+query L2 icrc1_balance_of (record { owner = principal "uuc56-gyb" }) reply (980 : nat)
+query L2 icrc1_balance_of (record { owner = principal "hqgi5-iic" }) reply (0 : nat)
+query L2 icrc1_total_supply () reply (980 : nat)
+update@z6277-2iq L2 icrc1_transfer (record { to = record { owner = principal "jmf34-nyd" }; amount = 0 : nat }) reply (variant { Ok = 6 : nat })
+query L2 icrc1_balance_of (record { owner = principal "jmf34-nyd" }) reply (0 : nat)
+update@uuc56-gyb L2 icrc1_transfer (record { to = record { owner = principal "z6277-2iq" }; amount = 0 : nat }) reply (variant { Err = variant { BadBurn = record { min_burn_amount = 10 : nat } } })
+# An amount that fits but not with the fee, and a burn of more than the balance.
+update@uuc56-gyb L2 icrc1_transfer (record { to = record { owner = principal "hqgi5-iic" }; amount = 18446744073709551611 : nat }) reply (variant { Err = variant { InsufficientFunds = record { balance = 980 : nat } } })
+update@uuc56-gyb L2 icrc1_transfer (record { to = record { owner = principal "z6277-2iq" }; amount = 18446744073709551615 : nat }) reply (variant { Err = variant { InsufficientFunds = record { balance = 980 : nat } } })
+# Mints past and up to the largest supply, then a transfer of a balance that large.
+update@z6277-2iq L2 icrc1_transfer (record { to = record { owner = principal "hqgi5-iic" }; amount = 18446744073709551615 : nat }) reply (variant { Err = variant { GenericError = record { error_code = 3 : nat; message = "the supply would not fit in 64 bits" } } })
+query L2 icrc1_total_supply () reply (980 : nat)
+update@z6277-2iq L2 icrc1_transfer (record { to = record { owner = principal "hqgi5-iic" }; amount = 18446744073709550635 : nat }) reply (variant { Ok = 7 : nat })
+query L2 icrc1_total_supply () reply (18446744073709551615 : nat)
+query L2 icrc1_balance_of (record { owner = principal "hqgi5-iic" }) reply (18446744073709550635 : nat)
+update@hqgi5-iic L2 icrc1_transfer (record { to = record { owner = principal "jmf34-nyd" }; amount = 18446744073709550625 : nat }) reply (variant { Ok = 8 : nat })
+query L2 icrc1_balance_of (record { owner = principal "hqgi5-iic" }) reply (0 : nat)
+query L2 icrc1_balance_of (record { owner = principal "jmf34-nyd" }) reply (18446744073709550625 : nat)
+query L2 icrc1_total_supply () reply (18446744073709551605 : nat)
+# A duplicate is a Duplicate even when the balance no longer covers it.
+update@jmf34-nyd L2 icrc1_transfer (record { to = record { owner = principal "uuc56-gyb" }; amount = 1 : nat; created_at_time = opt $NOW }) reply (variant { Ok = 9 : nat })
+update@jmf34-nyd L2 icrc1_transfer (record { to = record { owner = principal "hqgi5-iic" }; amount = 18446744073709550604 : nat }) reply (variant { Ok = 10 : nat })
+query L2 icrc1_balance_of (record { owner = principal "jmf34-nyd" }) reply (0 : nat)
+update@jmf34-nyd L2 icrc1_transfer (record { to = record { owner = principal "uuc56-gyb" }; amount = 1 : nat; created_at_time = opt $NOW }) reply (variant { Err = variant { Duplicate = record { duplicate_of = 9 : nat } } })
+update@jmf34-nyd L2 icrc1_transfer (record { to = record { owner = principal "uuc56-gyb" }; amount = 1 : nat }) reply (variant { Err = variant { InsufficientFunds = record { balance = 0 : nat } } })
+# A subaccount left out and one of 32 zeros are the same account, but not the same transfer: ICRC-1 compares the
+# arguments as they came.
+update@hqgi5-iic L2 icrc1_transfer (record { to = record { owner = principal "uuc56-gyb" }; amount = 1 : nat; created_at_time = opt $NOW }) reply (variant { Ok = 11 : nat })
+update@hqgi5-iic L2 icrc1_transfer (record { to = record { owner = principal "uuc56-gyb"; subaccount = opt blob "\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00" }; amount = 1 : nat; created_at_time = opt $NOW }) reply (variant { Ok = 12 : nat })
+update@hqgi5-iic L2 icrc1_transfer (record { from_subaccount = opt blob "\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00"; to = record { owner = principal "uuc56-gyb" }; amount = 1 : nat; created_at_time = opt $NOW }) reply (variant { Ok = 13 : nat })
+update@hqgi5-iic L2 icrc1_transfer (record { to = record { owner = principal "uuc56-gyb"; subaccount = opt blob "\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00" }; amount = 1 : nat; created_at_time = opt $NOW }) reply (variant { Err = variant { Duplicate = record { duplicate_of = 12 : nat } } })
+update@hqgi5-iic L2 icrc1_transfer (record { from_subaccount = opt blob "\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00"; to = record { owner = principal "uuc56-gyb" }; amount = 1 : nat; created_at_time = opt $NOW }) reply (variant { Err = variant { Duplicate = record { duplicate_of = 13 : nat } } })
+# An empty memo sent as `vec {}`, whose type is `vec empty`, is the empty blob: the same transfer as `blob ""`.
+update@hqgi5-iic L2 icrc1_transfer (record { to = record { owner = principal "jmf34-nyd" }; amount = 1 : nat; created_at_time = opt $NOW; memo = opt blob "" }) reply (variant { Ok = 14 : nat })
+update@hqgi5-iic L2 icrc1_transfer (record { to = record { owner = principal "jmf34-nyd" }; amount = 1 : nat; created_at_time = opt $NOW; memo = opt vec {} }) reply (variant { Err = variant { Duplicate = record { duplicate_of = 14 : nat } } })
+# An empty memo of another type is the empty blob too, so the same transfer as `blob ""`, and not as no memo; a
+# memo of booleans with items isn't a blob, so in an `opt` it is null: the same transfer as no memo.
+update@hqgi5-iic L2 icrc1_transfer (record { to = record { owner = principal "jmf34-nyd" }; amount = 2 : nat; created_at_time = opt $NOW }) reply (variant { Ok = 15 : nat })
+update@hqgi5-iic L2 icrc1_transfer (record { to = record { owner = principal "jmf34-nyd" }; amount = 2 : nat; created_at_time = opt $NOW; memo = opt blob "" }) reply (variant { Ok = 16 : nat })
+update@hqgi5-iic L2 icrc1_transfer (record { to = record { owner = principal "jmf34-nyd" }; amount = 2 : nat; created_at_time = opt $NOW; memo = opt (vec {} : vec bool) }) reply (variant { Err = variant { Duplicate = record { duplicate_of = 16 : nat } } })
+update@hqgi5-iic L2 icrc1_transfer (record { to = record { owner = principal "jmf34-nyd" }; amount = 2 : nat; created_at_time = opt $NOW; memo = opt vec { true; false } }) reply (variant { Err = variant { Duplicate = record { duplicate_of = 15 : nat } } })
+
+# An upgrade of the second ledger to its own module, with `keep`: it answers as before, and goes on at the next
+# transaction.
+upgrade L2 icrc1_ledger - keep
+status L2 module icrc1_ledger
+query L2 icrc1_name () reply ("Two")
+query L2 icrc1_fee () reply (10 : nat)
+query L2 icrc1_total_supply () reply (18446744073709551525 : nat)
+query L2 icrc1_balance_of (record { owner = principal "jmf34-nyd" }) reply (5 : nat)
+update@hqgi5-iic L2 icrc1_transfer (record { to = record { owner = principal "jmf34-nyd" }; amount = 3 : nat }) reply (variant { Ok = 17 : nat })
+query L2 icrc1_balance_of (record { owner = principal "jmf34-nyd" }) reply (8 : nat)
+
+# icrc1_ledger, upgrades (`ledger_core/NOTES.md`). The ledger's module is built with `--kept --keep
+# icrc1_ledger::STATE`: an upgrade with `keep` to a module of the crate finds the state. icrc1_ledger_two is the
+# ledger with one more method, built that way too. icrc1_ledger_wordless is the ledger in a kept module whose
+# command lacks the word, and icrc1_ledger_unkept the ledger in a module without `--kept`: neither keeps the state.
+# icrc1_ledger_drops and counter_drops_ledger are further down, and version four after them.
+install LU icrc1_ledger (record { token_name = "Test Token"; token_symbol = "TT"; decimals = 8 : nat8; transfer_fee = 10 : nat; minting_account = record { owner = principal "z6277-2iq" }; initial_balances = vec { record { record { owner = principal "uuc56-gyb" }; 1000 : nat } } })
+query LU icrc1_total_supply () reply (1000 : nat)
+update@uuc56-gyb LU icrc1_transfer (record { to = record { owner = principal "hqgi5-iic" }; amount = 100 : nat }) reply (variant { Ok = 1 : nat })
+update@uuc56-gyb LU icrc1_transfer (record { to = record { owner = principal "hqgi5-iic" }; amount = 1 : nat; created_at_time = opt $NOW }) reply (variant { Ok = 2 : nat })
+query LU icrc1_balance_of (record { owner = principal "uuc56-gyb" }) reply (879 : nat)
+query LU icrc1_balance_of (record { owner = principal "hqgi5-iic" }) reply (101 : nat)
+query LU icrc1_total_supply () reply (980 : nat)
+# An upgrade to the same module: the token's values, the balances, the supply, the count of the transactions and
+# the recent transfers are what they were.
+upgrade LU icrc1_ledger - keep
+status LU module icrc1_ledger
+query LU icrc1_name () reply ("Test Token")
+query LU icrc1_symbol () reply ("TT")
+query LU icrc1_decimals () reply (8 : nat8)
+query LU icrc1_fee () reply (10 : nat)
+query LU icrc1_minting_account () reply (opt record { owner = principal "z6277-2iq"; subaccount = null : opt blob })
+query LU icrc1_balance_of (record { owner = principal "uuc56-gyb" }) reply (879 : nat)
+query LU icrc1_balance_of (record { owner = principal "hqgi5-iic" }) reply (101 : nat)
+query LU icrc1_total_supply () reply (980 : nat)
+update@uuc56-gyb LU icrc1_transfer (record { to = record { owner = principal "hqgi5-iic" }; amount = 1 : nat; created_at_time = opt $NOW }) reply (variant { Err = variant { Duplicate = record { duplicate_of = 2 : nat } } })
+update@hqgi5-iic LU icrc1_transfer (record { to = record { owner = principal "uuc56-gyb" }; amount = 50 : nat }) reply (variant { Ok = 3 : nat })
+query LU icrc1_balance_of (record { owner = principal "hqgi5-iic" }) reply (41 : nat)
+query LU icrc1_balance_of (record { owner = principal "uuc56-gyb" }) reply (929 : nat)
+update@z6277-2iq LU icrc1_transfer (record { to = record { owner = principal "jmf34-nyd" }; amount = 500 : nat }) reply (variant { Ok = 4 : nat })
+query LU icrc1_total_supply () reply (1470 : nat)
+# An upgrade to the ledger with one more method.
+query LU version - reject 5 *
+upgrade LU icrc1_ledger_two - keep
+status LU module icrc1_ledger_two
+query LU version - reply 74776f
+query LU icrc1_balance_of (record { owner = principal "jmf34-nyd" }) reply (500 : nat)
+query LU icrc1_balance_of (record { owner = principal "uuc56-gyb" }) reply (929 : nat)
+query LU icrc1_total_supply () reply (1470 : nat)
+update@uuc56-gyb LU icrc1_transfer (record { to = record { owner = principal "hqgi5-iic" }; amount = 1 : nat; created_at_time = opt $NOW }) reply (variant { Err = variant { Duplicate = record { duplicate_of = 2 : nat } } })
+update@jmf34-nyd LU icrc1_transfer (record { to = record { owner = principal "z6277-2iq" }; amount = 50 : nat; fee = opt (0 : nat) }) reply (variant { Ok = 5 : nat })
+query LU icrc1_total_supply () reply (1420 : nat)
+# A day and two minutes later the transfer with a time is out of the window. The next one with a time drops it
+# from the front of the map of the recent transfers, which the two upgrades kept.
+advance 86520
+update@uuc56-gyb LU icrc1_transfer (record { to = record { owner = principal "hqgi5-iic" }; amount = 1 : nat; created_at_time = opt $NOW }) reply (variant { Ok = 6 : nat })
+# Back to the first module.
+upgrade LU icrc1_ledger - keep
+status LU module icrc1_ledger
+query LU version - reject 5 *
+update@uuc56-gyb LU icrc1_transfer (record { to = record { owner = principal "hqgi5-iic" }; amount = 1 : nat; created_at_time = opt $NOW }) reply (variant { Err = variant { Duplicate = record { duplicate_of = 6 : nat } } })
+query LU icrc1_balance_of (record { owner = principal "uuc56-gyb" }) reply (918 : nat)
+query LU icrc1_balance_of (record { owner = principal "hqgi5-iic" }) reply (42 : nat)
+query LU icrc1_balance_of (record { owner = principal "jmf34-nyd" }) reply (450 : nat)
+query LU icrc1_total_supply () reply (1410 : nat)
+# What is refused, and the ledger keeps its module and its state: a module whose command lacks the word and another
+# kept canister, by their start functions, which find a static that they neither have nor drop; an upgrade that
+# replaces the memory and one without an option; and `keep` for a module that is no kept module.
+upgrade LU icrc1_ledger_wordless - keep refused kept: the memory has a static that this module neither has nor drops: icrc1_ledger::STATE
+upgrade LU counter_kept - keep refused kept: the memory has a static that this module neither has nor drops: icrc1_ledger::STATE
+upgrade LU icrc1_ledger - replace refused kept: an upgrade to this module has to keep the memory of a kept module
+upgrade LU icrc1_ledger - refused Missing upgrade option
+upgrade LU icrc1_ledger_unkept - keep refused Invalid upgrade option
+status LU module icrc1_ledger
+query LU icrc1_total_supply () reply (1410 : nat)
+update@hqgi5-iic LU icrc1_transfer (record { to = record { owner = principal "uuc56-gyb" }; amount = 2 : nat }) reply (variant { Ok = 7 : nat })
+query LU icrc1_balance_of (record { owner = principal "hqgi5-iic" }) reply (30 : nat)
+# A canister that is no kept module: an upgrade of it to the ledger is refused by the guard of the ledger's module,
+# with each option and with none, and it keeps its module and its value.
+install lm upgrade_mark -
+update lm set 0700000000000000 reply 0700000000000000
+upgrade lm icrc1_ledger - keep refused kept: an upgrade to this module has to keep the memory of a kept module
+upgrade lm icrc1_ledger - replace refused kept: an upgrade to this module has to keep the memory of a kept module
+upgrade lm icrc1_ledger - refused kept: an upgrade to this module has to keep the memory of a kept module
+status lm module upgrade_mark
+query lm get - reply 0700000000000000
+# Another kept canister: the ledger's module takes its memory, which has no static that the ledger neither has nor
+# drops. The ledger's own hook refuses it, as the memory has no ledger's state, and the canister keeps its module
+# and its count.
+install lc counter_kept 0a00000000000000
+update lc inc - reply 0b00000000000000
+upgrade lc icrc1_ledger - keep refused post_upgrade: the memory has no ledger's state; install the ledger instead
+status lc module counter_kept
+query lc get - reply 0b00000000000000
+# The ledger in a kept module whose command lacks the word: its state is not kept, so the hook refuses the upgrade
+# to itself and to the ledger, and it runs on.
+install lw icrc1_ledger_wordless (record { token_name = "Test Token"; token_symbol = "TT"; decimals = 8 : nat8; transfer_fee = 10 : nat; minting_account = record { owner = principal "z6277-2iq" }; initial_balances = vec { record { record { owner = principal "uuc56-gyb" }; 1000 : nat } } })
+upgrade lw icrc1_ledger_wordless - keep refused post_upgrade: the memory has no ledger's state; install the ledger instead
+upgrade lw icrc1_ledger - keep refused post_upgrade: the memory has no ledger's state; install the ledger instead
+status lw module icrc1_ledger_wordless
+query lw icrc1_total_supply () reply (1000 : nat)
+# The ledger in a module without `--kept`: an upgrade to itself has a new memory, and the hook refuses it. To the
+# ledger with `keep` the start function refuses its memory, which no kept module made, and with `replace` the guard
+# refuses a new one.
+install lu icrc1_ledger_unkept (record { token_name = "Test Token"; token_symbol = "TT"; decimals = 8 : nat8; transfer_fee = 10 : nat; minting_account = record { owner = principal "z6277-2iq" }; initial_balances = vec { record { record { owner = principal "uuc56-gyb" }; 1000 : nat } } })
+upgrade lu icrc1_ledger_unkept - refused post_upgrade: the memory has no ledger's state; install the ledger instead
+upgrade lu icrc1_ledger - keep refused kept: the memory has no record and is not new
+upgrade lu icrc1_ledger - replace refused kept: an upgrade to this module has to keep the memory of a kept module
+status lu module icrc1_ledger_unkept
+query lu icrc1_total_supply () reply (1000 : nat)
+# What the ledger does not refuse, in two parts. It has no `canister_pre_upgrade`, so a controller who says `replace`
+# puts a module that is no kept module in its place, and the state is gone with the memory. The system refuses that
+# upgrade with `keep` and without an option, and the ledger in a module without `--kept` refuses it by its own hook.
+install lx icrc1_ledger (record { token_name = "Test Token"; token_symbol = "TT"; decimals = 8 : nat8; transfer_fee = 10 : nat; minting_account = record { owner = principal "z6277-2iq" }; initial_balances = vec { record { record { owner = principal "uuc56-gyb" }; 1000 : nat } } })
+upgrade lx upgrade_mark - keep refused Invalid upgrade option
+upgrade lx upgrade_mark - refused Missing upgrade option
+upgrade lx icrc1_ledger_unkept - replace refused post_upgrade: the memory has no ledger's state; install the ledger instead
+status lx module icrc1_ledger
+query lx icrc1_total_supply () reply (1000 : nat)
+upgrade lx upgrade_mark - replace
+status lx module upgrade_mark
+query lx get - reply 2a00000000000000
+query lx icrc1_total_supply () reject 5 *
+# Nor does it refuse a kept module whose command drops the ledger's static, `--drop icrc1_ledger::STATE`: such a
+# module is handed the memory with `keep`, and its start function leaves the state out. The ledger's own crate built
+# that way, icrc1_ledger_drops, is refused by its hook. counter_drops_ledger is `counter` built that way, another
+# canister, which has no such hook: it takes the ledger's place, and the state is gone. The ledger's module is then
+# refused that memory by its hook.
+install ld icrc1_ledger (record { token_name = "Test Token"; token_symbol = "TT"; decimals = 8 : nat8; transfer_fee = 10 : nat; minting_account = record { owner = principal "z6277-2iq" }; initial_balances = vec { record { record { owner = principal "uuc56-gyb" }; 1000 : nat } } })
+upgrade ld icrc1_ledger_drops - keep refused post_upgrade: the memory has no ledger's state; install the ledger instead
+status ld module icrc1_ledger
+query ld icrc1_total_supply () reply (1000 : nat)
+upgrade ld counter_drops_ledger - keep
+status ld module counter_drops_ledger
+query ld get - reply 0000000000000000
+query ld icrc1_total_supply () reject 5 *
+upgrade ld icrc1_ledger - keep refused post_upgrade: the memory has no ledger's state; install the ledger instead
+status ld module counter_drops_ledger
+# icrc1_ledger_four, an upgrade that adds a kept static to a ledger that runs (`ledger_core/NOTES.md`). It is the
+# ledger with one more static of state, `icrc1_ledger::TRANSFERS`, a count of the transfers that the core accepted,
+# which its command keeps by its name beside the state, and one more method, `transfer_count`, which reads it
+# (`icrc1_ledger_four.part`). The count and `transfer_count`'s reply are the crate `ledger_count`'s, with
+# contracts: a call adds one, up to the last `u64`, exactly when the core accepted its transfer. The ledger never
+# had the static: an upgrade with `keep` finds the state as it was, and the count at its first value, 0. It counts
+# from the upgrade on.
+install LF icrc1_ledger (record { token_name = "Test Token"; token_symbol = "TT"; decimals = 8 : nat8; transfer_fee = 10 : nat; minting_account = record { owner = principal "z6277-2iq" }; initial_balances = vec { record { record { owner = principal "uuc56-gyb" }; 1000 : nat } } })
+update@uuc56-gyb LF icrc1_transfer (record { to = record { owner = principal "hqgi5-iic" }; amount = 100 : nat }) reply (variant { Ok = 1 : nat })
+update@uuc56-gyb LF icrc1_transfer (record { to = record { owner = principal "hqgi5-iic" }; amount = 1 : nat; created_at_time = opt $NOW }) reply (variant { Ok = 2 : nat })
+query LF icrc1_balance_of (record { owner = principal "uuc56-gyb" }) reply (879 : nat)
+query LF icrc1_balance_of (record { owner = principal "hqgi5-iic" }) reply (101 : nat)
+query LF icrc1_total_supply () reply (980 : nat)
+query LF transfer_count () reject 5 *
+upgrade LF icrc1_ledger_four - keep
+status LF module icrc1_ledger_four
+# Every query of the ledger answers as before, and the new one says 0. Its argument is not read: no bytes here,
+# and one byte that is no Candid further down, get the count's reply.
+query LF icrc1_name () reply ("Test Token")
+query LF icrc1_symbol () reply ("TT")
+query LF icrc1_decimals () reply (8 : nat8)
+query LF icrc1_fee () reply (10 : nat)
+query LF icrc1_metadata () reply (vec { record { "icrc1:name"; variant { Text = "Test Token" } }; record { "icrc1:symbol"; variant { Text = "TT" } }; record { "icrc1:decimals"; variant { Nat = 8 : nat } }; record { "icrc1:fee"; variant { Nat = 10 : nat } } } : vec record { text; variant { Nat : nat; Int : int; Text : text; Blob : blob } })
+query LF icrc1_total_supply () reply (980 : nat)
+query LF icrc1_minting_account () reply (opt record { owner = principal "z6277-2iq"; subaccount = null : opt blob })
+query LF icrc1_balance_of (record { owner = principal "uuc56-gyb" }) reply (879 : nat)
+query LF icrc1_balance_of (record { owner = principal "hqgi5-iic" }) reply (101 : nat)
+query LF icrc1_supported_standards () reply (vec { record { name = "ICRC-1"; url = "https://github.com/dfinity/ICRC-1/tree/main/standards/ICRC-1" } })
+query LF transfer_count () reply (0 : nat64)
+query LF transfer_count - reply 4449444c0001780000000000000000
+# A transfer that the core refuses leaves the count: a duplicate of the transfer before the upgrade, which the
+# recent transfers still have, one for more than the balance, and one with another fee. So does one that is
+# rejected for its argument.
+update@uuc56-gyb LF icrc1_transfer (record { to = record { owner = principal "hqgi5-iic" }; amount = 1 : nat; created_at_time = opt $NOW }) reply (variant { Err = variant { Duplicate = record { duplicate_of = 2 : nat } } })
+update@hqgi5-iic LF icrc1_transfer (record { to = record { owner = principal "uuc56-gyb" }; amount = 95 : nat }) reply (variant { Err = variant { InsufficientFunds = record { balance = 101 : nat } } })
+update@uuc56-gyb LF icrc1_transfer (record { to = record { owner = principal "hqgi5-iic" }; amount = 1 : nat; fee = opt (3 : nat) }) reply (variant { Err = variant { BadFee = record { expected_fee = 10 : nat } } })
+update@uuc56-gyb LF icrc1_transfer (record { to = record { owner = principal "hqgi5-iic" } }) reject 4 candid: a missing field or argument
+query LF transfer_count () reply (0 : nat64)
+# One that the core accepts adds one: a transfer, then a mint and a burn. The token's own number of transactions
+# goes on from before the upgrade.
+update@hqgi5-iic LF icrc1_transfer (record { to = record { owner = principal "uuc56-gyb" }; amount = 50 : nat }) reply (variant { Ok = 3 : nat })
+query LF transfer_count () reply (1 : nat64)
+update@z6277-2iq LF icrc1_transfer (record { to = record { owner = principal "jmf34-nyd" }; amount = 500 : nat }) reply (variant { Ok = 4 : nat })
+update@jmf34-nyd LF icrc1_transfer (record { to = record { owner = principal "z6277-2iq" }; amount = 50 : nat; fee = opt (0 : nat) }) reply (variant { Ok = 5 : nat })
+query LF transfer_count () reply (3 : nat64)
+query LF icrc1_balance_of (record { owner = principal "uuc56-gyb" }) reply (929 : nat)
+query LF icrc1_balance_of (record { owner = principal "hqgi5-iic" }) reply (41 : nat)
+query LF icrc1_balance_of (record { owner = principal "jmf34-nyd" }) reply (450 : nat)
+query LF icrc1_total_supply () reply (1420 : nat)
+query LF transfer_count 00 reply 4449444c0001780300000000000000
+# Version four onto itself: the count is kept as the state is.
+upgrade LF icrc1_ledger_four - keep
+status LF module icrc1_ledger_four
+query LF transfer_count () reply (3 : nat64)
+query LF icrc1_balance_of (record { owner = principal "uuc56-gyb" }) reply (929 : nat)
+query LF icrc1_total_supply () reply (1420 : nat)
+update@uuc56-gyb LF icrc1_transfer (record { to = record { owner = principal "hqgi5-iic" }; amount = 9 : nat }) reply (variant { Ok = 6 : nat })
+query LF transfer_count () reply (4 : nat64)
+# The way back. The ledger, and version two, have no static of the count's name and don't drop it: their start
+# functions refuse the memory, and the canister keeps its module, its state and its count.
+upgrade LF icrc1_ledger - keep refused kept: the memory has a static that this module neither has nor drops: icrc1_ledger::TRANSFERS
+upgrade LF icrc1_ledger_two - keep refused kept: the memory has a static that this module neither has nor drops: icrc1_ledger::TRANSFERS
+status LF module icrc1_ledger_four
+query LF transfer_count () reply (4 : nat64)
+query LF icrc1_total_supply () reply (1410 : nat)
+# icrc1_ledger_drops_count is the ledger in a module whose command drops the count, `--drop
+# icrc1_ledger::TRANSFERS`: it is handed the memory, leaves the count out and has the state.
+upgrade LF icrc1_ledger_drops_count - keep
+status LF module icrc1_ledger_drops_count
+query LF transfer_count () reject 5 *
+query LF icrc1_balance_of (record { owner = principal "uuc56-gyb" }) reply (910 : nat)
+query LF icrc1_balance_of (record { owner = principal "hqgi5-iic" }) reply (50 : nat)
+query LF icrc1_total_supply () reply (1410 : nat)
+update@hqgi5-iic LF icrc1_transfer (record { to = record { owner = principal "uuc56-gyb" }; amount = 2 : nat }) reply (variant { Ok = 7 : nat })
+# Version four once more: the memory has no count again, and it starts at 0.
+upgrade LF icrc1_ledger_four - keep
+status LF module icrc1_ledger_four
+query LF transfer_count () reply (0 : nat64)
+update@hqgi5-iic LF icrc1_transfer (record { to = record { owner = principal "uuc56-gyb" }; amount = 2 : nat }) reply (variant { Ok = 8 : nat })
+query LF transfer_count () reply (1 : nat64)
+query LF icrc1_balance_of (record { owner = principal "hqgi5-iic" }) reply (26 : nat)
+query LF icrc1_total_supply () reply (1390 : nat)
+# The whole way back. The module that drops the count is taken once more, and onto itself, where the memory has no
+# count to drop. From it the ledger is handed the memory that it was refused while the count was there: the state
+# is as it was, and the token's own number of transactions goes on.
+upgrade LF icrc1_ledger_drops_count - keep
+upgrade LF icrc1_ledger_drops_count - keep
+status LF module icrc1_ledger_drops_count
+upgrade LF icrc1_ledger - keep
+status LF module icrc1_ledger
+query LF transfer_count () reject 5 *
+query LF icrc1_balance_of (record { owner = principal "hqgi5-iic" }) reply (26 : nat)
+query LF icrc1_total_supply () reply (1390 : nat)
+update@uuc56-gyb LF icrc1_transfer (record { to = record { owner = principal "hqgi5-iic" }; amount = 4 : nat }) reply (variant { Ok = 9 : nat })
+# From the ledger the dropping module is taken too, with no count in the memory, and version two after it. Version
+# four takes version two's memory as it takes the ledger's, and starts the count at 0.
+upgrade LF icrc1_ledger_drops_count - keep
+upgrade LF icrc1_ledger_two - keep
+status LF module icrc1_ledger_two
+upgrade LF icrc1_ledger_four - keep
+status LF module icrc1_ledger_four
+query LF transfer_count () reply (0 : nat64)
+query LF icrc1_balance_of (record { owner = principal "hqgi5-iic" }) reply (30 : nat)
+query LF icrc1_total_supply () reply (1380 : nat)
+# Version four installed new: the initial balances are the core's mints and no transfers of the method, so the
+# count starts at 0 too.
+install LG icrc1_ledger_four (record { token_name = "Test Token"; token_symbol = "TT"; decimals = 8 : nat8; transfer_fee = 10 : nat; minting_account = record { owner = principal "z6277-2iq" }; initial_balances = vec { record { record { owner = principal "uuc56-gyb" }; 1000 : nat } } })
+query LG transfer_count () reply (0 : nat64)
+update@uuc56-gyb LG icrc1_transfer (record { to = record { owner = principal "hqgi5-iic" }; amount = 100 : nat }) reply (variant { Ok = 1 : nat })
+query LG transfer_count () reply (1 : nat64)
+query LG transfer_count - reply 4449444c0001780100000000000000
+# Its hook is the ledger's: it refuses the memory of another kept canister, which has no ledger's state.
+install lf counter_kept 0a00000000000000
+upgrade lf icrc1_ledger_four - keep refused post_upgrade: the memory has no ledger's state; install the ledger instead
+status lf module counter_kept
+query lf get - reply 0a00000000000000
 # sorts: the library's sorts, which reach the intrinsic Select (NOTES-select.md). Both sorts hand 20 items or
 # fewer to insertion sort, so the cases of 64 and 200 items run quicksort and the stable sort's merge.
 install so sorts -
