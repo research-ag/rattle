@@ -25,7 +25,7 @@ them. A kept module has two:
 
 | Addresses | What is there | In an upgrade that keeps the memory |
 |---|---|---|
-| 1,048,576 to 1,114,111 | The stack | Starts empty: the stack pointer is a global, and globals are new |
+| 65,536 to 1,114,111 | The stack | Starts empty: the stack pointer is a global, and globals are new |
 | 1,114,112 to 2,097,151, the module area | The statics that are not writable, in the order in which the code reaches them; then the texts of the tool's four traps; then one word, 1 while the instance runs on a memory that it found new | Written again by each module |
 | 2,097,152 to 4,194,303, the kept area | The record, 32 bytes; the writable statics, in the order of their names; the thread locals, in the order of theirs | Kept |
 | From 4,194,304 | The heap's pages | Kept, with the memory's size |

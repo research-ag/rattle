@@ -58,7 +58,7 @@ does not support it yet (`error: not supported yet: static mut`).
 
 | Addresses | What is there | In an upgrade that keeps the memory |
 |---|---|---|
-| 1,048,576 to 1,114,111 | The stack | Starts empty |
+| 65,536 to 1,114,111 | The stack | Starts empty |
 | 1,114,112 to 2,097,151, the module area | The tool's own data; then the statics that are not kept, in the order in which the code reaches them | Written again by each module |
 | 2,097,152 to 4,194,303, the kept area | The record's head, 32 bytes; then a block for each kept static: its entry, its name, its bytes | Kept |
 | From 4,194,304 | The heap's pages | Kept, with the memory's size |
