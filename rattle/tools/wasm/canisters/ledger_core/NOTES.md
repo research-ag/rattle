@@ -3547,7 +3547,8 @@ of `transfer_count` is written by hand: `DIDL`, no types, one `nat64`, eight byt
 first value (`../../BACKEND.md`, 11.10), and the ledger's memory has none of this name. So after an upgrade from
 the ledger the count is 0, whatever the ledger did before, and each transfer that succeeds from then on makes it
 one more. It is not the number of the token's transactions. That number is `count` in the core's `Ledger`, which
-the proved crates have no reader for, and a reader would be a change to them. Installed new, version three starts
+the proved crates have no reader for, and a reader would be a change to them. (They have one since version four,
+below.) Installed new, version three starts
 at 0 too: the initial balances are the core's mints and no calls of the method.
 
 **How it knows that a transfer succeeded.** The proved function answers with bytes. Every reply of
@@ -3696,6 +3697,7 @@ it, below, weighs more than it did for a build that only the cases ran.
 ### What is not done (version three)
 
 - Nothing of version three is proved, and its test of a transfer's success rests on the layout of the reply.
+  Version four, below, is the same ledger with the count under the proofs.
 - The instructions of a transfer with the count were not measured.
 - `../../BACKEND.md` counts the kept modules that `canisters/check.sh` checks; that file is the backend's and was
   not edited. The README's count is 51, from 49.
@@ -3725,3 +3727,291 @@ The ledger's ten modules are the bytes that they were at the first push of the u
 compared with `cmp`, and the modules built with and without the proofs are the same bytes on both paths. DFINITY's
 suite was not run again on the ledger's module, whose bytes are the same; it was run on version three's module
 with the interface section, above. `vectors-spec.sh` and `tests/machine.sh` were not run.
+
+## The count under the proofs (version four)
+
+Version three's count is unproved, and its test of a transfer's success reads one byte of the reply, at a place
+that nothing proves. Version four is the same ledger with the same two kept statics, and with the count under the
+proofs: whether a transfer succeeded is read off the state that the proved transfer left, and what a call does to
+the count and what `transfer_count` replies have contracts.
+
+What is new: a proved crate, `ledger_count`; version four's part of the entry file and its builds; a reader of the
+number of transactions in the core and one in the shell, with a file of lemmas in the core; 87 cases; one more
+check of a dump. No function that the proved crates had changed, and the 18 modules of the ledger that were built
+before are the same bytes.
+
+### How a transfer's success is known
+
+The core's `Ledger` has a count of its own, the number of the token's transactions, which is the index that the
+next one gets. `Transferred`, the contract of the core's `transfer`, already says what a transfer does to it, in
+its parts: one more with `Ok`, the same with every `Err`. `lemmas/Count.antt` of the core puts that in one
+statement:
+
+```
+Moved old new (Ok index) = (index ≡ old.count) × (new.count ≡ old.count + 1) × (old.count + 1 < 2 ^ 64)
+Moved old new (Err why) = new.count ≡ old.count
+transferred-count : Transferred old new request now result → Moved old new result
+```
+
+So that number is another one after a transfer exactly when the core accepted it. Two readers give it to a crate
+outside: `ledger_core::count_in` of a ledger and `ledger_shell::transactions` of a token, each with the contract
+that its result is that field.
+
+`ledger_count::counted_transfer(state, count, argument)` reads the number, calls
+`ledger_canister::icrc1_transfer`, reads the number again, adds one to the count where the two differ, and gives
+the transfer's answer on as it is:
+
+```
+let before = transactions(state);
+let answer = ledger_canister::icrc1_transfer(state, argument);
+if transactions(state) != before { *count = one_more(*count); }
+answer
+```
+
+It looks at no byte of the answer. Its contract:
+
+- **A reply** (`CountedReplied`) says of the state all that `icrc1_transfer`'s reply says (`TransferReplied`), and
+  of the count `count' ≡ counted count outcome`, where `outcome` is the core's answer that the reply carries, the
+  one that `Answered` says a receiver of the result's type gets from the bytes: `counted count (Ok index)` is
+  `min (count + 1) (2 ^ 64 - 1)`, and `counted count (Err why)` is `count`.
+- **A reject and a trap** leave the count as they leave the state.
+- **`stepped`** is `icrc1_transfer`'s, so a life with these calls is a life (`counted-lived`).
+- **`paced`**: where the count is at most the token's number of transactions before the call,
+  `count' + transactions old ≡ count + transactions new`. The count moves by as much as that number does.
+
+The other way would have been for the shell's transfer to give the core's answer beside the bytes. That is a
+change to proved functions that every module of the ledger is built of. This way adds two readers and changes none.
+
+### The count's reply
+
+`ledger_count::transfer_count(count)` gives the reply of `transfer_count : () -> (nat64) query`: Candid's encoder,
+under a table without types, of one `nat64` that holds the count. Its contract:
+
+- **`replied`**: a receiver of one `nat64` gets the count from the bytes, by Candid's `received`:
+  `received fuel bytes plain [nat64] ≡ Some (More (Nat count) End)`, for every `fuel` above 65.
+- **`always`**: there is a reply for every count. No reject and no trap.
+
+The proofs are in `proofs/Reply.antt`: the header of such a message is written and read back by computing, a `u64`
+has the type `nat64`, and Candid's `enc-sent` reads the value back. The shell's lemmas for its replies are of the
+interface's table and private to it; these are their like for a table without types.
+
+The argument is not read, as version three doesn't read it: the reply is the same for every argument's bytes. The
+bytes are version three's too, `4449444c000178` and the eight of the number. The contract doesn't say that; the
+cases compare them.
+
+### Over a life
+
+`CountedLived` is `ledger_canister`'s `Lived` with the count that each transfer left handed to the next.
+`counted-life` proves of it: from a count that is at most the token's number of transactions,
+
+```
+(count' + transactions first ≡ count + transactions last) × (count' ≤ transactions last)
+```
+
+The count grows by one for each transfer that the core accepted and by nothing else, and stays at most a number
+that is a `u64`. So the stop at the last `u64` in `one_more` is never reached from such a count. A memory without
+the static gives the count 0, which is at most any number.
+
+### A crate of its own, for the bytes
+
+The count was first written into `ledger_shell` and `ledger_canister`. The proofs passed, and the ledger's module
+on the default path was then 327,338 bytes where it had been 326,851, though no function that it calls had
+changed. The plain path's module was the same bytes. On the default path the tool hands every function of every
+crate of a module to the compiler's optimizer as one crate (`../../BACKEND.md`, 12.1), so a function that no
+entry point reaches still moves its choices. Taken apart: the shell's writer of the `nat64` alone, called by
+nothing, changed the module; the two readers alone did not.
+
+The module that the test ledger runs is version three's, built on the default path. So the count is a crate that
+only version four's module is built with, and the ledger's other modules are built of the crates that they were
+built of. The two readers had to stay where the fields are private. With them, all 18 modules of the ledger that
+were built before are the same bytes as before, compared with `cmp`. That the readers don't move the optimizer is
+measured, and no rule says it: a later function in these crates can change those modules again, and the comparison
+is how one finds out.
+
+### The module
+
+`icrc1_ledger_four.part` has what the entry file lacks, and nothing of it is proved:
+
+```
+static TRANSFERS: State<u64> = State::new(0);
+fn counted_transfer(state: &mut Option<Token>, argument: Vec<u8>) -> Answer {
+    TRANSFERS.with(|count| ledger_count::counted_transfer(state, count, argument))
+}
+pub extern "C" fn transfer_count() {
+    let count = TRANSFERS.with(|count| *count);
+    respond(ledger_count::transfer_count(count));
+}
+```
+
+The build makes the source as it makes version three's: the entry file with the one line of `icrc1_transfer`'s
+entry point changed to call `counted_transfer`, and the part after it. The crate is `icrc1_ledger` again
+(`icrc1_ledger.four`), so the static is `icrc1_ledger::TRANSFERS`, with version three's type. The module is built
+with `--kept --keep icrc1_ledger::STATE --keep icrc1_ledger::TRANSFERS`, version three's words. Its interface is
+version three's file, `icrc1_ledger_three.did`: nothing in it changed.
+
+By the dump, version four keeps what version three keeps: `icrc1_ledger::STATE` with the fingerprint
+`749f32155ac3b8e3` and `icrc1_ledger::TRANSFERS` with `f5a9be2c602ca97f`, and nothing else of the ledger's five
+crates. `canisters/check.sh` checks both, and that each type is the one in version three's module. So each of the
+two modules takes the other's memory with `keep`, and finds the state and the count.
+
+`icrc1_ledger.four_unproved_core` is the same over the crates built without proofs; its modules are the same bytes
+as version four's on both paths.
+
+### The cases
+
+87 more in the ledger's part of `cases.txt` (444, from 357), on three canisters:
+
+- **`LF`** goes the way of a ledger that runs version three: the ledger with a transfer, upgraded with `keep` to
+  version three, which counts two transfers. Then the upgrade with `keep` to version four: the count is 2, its
+  reply is the same 15 bytes, all ten queries of the ledger answer as before, and the balances and the supply are
+  as they were. A duplicate of a transfer that version three took, a transfer for more than the balance, one with
+  another fee and one that is rejected for its argument leave the count at 2. A transfer, a mint and a burn make
+  it 5, and the token's indices go on: 4, 5 and 6.
+- **Version four onto itself** keeps the count. **Back to version three** with `keep`: it is handed the memory and
+  counts on from version four's count, and version four takes it again.
+- **The way back** is version three's: the ledger and version two are refused the memory, with "kept: the memory
+  has a static that this module neither has nor drops: icrc1_ledger::TRANSFERS", and `icrc1_ledger_drops_count`
+  is handed it, has the state and drops the count. After it, and after the ledger, version four starts the count
+  at 0.
+- **`LG`**, version four installed new: 0 after the install, 1 after a transfer.
+- **`lf`**, another kept canister: version four's hook is the ledger's and refuses its memory.
+
+The same cases were played outside the tree with the module that the test ledger runs as version three: the
+published file of 183,703 bytes, SHA-256 `eb43968c41f993c1ba3789b58a035362d3ba5d764649618a6212e5b07a7426c6`, and
+the trial's `icrc1_ledger_drops_count` (`f15843d3…be41`), with release modules for the rest. All 87 pass on
+PocketIC 15.0.0. The release module of version three as the tree builds it now is still the 182,146 bytes of
+`8410280a…3ce0` that the published file is made of.
+
+### What the contracts don't say (version four)
+
+- **The entry part is not proved.** That every transfer of the method goes through `counted_transfer`, that it is
+  handed the one `TRANSFERS`, that nothing else changes that static, and that `transfer_count` replies with it:
+  the part's two functions and the build's rule say that, and the cases hold it.
+- **What the count means** is the part's to say: the transfers that the core accepted while the static was in the
+  memory. A mint and a burn through the method count. The initial balances of an install don't: they are the
+  core's mints and no calls of the method.
+- **A count from version three.** After an upgrade from version three the count is the one that version three
+  left, of which no proof says anything. `counted_transfer`'s reply clause has no premise, so from any count an
+  accepted transfer adds one, up to the last `u64`. `paced` and `counted-life` ask that the count be at most the
+  token's number of transactions. That holds of a count that version three kept right, and it was not proved of
+  version three.
+- **The reply's bytes** are not in the contract, only what a receiver of one `nat64` under a table without types
+  gets from them. What a receiver that expects another type gets is not said.
+- **The argument is not read.** A call of `transfer_count` with bytes that are no Candid message is answered like
+  any other. The ledger's other queries reject such a call.
+- **The two readers** say what they give. That they leave the other modules' bytes alone is measured.
+- As before: the Internet Computer keeps the memory between messages and undoes a message that traps; the upgrade
+  hands the memory on; and the kept static's type is compared by names, sizes and fields.
+
+### The proofs bite (version four)
+
+Seventeen mistakes, one at a time, each with the build of the crate that it is in, and the file put back. The
+build refuses all seventeen.
+
+| | Planted | Refused by |
+|---|---|---|
+| 1 | Adds one where the number of transactions is the same | `counted_transfer`: the reply's clause and `paced` are handed that the two readings are equal |
+| 2 | Adds one at every call | `counted_transfer`: its proofs name the two readings, which are gone |
+| 3 | Never adds one | the same |
+| 4 | Reads the number only after the transfer | `counted_transfer`: the first reading is of the new state |
+| 5 | `one_more` adds two | `one_more`'s contract |
+| 6 | `one_more` starts again at 0 after the last `u64` | `one_more`'s contract |
+| 7 | Adds one at every reply, also one of an error | `counted_transfer`, as 2 |
+| 8 | The count written as a `nat` | `count_message`: the header's type byte, 125 for 120 |
+| 9 | The reply is of half the count | `transfer_count`'s `replied` |
+| 10 | A count of 7 is rejected | `transfer_count`'s `always` |
+| 11 | The specs say that a refused transfer counts | `left-counted` |
+| 12 | The specs say that an accepted transfer doesn't count | `left-counted` |
+| 13 | `counted-life` claims a count below the number of transactions | `omega`, with the values that refute it |
+| 14 | The core's `Moved` says that a refused transfer moves the number | the core's lemmas |
+| 15 | The core's reader gives half the number | `count_in`'s contract |
+| 16 | The shell's reader gives 0 | `transactions`' contract |
+| 17 | The reply's lemma takes a number below 2^65 for a `nat64` | `grind` |
+
+For 2, 3 and 7 the errors are that the written proofs name facts which the changed function no longer has. That
+refuses the change; it doesn't show which statement would be false of it.
+
+Four more in what is not proved, with version four's 87 cases on the default build:
+
+| | Planted | Cases that fail |
+|---|---|---|
+| E1 | The part hands each transfer a count of its own | 12: the count stays where version three left it |
+| E2 | The part calls the transfer that doesn't count | 12: the same |
+| E3 | The module's command doesn't keep the count | 7: the upgrade from version three is refused, "neither has nor drops" |
+| E4 | The count's static has another type | 7: the upgrade is refused, "another size or alignment" |
+
+### What it costs (version four)
+
+Instructions per transfer, release, PocketIC 15.0.0, measured as in "Numbers (H1)" with the same cases, on scratch
+copies of the three entry files that keep `ic0.performance_counter(0)` once the transfer has answered:
+
+| | 5 accounts | 10,000 accounts |
+|---|---|---|
+| The kept ledger | 254,228 / 255,791 / 256,303 / 256,303 / 255,791 | 261,867 / 260,538 / 261,224 / 261,224 / 260,538 |
+| Version three | 254,823 / 256,386 / 256,898 / 256,898 / 256,386 | 262,462 / 261,133 / 261,819 / 261,819 / 261,133 |
+| Version four | 254,280 / 255,843 / 256,355 / 256,355 / 255,843 | 261,919 / 260,590 / 261,276 / 261,276 / 260,590 |
+
+| created_at_time, 5 accounts | 3 recorded: new / duplicate |
+|---|---|
+| The kept ledger | 297,303 / 285,203 |
+| Version three | 297,898 / 285,759 |
+| Version four | 297,355 / 285,238 |
+
+A transfer that the core accepts costs 52 instructions more in version four than in the ledger, and 595 more in
+version three. A duplicate, which doesn't count, costs 35 more and 556 more. Where version three's go was not
+looked into. The kept ledger's rows are those of "What it costs" above, to the instruction.
+
+### Numbers (version four)
+
+| Module | Default | Plain | Release |
+|---|---|---|---|
+| `icrc1_ledger` | 326,851 | 341,940 | 181,453 |
+| `icrc1_ledger_three` | 327,962 | 344,088 | 182,146 |
+| `icrc1_ledger_four` | 329,081 | 344,562 | 182,873 |
+
+Version four's release module is 727 bytes more than version three's and 1,420 more than the ledger's. Its SHA-256
+is `31126602eba829224e3a5409623458fd92525ce8d687d97a627f7f1f323b1072`, without an interface section.
+
+`ledger_count` is 105 lines of source, 72 of specs and 299 of proofs in three files. The core's `lemmas/Count.antt`
+is 58 lines. `cases.txt` has 1,598 cases, from 1,511. `canisters/check.sh` has 52 kept modules, from 51, and one
+more check, of version four's dump.
+
+Outside `ledger_count` the step changes these files: `src/lib.rt` of the core (`count_in`), its `specs/Lemmas.antt`
+and the new `lemmas/Count.antt`; `ledger_shell/src/lib.rt` (`transactions`); `ledger_canister/BUILD.bazel`, where
+the two crates are now visible to the packages under `canisters/`, so that `ledger_count` can be built on them;
+`../BUILD.bazel` and the new `../icrc1_ledger_four.part`; the ledger's cases in `../cases.txt`; in `../check.sh`
+the list of kept modules, version four's crate and words, and the check of its dump; and of the tool's pages, a
+paragraph on version four in `../../docs/ledger.md`, and the two counts of kept modules and version four's clause
+in `../../docs/testing.md`. Nothing of the library, the compiler or Candid's crate.
+
+### What is not done (version four)
+
+- Nothing was installed on a network. The upgrade from the published version three to version four ran on
+  PocketIC 15.0.0 only.
+- No module with the interface section was made for version four: the script that adds the section is on another
+  branch. DFINITY's suite passes 8 of 8 on the release module without it.
+- Version three is as it was, unproved, and is what the test ledger runs until that canister is upgraded.
+- The count is not the number of the token's transactions, and no method gives that number. `ledger_shell::
+  transactions` reads it, so a method could.
+- `../../BACKEND.md` counts the kept modules that `canisters/check.sh` checks; that file is the backend's and was
+  not edited. The count in `../../docs/testing.md` is 52, from 51.
+
+### The checks (version four)
+
+Cut from the ledger branch at `015d3618e`: the build with every proof passes; `bazel test //tools/wasm/...` 355
+pass, none run anew; `tools/wasm/tests/check.sh` 397 ok, none failed; `tools/wasm/canisters/check.sh` 7,109 ok,
+none failed. Of the 7,109, 6,392 are the 1,598 cases on four builds. On `015d3618e` the last gave 6,749: the 360
+more are the 87 cases on four builds, eleven lines for the one kept module more, and the one new check. Its eight
+lines of upgrades to the other kind of build each have 1,598 cases, with 111 upgrades across `wasm-opt` and 95
+across the two paths, from 101 and 85.
+
+The 18 modules of the ledger that the tree built before are the bytes that they were on `015d3618e`, compared with
+`cmp`: the ledger, versions two and three, the builds without the word, without `--kept` and with a drop, the
+counter that drops the ledger's state, and the ledger over the crates without proofs, each on both paths. Version
+four's modules are the same bytes with and without the proofs, on both paths. `vectors-spec.sh`,
+`tests/machine.sh` and `measure.sh` were not run.
+
+The ledger branch then moved to `1e418b660`, which against `015d3618e` changes no file but the tool's
+documentation: `README.md` is one page, and its sections are pages of `../../docs/`. With that tip merged in, the
+build with every proof passes, and the three give the same numbers: 355, 397 and 7,109, none failed. The 18
+modules are still the bytes of `015d3618e`, and version four's the same with and without the proofs.

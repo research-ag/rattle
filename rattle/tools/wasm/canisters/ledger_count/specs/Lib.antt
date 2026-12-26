@@ -1,0 +1,72 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- What the functions of `src/lib.rt` are held to: a count of the transfers, a `u64` that a ledger keeps beside its
+-- state and that `counted_transfer` is handed with the state. The first part says what a call does to the count,
+-- by the core's answer; the second what the count's reply is; the last what a life of a ledger that counts is.
+from RattleGenerated.Prelude use
+    Err, List, None, Ok, Option, Result, Some, [], length, min, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌∷◌, ◌≡◌, ◌≤◌
+from Rattle.candid.specs.Message use Tree, Trees, received
+from Rattle.candid.types use Types, «Type»
+from Rattle.ledger_canister.specs use Stepped, Whole
+from Rattle.ledger_core.types use Refused
+from Rattle.ledger_shell.specs use Answered, Reply
+from Rattle.ledger_shell.types use Token
+
+-- ---- The count over a call
+
+-- The number of the transactions of the token that a state holds, 0 where it holds none: the mints of the install,
+-- and the transfers that the core accepted since.
+abbrev pub transactions : Option Token → ℕ
+transactions None = 0
+transactions (Some token) = token.core.count
+
+-- A count after a transfer that the core answered: one more where it accepted the transfer, and the same where it
+-- refused it. A count at the last `u64` stays there.
+abbrev pub counted : ℕ → Result ℕ Refused → ℕ
+counted count (Ok index) = min (count + 1) (2 ^ 64 - 1)
+counted count (Err why) = count
+
+-- A counted transfer's reply: all of `ledger_canister`'s `TransferReplied`, and the count after it is the count
+-- before it, counted with the core's answer that the reply carries. That answer is the third part of `Answered`, the
+-- `outcome` there: what the core gave for the request, and what a receiver of the result's type gets from the
+-- reply, as `Ok` with the index or `Err` with the error.
+abbrev pub CountedReplied : Option Token → Option Token → ℕ → ℕ → ℕ → List ℕ → List ℕ → Type 0
+CountedReplied old new count count' fuel argument bytes =
+    (before after : Token) × (old ≡ Some before) × (new ≡ Some after) × (caller : List ℕ) × (time : ℕ)
+    × Whole before × Whole after × (length caller ≤ 29)
+    × (answered : Answered before after caller time fuel argument bytes) × (count' ≡ counted count answered.2)
+
+-- The count keeps pace with the token's number of transactions: a count that is at most that number moves as it
+-- does, over a call. So it stays at most that number, which is a `u64`, and an accepted transfer adds one to it.
+abbrev pub Paced : Option Token → ℕ → Option Token → ℕ → Type 0
+Paced old count new count' = count ≤ transactions old → count' + transactions old ≡ count + transactions new
+
+-- ---- The count's reply
+
+-- A table without types: a message of one `nat64` names none.
+abbrev pub plain : Types
+plain = record { entries = []; fields = [] }
+
+abbrev pub nat64_type : «Type»
+nat64_type = «Type».Nat64
+
+-- A message of the count: Candid's, under the table without types, of one `nat64` that holds the number.
+abbrev pub CountMessage : ℕ → List ℕ → Type 0
+CountMessage count bytes = Reply plain nat64_type (Tree.Nat count) bytes
+
+-- A reply of the count: a receiver of one `nat64` gets the count from the bytes, by Candid's `received`, which
+-- reads the message under its own table and fits the value to the expected type, `fuel` levels deep.
+abbrev pub CountReplied : ℕ → ℕ → List ℕ → Type 0
+CountReplied count fuel bytes =
+    received fuel bytes plain (nat64_type ∷ []) ≡ Some (Trees.More (Tree.Nat count) Trees.End)
+
+-- ---- A life with a count
+
+-- The life of a ledger that counts: as `ledger_canister`'s `Lived`, with the count that each transfer left handed
+-- to the next.
+abbrev pub CountedLived : Option Token → ℕ → List (List ℕ) → Option Token → ℕ → Type 0
+CountedLived first count [] last count' = (last ≡ first) × (count' ≡ count)
+CountedLived first count (argument ∷ rest) last count' =
+    (next : Option Token) × (next_count : ℕ) × Stepped first next argument × Paced first count next next_count
+    × CountedLived next next_count rest last count'
