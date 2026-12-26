@@ -1,0 +1,105 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! A count of the ledger's transfers, for a ledger that keeps one beside its state: a `u64` that the entry file
+//! holds in a static of its own, as it holds the state (`../icrc1_ledger_four.part`). Two functions, both total.
+//!
+//! `counted_transfer` is `ledger_canister::icrc1_transfer`, handed the count too. It gives that transfer's answer,
+//! and leaves one more in the count exactly when the core accepted the transfer. It doesn't look at the answer's
+//! bytes for that: it reads the token's number of transactions before the transfer and after it, and adds one
+//! where the two differ. The core's contract says that this number is another one exactly when the core answered
+//! `Ok` (`Count` of the core's lemmas), so the contract here says the count's step by the core's answer.
+//!
+//! `transfer_count` is the reply of `transfer_count : () -> (nat64) query`: a Candid message of the count, which a
+//! receiver of one `nat64` gets back. It is always a reply.
+//!
+//! Nothing here keeps the count, as nothing in `ledger_canister` keeps the state. That the entry file hands each
+//! transfer the count that the one before left, and that nothing else changes it, no proof here says.
+//!
+//! This is a crate of its own, and no part of `ledger_canister`, for the modules' bytes: the backend's optimizer is
+//! handed every function of every crate of a module, so a function more in a crate can change the code of a module
+//! that never calls it. A ledger without the count is built without this crate.
+
+#![total]
+
+use std::vec::Vec;
+use candid::{Error, Type, Types, Values};
+use ledger_shell::{Answer, Token};
+
+ghost { from Rattle.ledger_canister.specs use Stepped, TransferRefused, caller_too_long };
+ghost { from Rattle.ledger_shell.types use Reject, Reply, Trap };
+
+/// The number of the transactions of the token that the state holds, and 0 where it holds none.
+fn transactions(state: &Option<Token>) -> u64
+    ensures { result ≡ specs.transactions state.now }
+{
+    match state {
+        Some(token) => ledger_shell::transactions(token),
+        None => 0,
+    }
+}
+
+/// A count with one more: the next number, and no further than the last `u64`.
+fn one_more(count: u64) -> u64
+    ensures { result ≡ min (count + 1) (2 ^ 64 - 1) }
+{
+    if count < u64::MAX { count + 1 } else { count }
+}
+
+/// `icrc1_transfer` for a ledger that counts its transfers: the same transfer with the same answer, and one more
+/// in `count` exactly when the core accepted it. A reply says of the state all that `icrc1_transfer`'s says, and of
+/// the count that it is the count before, counted with the core's answer that the reply carries: one more for `Ok`,
+/// the same for `Err`. A reject and a trap leave the count as they leave the state. A count at the last `u64` stays
+/// there; `paced` says that a count that is at most the token's number of transactions moves as that number does,
+/// and so never gets there.
+pub fn counted_transfer(state: &mut Option<Token>, count: &mut u64, argument: Vec<u8>) -> Answer
+    ensures replied {
+        (bytes : _) (fuel : ℕ) → 65 < fuel → result ≡ Reply bytes
+          → specs.CountedReplied state.old state.new count.old count.new fuel argument bytes
+    }
+    ensures rejected {
+        (text : _) (fuel : ℕ) → 65 < fuel → result ≡ Reject text
+          → TransferRefused state.old state.new fuel argument text.now × (count.new ≡ count.old)
+    }
+    ensures trapped {
+        (text : _) → result ≡ Trap text
+          → (text.now ≡ caller_too_long) × (state.new ≡ state.old) × (count.new ≡ count.old)
+    }
+    ensures stepped { Stepped state.old state.new argument }
+    ensures paced { specs.Paced state.old count.old state.new count.new }
+{
+    let before = transactions(state);
+    let answer = ledger_canister::icrc1_transfer(state, argument);
+    // The token has another number of transactions exactly when the core accepted the transfer.
+    if transactions(state) != before {
+        *count = one_more(*count);
+    }
+    answer
+}
+
+/// The message of a count: a Candid message of one `nat64`, under a table without types. The encoder always gives
+/// one: every `u64` is a `nat64`.
+fn count_message(count: u64) -> Result<Vec<u8>, Error>
+    ensures { (bytes : _) → result ≡ Ok bytes → specs.CountMessage count bytes }
+    ensures written { (bytes : List ℕ) × (result ≡ Ok bytes) }
+{
+    let types = Types::new();
+    let mut values = Values::new();
+    let node = values.nat(count);
+    candid::encode(&types, &[Type::Nat64], &values, &[node])
+}
+
+/// `transfer_count`: the count, which a receiver of one `nat64` gets from the reply. It is a reply whatever the
+/// count: no reject and no trap. It is handed the count and no state, as the count is no part of the token, and no
+/// argument: the method's reply is the same for every argument's bytes.
+pub fn transfer_count(count: u64) -> Answer
+    ensures replied {
+        (bytes : _) (fuel : ℕ) → 65 < fuel → result ≡ Reply bytes → specs.CountReplied count fuel bytes
+    }
+    ensures always { (bytes : List ℕ) × (result ≡ Reply bytes) }
+{
+    match count_message(count) {
+        Ok(bytes) => Answer::Reply(bytes),
+        Err(error) => Answer::Reject(error.text()),
+    }
+}
