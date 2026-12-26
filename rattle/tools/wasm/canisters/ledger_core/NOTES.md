@@ -3579,7 +3579,7 @@ slot, and the cases show that the upgrade finds them.
 
 ### The cases
 
-68 more in the ledger's part of `cases.txt` (340, from 272), on three canisters:
+85 more in the ledger's part of `cases.txt` (357, from 272), on three canisters:
 
 - **`LT`**, the ledger with a balance and two transfers, one with a time. `transfer_count` is no method of it.
   Upgraded with `keep` to version three: all ten queries of the ledger answer as before, and the count is 0. A
@@ -3593,6 +3593,10 @@ slot, and the cases show that the upgrade finds them.
   keeps version three, the state and the count. `icrc1_ledger_drops_count` is the ledger's crate in a module with
   `--drop icrc1_ledger::TRANSFERS --keep icrc1_ledger::STATE`: it is handed the memory, has the state, and
   `transfer_count` is no method again. From there version three once more starts the count at 0.
+- **The whole way back.** The dropping module is taken once more, and onto itself, where the memory has no count
+  to drop. From it the ledger is handed the memory that it was refused while the count was there: the state is as
+  it was, and the next transfer has the next index. From the ledger the dropping module is taken too, and version
+  two after it. Version three takes version two's memory as it takes the ledger's, and starts the count at 0.
 - **`LN`**, version three installed new: the count is 0 after an install with an initial balance, 1 after a
   transfer, and the reply's bytes are `4449444c000178` and the eight of the number.
 - **`lk`**, another kept canister: version three's hook is the ledger's and refuses its memory.
@@ -3603,14 +3607,16 @@ slot, and the cases show that the upgrade finds them.
   first value. What it should hold of the time before the upgrade it has to work out in `canister_post_upgrade`,
   from what it can read; this version reads nothing and starts at 0.
 - Once that version runs, the earlier module is refused the memory. The way back is a build of the earlier
-  version with `--drop` for the new static, and it loses the static's value.
+  version with `--drop` for the new static, and it loses the static's value. After that build the earlier module
+  itself is taken again: the memory has no static in its way.
 - This is an added static. A change to the type of one that is there, `STATE`'s above all, is still refused by
   the fingerprint. The upgrades' step 7 has a way for that, through stable memory and a module with `--restores`
   (`../../BACKEND.md`, 11.11); the ledger has no save and no such word, and nothing of it was tried here.
 
 ### The cases bite (version three)
 
-Four mistakes, one at a time, with the 68 cases on the default build and the two files put back, compared with
+Four mistakes, one at a time, with the 68 cases that the step had first, on the default build, and the two files
+put back, compared with
 `cmp`. No proof refuses any of them: the entry file and the part are not proved.
 
 | | Planted | Cases that fail |
@@ -3631,9 +3637,11 @@ last section, as `../NOTES-deploy.md` describes for the ledger ("The interface s
 | `icrc1_ledger_three.did` | 1,528 | `fa05afd5e57c2133244e652710a1f37b9bb5f3249f464b4e0e3883181ed10825` |
 | The release module with the section `icp:public candid:service` of that `.did` | 183,703 | `eb43968c41f993c1ba3789b58a035362d3ba5d764649618a6212e5b07a7426c6` |
 
-The trial was run here on PocketIC 15.0.0 with the 68 cases: the ledger's release module with its interface
-section (SHA-256 `f16f5cecded84dd39425c8833549fa27d801e7a15d3549d23d18a9820390e788`) as `icrc1_ledger`, and the
-module of the last row as version three. All 68 pass. DFINITY's suite passes 8 of 8 on the module of the last row.
+The trial was run here on PocketIC 15.0.0 with version three's cases: the ledger's release module with its
+interface section (SHA-256 `f16f5cecded84dd39425c8833549fa27d801e7a15d3549d23d18a9820390e788`) as `icrc1_ledger`,
+and the module of the last row as version three. All pass: the 68 that the step had first, and the 85 since, with
+the dropping module and version two as release modules with the ledger's interface section too. DFINITY's suite
+passes 8 of 8 on the module of the last row.
 This session ran nothing on the Internet Computer itself; what another session reports of it is next.
 
 ### The trial on a network, as reported
@@ -3665,11 +3673,22 @@ a time each add one, to 3; a transfer short of funds and a duplicate add nothing
 3; the way back is refused with the same words; the module that drops the count keeps the state, and version
 three after it counts from 0. A mint was not in that run.
 
+Reported later, the same way, of the throwaway canister on the Internet Computer: from version three with `keep`
+to `icrc1_ledger_drops_count`, taken, the queries as before and no `transfer_count`; that module onto itself, as
+before; then the kept ledger's module with `keep`, taken, where it was refused while the memory had the count;
+and from the kept ledger's module to the dropping module, with no count in the memory, taken too. The cases have
+that path since ("The whole way back", above).
+
+And of another canister: a test ledger on the Internet Computer was installed new with the kept ledger's module
+(`f16f5cec…e788`), without the count and with two initial balances in its install argument, which it answers with.
+It is upgraded with `keep` from here on. **For that canister the name `icrc1_ledger::STATE` and its type, of the
+fingerprint `749f32155ac3b8e3`, are fixed now:** a module with another type for it is refused its memory, as
+"Upgrades that keep the state" says of any kept ledger once installed.
+
 ### What is not done (version three)
 
 - Nothing of version three is proved, and its test of a transfer's success rests on the layout of the reply.
 - The instructions of a transfer with the count were not measured.
-- No upgrade from version two to version three is among the cases.
 - `../../BACKEND.md` counts the kept modules that `canisters/check.sh` checks; that file is the backend's and was
   not edited. The README's count is 51, from 49.
 
@@ -3681,17 +3700,18 @@ three after it counts from 0. A mint was not in that run.
 | `icrc1_ledger_three` | 327,962 | 344,088 | 182,146 |
 | `icrc1_ledger_drops_count` | 326,891 | 341,980 | 181,630 |
 
-Version three's release module is 693 bytes more than the ledger's. `cases.txt` has 1,494 cases, from 1,426.
+Version three's release module is 693 bytes more than the ledger's. `cases.txt` has 1,511 cases, from 1,426.
 `canisters/check.sh` has 51 kept modules, from 49, and one more check, of the two dumps.
 
 ### The checks (version three)
 
-On the commit with version three, cut from the ledger branch at `7d3f5a9d7` with the commits of the deployment
-notes between, of which one came after the checks and changes two numbers of those notes: the build with every
-proof passes; `bazel test //tools/wasm/...` 355 pass, none run anew; `tools/wasm/tests/check.sh` 397 ok, none
-failed; `tools/wasm/canisters/check.sh` 6,673 ok, none failed. Of the 6,673, 5,976 are the 1,494 cases on four
-builds. On `7d3f5a9d7` the build passed and the three others gave 355, 397 and 6,378: the 295 more are the 68 cases
-on four builds, eleven lines for each of the two kept modules, and the one new check.
+On the commit with the 85 cases, cut from the ledger branch at `7d3f5a9d7` with the commits of the deployment notes
+between: the build with every proof passes; `bazel test //tools/wasm/...` 355 pass, none run anew;
+`tools/wasm/tests/check.sh` 397 ok, none failed; `tools/wasm/canisters/check.sh` 6,741 ok, none failed. Of the
+6,741, 6,044 are the 1,511 cases on four builds. On `7d3f5a9d7` the build passed and the three others gave 355, 397
+and 6,378: the 363 more are the 85 cases on four builds, eleven lines for each of the two kept modules, and the one
+new check. With the 68 cases that the step had first, the same checks gave the same but for the last: 6,673 ok,
+none failed.
 
 The ledger's ten modules are the bytes that they were at the first push of the upgrades that keep the state,
 compared with `cmp`, and the modules built with and without the proofs are the same bytes on both paths. DFINITY's

@@ -716,6 +716,28 @@ update@hqgi5-iic LT icrc1_transfer (record { to = record { owner = principal "uu
 query LT transfer_count () reply (1 : nat64)
 query LT icrc1_balance_of (record { owner = principal "hqgi5-iic" }) reply (26 : nat)
 query LT icrc1_total_supply () reply (1390 : nat)
+# The whole way back. The module that drops the count is taken once more, and onto itself, where the memory has no
+# count to drop. From it the ledger is handed the memory that it was refused while the count was there: the state
+# is as it was, and the token's own number of transactions goes on.
+upgrade LT icrc1_ledger_drops_count - keep
+upgrade LT icrc1_ledger_drops_count - keep
+status LT module icrc1_ledger_drops_count
+upgrade LT icrc1_ledger - keep
+status LT module icrc1_ledger
+query LT transfer_count () reject 5 *
+query LT icrc1_balance_of (record { owner = principal "hqgi5-iic" }) reply (26 : nat)
+query LT icrc1_total_supply () reply (1390 : nat)
+update@uuc56-gyb LT icrc1_transfer (record { to = record { owner = principal "hqgi5-iic" }; amount = 4 : nat }) reply (variant { Ok = 9 : nat })
+# From the ledger the dropping module is taken too, with no count in the memory, and version two after it. Version
+# three takes version two's memory as it takes the ledger's, and starts the count at 0.
+upgrade LT icrc1_ledger_drops_count - keep
+upgrade LT icrc1_ledger_two - keep
+status LT module icrc1_ledger_two
+upgrade LT icrc1_ledger_three - keep
+status LT module icrc1_ledger_three
+query LT transfer_count () reply (0 : nat64)
+query LT icrc1_balance_of (record { owner = principal "hqgi5-iic" }) reply (30 : nat)
+query LT icrc1_total_supply () reply (1380 : nat)
 # Version three installed new: the initial balances are the core's mints and no transfers of the method, so the
 # count starts at 0 too.
 install LN icrc1_ledger_three (record { token_name = "Test Token"; token_symbol = "TT"; decimals = 8 : nat8; transfer_fee = 10 : nat; minting_account = record { owner = principal "z6277-2iq" }; initial_balances = vec { record { record { owner = principal "uuc56-gyb" }; 1000 : nat } } })
