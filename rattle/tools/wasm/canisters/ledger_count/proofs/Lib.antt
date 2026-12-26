@@ -1,0 +1,118 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use List, Option, Some, [], inl, inr, refl, ℕ, ◌+◌, ◌++◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.candid.specs use nat_value, node_at
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_end
+from Rattle.ledger_count.specs use CountMessage, CountReplied, plain, transactions
+from Rattle.ledger_shell.specs use request
+from Rattle.ledger_count.crate.needs use
+    count_message-returns-clause-written-goal, count_message-returns-goal,
+    counted_transfer-returns-clause-paced-goal, counted_transfer-returns-clause-replied-goal,
+    transfer_count-returns-clause-always-goal, transfer_count-returns-clause-replied-goal
+from Rattle.ledger_count.crate.proofs.Count use Left, handled-count, left-counted, left-paced, stepped-moved
+from Rattle.ledger_count.crate.proofs.Reply use count-headed, count-received, count-written, header, plain-is
+
+pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+
+pub mod Count
+pub mod Reply
+
+-- ---- The transfer that counts
+
+-- A counted transfer's reply is the transfer's, with the state that the function left. The count that it left is
+-- the count counted with the core's answer: the function added one where the token's number of transactions was
+-- another one after the transfer, which by the core's contract is where the answer is `Ok`.
+pub counted_transfer-returns-clause-replied {𝓁} : counted_transfer-returns-clause-replied-goal {𝓁}
+counted_transfer-returns-clause-replied known bytes fuel hf is =
+    let r = known.icrc1_transfer-answer.ensures.replied bytes fuel hf is in
+    let a = r.9 in
+    let moved = handled-count r.0.core r.1.core (request r.4 a.1) r.5 a.2 a.5 in
+    let was : known.transactions-before.result ≡ r.0.core.count =
+        known.transactions-before.ensures.value ∙ ap transactions r.2 in
+    let now : known.transactions.result ≡ r.1.core.count = known.transactions.ensures.value ∙ ap transactions r.3 in
+    let left : Left known.transactions-before.result known.transactions.result known.args.count.old
+        known.args.count.new =
+        elim known.if-transactions-before.branch [
+          inl way ↦
+            inl (way.if-transactions-before.is,
+                 known.end-count ∙ way.count-is ∙ way.one_more-count.ensures.value)
+        | inr way ↦ inr (way.if-transactions-before.is, known.end-count ∙ way.count-is)
+        ] in
+    (r.0, r.1, r.2, known.end-state ∙ r.3, r.4, r.5, r.6, r.7, r.8, a,
+     left-counted r.0.core r.1.core a.2 known.transactions-before.result known.transactions.result
+       known.args.count.old known.args.count.new moved was now left)
+
+-- The count keeps pace with the token's number of transactions, whatever the transfer answered: the transfer left
+-- the state, or it replied, and then that number is as it was or one more.
+pub counted_transfer-returns-clause-paced {𝓁} : counted_transfer-returns-clause-paced-goal {𝓁}
+counted_transfer-returns-clause-paced known le =
+    let old = known.args.state.old in
+    let new = known.borrow-icrc1_transfer.new in
+    let left : Left known.transactions-before.result known.transactions.result known.args.count.old
+        known.args.count.new =
+        elim known.if-transactions-before.branch [
+          inl way ↦
+            inl (way.if-transactions-before.is,
+                 known.end-count ∙ way.count-is ∙ way.one_more-count.ensures.value)
+        | inr way ↦ inr (way.if-transactions-before.is, known.end-count ∙ way.count-is)
+        ] in
+    let paced : known.args.count.new + transactions old ≡ known.args.count.old + transactions new =
+        left-paced (transactions old) (transactions new) known.transactions-before.result
+          known.transactions.result known.args.count.old known.args.count.new
+          (stepped-moved old new known.args.argument known.icrc1_transfer-answer.ensures.stepped)
+          known.transactions-before.ensures.value known.transactions.ensures.value left le in
+    subst (λ state. known.args.count.new + transactions old ≡ known.args.count.old + transactions state)
+      (sym known.end-state) paced
+
+-- ---- The count's reply
+
+-- The node that `nat` adds is the count, the table that `new` gives is the one without types, and the message is
+-- the encoder's for them.
+pub count_message-returns {𝓁} : count_message-returns-goal {𝓁}
+count_message-returns known bytes same =
+    let made = known.encode.ensures.only bytes same in
+    let grown = known.nat-node.ensures.value in
+    let node : node_at known.borrow-nat.new known.nat-node.result ≡ Some (nat_value known.args.count) =
+        rw (grown.0, grown.1) (at_end known.new-values.result.nodes (nat_value known.args.count)) in
+    let table = plain-is known.new-types.result known.new-types.ensures.value.0 known.new-types.ensures.value.1 in
+    ( known.borrow-nat.new
+    , known.nat-node.result
+    , node
+    , (made.0, made.1, made.2, rw table at made.4, rw table at made.5, made.6) )
+
+-- A count is always written: the number is a `u64`, so it has the type, and Candid's encoder takes it.
+pub count_message-returns-clause-written {𝓁} : count_message-returns-clause-written-goal {𝓁}
+count_message-returns-clause-written known =
+    let grown = known.nat-node.ensures.value in
+    let node : node_at known.borrow-nat.new known.nat-node.result ≡ Some (nat_value known.args.count) =
+        rw (grown.0, grown.1) (at_end known.new-values.result.nodes (nat_value known.args.count)) in
+    let table = plain-is known.new-types.result known.new-types.ensures.value.0 known.new-types.ensures.value.1 in
+    let sent = count-written known.borrow-nat.new known.nat-node.result known.args.count node known.ranges.count in
+    ( header ++ (sent.0 ++ [])
+    , known.encode.ensures.message header (sent.0 ++ []) (sent.1 + 0) refl (rw table count-headed)
+        (rw table sent.2) )
+
+-- A reply is the message's bytes, and a receiver of one `nat64` gets the count from them.
+pub transfer_count-returns-clause-replied {𝓁} : transfer_count-returns-clause-replied-goal {𝓁}
+transfer_count-returns-clause-replied known bytes fuel hf is =
+    elim known.match-count_message.branch [
+      inl way ↦
+        let same : way.in-Ok.field-0 ≡ bytes = cc (way.value-is, is) in
+        subst (λ b. CountReplied known.args.count fuel b) same
+          (count-received fuel known.args.count way.in-Ok.field-0 hf known.ranges.count
+            (known.count_message.ensures.value way.in-Ok.field-0 way.in-Ok.is))
+    | inr way ↦ absurd (cc (way.value-is, is))
+    ]
+
+-- And there is always a reply: the message is always written.
+pub transfer_count-returns-clause-always {𝓁} : transfer_count-returns-clause-always-goal {𝓁}
+transfer_count-returns-clause-always known =
+    elim known.match-count_message.branch [
+      inl way ↦ (way.in-Ok.field-0, way.value-is)
+    | inr way ↦ absurd (cc (way.in-Err.is, known.count_message.ensures.written.1))
+    ]

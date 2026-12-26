@@ -1,0 +1,40 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Rattle.core.specs.Lemmas.Auto use auto
+from RattleGenerated.Prelude use inl, inr
+from std.List use append-nil, append_assoc
+from Rattle.ledger_core.crate.needs use prune-loop-recent-preserved-goal, transfer-returns-goal
+from Rattle.ledger_core.crate.proofs.Record use pruned-step, recorded
+from Rattle.ledger_core.crate.proofs.Balances use
+    balance-le-total, balance-put-other, balance-put-same, key-itself, key-same, total-put
+
+pub mod Sums
+pub mod Balances
+pub mod Carry
+pub mod CarryOut
+pub mod Record
+pub mod Identity
+pub mod Set
+
+pub ruleset default_tactic = (auto, append-nil, append_assoc, balance-le-total, balance-put-same, total-put)
+
+pub transfer-returns {𝓁} : transfer-returns-goal {𝓁}
+transfer-returns known =
+    elim known.after-match-record.branch [
+      inl way ↦
+        let r = recorded known.args.now known.fields_of-ledger.recent way.borrow-prune.new way.borrow-insert.new
+          way.in-Some-record.field-0.0 (way.in-Some-record.field-0.1, known.fields_of-ledger.count)
+          way.prune.ensures.value way.insert.ensures.value.1 in
+        grind (r)
+    | inr way ↦ grind
+    ]
+
+pub prune-loop-recent-preserved {𝓁} : prune-loop-recent-preserved-goal {𝓁}
+prune-loop-recent-preserved known =
+    pruned-step known.args.now known.args.recent.old known.loop-recent.recent known.borrow-pop_first.new
+      known.pop_first.result known.loop-recent.invariant known.len.ensures.valid.ascends
+      (grind (known.stale_first.ensures.value, known.loop-recent-test.is)) known.pop_first.ensures.value

@@ -1,0 +1,23 @@
+# Copyright 2026 Anthropic PBC
+# SPDX-License-Identifier: Apache-2.0
+
+# Runs DFINITY's ICRC-1 acceptance suite against the ledger on PocketIC (NOTES-deploy.md). Built with Cargo, outside
+# Bazel, like the runner.
+[package]
+name = "icrc1_suite"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+anyhow = "1"
+async-trait = "0.1.71"
+candid = "0.10.37"
+candid_parser = "0.4.4"
+futures = "0.3.24"
+icrc1-test-env = "=0.2.0"
+icrc1-test-suite = "=0.2.0"
+pocket-ic = "=15.0.0"
+
+# Its own workspace, so that no workspace above it is looked for.
+[workspace]

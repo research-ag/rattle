@@ -1,0 +1,36 @@
+# Copyright 2026 Anthropic PBC
+# SPDX-License-Identifier: Apache-2.0
+
+# One total function for each method of the ICRC-1 ledger canister (../ledger_core/NOTES.md, S3 and H1), handed the
+# canister's state, over the shell's functions and the host's imports. The entry file keeps the state between calls.
+
+load("//bazel:rules.bzl", "rattle_library")
+
+rattle_library(
+    name = "ledger_canister",
+    const_eval = True,
+    visibility = ["//tools/wasm/canisters:__subpackages__"],
+    deps = [
+        "//library/std",
+        "//tools/wasm/canisters/candid",
+        "//tools/wasm/canisters/host",
+        "//tools/wasm/canisters/ledger_core",
+        "//tools/wasm/canisters/ledger_shell",
+    ],
+)
+
+# The same source without proofs, over the shell and the host without theirs, to compare the modules.
+rattle_library(
+    name = "ledger_canister.unproved",
+    const_eval = True,
+    proofs = [],
+    proved = False,
+    visibility = ["//tools/wasm/canisters:__subpackages__"],
+    deps = [
+        "//library/std",
+        "//tools/wasm/canisters/candid:candid.unproved",
+        "//tools/wasm/canisters/host:host.unproved",
+        "//tools/wasm/canisters/ledger_core:ledger_core.unproved",
+        "//tools/wasm/canisters/ledger_shell:ledger_shell.unproved",
+    ],
+)

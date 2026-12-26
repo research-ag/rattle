@@ -1,0 +1,58 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- A transfer and the number of transactions. One that the core accepts gets that number as its index and leaves it
+-- one higher, still a `u64`; one that it refuses leaves it as it was. `Transferred` says the first in the one case
+-- that changes the ledger, and in the others the ledger, or its count, is as it was. So the count moves exactly
+-- when the core accepts.
+from RattleGenerated.Prelude use
+    Bool, Err, None, Ok, Option, Result, Some, cond, false, ltb, refl, true, ℕ, ⊤, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≡◌, ◌≢◌
+from std.Path use ap, subst, sym
+from Rattle.ledger_core.specs use Booked, Counted, Decided, Deduped, Ledger, Request, Transferred, found, screen
+from Rattle.ledger_core.types use Kind, NoIndexLeft, Refused
+
+-- What a transfer with this answer did to the number of transactions.
+abbrev pub Moved : Ledger → Ledger → Result ℕ Refused → Type 0
+Moved old new (Ok index) = (index ≡ old.count) × (new.count ≡ old.count + 1) × (old.count + 1 < 2 ^ 64)
+Moved old new (Err why) = new.count ≡ old.count
+
+booked-count : (old new : Ledger) (request : Request) (now : ℕ) (carried : Result ⊤ Refused)
+    (result : Result ℕ Refused)
+    → ltb old.count (2 ^ 64 - 1) ≡ true → Booked old new request now carried result → Moved old new result
+booked-count old new request now (Err why) result room b = subst (λ r. Moved old new r) (sym b.0) b.1
+booked-count old new request now (Ok done) result room b =
+    let fits : old.count + 1 < 2 ^ 64 = grind in
+    subst (λ r. Moved old new r) (sym b.0) (refl, b.1, fits)
+
+counted-count : (old new : Ledger) (request : Request) (now : ℕ) (kind : Kind) (result : Result ℕ Refused)
+    (room : Bool) → ltb old.count (2 ^ 64 - 1) ≡ room
+    → cond room (Counted old new request now kind result) ((result ≡ Err NoIndexLeft) × (new ≡ old))
+    → Moved old new result
+counted-count old new request now kind result true is c = booked-count old new request now c.0 result is c.3
+counted-count old new request now kind result false is c =
+    subst (λ r. Moved old new r) (sym c.0) (ap (λ l. l.count) c.1)
+
+deduped-count : (old new : Ledger) (request : Request) (now : ℕ) (kind : Kind) (seen : Option ℕ)
+    (result : Result ℕ Refused)
+    → Deduped old new request now kind seen result → Moved old new result
+deduped-count old new request now kind (Some index) result d =
+    subst (λ r. Moved old new r) (sym d.0) (ap (λ l. l.count) d.1)
+deduped-count old new request now kind None result d =
+    counted-count old new request now kind result (ltb old.count (2 ^ 64 - 1)) refl d
+
+decided-count : (old new : Ledger) (request : Request) (now : ℕ) (screened : Result Kind Refused)
+    (result : Result ℕ Refused)
+    → Decided old new request now screened result → Moved old new result
+decided-count old new request now (Err why) result d =
+    subst (λ r. Moved old new r) (sym d.0) (ap (λ l. l.count) d.1)
+decided-count old new request now (Ok kind) result d =
+    deduped-count old new request now kind (found request.created_at_time request old.recent now) result d
+
+pub transferred-count : (old new : Ledger) (request : Request) (now : ℕ) (result : Result ℕ Refused)
+    → Transferred old new request now result → Moved old new result
+transferred-count old new request now result t =
+    decided-count old new request now (screen old.book.rules request now) result t
+
+-- So the number of transactions is another one exactly when the core accepted.
+pub accepted-moves : (old new : Ledger) (index : ℕ) → Moved old new (Ok index) → new.count ≢ old.count
+accepted-moves old new index m same = absurd (omega (m.1, same))

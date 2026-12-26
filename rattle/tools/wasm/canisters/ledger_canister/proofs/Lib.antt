@@ -1,0 +1,62 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use List, Option, inl, inr, length, refl, ℕ, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌
+from Rattle.ledger_canister.specs use Stepped, Whole
+from Rattle.ledger_shell.types use Answer, Reject, Reply, Token, Trap
+from Rattle.ledger_canister.crate.needs use
+    icrc1_transfer-returns-clause-rejected-goal, icrc1_transfer-returns-clause-replied-goal,
+    icrc1_transfer-returns-clause-stepped-goal
+
+pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+
+pub mod Life
+
+-- An answer is a reply, a reject or a trap, and the shell's transfer never gives a trap.
+stepped-of : (old new : Option Token) (argument : List ℕ) (result : Answer)
+    → ((bytes : _) → result ≡ Reply bytes → Stepped old new argument)
+    → ((text : _) → result ≡ Reject text → Stepped old new argument)
+    → ((text : _) → result ≢ Trap text)
+    → Stepped old new argument
+stepped-of old new argument (Reply bytes) replied rejected never = replied bytes refl
+stepped-of old new argument (Reject text) replied rejected never = rejected text refl
+stepped-of old new argument (Trap text) replied rejected never = absurd (never text refl)
+
+-- A transfer's clauses name the caller and the time that the host gave: the message's, whose caller has at most 29
+-- bytes by `host`'s contract. The two tokens are the one that the state held and the one that it holds now, and
+-- each has the invariant of its type: the shell's function was lent the first and gave the second back.
+pub icrc1_transfer-returns-clause-replied {𝓁} : icrc1_transfer-returns-clause-replied-goal {𝓁}
+icrc1_transfer-returns-clause-replied known bytes fuel hf is =
+    let message = known.in-Some.field-0 in
+    let short : length message.caller ≤ 29 = grind (known.message-message.ensures.value, known.in-Some.is) in
+    let was = known.ranges-token.token-invariant in
+    let now = known.ranges-returned-state-field-0.state-field-0-invariant in
+    let before : Whole known.in-Some-state.field-0 = (was.sendable.0, was.sendable.1, was.sendable.2, was.minter) in
+    let after : Whole known.borrow-token.new = (now.sendable.0, now.sendable.1, now.sendable.2, now.minter) in
+    (known.in-Some-state.field-0, known.borrow-token.new, known.in-Some-state.is, known.end-state, message.caller,
+     message.time, before, after, short, known.icrc1_transfer.ensures.replied bytes fuel hf is)
+
+-- A reject leaves the state: the shell's leaves the token that it was lent.
+pub icrc1_transfer-returns-clause-rejected {𝓁} : icrc1_transfer-returns-clause-rejected-goal {𝓁}
+icrc1_transfer-returns-clause-rejected known text fuel hf is =
+    let message = known.in-Some.field-0 in
+    let short : length message.caller ≤ 29 = grind (known.message-message.ensures.value, known.in-Some.is) in
+    let was = known.ranges-token.token-invariant in
+    let same = known.icrc1_transfer.ensures.rejected text is in
+    (cc (known.end-state, known.in-Some-state.is, same),
+     inr (known.in-Some-state.field-0, known.in-Some-state.is,
+          (was.sendable.0, was.sendable.1, was.sendable.2, was.minter),
+          (message.caller, short, known.icrc1_transfer.ensures.declined text fuel hf is)))
+
+-- Whatever the shell answered: a reply is the clause above, for some fuel, and a reject leaves the state.
+pub icrc1_transfer-returns-clause-stepped {𝓁} : icrc1_transfer-returns-clause-stepped-goal {𝓁}
+icrc1_transfer-returns-clause-stepped known =
+    let enough : 65 < 66 = omega in
+    stepped-of known.args.state.old known.args.state.new known.args.argument known.icrc1_transfer.result
+      (λ bytes is. inr (66, bytes, icrc1_transfer-returns-clause-replied known bytes 66 enough is))
+      (λ text is.
+        inl (cc (known.end-state, known.in-Some-state.is, known.icrc1_transfer.ensures.rejected text is)))
+      known.icrc1_transfer.ensures.never_traps

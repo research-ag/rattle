@@ -1,0 +1,181 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- What holds of every state of a canister's life, by the contracts of an install and of a transfer: the state holds
+-- a token with the invariant of its type, named as the install's argument. The life is an install that succeeded
+-- and then any calls, each handed the state that the one before left (`Lived`). Every start of a life is a life, so
+-- what holds of the last state holds of each.
+from RattleGenerated.Prelude use List, None, Ok, Option, Result, Some, [], inl, inr, refl, ℕ, ◌++◌, ◌∷◌, ◌≡◌
+from std.Path use ap, subst, sym
+from Rattle.candid.specs.Message use Tree
+from Rattle.candid.types use «Type»
+from Rattle.ledger_canister.specs use
+    DecimalsReplied, FeeReplied, Held, Installed, Lived, NameReplied, Named, Same, Stepped, SymbolReplied
+from Rattle.ledger_core.specs use Ledger, Request
+from Rattle.ledger_core.specs.Lemmas.Rules use transferred-rules
+from Rattle.ledger_core.types use Refused
+from Rattle.ledger_shell.specs use
+    Answered, Handled, Minted, MintedAll, Opened, Received, init_arg_in, init_type, initial, nat8_type, nat_type,
+    request, text_type
+from Rattle.ledger_shell.types use Holding, InitArg, Token
+
+-- What the shell hands the core leaves the rules as they are: the core's transfer does, and without a request the
+-- ledger is as it was.
+handled-rules : (old new : Ledger) (request : Option Request) (now : ℕ) (result : Option (Result ℕ Refused))
+    → Handled old new request now result → new.book.rules ≡ old.book.rules
+handled-rules old new None now result h = ap (λ ledger. ledger.book.rules) h.1
+handled-rules old new (Some request) now None h = absurd h
+handled-rules old new (Some request) now (Some outcome) h = transferred-rules old new request now outcome h
+
+same-again : (token : Token) → Same token token
+same-again token = ((refl, refl, refl, refl, refl), refl)
+
+same-then : (a b c : Token) → Same a b → Same b c → Same a c
+same-then a b c ab bc =
+    ((cc (ab.0.0, bc.0.0), cc (ab.0.1, bc.0.1), cc (ab.0.2, bc.0.2), cc (ab.0.3, bc.0.3), cc (ab.0.4, bc.0.4)),
+     cc (ab.1, bc.1))
+
+-- The initial balances are minted by the core's transfers, which leave the rules, and nothing else of the token
+-- changes.
+minted-same : (old new : Token) (holding : Holding) → Minted old new holding → Same old new
+minted-same old new holding minted =
+    (minted.2, handled-rules old.core new.core (initial old holding) 0 (Some (Ok minted.0)) minted.1)
+
+minted-all-same : (old new : Token) (done : List Holding) → MintedAll old new done → Same old new
+minted-all-same old new [] minted = subst (λ token. Same old token) (sym minted) (same-again old)
+minted-all-same old new (first ∷ rest) minted =
+    same-then old minted.0 new (minted-same old minted.0 first minted.1)
+      (minted-all-same minted.0 new rest minted.2)
+
+-- A transfer that replied left the same ledger: the core answered, and nothing else of the token changed.
+answered-same : (old new : Token) (caller : List ℕ) (now fuel : ℕ) (argument bytes : List ℕ)
+    → Answered old new caller now fuel argument bytes → Same old new
+answered-same old new caller now fuel argument bytes answered =
+    (answered.6, handled-rules old.core new.core (request caller answered.1) now (Some answered.2) answered.5)
+
+named-same : (arg : InitArg) (old new : Token) → Named arg old → Same old new → Named arg new
+named-same arg old new named same =
+    (cc (same.0.0, named.0), cc (same.0.1, named.1), cc (same.0.2, named.2),
+     cc (ap (λ rules. rules.fee) same.1, named.3), cc (same.0.3, named.4), cc (same.0.4, named.5))
+
+-- The token that an install's argument makes is named as the argument: it is opened with the argument's fields, and
+-- minting the initial balances leaves the same ledger.
+pub made-named : (arg : InitArg) (done : List Holding) (opened token : Token)
+    → Opened arg opened → MintedAll opened token done → Named arg token
+made-named arg done opened token fresh minted =
+    named-same arg opened token (fresh.0, fresh.1, fresh.2, fresh.6, fresh.3, fresh.4)
+      (minted-all-same opened token done minted)
+
+the-token : (state : Option Token) (a b : Token) → state ≡ Some a → state ≡ Some b → a ≡ b
+the-token state a b is-a is-b = cc (is-a, is-b)
+
+-- One transfer: it left the state, or it replied and the token after it is the same ledger.
+pub stepped-named : (arg : InitArg) (old new : Option Token) (argument : List ℕ)
+    → Held old (Named arg) → Stepped old new argument → Held new (Named arg)
+stepped-named arg old new argument held (inl same) = subst (λ state. Held state (Named arg)) (sym same) held
+stepped-named arg old new argument held (inr replied) =
+    let transfer = replied.2 in
+    let is = the-token old held.0 transfer.0 held.1 transfer.2 in
+    let named : Named arg transfer.0 = subst (λ token. Named arg token) is held.3 in
+    (transfer.1, transfer.3, transfer.7,
+     named-same arg transfer.0 transfer.1 named
+       (answered-same transfer.0 transfer.1 transfer.4 transfer.5 replied.0 argument replied.1 transfer.9))
+
+-- Every state that the calls of a life leave.
+pub lived-named : (arg : InitArg) (first : Option Token) (arguments : List (List ℕ)) (last : Option Token)
+    → Held first (Named arg) → Lived first arguments last → Held last (Named arg)
+lived-named arg first [] last held lived = subst (λ state. Held state (Named arg)) (sym lived) held
+lived-named arg first (argument ∷ rest) last held lived =
+    lived-named arg lived.0 rest last (stepped-named arg first lived.0 argument held lived.1) lived.2
+
+-- A canister's life: an install of these bytes that succeeded and left the state `first`, then calls that left the
+-- state `last`. The bytes are received as an install argument, and the last state holds a token with the invariant
+-- of its type that is named as that argument.
+pub life : (fuel : ℕ) (argument : List ℕ) (first : Option Token) (arguments : List (List ℕ)) (last : Option Token)
+    → Installed first fuel argument → Lived first arguments last
+    → (w : Tree) × (arg : InitArg) × Received fuel argument init_type w × (init_arg_in w ≡ Some arg)
+      × Held last (Named arg)
+life fuel argument first arguments last installed lived =
+    let made = installed.3 in
+    let named = made-named made.1 made.1.holdings made.4.0 installed.0 made.4.1 made.4.2 in
+    (made.0, made.1, made.2, made.3,
+     lived-named made.1 first arguments last (installed.0, installed.1, installed.2, named) lived)
+
+-- ---- A life across an upgrade
+
+-- Two lives, one after the other, are one life. An upgrade that keeps the memory hands the module after it the state
+-- that the last call before it left, and runs no function of this crate on the way: the entry file's hook only asks
+-- whether the state holds a token. So the calls before an upgrade and the calls after it are one life, and `life`
+-- and the lemmas below hold of it as of any. That the upgrade hands the state on is assumed, as it is of two calls;
+-- and the module after it has to be of these crates as they are proved here, with this invariant of the token.
+pub lived-then : (first : Option Token) (before : List (List ℕ)) (middle : Option Token)
+    (after : List (List ℕ)) (last : Option Token)
+    → Lived first before middle → Lived middle after last → Lived first (before ++ after) last
+lived-then first [] middle after last here rest = subst (λ state. Lived state after last) here rest
+lived-then first (argument ∷ more) middle after last lived rest =
+    (lived.0, lived.1, lived-then lived.0 more middle after last lived.2 rest)
+
+-- ---- A query after a life
+
+-- A clause of the token that a state holds is of any token that the state is known to hold. So what a query
+-- replies after a transfer is of the token that the transfer left.
+pub held-of : (state : Option Token) (token : Token) (P : Token → Type 0) → state ≡ Some token → Held state P
+    → P token
+held-of state token P is held = subst P (the-token state held.0 token held.1 is) held.3
+
+-- What an install's bytes and a later reply are received as: the bytes as an install argument, and the reply as
+-- the tree `tree` of that argument.
+abbrev Since : ℕ → List ℕ → ℕ → List ℕ → «Type» → (InitArg → Tree) → Type 0
+Since fuel argument fuel' bytes ty tree =
+    (w : Tree) × (arg : InitArg) × Received fuel argument init_type w × (init_arg_in w ≡ Some arg)
+    × Received fuel' bytes ty (tree arg)
+
+-- The name, the symbol, the decimals and the fee are the install's for good: whatever calls a life had, what
+-- `icrc1_name`, `icrc1_symbol`, `icrc1_decimals` and `icrc1_fee` reply is received as the field that the install's
+-- argument named.
+pub name-for-good : (fuel : ℕ) (argument : List ℕ) (first : Option Token) (arguments : List (List ℕ))
+    (last : Option Token) (fuel' : ℕ) (argument' bytes : List ℕ)
+    → Installed first fuel argument → Lived first arguments last → NameReplied last fuel' argument' bytes
+    → Since fuel argument fuel' bytes text_type (λ arg. Tree.Text arg.name)
+name-for-good fuel argument first arguments last fuel' argument' bytes installed lived replied =
+    let whole = life fuel argument first arguments last installed lived in
+    let held = whole.4 in
+    let got = held-of last held.0 (λ token. Received fuel' bytes text_type (Tree.Text token.name)) held.1 replied.1 in
+    (whole.0, whole.1, whole.2, whole.3,
+     subst (λ name. Received fuel' bytes text_type (Tree.Text name)) held.3.0 got)
+
+pub symbol-for-good : (fuel : ℕ) (argument : List ℕ) (first : Option Token) (arguments : List (List ℕ))
+    (last : Option Token) (fuel' : ℕ) (argument' bytes : List ℕ)
+    → Installed first fuel argument → Lived first arguments last → SymbolReplied last fuel' argument' bytes
+    → Since fuel argument fuel' bytes text_type (λ arg. Tree.Text arg.symbol)
+symbol-for-good fuel argument first arguments last fuel' argument' bytes installed lived replied =
+    let whole = life fuel argument first arguments last installed lived in
+    let held = whole.4 in
+    let got =
+        held-of last held.0 (λ token. Received fuel' bytes text_type (Tree.Text token.symbol)) held.1 replied.1 in
+    (whole.0, whole.1, whole.2, whole.3,
+     subst (λ symbol. Received fuel' bytes text_type (Tree.Text symbol)) held.3.1 got)
+
+pub decimals-for-good : (fuel : ℕ) (argument : List ℕ) (first : Option Token) (arguments : List (List ℕ))
+    (last : Option Token) (fuel' : ℕ) (argument' bytes : List ℕ)
+    → Installed first fuel argument → Lived first arguments last → DecimalsReplied last fuel' argument' bytes
+    → Since fuel argument fuel' bytes nat8_type (λ arg. Tree.Nat arg.decimals)
+decimals-for-good fuel argument first arguments last fuel' argument' bytes installed lived replied =
+    let whole = life fuel argument first arguments last installed lived in
+    let held = whole.4 in
+    let got =
+        held-of last held.0 (λ token. Received fuel' bytes nat8_type (Tree.Nat token.decimals)) held.1 replied.1 in
+    (whole.0, whole.1, whole.2, whole.3,
+     subst (λ decimals. Received fuel' bytes nat8_type (Tree.Nat decimals)) held.3.2 got)
+
+pub fee-for-good : (fuel : ℕ) (argument : List ℕ) (first : Option Token) (arguments : List (List ℕ))
+    (last : Option Token) (fuel' : ℕ) (argument' bytes : List ℕ)
+    → Installed first fuel argument → Lived first arguments last → FeeReplied last fuel' argument' bytes
+    → Since fuel argument fuel' bytes nat_type (λ arg. Tree.Nat arg.fee)
+fee-for-good fuel argument first arguments last fuel' argument' bytes installed lived replied =
+    let whole = life fuel argument first arguments last installed lived in
+    let held = whole.4 in
+    let got =
+        held-of last held.0 (λ token. Received fuel' bytes nat_type (Tree.Nat token.core.book.rules.fee)) held.1
+          replied.1 in
+    (whole.0, whole.1, whole.2, whole.3, subst (λ fee. Received fuel' bytes nat_type (Tree.Nat fee)) held.3.3 got)
