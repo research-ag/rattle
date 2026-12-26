@@ -65,6 +65,7 @@ pub extern "C" fn greet() {
 
 - The crate [`ic0`](rattle/tools/wasm/canisters/ic0.rt) wraps the system API: the argument, the reply, the caller, the time, traps.
 - State lives in statics and on the heap. A canister can keep it across upgrades.
+- The [Candid crate](rattle/tools/wasm/docs/candid.md) decodes arguments and encodes replies. It is proved.
 
 [Canisters](rattle/tools/wasm/docs/canisters.md) has the rules, and [`canisters/`](rattle/tools/wasm/canisters) has examples, from [`hello.rt`](rattle/tools/wasm/canisters/hello.rt) up.
 
@@ -79,6 +80,7 @@ pub extern "C" fn greet() {
 | [The heap](rattle/tools/wasm/docs/heap.md) | The allocators and the page runtime |
 | [Canisters](rattle/tools/wasm/docs/canisters.md) | Methods, the system API, state, panics |
 | [Upgrades](rattle/tools/wasm/docs/upgrades.md) | Kept modules, which keep their memory, and stable memory |
+| [Candid](rattle/tools/wasm/docs/candid.md) | The Candid crate and its demo canister |
 | [Tests](rattle/tools/wasm/docs/testing.md) | The test scripts and the tools they need |
 | [Pull request 9](https://github.com/research-ag/rattle-wasm/pull/9), a draft | The proof of the tool, which is under way on the branch [`wasm-backend`](https://github.com/research-ag/rattle-wasm/tree/wasm-backend) |
 | [`BACKEND.md`](rattle/tools/wasm/BACKEND.md) | The complete specification of the backend as it is now |

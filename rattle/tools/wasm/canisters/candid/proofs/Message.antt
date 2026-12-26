@@ -1,0 +1,129 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The specification of a message (`specs/Message.antt`): an option without an end has no value for what isn't `null`, and
+-- examples that compute. That more fuel never changes what it says is in `lemmas/Fuel.antt`.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use None, Some, [], refl, ℕ, ◌≡◌, ◌∷◌
+from RattleIntegers.Integer use negsuc, pos
+from std.Path use ap
+from Rattle.candid.specs.Message use Fit, Holds, Tree, Trees, fit, missing, optional, received
+from Rattle.candid.types use Entry, Types, Value, Values, «Type»
+
+-- An option without an end, `type T = opt T`, and a `nat` sent for it: no fuel is enough.
+abbrev endless : Types
+endless = record { entries = [ Entry.Opt («Type».At 0) ]; fields = [] }
+
+pub endless-undefined : (fuel : ℕ) (sent : Types) (n : ℕ) → fit fuel sent endless «Type».Nat («Type».At 0) (Tree.Nat n) ≡ Fit.Undefined
+endless-undefined zero sent n = refl
+endless-undefined (suc fuel) sent n = ap optional (endless-undefined fuel sent n)
+
+-- ---- Examples, each computed by the checker
+
+-- A record of a blob, an `opt text` and an `int`, as the decoder gives it: its last node holds the tree.
+-- Node 3 holds -5, and not -6.
+abbrev sample : Values
+sample = record {
+  nodes = [ Value.Blob 0 2, Value.Text 2 1, Value.Present 1, Value.Int (negsuc 4), Value.Record 0 3 ];
+  items = [ 0, 2, 3 ];
+  bytes = [ 7, 8, 97 ];
+}
+
+abbrev sample-tree : Tree
+sample-tree = Tree.Record (Trees.More (Tree.Blob [ 7, 8 ])
+  (Trees.More (Tree.Present (Tree.Text [ 97 ])) (Trees.More (Tree.Int (negsuc 4)) Trees.End)))
+
+example-holds : Holds sample 4 sample-tree
+example-holds =
+    (0, 3, refl, (0, refl, (0, 2, refl, refl), (2, refl, (1, refl, (2, 1, refl, refl)), (3, refl, refl, refl))))
+
+example-holds-not : Holds sample 3 (Tree.Int (negsuc 5)) → ⊥
+example-holds-not h = absurd (cc h)
+
+-- A text, and a `nat8` that isn't expected.
+example-extra-argument : received 8 [ 68, 73, 68, 76, 0, 2, 113, 123, 3, 65, 100, 97, 42 ]
+    (record { entries = []; fields = [] }) [ «Type».Text ] ≡ Some (Trees.More (Tree.Text [ 65, 100, 97 ]) Trees.End)
+example-extra-argument = refl
+
+-- Another table: the record comes first, a service's type is unused. Of the record's fields, 0 isn't expected, 1 is a `nat`
+-- for an `int`, and 7, an `opt`, is missing.
+example-other-table : received 8 [ 68, 73, 68, 76, 3, 108, 2, 0, 126, 1, 125, 105, 1, 1, 97, 2, 106, 0, 0, 0, 1, 0, 1, 5 ]
+    (record { entries = [ Entry.Opt «Type».Text, Entry.Record 0 2 ]; fields = [ record { id = 1; ty = «Type».Int }, record { id = 7; ty = «Type».At 0 } ] }) [ «Type».At 1 ] ≡ Some (Trees.More (Tree.Record (Trees.More (Tree.Int (pos 5)) (Trees.More Tree.Absent Trees.End))) Trees.End)
+example-other-table = refl
+
+-- An empty list of `nat` is a blob where one is expected, and a list where `vec nat` is; one of a single `nat` is no blob.
+example-empty-blob : received 8 [ 68, 73, 68, 76, 1, 109, 125, 2, 0, 0, 0, 0 ]
+    (record { entries = [ Entry.Vec «Type».Nat8, Entry.Vec «Type».Nat ]; fields = [] }) [ «Type».At 0, «Type».At 1 ]
+      ≡ Some (Trees.More (Tree.Blob []) (Trees.More (Tree.Vec Trees.End) Trees.End))
+example-empty-blob = refl
+
+example-no-blob : received 8 [ 68, 73, 68, 76, 1, 109, 125, 1, 0, 1, 5 ]
+    (record { entries = [ Entry.Vec «Type».Nat8 ]; fields = [] }) [ «Type».At 0 ] ≡ None
+example-no-blob = refl
+
+-- A blob where an `opt blob` is expected.
+example-opt-blob : received 8 [ 68, 73, 68, 76, 1, 109, 123, 1, 0, 2, 7, 8 ]
+    (record { entries = [ Entry.Vec «Type».Nat8, Entry.Opt («Type».At 0) ]; fields = [] }) [ «Type».At 1 ]
+      ≡ Some (Trees.More (Tree.Present (Tree.Blob [ 7, 8 ])) Trees.End)
+example-opt-blob = refl
+
+-- A text where an `opt text` is expected.
+example-plain-as-opt : received 8 [ 68, 73, 68, 76, 0, 1, 113, 1, 97 ]
+    (record { entries = [ Entry.Opt «Type».Text ]; fields = [] }) [ «Type».At 0 ] ≡ Some (Trees.More (Tree.Present (Tree.Text [ 97 ])) Trees.End)
+example-plain-as-opt = refl
+
+-- And a `nat`, which becomes `null`.
+example-misfit-as-null : received 8 [ 68, 73, 68, 76, 0, 1, 125, 5 ]
+    (record { entries = [ Entry.Opt «Type».Text ]; fields = [] }) [ «Type».At 0 ] ≡ Some (Trees.More Tree.Absent Trees.End)
+example-misfit-as-null = refl
+
+-- The number 5 in three bytes, and -1 in two.
+example-long-number : received 8 [ 68, 73, 68, 76, 0, 2, 125, 124, 133, 128, 0, 255, 127 ]
+    (record { entries = []; fields = [] }) [ «Type».Nat, «Type».Int ] ≡ Some (Trees.More (Tree.Nat 5) (Trees.More (Tree.Int (negsuc 0)) Trees.End))
+example-long-number = refl
+
+-- Case 0 of the message's variant is case 1 of the expected one.
+example-other-case : received 8 [ 68, 73, 68, 76, 1, 107, 1, 5, 125, 1, 0, 0, 9 ]
+    (record { entries = [ Entry.Variant 0 2 ]; fields = [ record { id = 3; ty = «Type».Null }, record { id = 5; ty = «Type».Nat } ] }) [ «Type».At 0 ] ≡ Some (Trees.More (Tree.Variant 1 (Tree.Nat 9)) Trees.End)
+example-other-case = refl
+
+-- A service where a principal is expected.
+example-service-as-principal : received 8 [ 68, 73, 68, 76, 1, 105, 0, 1, 0, 1, 2, 10, 11 ]
+    (record { entries = []; fields = [] }) [ «Type».Principal ] ≡ Some (Trees.More (Tree.Principal [ 10, 11 ]) Trees.End)
+example-service-as-principal = refl
+
+-- A service whose method isn't a function, but an `opt nat`: refused, though nothing expects it.
+example-service-method : received 8 [ 68, 73, 68, 76, 2, 105, 1, 1, 97, 1, 110, 125, 1, 113, 1, 97 ]
+    (record { entries = []; fields = [] }) [ «Type».Text ] ≡ None
+example-service-method = refl
+
+-- Nor may it be a service.
+example-service-of-service : received 8 [ 68, 73, 68, 76, 1, 105, 1, 1, 97, 0, 1, 113, 1, 97 ]
+    (record { entries = []; fields = [] }) [ «Type».Text ] ≡ None
+example-service-of-service = refl
+
+-- A record with one id twice.
+example-equal-ids : received 8 [ 68, 73, 68, 76, 1, 108, 2, 1, 125, 1, 125, 1, 113, 1, 97 ]
+    (record { entries = []; fields = [] }) [ «Type».Text ] ≡ None
+example-equal-ids = refl
+
+-- A byte after the last argument.
+example-bytes-after : received 8 [ 68, 73, 68, 76, 0, 1, 113, 1, 97, 0 ]
+    (record { entries = []; fields = [] }) [ «Type».Text ] ≡ None
+example-bytes-after = refl
+
+-- A `bool` of 2 in an argument that isn't expected.
+example-bad-extra : received 8 [ 68, 73, 68, 76, 0, 2, 113, 126, 1, 97, 2 ]
+    (record { entries = []; fields = [] }) [ «Type».Text ] ≡ None
+example-bad-extra = refl
+
+-- The least `int` of one byte.
+example-sign : received 8 [ 68, 73, 68, 76, 0, 1, 124, 64 ]
+    (record { entries = []; fields = [] }) [ «Type».Int ] ≡ Some (Trees.More (Tree.Int (negsuc 63)) Trees.End)
+example-sign = refl
+
+-- A record without fields, where a `nat` field is expected.
+example-missing-nat : received 8 [ 68, 73, 68, 76, 1, 108, 0, 1, 0 ]
+    (record { entries = [ Entry.Record 0 1 ]; fields = [ record { id = 0; ty = «Type».Nat } ] }) [ «Type».At 0 ] ≡ None
+example-missing-nat = refl
