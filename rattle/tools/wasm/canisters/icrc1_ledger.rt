@@ -70,7 +70,7 @@
 //! Internet Computer keeps a canister's memory from one message to the next, and undoes all that a message did to
 //! it if the message traps.
 //!
-//! The ledger keeps all of it in `STATE` and in the heap, and its module is a kept module (`../BACKEND.md`, 11.10),
+//! The ledger keeps all of it in `STATE` and in the heap, and its module is a kept module (`../docs/upgrades.md`),
 //! built with `--kept --keep icrc1_ledger::STATE`: an upgrade with `keep` to a module of this crate hands it the
 //! memory, and it finds the heap and `STATE` as the module before left them. The static is kept by its name and with
 //! its type, so a module that renames it, or whose state has another type, is refused the memory. There is no

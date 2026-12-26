@@ -3248,9 +3248,9 @@ the change, on that merge: the same counts, with 63 of the 343 run anew, and the
 
 The ledger's part of the upgrades' step 6 (`NOTES-upgrades-step-6.md`, "What the ledger needs", on the branch
 `wasm-history` with the tool's other step notes), which tried it on a copy and left the ledger as it was. The
-ledger's module is a kept module (`../../BACKEND.md`, 11.10): an upgrade with `keep` hands the next module the
-memory, and the balances, the supply, the count of the transactions and the recent transfers are what they were.
-Three files carry it: the build file, the entry file and the cases.
+ledger's module is a kept module (`../../docs/upgrades.md`, "Kept modules"): an upgrade with `keep` hands the next
+module the memory, and the balances, the supply, the count of the transactions and the recent transfers are what
+they were. Three files carry it: the build file, the entry file and the cases.
 No code of a proved crate changed.
 
 ### The module
@@ -3304,11 +3304,11 @@ pub extern "C" fn post_upgrade() {
 `canister_pre_upgrade` is gone: it refused every upgrade of a ledger, and so the ones that keep the state.
 
 `canister_post_upgrade` runs on the incoming module, after its start function has taken the memory. The tool's
-start function takes the memory of any kept module that has no static in its way (`../../BACKEND.md`, R37), and an
-upgrade doesn't run `canister_init`. So a memory without the ledger's static would give a ledger whose state holds
-no token, which rejects every call from then on. The hook asks that one thing and traps, and the Internet Computer
-then keeps the canister as it was before the upgrade. It is the fourth place that names `STATE`, and it only reads
-it.
+start function takes the memory of any kept module that has no static in its way (`../../docs/upgrades.md`, "Kept
+modules"), and an upgrade doesn't run `canister_init`. So a memory without the ledger's static would give a ledger
+whose state holds no token, which rejects every call from then on. The hook asks that one thing and traps, and the
+Internet Computer then keeps the canister as it was before the upgrade. It is the fourth place that names `STATE`,
+and it only reads it.
 
 ### Five more builds, for the cases
 
@@ -3554,9 +3554,9 @@ of `transfer_count` is written by hand: `DIDL`, no types, one `nat64`, eight byt
 ### What the count is
 
 **It starts at 0 and counts from the upgrade on.** A kept module gives a static that the memory doesn't have its
-first value (`../../BACKEND.md`, 11.10), and the ledger's memory has none of this name. So after an upgrade from
-the ledger the count is 0, whatever the ledger did before, and each transfer that succeeds from then on makes it
-one more. It is not the number of the token's transactions. That number is `count` in the core's `Ledger`, which
+first value (`../../docs/upgrades.md`, "Kept modules"), and the ledger's memory has none of this name. So after an
+upgrade from the ledger the count is 0, whatever the ledger did before, and each transfer that succeeds from then
+on makes it one more. It is not the number of the token's transactions. That number is `count` in the core's `Ledger`, which
 the proved crates have no reader for, and a reader would be a change to them. (They have one since version four,
 below.) Installed new, version three starts
 at 0 too: the initial balances are the core's mints and no calls of the method.
@@ -3622,7 +3622,8 @@ slot, and the cases show that the upgrade finds them.
   itself is taken again: the memory has no static in its way.
 - This is an added static. A change to the type of one that is there, `STATE`'s above all, is still refused by
   the fingerprint. The upgrades' step 7 has a way for that, through stable memory and a module with `--restores`
-  (`../../BACKEND.md`, 11.11); the ledger has no save and no such word, and nothing of it was tried here.
+  (`../../docs/upgrades.md`, "Stable memory"); the ledger has no save and no such word, and nothing of it was tried
+  here.
 
 ### The cases bite (version three)
 
@@ -3709,8 +3710,8 @@ it, below, weighs more than it did for a build that only the cases ran.
 - Nothing of version three is proved, and its test of a transfer's success rests on the layout of the reply.
   Version four, below, is the same ledger with the count under the proofs.
 - The instructions of a transfer with the count were not measured.
-- `../../BACKEND.md` counts the kept modules that `canisters/check.sh` checks; that file is the backend's and was
-  not edited. The README's count is 51, from 49.
+- `BACKEND.md`, the backend's own document, counted the kept modules that `canisters/check.sh` checks; that file
+  is the backend's and was not edited. It is whole on the branch `wasm-history`. The README's count is 51, from 49.
 
 ### Numbers (version three)
 
@@ -3831,9 +3832,9 @@ the static gives the count 0, which is at most any number.
 The count was first written into `ledger_shell` and `ledger_canister`. The proofs passed, and the ledger's module
 on the default path was then 327,338 bytes where it had been 326,851, though no function that it calls had
 changed. The plain path's module was the same bytes. On the default path the tool hands every function of every
-crate of a module to the compiler's optimizer as one crate (`../../BACKEND.md`, 12.1), so a function that no
-entry point reaches still moves its choices. Taken apart: the shell's writer of the `nat64` alone, called by
-nothing, changed the module; the two readers alone did not.
+crate of a module to the compiler's optimizer as one crate (`../../docs/internals.md`, "The optimizer"), so a
+function that no entry point reaches still moves its choices. Taken apart: the shell's writer of the `nat64` alone,
+called by nothing, changed the module; the two readers alone did not.
 
 The module that the test ledger runs is version three's, built on the default path. So the count is a crate that
 only version four's module is built with, and the ledger's other modules are built of the crates that they were
@@ -4007,8 +4008,9 @@ in `../../docs/testing.md`. Nothing of the library, the compiler or Candid's cra
 - Version three is as it was, unproved, and is what the test ledger runs until that canister is upgraded.
 - The count is not the number of the token's transactions, and no method gives that number. `ledger_shell::
   transactions` reads it, so a method could.
-- `../../BACKEND.md` counts the kept modules that `canisters/check.sh` checks; that file is the backend's and was
-  not edited. The count in `../../docs/testing.md` is 52, from 51.
+- `BACKEND.md`, the backend's own document, counted the kept modules that `canisters/check.sh` checks; that file
+  is the backend's and was not edited. It is whole on the branch `wasm-history`. The count in
+  `../../docs/testing.md` is 52, from 51.
 
 ### The checks (version four)
 

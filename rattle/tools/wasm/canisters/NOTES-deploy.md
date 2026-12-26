@@ -206,8 +206,8 @@ It exits with status 0 when the answer is yes and 1 when it is no.
 
 ## Upgrades
 
-The ledger's module is a kept module (`../BACKEND.md`, 11.10; `ledger_core/NOTES.md`, "Upgrades that keep the
-state"): built with `--kept --keep icrc1_ledger::STATE`, which `bazel build
+The ledger's module is a kept module (`../docs/upgrades.md`, "Kept modules"; `ledger_core/NOTES.md`, "Upgrades that
+keep the state"): built with `--kept --keep icrc1_ledger::STATE`, which `bazel build
 //tools/wasm/canisters:icrc1_ledger_wasm` does. The checks D1 and D2 above were made on an earlier module, which had
 no kept memory and whose two upgrade hooks trapped.
 

@@ -372,7 +372,7 @@ genrule(
           "{ sed '$$d' $<; echo '  transfer_count : () -> (nat64) query;'; echo '}'; } > $@",
 )
 
-# The ledger's modules are kept modules (`../BACKEND.md`, 11.10; `ledger_core/NOTES.md`): an upgrade with `keep`
+# The ledger's modules are kept modules (`../docs/upgrades.md`; `ledger_core/NOTES.md`): an upgrade with `keep`
 # hands the next module the heap and the entry file's one static of state, `icrc1_ledger::STATE`. The command's word
 # keeps it: its type is of the proved crates, which can't name the crate of the mark. The name and the type are for
 # good once a ledger is installed.

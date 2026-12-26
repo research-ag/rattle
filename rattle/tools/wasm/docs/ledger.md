@@ -22,7 +22,7 @@ The canister file around them reads the argument's bytes and answers the call, a
 
 ## Upgrades
 
-Its module is a kept module (section 11.10 of [BACKEND.md](../BACKEND.md)), built with `--kept --keep icrc1_ledger::STATE`: an upgrade with `keep` to a module of the same crate hands it the heap and that static, so the balances, the supply, the count of the transactions and the recent transfers are what they were. It has no `canister_pre_upgrade`.
+Its module is a [kept module](upgrades.md#kept-modules), built with `--kept --keep icrc1_ledger::STATE`: an upgrade with `keep` to a module of the same crate hands it the heap and that static, so the balances, the supply, the count of the transactions and the recent transfers are what they were. It has no `canister_pre_upgrade`.
 
 Its `canister_post_upgrade` runs on the incoming module and traps if the state holds no token, which is so for the memory of another kept canister and for a ledger built without the word or without `--kept`; the Internet Computer then refuses the upgrade and keeps the module and the memory from before. The tool's guard refuses an upgrade to the ledger that doesn't keep the memory of a kept module, and the start function of a kept module refuses a memory with a static that the module neither has nor drops, or has with another type.
 
