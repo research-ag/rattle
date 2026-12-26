@@ -12,7 +12,7 @@ A kept module is the way to use where it fits. Stable memory is the way to a mod
 
 ## Kept modules
 
-`mir_to_wasm canister --kept` writes a module that keeps the canister's state across an upgrade. The Internet Computer hands the memory of the installed module to the new one when the upgrade asks for it (`wasm_memory_persistence = opt variant { keep }` among the flags of `install_code`) and the new module has the empty custom section `icp:private enhanced-orthogonal-persistence`. Nothing is written out before the upgrade and read back after it: the statics and the heap are where they were. A canister's source is the same for both kinds of module, and only a kept module has the section. [`NOTES-upgrades-step-2.md`](../NOTES-upgrades-step-2.md), [`NOTES-upgrades-step-3.md`](../NOTES-upgrades-step-3.md), [`NOTES-upgrades-step-4.md`](../NOTES-upgrades-step-4.md) and [`NOTES-upgrades-step-5.md`](../NOTES-upgrades-step-5.md) have the design and its limits.
+`mir_to_wasm canister --kept` writes a module that keeps the canister's state across an upgrade. The Internet Computer hands the memory of the installed module to the new one when the upgrade asks for it (`wasm_memory_persistence = opt variant { keep }` among the flags of `install_code`) and the new module has the empty custom section `icp:private enhanced-orthogonal-persistence`. Nothing is written out before the upgrade and read back after it: the statics and the heap are where they were. A canister's source is the same for both kinds of module, and only a kept module has the section. `NOTES-upgrades-step-2.md` to `NOTES-upgrades-step-5.md` have the design and its limits.
 
 | Addresses | What is there | In an upgrade that keeps the memory |
 |---|---|---|
@@ -91,7 +91,7 @@ A kept module is larger and can be slower than the same canister without `--kept
 
 ## Stable memory
 
-Stable memory is a canister's second memory. The system hands it to the next module at every upgrade, whatever the two modules are. So it is the way of a state to a module that can't take the memory: a module without `--kept`, whose memory is new after every upgrade, and a kept module that lays the state out in another way than the memory has it. [`NOTES-upgrades-step-7.md`](../NOTES-upgrades-step-7.md) has the design and its limits.
+Stable memory is a canister's second memory. The system hands it to the next module at every upgrade, whatever the two modules are. So it is the way of a state to a module that can't take the memory: a module without `--kept`, whose memory is new after every upgrade, and a kept module that lays the state out in another way than the memory has it. `NOTES-upgrades-step-7.md` has the design and its limits.
 
 The last four rows of the table of the system API are its calls, and [`canisters/ic0.rt`](../canisters/ic0.rt) has a helper on each:
 

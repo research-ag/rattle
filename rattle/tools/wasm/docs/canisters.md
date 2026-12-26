@@ -1,6 +1,6 @@
 # Canisters
 
-What a canister's source looks like: its methods, the system API, its state, and what a panic does. [Upgrades](upgrades.md) and [Candid](candid.md) have pages of their own.
+What a canister's source looks like: its methods, the system API, its state, and what a panic does. [Upgrades](upgrades.md) has a page of its own.
 
 ## Methods
 

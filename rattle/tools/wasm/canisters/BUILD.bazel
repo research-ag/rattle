@@ -203,47 +203,7 @@ rattle_library(
     deps = [":ic0"],
 )
 
-# Candid: a decoder and an encoder, proved total in `candid/`, and a canister that serves Candid calls with them.
-alias(
-    name = "candid",
-    actual = "//tools/wasm/canisters/candid",
-)
-
-rattle_library(
-    name = "candid_demo",
-    srcs = ["candid_demo.rt"],
-    const_eval = True,
-    proved = False,
-    root = "candid_demo.rt",
-    deps = [
-        ":candid",
-        ":ic0",
-        "//library/alloc",
-        "//library/heap",
-    ],
-)
-
-# The canister of `vectors.sh`, which reads Candid's conformance vectors. It isn't in `check.sh`.
-rattle_library(
-    name = "candid_vectors",
-    srcs = ["candid_vectors.rt"],
-    const_eval = True,
-    proved = False,
-    root = "candid_vectors.rt",
-    deps = [
-        ":candid",
-        ":ic0",
-        "//library/alloc",
-        "//library/heap",
-    ],
-)
-
-canister_module(
-    name = "candid_vectors_wasm",
-    canister = ":candid_vectors",
-)
-
-CANISTERS = ["hello", "echo", "counter", "library", "chain", "buffer", "journal", "buffer_heap", "journal_heap", "pool", "sorts", "context", "candid_demo", "upgrade_trap", "upgrade_mark", "upgrade_guard"]
+CANISTERS = ["hello", "echo", "counter", "library", "chain", "buffer", "journal", "buffer_heap", "journal_heap", "pool", "sorts", "context", "upgrade_trap", "upgrade_mark", "upgrade_guard"]
 
 [
     canister_module(

@@ -99,6 +99,5 @@ A form of MIR is supported only once a test program produces it. Everything else
 
 - **Programs** are compiled in four builds and run in wasmtime, and each result is compared with the expected one.
 - **Canisters** are installed in PocketIC, a local Internet Computer, where a script plays calls and upgrades and compares each reply.
-- **Proofs** cover parts of the tool: the encoder writes the bytes that a specification of the format gives, and for most operators the lowered instructions are proved to compute what the language says, by a model of the instructions that is tested against wasmtime.
 
-The tool as a whole is not proved to keep a program's meaning. [Tests](testing.md) and [What is proved](proofs.md) say what is covered.
+The tool is not proved to keep a program's meaning. [Tests](testing.md) says what is covered.

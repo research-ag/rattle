@@ -8,11 +8,8 @@ From `rattle/`:
 bazel build //tools/wasm:mir_to_wasm
 bazel test //tools/wasm/...
 tools/wasm/tests/check.sh
-tools/wasm/tests/machine.sh
 POCKET_IC_BIN=/path/to/pocket-ic tools/wasm/canisters/check.sh
 POCKET_IC_BIN=/path/to/pocket-ic tools/wasm/canisters/measure.sh
-CANDID_REPOSITORY=/path/to/candid POCKET_IC_BIN=/path/to/pocket-ic tools/wasm/canisters/vectors.sh
-CANDID_REPOSITORY=/path/to/candid tools/wasm/canisters/vectors-spec.sh
 ```
 
 ## `bazel test`
@@ -27,10 +24,6 @@ It also checks that `dump-plain` counts the instances of `instances.txt` (they c
 
 Last it takes `encoded.wasm`, a module that [`tests/encoded.rt`](../tests/encoded.rt) writes with the encoder alone, because no program's MIR gives its parts yet: a start function, a passive data segment, `memory.init` and two custom sections. The module is valid, `main` gives 47, and each part is still there, as written and after `wasm-opt`; and `wasm-tools parse` gives the same bytes for [`tests/encoded.wat`](../tests/encoded.wat), the same module as text.
 
-## `tests/machine.sh`
-
-`tests/machine.sh` needs `python3` and `wasmtime` on the `PATH`, and no build. It checks that [`lemmas/Engine.antt`](../lemmas/Engine.antt) is what [`tests/machine.py`](../tests/machine.py) writes: each instruction of [`specs/Machine.antt`](../specs/Machine.antt) with operands and what wasmtime gives for them. The script builds a module that has the instruction as its opcode and loads the operands from memory, and runs it three times: with Cranelift, with Winch (`-C compiler=winch`) and with Pulley (`--target pulley64`). It prints three lines. The build checks the other half, that the machine computes what the file says, so a change to the machine or to the vectors is followed by this script ([`NOTES-proof-step-a9.md`](../NOTES-proof-step-a9.md)).
-
 ## `canisters/check.sh`
 
 `canisters/check.sh` needs `wasm-tools`, `wasm-opt` and Cargo on the `PATH`, and the PocketIC server (`pocket-ic-x86_64-linux.gz` of the release 15.0.0 of `dfinity/pocketic`, unpacked; the runner's crate takes only a 15 server, and 15.0.0 doesn't charge 80,000 instructions for each Wasm page a message touches first, `NOTES-step-6.md` parts 13 and 14) in `POCKET_IC_BIN`.
@@ -39,7 +32,7 @@ It builds the canisters of [`canisters`](../canisters) and the [runner](../canis
 
 Its parts run several at once: up to four runs of the tool, of `wasm-opt` or of `wasm-tools`, and up to three plays of the cases, each with a PocketIC server of its own; fewer on a machine with fewer than four processors. The lines come in the same order in any case. With everything built, it takes about three minutes on four processors.
 
-It checks the same four builds, the release build first without a mark, then ` (no wasm-opt)`, ` (plain)` and ` (plain, wasm-opt)`: in each it validates the eighteen canister modules, the forty-four kept modules and the four hand-written ones and runs the cases of [`cases.txt`](../canisters/cases.txt) in PocketIC: install a module, call a method as a query or an update, and compare the reply or the reject code and message.
+It checks the same four builds, the release build first without a mark, then ` (no wasm-opt)`, ` (plain)` and ` (plain, wasm-opt)`: in each it validates the seventeen canister modules, the forty-four kept modules and the four hand-written ones and runs the cases of [`cases.txt`](../canisters/cases.txt) in PocketIC: install a module, call a method as a query or an update, and compare the reply or the reject code and message.
 
 An argument or a reply may be written in Candid's text form, such as `("Ada", 36 : nat8)`: the runner encodes the one with the `candid_parser` crate, and compares the other once decoded, as text with each field's name made its id when the expected value has no type of its own to encode it with, such as a `vec` of variants of different cases.
 
@@ -66,14 +59,6 @@ Last it plays the cases across `wasm-opt`, on each path: a folder has every modu
 Then it plays them across the two paths in the same way, without `wasm-opt` and after it: there a module may have the same bytes in both kinds, as the hand-written ones do, and an upgrade to or from such a module does not count as one that crosses. A run without an upgrade with `keep` that crosses fails.
 
 The canister [`pool`](../canisters/pool.rt) tests the page runtime, called as functions and through the page intrinsics, and [`context`](../canisters/context.rt) the caller and the time.
-
-## `canisters/vectors.sh`
-
-`canisters/vectors.sh` runs the conformance vectors of Candid's own repository through the decoder of `canisters/candid`. They aren't part of this repository: `CANDID_REPOSITORY` names a clone of `dfinity/candid` at commit b1b2447, and without it the script says so and fails. It needs Cargo and Python 3.10 or later on the `PATH` and the PocketIC server in `POCKET_IC_BIN`. The canister [`candid_vectors`](../canisters/candid_vectors.rt) reads each message at the types that its vector expects and encodes what it read again, and [`vectors.py`](../canisters/vectors.py) compares that with the vector's value. A message read as another value, or read where it has to be refused, fails the check. So do counts other than those of [`vectors-expected.txt`](../canisters/vectors-expected.txt): how many agree, how many the decoder refuses that Candid reads, by its error, how many Candid calls costly, where either is allowed, and how many aren't run because they expect a type that the library doesn't have. `vectors.sh --update` writes them.
-
-## `canisters/vectors-spec.sh`
-
-`canisters/vectors-spec.sh` checks the specification of a message, [`candid/specs/Message.antt`](../canisters/candid/specs/Message.antt), against the same vectors. [`vectors_spec.py`](../canisters/vectors_spec.py) writes each as an equation, in a package that is there only while the script runs, and the proof checker computes it. It needs Python 3.10 or later and the clone, but no PocketIC server. An equation that doesn't hold fails the check, and so do other counts than the script's own.
 
 ## `canisters/measure.sh`
 

@@ -36,7 +36,7 @@ here=tools/wasm/canisters
 # and nothing that lets it assume that a trap never happens.
 WASM_OPT_FLAGS=(-O3 --optimize-instructions --enable-memory64 --enable-bulk-memory)
 # The canisters that the tool builds, in the order of cases.txt.
-canisters=(hello echo counter library chain buffer journal buffer_heap journal_heap pool sorts context candid_demo upgrade_trap upgrade_mark upgrade_guard
+canisters=(hello echo counter library chain buffer journal buffer_heap journal_heap pool sorts context upgrade_trap upgrade_mark upgrade_guard
   vault_one vault_two)
 # The first two versions of `vault` (step 7 of the upgrades) are modules without `--kept` of a crate that has a
 # folder for each version, as a kept canister's crate has: where the module of such a canister is built, and its
