@@ -427,8 +427,8 @@ Comments in the code cite these rules by number.
 | R29 | Each program and canister that allocates names one of the library's allocators |
 | R30 | A test program's status does not depend on its host: natively, in the interpreter and in `wasmtime` it is the same |
 | R31 | Only the page runtime grows the memory. Outside its instances the tool emits no `memory.grow` |
-| R32 | Every kept module declares the same first size of the memory, 64 pages, and has the same areas. A change of the areas or of the record takes a new number of the format, so that a memory of the old format is refused and not misread |
-| R36 | A change of how the library's allocators lay out the heap takes a new number of the record's format too |
+| R32 | Every kept module declares the same first size of the memory, 64 pages, and has the same areas. A change of the areas or of the record takes a new number of the format, so that a memory of the old format is refused and not misread. A change of how the tool describes a type, in `types::describe`, takes a new number too. It changes the fingerprints of the kept statics whose types it touches, so without a new number an older memory with such a static is refused by that static's name, and one without is taken; with a new number every older memory is refused, and the refusal names the format |
+| R36 | A change of how the library's allocators lay out the heap takes a new number of the record's format too. The fingerprints have the types of the allocators' statics and not the blocks and headers behind their pointers, so a kept module would take a heap that another layout wrote. The same holds of how the library arranges what a `Vec`, a boxed slice and a block of a `BTreeMap` point to: no fingerprint has it |
 | R37 | A kept canister that cannot go on without its state traps in its own `canister_post_upgrade` when the state is not there |
 | R38 | A canister whose kept module has `--restores` restores its state in its own `canister_post_upgrade` when the memory has none, or traps |
 | R39 | A save is read once, and a kept canister that has its state after an upgrade makes a save none |
