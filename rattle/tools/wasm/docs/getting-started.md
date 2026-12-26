@@ -48,6 +48,7 @@ The module is `bazel-bin/tools/wasm/canisters/hello_wasm.wasm`. The first build 
 | [`echo`](../canisters/echo.rt) | Arguments and replies through `ic0` |
 | [`counter`](../canisters/counter.rt) | State in a static, `canister_init`, traps |
 | [`journal_heap`](../canisters/journal_heap.rt) | A `Vec` that lives as long as the canister |
+| [`candid_demo`](../canisters/candid_demo.rt) | Candid arguments and replies |
 
 Each has a target `NAME_wasm`.
 
@@ -113,7 +114,17 @@ The module installs like any other canister module. With `icp`, the command of i
 icp canister install CANISTER --mode install --wasm mine.wasm -n ic
 ```
 
-Arguments and replies are raw bytes. `mine` replies with the five bytes of `hello`, whatever its argument is.
+Arguments and replies are raw bytes unless the canister uses the [Candid crate](candid.md). `mine` replies with the five bytes of `hello`, whatever its argument is.
+
+`candid_demo` uses the crate, so its methods are called with Candid text. Build it and install it on a canister of its own in the same way:
+
+```sh
+bazel build //tools/wasm/canisters:candid_demo_wasm
+wasm-opt -O3 --optimize-instructions --enable-memory64 --enable-bulk-memory \
+    bazel-bin/tools/wasm/canisters/candid_demo_wasm.wasm -o candid_demo.wasm
+icp canister install DEMO --mode install --wasm candid_demo.wasm -n ic
+icp canister call DEMO greet '("Ada")' --query -n ic
+```
 
 To try a canister without a network, add cases for it to [`canisters/cases.txt`](../canisters/cases.txt). The check script plays them in PocketIC ([Tests](testing.md)).
 

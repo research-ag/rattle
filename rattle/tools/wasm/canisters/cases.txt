@@ -195,6 +195,128 @@ memory pi max 6000000
 update pi i_churn 6400000000000000 reply -
 memory pi max 6000000
 
+# candid_demo: Candid calls, given and expected in Candid's text form; malformed messages in hexadecimal.
+# The messages of hexadecimal arguments, from the 13th on: trailing bytes, a text that isn't UTF-8, a text cut short,
+# an index out of the table, a func type cut short, an extra argument of a type opt T = opt T nested 70 deep, and an extra
+# argument of vec null that claims 1,000,000 items.
+install cd candid_demo -
+query cd greet ("Ada") reply ("Hello, Ada!")
+query cd greet ("") reply ("Hello, !")
+query cd greet ("Zoë ✓") reply ("Hello, Zoë ✓!")
+query cd greet ("Ada", 42 : nat) reply ("Hello, Ada!")
+query cd greet ("Ada", 1.5 : float64, principal "aaaaa-aa") reply ("Hello, Ada!")
+query cd greet (42 : nat) reject 4 candid: a value of the wrong type
+query cd greet () reject 4 candid: a missing field or argument
+query cd greet - reject 4 candid: the message ends too early
+query cd greet 00 reject 4 candid: the message doesn't start with DIDL
+query cd greet 4449444c00017103416461ff reject 4 candid: bytes after the last argument
+query cd greet 4449444c0001710341ff61 reject 4 candid: a text that isn't UTF-8
+query cd greet 4449444c000171054164 reject 4 candid: the message ends too early
+query cd greet 4449444c016e050171 reject 4 candid: a malformed type
+query cd greet 4449444c016a reject 4 candid: the message ends too early
+query cd greet 4449444c016e00027100034164610101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010100 reject 4 candid: types nest too deep
+query cd greet 4449444c016d7f02710003416461c0843d reject 4 candid: too many values
+query cd add (1 : nat, 2 : nat) reply (3 : nat)
+query cd add (18446744073709551615 : nat, 0 : nat) reply (18446744073709551615 : nat)
+query cd add (18446744073709551615 : nat, 1 : nat) reject 4 add: the sum doesn't fit in 64 bits
+query cd add (18446744073709551616 : nat, 1 : nat) reject 4 candid: a number out of range
+query cd add (1 : nat8, 2 : nat) reject 4 candid: a value of the wrong type
+query cd sum (vec { 1 : int; -2 : int; 30 : int }) reply (29 : int)
+query cd sum (vec { 1 : nat; 2 : nat }) reply (3 : int)
+query cd sum (vec {} : vec int) reply (0 : int)
+query cd sum (vec { -9223372036854775808 : int }) reply (-9223372036854775808 : int)
+query cd sum (vec { 9223372036854775807 : int; 1 : int }) reject 4 sum: the sum doesn't fit in 64 bits
+query cd sum (vec { 9223372036854775808 : int }) reject 4 candid: a number out of range
+query cd reverse (blob "abc") reply (blob "cba")
+query cd reverse (vec { 1 : nat8; 2 : nat8 }) reply (blob "\02\01")
+# A blob costs one and one for each byte. A blob of one byte and an extra vec null, in 16 bytes, whose budget is 1,088:
+# with 1,085 items they cost all of it, with 1,086 one more.
+query cd reverse 4449444c026d7b6d7f0200010100bd08 reply (blob "\00")
+query cd reverse 4449444c026d7b6d7f0200010100be08 reject 4 candid: too many values
+# An empty `vec` of any type is a blob, an empty one: of empty, int, bool, nat and a record. One with items isn't.
+query cd reverse 4449444c016d6f010000 reply (blob "")
+query cd reverse 4449444c016d7c010000 reply (blob "")
+query cd reverse (vec {} : vec bool) reply (blob "")
+query cd reverse (vec {} : vec nat) reply (blob "")
+query cd reverse (vec {} : vec record { a : nat; b : text }) reply (blob "")
+query cd reverse (vec { true }) reject 4 candid: a value of the wrong type
+query cd profile (record { name = "Ada"; age = 36 : nat8; email = opt "ada@example.org"; tags = vec { "math"; "engines" } }) reply (variant { ok = record { greeting = "Welcome, Ada"; tag_count = 2 : nat32; contact = true } })
+query cd profile (record { name = "Bo"; age = 12 : nat8; tags = vec {} : vec text }) reply (variant { err = "too young" })
+query cd profile (record { name = "Cy"; age = 40 : nat8; tags = vec { "x" }; extra = 5 : nat; email = null }) reply (variant { ok = record { greeting = "Welcome, Cy"; tag_count = 1 : nat32; contact = false } })
+query cd profile (record { name = "Di"; age = 40 : nat8; tags = vec {} : vec text; email = opt (7 : nat) }) reply (variant { ok = record { greeting = "Welcome, Di"; tag_count = 0 : nat32; contact = false } })
+query cd profile (record { name = "Ed"; tags = vec {} : vec text }) reject 4 candid: a missing field or argument
+query cd profile (record { name = "Ed"; age = 300 : nat16; tags = vec {} : vec text }) reject 4 candid: a value of the wrong type
+query cd mirror (record { a = -128 : int8; b = -2 : int16; c = 2147483647 : int32; d = -9223372036854775808 : int64; e = 65535 : nat16; f = 7 : nat32; g = null; h = record { 255 : nat8; "pair" }; i = variant { y = -5 : int }; j = opt opt true; k = 3 : nat }) reply (record { a = -128 : int8; b = -2 : int16; c = 2147483647 : int32; d = -9223372036854775808 : int64; e = 65535 : nat16; f = 7 : nat32; g = null; h = record { 255 : nat8; "pair" }; i = variant { y = -5 : int }; j = opt opt true; k = null : reserved })
+query cd mirror (record { a = 1 : int8; b = 2 : int16; c = -3 : int32; d = 4 : int64; e = 5 : nat16; f = 6 : nat32; g = null; h = record { 0 : nat8; "" }; i = variant { x }; j = opt null }) reply (record { a = 1 : int8; b = 2 : int16; c = -3 : int32; d = 4 : int64; e = 5 : nat16; f = 6 : nat32; g = null; h = record { 0 : nat8; "" }; i = variant { x }; j = opt (null : opt bool); k = null : reserved })
+query cd mirror (record { a = 1 : int8; b = 2 : int16; c = -3 : int32; d = 4 : int64; e = 5 : nat16; f = 6 : nat32; g = null; h = record { 0 : nat8; "" }; i = variant { z = 1 : nat }; j = null }) reject 4 candid: a value of the wrong type
+# A value that isn't optional is read at `opt opt bool` as `opt bool`, then as `bool`: `true` comes back as
+# `opt opt true`, and a `nat`, which fits `opt bool` only as its `null`, as `opt null`. At `opt text`, where the
+# inner type isn't an option, a `nat` becomes `null`. Read as `opt T` where `T = opt T`, a value fails.
+query cd mirror (record { a = 1 : int8; b = 2 : int16; c = -3 : int32; d = 4 : int64; e = 5 : nat16; f = 6 : nat32; g = null; h = record { 0 : nat8; "" }; i = variant { x }; j = true }) reply (record { a = 1 : int8; b = 2 : int16; c = -3 : int32; d = 4 : int64; e = 5 : nat16; f = 6 : nat32; g = null; h = record { 0 : nat8; "" }; i = variant { x }; j = opt opt true; k = null : reserved })
+query cd mirror (record { a = 1 : int8; b = 2 : int16; c = -3 : int32; d = 4 : int64; e = 5 : nat16; f = 6 : nat32; g = null; h = record { 0 : nat8; "" }; i = variant { x }; j = 5 : nat }) reply (record { a = 1 : int8; b = 2 : int16; c = -3 : int32; d = 4 : int64; e = 5 : nat16; f = 6 : nat32; g = null; h = record { 0 : nat8; "" }; i = variant { x }; j = opt (null : opt bool); k = null : reserved })
+query cd profile (record { name = "Ev"; age = 40 : nat8; tags = vec {} : vec text; email = 7 : nat }) reply (variant { ok = record { greeting = "Welcome, Ev"; tag_count = 0 : nat32; contact = false } })
+query cd endless (null) reply (false)
+query cd endless (opt opt null) reply (true)
+query cd endless (true) reject 4 candid: types nest too deep
+query cd who (principal "aaaaa-aa") reply (opt principal "aaaaa-aa")
+query cd who (null) reply (null : opt principal)
+# Types that the library has no values of, `func`, `service` and those of a later version of Candid: the table's are
+# read, the values skipped. In turn: a func, a service (a method's type may come later in the table) and a later type
+# that nothing uses; the other two annotations; a value of a later type. Malformed: two annotations, a oneway function
+# with a result, an annotation 4, a service's names out of order (three), a method that isn't a function (three) or is out
+# of the table, a name that isn't UTF-8, a code of a primitive. Values: a service and a function by an opaque
+# reference, the function's service by one, a principal of 30 bytes, a method's name that isn't UTF-8, a later type's
+# value cut short. Last, at `opt principal`: a service gives its principal, a function or a later type `null`.
+query cd greet ("Ada", service "aaaaa-aa", func "aaaaa-aa".raw_rand) reply ("Hello, Ada!")
+query cd greet 4449444c046a02717d017d010169030161000261620301620067030102036a000000017103416461 reply ("Hello, Ada!")
+query cd greet 4449444c026a000001026a00000103017103416461 reply ("Hello, Ada!")
+query cd greet 4449444c016703010203027100034164610201aabb reply ("Hello, Ada!")
+query cd greet 4449444c016a017100020202017103416461 reject 4 candid: a malformed type
+query cd greet 4449444c016a0171017d0102017103416461 reject 4 candid: a malformed type
+query cd greet 4449444c016a00000104017103416461 reject 4 candid: a malformed type
+query cd greet 4449444c0269020162010161016a000000017103416461 reject 4 candid: a malformed type
+query cd greet 4449444c0269020161010161016a000000017103416461 reject 4 candid: a malformed type
+query cd greet 4449444c026902026162010161016a000000017103416461 reject 4 candid: a malformed type
+query cd greet 4449444c016901016100017103416461 reject 4 candid: a malformed type
+query cd greet 4449444c0269010161016e7d017103416461 reject 4 candid: a malformed type
+query cd greet 4449444c01690101617d017103416461 reject 4 candid: a malformed type
+query cd greet 4449444c016901016107017103416461 reject 4 candid: a malformed type
+query cd greet 4449444c02690101ff016a000000017103416461 reject 4 candid: a text that isn't UTF-8
+query cd greet 4449444c016800017103416461 reject 4 candid: a malformed type
+query cd greet 4449444c0169000271000341646100 reject 4 candid: a malformed value
+query cd greet 4449444c016a0000000271000341646100 reject 4 candid: a malformed value
+query cd greet 4449444c016a000000027100034164610100 reject 4 candid: a malformed value
+query cd greet 4449444c01690002710003416461011e070707070707070707070707070707070707070707070707070707070707 reject 4 candid: a malformed value
+query cd greet 4449444c016a0000000271000341646101010001ff reject 4 candid: a text that isn't UTF-8
+query cd greet 4449444c016700027100034164610500aa reject 4 candid: the message ends too early
+query cd who 4449444c01690001000100 reply (opt principal "aaaaa-aa")
+query cd who 4449444c026e0169000100010100 reply (opt principal "aaaaa-aa")
+query cd who 4449444c026e016a000000010001010100016d reply (null : opt principal)
+query cd who 4449444c026e0162000100010100aa reply (null : opt principal)
+update cd bump (5 : nat64) reply (5 : nat64)
+update cd bump (7 : nat64) reply (12 : nat64)
+query cd count () reply (12 : nat64)
+query cd count (1 : nat) reply (12 : nat64)
+# The encoder's refusals, which its contract `only` proves too: a text that isn't UTF-8, a principal of more than 29
+# bytes, numbers out of their type's range, and a record type with one id twice (two fields 0, then two names of one
+# hash). Each is refused; the values at the edge are not.
+query cd encode (0 : nat8) reject 4 candid: a text that isn't UTF-8
+query cd encode (1 : nat8) reject 4 candid: a text that isn't UTF-8
+query cd encode (2 : nat8) reject 4 candid: a text that isn't UTF-8
+query cd encode (3 : nat8) reply ("✓")
+query cd encode (4 : nat8) reject 4 candid: a number out of range
+query cd encode (5 : nat8) reply (principal "ssdjl-wqha4-dqoby-ha4dq-obyha-4dqob-yha4d-qobyh-a4dqo-byha4-dqo")
+query cd encode (6 : nat8) reject 4 candid: a number out of range
+query cd encode (7 : nat8) reply (255 : nat8)
+query cd encode (8 : nat8) reject 4 candid: a number out of range
+query cd encode (9 : nat8) reject 4 candid: a number out of range
+query cd encode (10 : nat8) reject 4 candid: a number out of range
+query cd encode (11 : nat8) reply (-128 : int8)
+query cd encode (12 : nat8) reject 4 candid: a number out of range
+query cd encode (13 : nat8) reject 4 candid: a malformed type
+query cd encode (14 : nat8) reject 4 candid: a malformed type
+query cd encode (15 : nat8) reply (record { 1 : nat8; 2 : nat8 })
+
 # sorts: the library's sorts, which reach the intrinsic Select (NOTES-select.md). Both sorts hand 20 items or
 # fewer to insertion sort, so the cases of 64 and 200 items run quicksort and the stable sort's merge.
 install so sorts -
