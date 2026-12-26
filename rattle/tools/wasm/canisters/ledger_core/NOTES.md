@@ -3507,6 +3507,9 @@ that `icrc1_ledger` had. `vectors-spec.sh` and `tests/machine.sh` were not run.
 
 ## An upgrade that adds a kept static (version three)
 
+Version three was taken out of the tree on 2026-12-26: see "Version three removed", the last section. This
+section is what was done while it was there.
+
 A trial before a ledger that runs is upgraded for the first time with something new in it: one more global beside
 the state, here a count of transfers. The ledger's own module is as it was. What is new is a third version of it,
 its cases and two builds, as version two was added for the upgrades that keep the state. No code of a proved crate
@@ -3739,6 +3742,10 @@ What is new: a proved crate, `ledger_count`; version four's part of the entry fi
 number of transactions in the core and one in the shell, with a file of lemmas in the core; 87 cases; one more
 check of a dump. No function that the proved crates had changed, and the 18 modules of the ledger that were built
 before are the same bytes.
+
+Since version three was removed (the last section), version four's cases start from the ledger, its check of a
+dump has the count's type written in it, and its interface is `icrc1_ledger_four.did`. What follows is the step
+as it was done.
 
 ### How a transfer's success is known
 
@@ -4015,3 +4022,145 @@ The ledger branch then moved to `1e418b660`, which against `015d3618e` changes n
 documentation: `README.md` is one page, and its sections are pages of `../../docs/`. With that tip merged in, the
 build with every proof passes, and the three give the same numbers: 355, 397 and 7,109, none failed. The 18
 modules are still the bytes of `015d3618e`, and version four's the same with and without the proofs.
+
+## Version three removed
+
+On 2026-12-26 version three was taken out of the tree: its part of the entry file, its crate and its two modules,
+its cases and its entries in `canisters/check.sh`. The ledger that ran it runs version four now, by an upgrade
+with `keep` to version four's published file. Another session ran that upgrade and reported it; nothing here
+checks it. The sections above on version three, and what version four's section says of it, are what was done
+while it was there, and are left as they were.
+
+No file of a proved crate changed. What changed is the ledger's: its entries in `BUILD.bazel`, in `cases.txt` and
+in `check.sh`, version four's part, in comments alone, and what `docs/ledger.md` and `docs/testing.md` say.
+
+### What went, and what changed for version four
+
+- **Gone:** `icrc1_ledger_three.part`, the rule that made `icrc1_ledger_three.rt` of it, the crate
+  `icrc1_ledger.three` and the kept modules `icrc1_ledger_three` of both paths; the module's entries in
+  `canisters/check.sh` (the list of the kept modules, its crate, its words) and its check of a dump; and its 85
+  cases, on `LT`, `LN` and `lk`.
+- **The interface** was a build output under version three's name. It is `icrc1_ledger_four.did` now, of the
+  target `icrc1_ledger_four_interface`: the same 1,528 bytes, SHA-256
+  `fa05afd5e57c2133244e652710a1f37b9bb5f3249f464b4e0e3883181ed10825`, which is the published `.did`.
+- **The check of a dump** for version four compared the count's type with the one in version three's module. It
+  has the type's four lines and the fingerprint `f5a9be2c602ca97f` written in it now, as the ledger's check has
+  the state's. It also took over the lines of version three's check on the ledger's module, which has no count,
+  and on the dropping module. There is one check where there were two.
+- **The part's comments** no longer speak of version three's module as one that the tree has. Its lines of code
+  are as they were, and so are the module's bytes.
+
+### The cases now
+
+Version four's cases went through version three: `LF` was the ledger, upgraded to version three, which counted
+two transfers, and then to version four. Without version three's module they start from the ledger, as version
+three's cases did. The new block is version three's 85 cases played by version four's module, and three that
+version three's had no like of: a transfer with another fee, which the core refuses, and the count's reply as
+bytes for an argument of no bytes and for one byte that is no Candid. That is 88 cases on three canisters, where
+the two versions had 85 and 87: `cases.txt` has 1,514, from 1,598, and the ledger's part 360, from 444.
+
+- **`LF`** is the ledger with two transfers, one of them with a time; `transfer_count` is no method of it. After
+  the upgrade with `keep` to version four all ten queries answer as before, and the count is 0. A duplicate of
+  the transfer from before the upgrade, a transfer for more than the balance, one with another fee and one that
+  is rejected for its argument leave it at 0. A transfer, a mint and a burn make it 3, and the token's indices go
+  on: 3, 4 and 5. Version four onto itself keeps the 3 and counts on to 4.
+- **The way back** is the next part: refused to the ledger and to version two, taken by
+  `icrc1_ledger_drops_count`, and from there by the ledger, by version two and by version four again, which
+  starts at 0 each time.
+- **`LG`**, version four installed new, and **`lf`**, another kept canister, whose memory version four's hook
+  refuses, are as they were.
+
+What no case shows any more, since each needs version three's module:
+
+- The upgrade from version three to version four with a count in the memory that version three wrote, which
+  version four finds. On `LF` it was 2.
+- The upgrade back from version four to version three, which counted on, and to version four again.
+
+Both passed while the tree built version three, and with version three's published file in the place of the
+tree's module (above, "The cases" of version four). A count in such a memory is found by its name and by the
+fingerprint of its type, which the module's start function compares. What the tree keeps of that is the check of
+a dump, with the fingerprint and the type's lines written in `canisters/check.sh`. By the dumps of version four's
+step the two versions kept the two statics in the same slots, 12 and 13, with the same fingerprints. So for the
+start function a memory that version three left is like one that version four leaves, and version four onto
+itself, which is a case, goes the same way.
+
+### The way back from version four
+
+In the tree it is `icrc1_ledger_drops_count`: the ledger's crate in a module whose command drops the count. It is
+handed version four's memory, has the state and leaves the count out. The ledger and version two, which are
+refused while the count is there, take the memory after it. The count is lost on that way: version four, taken
+again, starts at 0.
+
+The way back that kept the count was version three's module, which the tree no longer builds. Its published file
+is not in this branch. It is on the branch of the trial's files, `wasm-backend-icrc1-shell-counter-artifact`, for
+as long as that branch is kept, and the `README.md` beside version four's published file names it there.
+
+### What stays, and why
+
+- **`icrc1_ledger_drops_count`** stays. Other than version four itself, it is the only module of the tree that is
+  handed version four's memory, so it is the only way for a ledger that runs version four to become a ledger
+  without the count again. Its release module with the ledger's interface is the published dropping file
+  (`f15843d3…be41`), which this tree gives again.
+- **Version two** stays. It doesn't lean on version three: it is the ledger with one more method, for the cases
+  of an upgrade between two modules that keep the same state, on `L` and `LU`. Without version three it is also
+  the only module other than the ledger that version four takes a memory from, and one of the two that are
+  refused version four's.
+- **The names** stay. Version four is not renamed: its published file, its crate and the reports name it four.
+  The build file and `docs/ledger.md` say in a sentence why there is no version three.
+
+### The cases bite (version three removed)
+
+The four mistakes of version four's step in its unproved part and its build rule, planted again one at a time,
+with the 88 cases played on each module:
+
+| Planted | Before, of 87 | Now, of 88 |
+|---|---|---|
+| The entry hands each transfer a count of its own | 12 fail | 9 fail |
+| The entry calls the transfer that does not count | 12 fail | 9 fail |
+| The module's command does not keep the count | 7 fail | 6 fail |
+| The count's static has another type, `State<(u64, u64)>` | 7 fail | none fails |
+
+The last one was caught by the upgrade from version three, which is refused such a module. No case of the tree
+has a memory with a count that another module wrote, so the cases don't catch it now. The check of a dump does:
+with either of two planted types the whole of `canisters/check.sh` gives 6,760 ok and one failure, "FAILED dump
+(version four's count, kept by the command's word)", and every case passes in all four builds.
+
+| Planted type of the count | Its static | Where the check fails | The upgrade from version three's published file |
+|---|---|---|---|
+| `State<(u64, u64)>` | 24 bytes | at the static's size | refused: "kept: a static of the memory has another size or alignment in this module: icrc1_ledger::TRANSFERS" |
+| `State<Count>`, of `struct Count(u64)` | 16 bytes, fingerprint `206772c3df86b6e7` | at the fingerprint | refused: "kept: a static of the memory has another type in this module: icrc1_ledger::TRANSFERS" |
+
+The last column was played outside the tree, with the published file of version three (`eb43968c…26c6`) in a
+folder of modules: nine cases, which are the ledger with a transfer, the upgrade to that file, a transfer that it
+counts, and the upgrade to version four. With version four as the tree builds it all nine pass, and the count is
+the 1 that version three left. With each planted module the upgrade is refused and the canister keeps version
+three's module.
+
+### Numbers and the checks (version three removed)
+
+On the ledger branch's tip `9d5d4d6fc` with this change, here:
+
+| | Before | Now |
+|---|---|---|
+| `bazel build //tools/wasm/canisters/...`, with every proof | passes | passes |
+| `bazel test //tools/wasm/...` | 355 pass | 355 pass |
+| `tools/wasm/tests/check.sh` | 397 ok | 397 ok |
+| `tools/wasm/canisters/check.sh` | 7,109 ok | 6,761 ok |
+| Cases of `cases.txt` | 1,598 | 1,514 |
+| Kept modules in each build | 52 | 51 |
+| Upgrades with `keep` to the other kind, across wasm-opt | 111 | 101 |
+| The same across the two paths | 95 | 85 |
+
+None failed. The 348 lines fewer of `canisters/check.sh` are 84 cases in each of the four builds, 11 lines for the
+kept module, and one check of a dump.
+
+The 20 modules of the ledger that stay are the bytes that they were on `9d5d4d6fc`, compared with `cmp`: the
+ledger, version two, version four, the builds without the word, without `--kept` and with a drop, the one that
+drops the count, the counter that drops the ledger's state, and the ledger and version four over the crates
+without proofs, each on both paths. Version four's release module is still the 182,873 bytes of `31126602…1072`,
+and with the interface's section it is the published file again:
+184,430 bytes, SHA-256 `b96d7b9cfd8a158a3bb4bb61c07301aa32479209794a6bc2e54c1c53f195919c`. The dropping module
+and the ledger with the ledger's interface are the published `f15843d3…be41` and `f16f5cec…e788` again.
+
+`vectors-spec.sh`, `tests/machine.sh` and `measure.sh` were not run, nor DFINITY's suite, since the modules are
+the same bytes. Nothing was run on the Internet Computer.

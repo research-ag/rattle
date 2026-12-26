@@ -4,15 +4,15 @@
 // ---- Version four
 
 // The build appends this file to `icrc1_ledger.rt` for the crate `icrc1_ledger.four`, and makes the entry point of
-// `icrc1_transfer` call `counted_transfer` below (`BUILD.bazel`): version three's ledger with the count under the
-// proofs. The static is version three's, by its name and its type, so each of the two modules is handed the
-// other's memory by an upgrade with `keep`, and finds the count there.
+// `icrc1_transfer` call `counted_transfer` below (`BUILD.bazel`): the ledger with a count of its transfers. The
+// static's name and its type are those of the count in the memory of a ledger that ran version three, which had
+// it without proofs and is no longer in the tree (`ledger_core/NOTES.md`): like the state's, they are for good.
 //
 // What counts, and what `transfer_count` replies, is the crate `ledger_count`'s to say, with contracts
-// (`ledger_count/src/lib.rt`): one more exactly when the core accepted the transfer, which the proved function
-// reads off the state that the transfer left, and off no byte of the reply. This file keeps the count as the entry
-// file keeps the state, and nothing here is proved: every transfer is handed the one `TRANSFERS`, which nothing
-// else changes, so that it finds the count that the transfer before left.
+// (`ledger_count/src/lib.rt`): one more, up to the last `u64`, exactly when the core accepted the transfer, which
+// the proved function reads off the state that the transfer left, and off no byte of the reply. This file keeps
+// the count as the entry file keeps the state, and nothing here is proved: every transfer is handed the one
+// `TRANSFERS`, which nothing else changes, so that it finds the count that the transfer before left.
 
 /// The transfers that the core accepted while this static was in the canister's memory. The module's command keeps
 /// it by this name, `icrc1_ledger::TRANSFERS`, beside `STATE` (`BUILD.bazel`). A memory that never had it, as that
@@ -25,8 +25,8 @@ fn counted_transfer(state: &mut Option<Token>, argument: Vec<u8>) -> Answer {
     TRANSFERS.with(|count| ledger_count::counted_transfer(state, count, argument))
 }
 
-/// `transfer_count : () -> (nat64) query`: the proved function's reply for the count. The argument is not read, as
-/// version three doesn't read it.
+/// `transfer_count : () -> (nat64) query`: the proved function's reply for the count. The argument is not read:
+/// the reply is the same for any bytes.
 #[unsafe(export_name = "canister_query_transfer_count")]
 pub extern "C" fn transfer_count() {
     let count = TRANSFERS.with(|count| *count);
