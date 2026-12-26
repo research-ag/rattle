@@ -1,5 +1,13 @@
 # The WebAssembly backend for Rattle
 
+> **This file is a record and is not kept up.** It was the complete specification of the backend on `main` until 2026-12-26, and it is here as it was on that day, at `f8fcd1349`. On `main` its short form is the page [`docs/internals.md`](docs/internals.md), and the other pages of `docs/` say how the tool works and how to use it.
+>
+> Three places were already out of date on that day, by a run of every check on `main` at `f8fcd1349`:
+>
+> - Section 16.4 gives each of the eight crossed runs 1154 cases. They have 1173.
+> - The release sizes of `vault` in section 11, 50,677, 54,178, 60,391 and 54,872 bytes, are 50,767, 54,268, 60,481 and 54,959.
+> - Section 0 says that the steps changed no module that existed. The fixes after the reviews of pull requests 64 and 65 changed 32 files of modules and dumps; every line that `measure.sh` prints stayed the same.
+
 Specification of the whole backend, as it stands after step 9, the lowering of `Select` and the upgrade hooks `canister_pre_upgrade` and `canister_post_upgrade`.
 
 ## 0. About this document
