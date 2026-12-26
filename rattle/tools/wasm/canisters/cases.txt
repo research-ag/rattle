@@ -229,6 +229,10 @@ query cd sum (vec { 9223372036854775807 : int; 1 : int }) reject 4 sum: the sum 
 query cd sum (vec { 9223372036854775808 : int }) reject 4 candid: a number out of range
 query cd reverse (blob "abc") reply (blob "cba")
 query cd reverse (vec { 1 : nat8; 2 : nat8 }) reply (blob "\02\01")
+# A blob costs one and one for each byte. A blob of one byte and an extra vec null, in 16 bytes, whose budget is 1,088:
+# with 1,085 items they cost all of it, with 1,086 one more.
+query cd reverse 4449444c026d7b6d7f0200010100bd08 reply (blob "\00")
+query cd reverse 4449444c026d7b6d7f0200010100be08 reject 4 candid: too many values
 # An empty `vec` of any type is a blob, an empty one: of empty, int, bool, nat and a record. One with items isn't.
 query cd reverse 4449444c016d6f010000 reply (blob "")
 query cd reverse 4449444c016d7c010000 reply (blob "")

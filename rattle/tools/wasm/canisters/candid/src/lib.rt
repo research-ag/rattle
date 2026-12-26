@@ -1558,6 +1558,8 @@ impl Decoder {
                     // so of a blob, which then has no bytes.
                     if inner == Type::Nat8 && (have == Type::Nat8 || count == 0) {
                         let start = self.take(count)?;
+                        // Each byte counts as an item does, here as in `skip`.
+                        self.budget -= count;
                         let bytes = part(self.input.as_slice(), start, count).ok_or(Error::Truncated)?;
                         let first = values.add_bytes(bytes);
                         return Ok(values.add(Value::Blob(first, count)));
