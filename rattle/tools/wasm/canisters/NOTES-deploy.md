@@ -50,6 +50,7 @@ from a counter, as in the suite's environment.
 - It runs `icrc1_test_suite::test_suite`: the ICRC-1 tests, and the ICRC-2 tests if the ledger claims ICRC-2, which
   ours doesn't.
 - It prints the suite's TAP report.
+- It exits with success only if a test ran and none failed ("A run without a test", below).
 
 To repeat, from `rattle/tools/wasm/canisters`, with `POCKET_IC_BIN` set to the 15.0.0 server:
 
@@ -96,6 +97,28 @@ are built from the account keys after the subaccount is made 32 bytes, so it can
   twice.
 
 As asked, it is left as it is.
+
+### A run without a test
+
+The suite picks its tests by the standards that the module names in `icrc1_supported_standards`. If that query
+fails, or names neither ICRC-1 nor ICRC-2, the suite picks none, and its `execute_tests` reports the empty list as
+passed. Until 2026-12-26 `icrc1_suite` passed that verdict on: such a run printed `1..0` and exited with success,
+having called nothing of the module but its install and that query. A review of the ledger's pull request found
+it. Now a run without a test exits with 1 and says on the standard error that no test ran.
+
+Tried on three modules that are no ICRC-1 ledger. They were written by hand in the text format and are not in the
+tree:
+
+| Module | Before | Now |
+|---|---|---|
+| It has no method at all | `1..0`, exit 0 | no test ran, exit 1 |
+| Its `icrc1_supported_standards` answers an empty list | `1..0`, exit 0 | no test ran, exit 1 |
+| It answers one standard, `ICRC-9` | `1..0`, exit 0 | no test ran, exit 1 |
+
+The ledger and version four (`icrc1_ledger_four`) pass 8 of 8 and exit with 0, before and now, with the same report.
+
+Not covered: a module that names ICRC-2 and not ICRC-1 gets the ICRC-2 tests alone. The runner can't tell, because
+a test's name is private to the suite's crate; the report's lines show which tests ran.
 
 ## D2: the interface as a metadata section
 

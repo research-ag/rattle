@@ -4,6 +4,10 @@
 //! `icrc1_suite MODULE`: installs the ledger's module on PocketIC with an account that holds funds, and runs DFINITY's
 //! ICRC-1 acceptance suite (`icrc1-test-suite`) against it, printing its TAP report. The suite talks to a ledger
 //! through its `LedgerEnv` trait; this is that trait over PocketIC, after the suite's own state-machine environment.
+//!
+//! It exits with success only if a test ran and none failed. The suite picks its tests by the standards that the
+//! module names. For a module that names neither ICRC-1 nor ICRC-2, or that has no such query, it picks none and
+//! would report success, so this runner fails that run.
 
 use anyhow::Context;
 use async_trait::async_trait;
@@ -103,6 +107,12 @@ fn main() -> ExitCode {
     let ledger = Ledger { pic, canister, sender: funded, count: Arc::new(AtomicU64::new(0)) };
     let passed = futures::executor::block_on(async {
         let tests = icrc1_test_suite::test_suite(ledger).await;
+        if tests.is_empty() {
+            // The list is empty if `icrc1_supported_standards` fails or names neither ICRC-1 nor ICRC-2, and
+            // `execute_tests` passes an empty list. No test is no pass.
+            eprintln!("icrc1_suite: no test ran: icrc1_supported_standards failed, or names neither ICRC-1 nor ICRC-2");
+            return false;
+        }
         icrc1_test_suite::execute_tests(tests).await
     });
     if passed { ExitCode::SUCCESS } else { ExitCode::FAILURE }
