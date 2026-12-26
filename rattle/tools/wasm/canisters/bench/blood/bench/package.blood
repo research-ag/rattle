@@ -1,0 +1,6 @@
+Package {
+    name: "icbench"
+    version: "0.1.0"
+    caps: []
+    ffi: Ffi { symbols: ["ic0_*", "canister_*"], common: Link { ld_flags: ["--allow-undefined"] } }
+}

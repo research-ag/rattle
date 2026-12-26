@@ -11,6 +11,8 @@
 # runner of `canisters/runner` built into `CARGO_TARGET_DIR` (`~/.cache/rattle-wasm-runner` if it isn't set):
 #
 #   cargo build --release --manifest-path tools/wasm/canisters/runner/Cargo.toml
+#
+# `TABLES` names another script to print the tables with, in place of `tables.py`.
 
 set -uo pipefail
 
@@ -48,5 +50,5 @@ done
 
 echo "$("$POCKET_IC_BIN" --version); $(wasm-tools --version)"
 echo
-python3 -I "$here/tables.py" "$directory" || failed=1
+python3 -I "${TABLES:-$here/tables.py}" "$directory" || failed=1
 exit $failed
