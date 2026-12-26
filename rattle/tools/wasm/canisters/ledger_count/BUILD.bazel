@@ -1,0 +1,35 @@
+# Copyright 2026 Anthropic PBC
+# SPDX-License-Identifier: Apache-2.0
+
+# A count of the ledger's transfers, kept beside the ledger's state (../ledger_core/NOTES.md): the transfer that
+# counts and the count's reply, proved, over the functions of `ledger_canister`. A crate of its own, so that a module
+# of the ledger without the count is built of the same crates as before, and stays the same bytes.
+
+load("//bazel:rules.bzl", "rattle_library")
+
+rattle_library(
+    name = "ledger_count",
+    visibility = ["//tools/wasm/canisters:__pkg__"],
+    deps = [
+        "//library/std",
+        "//tools/wasm/canisters/candid",
+        "//tools/wasm/canisters/ledger_canister",
+        "//tools/wasm/canisters/ledger_core",
+        "//tools/wasm/canisters/ledger_shell",
+    ],
+)
+
+# The same source without proofs, over the ledger's crates without theirs, to compare the modules.
+rattle_library(
+    name = "ledger_count.unproved",
+    proofs = [],
+    proved = False,
+    visibility = ["//tools/wasm/canisters:__pkg__"],
+    deps = [
+        "//library/std",
+        "//tools/wasm/canisters/candid:candid.unproved",
+        "//tools/wasm/canisters/ledger_canister:ledger_canister.unproved",
+        "//tools/wasm/canisters/ledger_core:ledger_core.unproved",
+        "//tools/wasm/canisters/ledger_shell:ledger_shell.unproved",
+    ],
+)

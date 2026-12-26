@@ -1,0 +1,102 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- A count of the transfers, kept beside the state. `counted_transfer` reads the token's number of transactions
+-- before and after the transfer, and adds one to the count where the two differ. By the core's contract that number
+-- is another one exactly when the core accepted the transfer (`Count` of the core's lemmas), so the count that the
+-- function leaves is the count counted with the core's answer. And a count that is at most the number of
+-- transactions keeps pace with it, over one call and over the calls of a life.
+from RattleGenerated.Prelude use
+    Err, List, None, Ok, Option, Result, Some, [], inl, inr, min, refl, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌,
+    ◌⊎◌
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.ledger_canister.specs use Lived, Stepped
+from Rattle.ledger_count.specs use CountedLived, Paced, counted, transactions
+from Rattle.ledger_core.specs use Ledger, Request
+from Rattle.ledger_core.specs.Lemmas.Count use Moved, transferred-count
+from Rattle.ledger_core.types use Refused
+from Rattle.ledger_shell.specs use Handled, request
+from Rattle.ledger_shell.types use Token
+
+-- What the shell hands the core does to the number of transactions what the core's transfer does. Without a request
+-- the core gives no answer.
+pub handled-count : (old new : Ledger) (asked : Option Request) (now : ℕ) (outcome : Result ℕ Refused)
+    → Handled old new asked now (Some outcome) → Moved old new outcome
+handled-count old new None now outcome h = absurd (cc h.0)
+handled-count old new (Some asked) now outcome h = transferred-count old new asked now outcome h
+
+-- What `counted_transfer` does with the count, of the two numbers of transactions that it read, `a` before the
+-- transfer and `b` after it: one more, and no further than the last `u64`, where they differ, and nothing where
+-- they are the same.
+abbrev pub Left : ℕ → ℕ → ℕ → ℕ → Type 0
+Left a b count count' = ((b ≢ a) × (count' ≡ min (count + 1) (2 ^ 64 - 1))) ⊎ ((b ≡ a) × (count' ≡ count))
+
+-- So the count that it leaves is the count counted with the core's answer: the two numbers differ exactly when the
+-- answer is `Ok`.
+pub left-counted : (old new : Ledger) (outcome : Result ℕ Refused) (a b count count' : ℕ)
+    → Moved old new outcome → a ≡ old.count → b ≡ new.count → Left a b count count'
+    → count' ≡ counted count outcome
+left-counted old new (Ok index) a b count count' m was now (inl way) = way.1
+left-counted old new (Ok index) a b count count' m was now (inr way) = absurd (omega (m.1, way.0, was, now))
+left-counted old new (Err why) a b count count' m was now (inl way) = absurd (way.0 (now ∙ m ∙ sym was))
+left-counted old new (Err why) a b count count' m was now (inr way) = way.1
+
+-- A transfer's answer leaves the number of transactions, or makes it one more, which is still a `u64`.
+moved-either : (old new : Ledger) (outcome : Result ℕ Refused) → Moved old new outcome
+    → (new.count ≡ old.count) ⊎ ((new.count ≡ old.count + 1) × (old.count + 1 < 2 ^ 64))
+moved-either old new (Ok index) m = inr (m.1, m.2)
+moved-either old new (Err why) m = inl m
+
+-- The same of a state over one call of a transfer, whatever the call answered: it left the state, or it replied.
+pub stepped-moved : (old new : Option Token) (argument : List ℕ) → Stepped old new argument
+    → (transactions new ≡ transactions old)
+      ⊎ ((transactions new ≡ transactions old + 1) × (transactions old + 1 < 2 ^ 64))
+stepped-moved old new argument (inl same) = inl (ap transactions same)
+stepped-moved old new argument (inr replied) =
+    let r = replied.2 in
+    let a = r.9 in
+    let was : transactions old ≡ r.0.core.count = ap transactions r.2 in
+    let now : transactions new ≡ r.1.core.count = ap transactions r.3 in
+    let m = handled-count r.0.core r.1.core (request r.4 a.1) r.5 a.2 a.5 in
+    elim (moved-either r.0.core r.1.core a.2 m) [
+      inl same ↦ inl (now ∙ same ∙ sym was)
+    | inr more ↦ inr (omega (now, was, more.0), omega (was, more.1))
+    ]
+
+-- The count keeps pace over one call: a count that is at most the number of transactions has room for one more
+-- whenever that number has.
+pub left-paced : (t t' a b count count' : ℕ)
+    → (t' ≡ t) ⊎ ((t' ≡ t + 1) × (t + 1 < 2 ^ 64)) → a ≡ t → b ≡ t' → Left a b count count'
+    → count ≤ t → count' + t ≡ count + t'
+left-paced t t' a b count count' (inl same) was now (inl way) le = absurd (way.0 (now ∙ same ∙ sym was))
+left-paced t t' a b count count' (inl same) was now (inr way) le = omega (same, way.1)
+left-paced t t' a b count count' (inr more) was now (inl way) le =
+    let room : min (count + 1) (2 ^ 64 - 1) ≡ count + 1 = grind (more.1, le) in
+    omega (more.0, way.1, room)
+left-paced t t' a b count count' (inr more) was now (inr way) le = absurd (omega (more.0, way.0, was, now))
+
+-- ---- A life with a count
+--
+-- The entry file of a ledger that counts hands each transfer the state and the count that the one before left, and
+-- no other call changes either (`CountedLived`). That is assumed here, as it is of the state alone.
+
+-- Such a life is a life: what `Life` proves of every state holds of it.
+pub counted-lived : (first : Option Token) (count : ℕ) (arguments : List (List ℕ)) (last : Option Token)
+    (count' : ℕ) → CountedLived first count arguments last count' → Lived first arguments last
+counted-lived first count [] last count' lived = lived.0
+counted-lived first count (argument ∷ rest) last count' lived =
+    (lived.0, lived.2, counted-lived lived.0 lived.1 rest last count' lived.4)
+
+-- Over a life the count grows by as much as the token's number of transactions does, and it stays at most that
+-- number: by one for each transfer that the core accepted, and by nothing else. It holds from a count that is at
+-- most that number, as the 0 is that a memory without the count gives it.
+pub counted-life : (first : Option Token) (count : ℕ) (arguments : List (List ℕ)) (last : Option Token)
+    (count' : ℕ) → CountedLived first count arguments last count' → count ≤ transactions first
+    → (count' + transactions first ≡ count + transactions last) × (count' ≤ transactions last)
+counted-life first count [] last count' lived le =
+    let same : transactions last ≡ transactions first = ap transactions lived.0 in
+    (omega (lived.1, same), omega (lived.1, same, le))
+counted-life first count (argument ∷ rest) last count' lived le =
+    let step : lived.1 + transactions first ≡ count + transactions lived.0 = lived.3 le in
+    let more = counted-life lived.0 lived.1 rest last count' lived.4 (omega (step, le)) in
+    (omega (step, more.0), more.1)

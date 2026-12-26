@@ -1,0 +1,114 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- What `specs.key_of` is: none exactly when the owner is longer than 29 bytes or the subaccount isn't 32; two
+-- accounts have the same key exactly when they have the same owner and the same subaccount, a missing one being 32
+-- zeros; and `specs.account_of` gives the owner and that subaccount back.
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, eqb, false, inl, inr, length, ltb, min, refl, true, ℕ, ◌++◌, ◌+◌,
+    ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from native.List use drop, length-append, length-replicate, replicate, take
+from std.List use append_assoc
+from std.Path use ap
+from Rattle.ledger_core.specs use account_of, first_or_zero, key_of, or_zeros, packed, subaccount_bytes
+
+mod _ {A : Type 0} where
+  pub take-app : (a b : List A) → take (length a) (a ++ b) ≡ a
+  take-app [] b = grind
+  take-app (x ∷ a) b = grind (take-app a b)
+
+  pub drop-app : (a b : List A) → drop (length a) (a ++ b) ≡ b
+  drop-app [] b = grind
+  drop-app (x ∷ a) b = grind (drop-app a b)
+
+  -- Two lists of the same length, each followed by another, are equal when the joins are, and so are the rests.
+  pub cancel : (a b x y : List A) → length a ≡ length b → a ++ x ≡ b ++ y → (a ≡ b) × (x ≡ y)
+  cancel [] [] x y _ e = (refl, e)
+  cancel [] (_ ∷ _) _ _ l _ = absurd (grind (l))
+  cancel (_ ∷ _) [] _ _ l _ = absurd (grind (l))
+  cancel (p ∷ a) (q ∷ b) x y l e =
+      let r = cancel a b x y (grind (l)) (grind (e)) in grind (e, r)
+
+bool-cases : (b : Bool) → (b ≡ true) ⊎ (b ≡ false)
+bool-cases true = inl refl
+bool-cases false = inr refl
+
+rest-of : List ℕ → List ℕ
+rest-of [] = []
+rest-of (_ ∷ rest) = rest
+
+-- A key, and what it is made of.
+pub key-some : (owner : List ℕ) (sub : Option (List ℕ)) (key : List ℕ)
+    → key_of owner sub ≡ Some key
+    → (length owner ≤ 29) × (length (or_zeros sub) ≡ 32) × (key ≡ packed owner (or_zeros sub))
+key-some owner None key e =
+    elim (bool-cases (ltb 29 (length owner))) [
+      inl t ↦ absurd (grind (e, t))
+    | inr f ↦ (grind (f), grind (length-replicate {A = ℕ} 32 0), grind (e, f))
+    ]
+key-some owner (Some sub) key e =
+    elim (bool-cases (ltb 29 (length owner))) [
+      inl t ↦ absurd (grind (e, t))
+    | inr f ↦
+        elim (bool-cases (eqb (length sub) 32)) [
+          inl t ↦ (grind (f), grind (t), grind (e, f, t))
+        | inr g ↦ absurd (grind (e, f, g))
+        ]
+    ]
+
+-- None exactly when the owner is too long or the subaccount is there and isn't 32 bytes.
+pub key-none : (owner : List ℕ) (sub : Option (List ℕ))
+    → key_of owner sub ≡ None
+    → (29 < length owner) ⊎ ((length owner ≤ 29) × (length (or_zeros sub) ≢ 32))
+key-none owner None e = grind (e, length-replicate {A = ℕ} 32 0)
+key-none owner (Some sub) e = grind (e)
+
+pub key-made : (owner : List ℕ) (sub : Option (List ℕ))
+    → length owner ≤ 29 → length (or_zeros sub) ≡ 32 → key_of owner sub ≡ Some (packed owner (or_zeros sub))
+key-made owner None short _ = grind (short)
+key-made owner (Some sub) short size = grind (short, size)
+
+pub packed-same : (o1 o2 s1 s2 : List ℕ) → length s1 ≡ 32 → length s2 ≡ 32 → length o1 ≤ 29 → length o2 ≤ 29
+    → packed o1 s1 ≡ packed o2 s2 → (o1 ≡ o2) × (s1 ≡ s2)
+packed-same o1 o2 s1 s2 _ _ short1 short2 e =
+    let heads = ap first_or_zero e in
+    let rests = ap rest-of e in
+    let sizes : length o1 ≡ length o2 = grind (heads) in
+    let tails : (o1 ++ replicate (29 - length o1) 0) ++ s1 ≡ (o2 ++ replicate (29 - length o2) 0) ++ s2 =
+      grind (rests) in
+    let fronts : length (o1 ++ replicate {A = ℕ} (29 - length o1) 0) ≡ length (o2 ++ replicate {A = ℕ} (29 - length o2) 0) =
+      grind (length-append o1 (replicate {A = ℕ} (29 - length o1) 0), length-replicate {A = ℕ} (29 - length o1) 0,
+        length-append o2 (replicate {A = ℕ} (29 - length o2) 0), length-replicate {A = ℕ} (29 - length o2) 0,
+        short1, short2) in
+    let split = cancel _ _ s1 s2 fronts tails in
+    let owners = cancel o1 o2 _ _ sizes split.0 in
+    (owners.0, split.1)
+
+-- Two accounts with keys have the same key exactly when they have the same owner and subaccount, a missing one
+-- being 32 zeros.
+pub key-injective : (o1 o2 : List ℕ) (s1 s2 : Option (List ℕ)) (key : List ℕ)
+    → key_of o1 s1 ≡ Some key → key_of o2 s2 ≡ Some key → (o1 ≡ o2) × (or_zeros s1 ≡ or_zeros s2)
+key-injective o1 o2 s1 s2 key e1 e2 =
+    let k1 = key-some o1 s1 key e1 in
+    let k2 = key-some o2 s2 key e2 in
+    packed-same o1 o2 (or_zeros s1) (or_zeros s2) k1.1 k2.1 k1.0 k2.0 (grind (k1.2, k2.2))
+
+pub key-same-account : (o1 o2 : List ℕ) (s1 s2 : Option (List ℕ)) (key : List ℕ)
+    → key_of o1 s1 ≡ Some key → o1 ≡ o2 → or_zeros s1 ≡ or_zeros s2 → key_of o2 s2 ≡ Some key
+key-same-account o1 o2 s1 s2 key e1 owners subs =
+    let k1 = key-some o1 s1 key e1 in
+    let made = key-made o2 s2 (grind (owners, k1.0)) (grind (subs, k1.1)) in
+    grind (made, k1.2, owners, subs)
+
+-- The reverse.
+pub account-of-key : (owner : List ℕ) (sub : Option (List ℕ)) (key : List ℕ)
+    → key_of owner sub ≡ Some key → account_of key ≡ (owner, or_zeros sub)
+account-of-key owner sub key e =
+    let k = key-some owner sub key e in
+    let pad = replicate {A = ℕ} (29 - length owner) 0 in
+    let joined : (owner ++ pad) ++ or_zeros sub ≡ owner ++ (pad ++ or_zeros sub) = append_assoc owner pad (or_zeros sub) in
+    let front : take (length owner) ((owner ++ pad) ++ or_zeros sub) ≡ owner = grind (joined, take-app owner (pad ++ or_zeros sub)) in
+    let size : length (owner ++ pad) ≡ 29 =
+      grind (length-append owner pad, length-replicate {A = ℕ} (29 - length owner) 0, k.0) in
+    let back : drop 29 ((owner ++ pad) ++ or_zeros sub) ≡ or_zeros sub = grind (drop-app (owner ++ pad) (or_zeros sub), size) in
+    grind (k.2, front, back, k.0)

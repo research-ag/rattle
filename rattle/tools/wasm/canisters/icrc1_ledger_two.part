@@ -1,0 +1,12 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+// ---- Version two
+
+// The build appends this file to `icrc1_ledger.rt` for the crate `icrc1_ledger.two` (`BUILD.bazel`): the ledger with
+// one more method, which the cases of an upgrade to another module ask which module answers.
+
+#[unsafe(export_name = "canister_query_version")]
+pub extern "C" fn version() {
+    ic0::reply(b"two");
+}
