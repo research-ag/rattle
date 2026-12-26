@@ -28,8 +28,9 @@ if [[ $head != $commit* ]] || [ -n "$changed" ]; then
 fi
 
 package=tools/wasm/canisters/candid/spec_vectors
-if [ -e "$package" ]; then
-  echo "FAILED: $package is there already: another run, or one that was cut off, made it"
+# Making the folder is the test, so that of two runs at once only one goes on, and only that one removes it.
+if ! mkdir "$package"; then
+  echo "FAILED: can't make $package. If it is there already, another run, or one that was cut off, made it"
   exit 1
 fi
 trap 'rm -rf "$package"' EXIT

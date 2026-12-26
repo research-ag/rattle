@@ -1531,7 +1531,7 @@ All three run from `rattle/`, outside Bazel's sandbox, and go on after a failure
 
 ### 16.5 Counts
 
-With everything there, `canisters/check.sh` has 5,306 `ok` lines since the review of pull request 64, which added 17 cases in the four builds to the 5,238 of the table: one for a method that is not there, two for an index without an item in `sorts`, fourteen for a sum that does not fit in 64 bits in `vault` and `till`. Without Candid it has 4,905: `candid_demo` is a module and 99 cases in the four builds and one determinism line. The other two counts are the table's, with the proof or without it. The table is of `e0511e7e8`.
+With everything there, `canisters/check.sh` has 5,314 `ok` lines since the reviews of pull requests 64 and 65, which added 19 cases in the four builds to the 5,238 of the table: two for the budget of the Candid decoder, one for a method that is not there, two for an index without an item in `sorts`, fourteen for a sum that does not fit in 64 bits in `vault` and `till`. Without Candid it has 4,905: `candid_demo` is a module and 101 cases in the four builds and one determinism line. The other two counts are the table's, with the proof or without it. The table is of `e0511e7e8`.
 
 | Check | Count | Made of |
 |---|---|---|
