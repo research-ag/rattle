@@ -1,0 +1,21 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- What the contracts of `wasm_encoder` speak of.
+
+-- The bytes of numbers.
+pub mod Numbers
+-- The instructions that `Code` writes, as values, and their bytes.
+pub mod Instructions
+-- The bytes of a module.
+pub mod Module
+-- A module's bytes, read back into what its sections hold.
+pub mod Reader
+-- What follows from the definitions, for this crate's proofs and for others'.
+pub mod Lemmas
+
+pub from Rattle.wasm_encoder.specs.Numbers use above, read_sleb, read_uleb, sleb, uleb
+pub from Rattle.wasm_encoder.specs.Instructions use *
+pub from Rattle.wasm_encoder.specs.Module use *
+pub from Rattle.wasm_encoder.specs.Reader use
+    EachWhole, Sections, binary_sections, module_sections, read_module, sections

@@ -1,0 +1,331 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- `Div` and `Rem`. The instructions trap on a divisor of 0, and the signed division also where the quotient is no
+-- number of its width. So each row says when it does not trap.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, eqb, false, pos, true, ℤ, ◌∷◌
+from RattleIntegers.Integer use eqb_ℤ, negsuc, ◌%ℤ◌, ◌/ℤ◌
+from Rattle.mir.specs.Meaning use int_ty_of
+from Rattle.mir.types use ty-IntTy as IntTy
+from Rattle.mir_to_wasm_proved.specs.Computes use Leaves, Pushes, sized, stands, typed, word
+from Rattle.mir_to_wasm_proved.specs.Lemmas.Arithmetic use applied-leaves, narrowed-leaves, within_word
+from Rattle.mir_to_wasm_proved.specs.Lemmas.Normal use normal, normal-wraps, wrap-fits, wrap-narrow
+from Rattle.mir_to_wasm_proved.specs.Lemmas.Words use to_bits-from_bits-narrow
+from Rattle.mir_to_wasm_proved.specs.Lowered use applied, applied_narrowed, long, pick_signed
+from Rattle.mir_to_wasm_proved.specs.Machine use
+    Locals, State, Val, after, div_s, div_u, on_stack, push, pushed, rem_s, rem_u, run, w32, w64
+from Rattle.mir_to_wasm_proved.specs.Opcodes use
+    i32_div_s, i32_div_u, i32_rem_s, i32_rem_u, i64_div_s, i64_div_u, i64_rem_s, i64_rem_u
+from Rattle.mir_to_wasm_proved.types use types-Class as Class
+from Rattle.wasm_encoder.specs.Instructions use Instruction
+from RattleLanguage.Operators use wrap
+from RattleLanguage.Proofs.Value use fits-from_bits, to_bits-lt
+use RattleLanguage.Syntax
+from RattleLanguage.Syntax use i16, i32, i64, i8, u16, u32, u64, u8
+from RattleLanguage.Value use fits, from_bits, is_signed, to_bits, width
+from RattleSep.Proofs.Operators use fits-rem, fits-wrap, to_bits-wrap
+from native.Nat use div-le_self, mod-eq_of_lt, mod-le
+from std.Bool use false≢true, true≢false
+from std.Option use none-ne-some, some-injective
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- The instructions
+
+-- An instruction of two numbers that may trap, at both widths: where the function gives a number, the instruction
+-- leaves it.
+abbrev pub TwiceIf : Instruction → Instruction → (Syntax.IntTy → ℤ → ℤ → Option ℤ) → Type 0
+TwiceIf narrow long_one f =
+    ((a b c : ℤ) (st : State)
+      → f i32 a b ≡ Some c
+      → run [ narrow ] (push (w32 b) (push (w32 a) st)) ≡ Some (push (w32 c) st))
+      × ((a b c : ℤ) (st : State)
+        → f i64 a b ≡ Some c
+        → run [ long_one ] (push (w64 b) (push (w64 a) st)) ≡ Some (push (w64 c) st))
+
+lifted : (st : State) (make : ℤ → Val) (rest : List Val) (r : Option ℤ) (c : ℤ)
+    → r ≡ Some c
+    → after (on_stack st (pushed make rest r)) (run []) ≡ Some (record { stack = make c ∷ rest; locals = st.locals })
+lifted st make rest None c given = absurd (none-ne-some c given)
+lifted st make rest (Some d) c given =
+    ap (λ v. Some (record { stack = make v ∷ rest; locals = st.locals })) (some-injective d c given)
+
+pub divides_s : TwiceIf i32_div_s i64_div_s div_s
+divides_s =
+    (λ a b c st given. lifted (push (w32 b) (push (w32 a) st)) w32 st.stack (div_s i32 a b) c given,
+      λ a b c st given. lifted (push (w64 b) (push (w64 a) st)) w64 st.stack (div_s i64 a b) c given)
+
+pub divides_u : TwiceIf i32_div_u i64_div_u div_u
+divides_u =
+    (λ a b c st given. lifted (push (w32 b) (push (w32 a) st)) w32 st.stack (div_u i32 a b) c given,
+      λ a b c st given. lifted (push (w64 b) (push (w64 a) st)) w64 st.stack (div_u i64 a b) c given)
+
+pub remains_s : TwiceIf i32_rem_s i64_rem_s rem_s
+remains_s =
+    (λ a b c st given. lifted (push (w32 b) (push (w32 a) st)) w32 st.stack (rem_s i32 a b) c given,
+      λ a b c st given. lifted (push (w64 b) (push (w64 a) st)) w64 st.stack (rem_s i64 a b) c given)
+
+pub remains_u : TwiceIf i32_rem_u i64_rem_u rem_u
+remains_u =
+    (λ a b c st given. lifted (push (w32 b) (push (w32 a) st)) w32 st.stack (rem_u i32 a b) c given,
+      λ a b c st given. lifted (push (w64 b) (push (w64 a) st)) w64 st.stack (rem_u i64 a b) c given)
+
+pub partial-runs : (wide signed : Bool) (narrow_s narrow_u long_s long_u : Instruction)
+    (f_s f_u : Syntax.IntTy → ℤ → ℤ → Option ℤ) (a b c : ℤ)
+    → TwiceIf narrow_s long_s f_s
+    → TwiceIf narrow_u long_u f_u
+    → cond signed (f_s (word wide) a b) (f_u (word wide) a b) ≡ Some c
+    → (st : State)
+    → run [ cond wide (cond signed long_s long_u) (cond signed narrow_s narrow_u) ]
+        (push (typed wide b) (push (typed wide a) st))
+      ≡ Some (push (typed wide c) st)
+partial-runs true true narrow_s narrow_u long_s long_u f_s f_u a b c twice_s twice_u given st =
+    twice_s.1 a b c st given
+partial-runs true false narrow_s narrow_u long_s long_u f_s f_u a b c twice_s twice_u given st =
+    twice_u.1 a b c st given
+partial-runs false true narrow_s narrow_u long_s long_u f_s f_u a b c twice_s twice_u given st =
+    twice_s.0 a b c st given
+partial-runs false false narrow_s narrow_u long_s long_u f_s f_u a b c twice_s twice_u given st =
+    twice_u.0 a b c st given
+
+-- ---- The numbers
+
+-- A signed number of at most 64 bits is the number of its value.
+pub signed-exact : (it : IntTy) (a : ℤ)
+    → sized it ≡ true
+    → is_signed (int_ty_of it) ≡ true
+    → fits (int_ty_of it) a ≡ true
+    → wrap (word (long it)) a ≡ a
+signed-exact IntTy.U8 a _ wrong _ = absurd (false≢true wrong)
+signed-exact IntTy.U16 a _ wrong _ = absurd (false≢true wrong)
+signed-exact IntTy.U32 a _ wrong _ = absurd (false≢true wrong)
+signed-exact IntTy.U64 a _ wrong _ = absurd (false≢true wrong)
+signed-exact IntTy.U128 a _ wrong _ = absurd (false≢true wrong)
+signed-exact IntTy.I8 a _ _ fitting = wrap-narrow i8 omega a fitting
+signed-exact IntTy.I16 a _ _ fitting = wrap-narrow i16 omega a fitting
+signed-exact IntTy.I32 a _ _ fitting = wrap-fits i32 a fitting
+signed-exact IntTy.I64 a _ _ fitting = wrap-fits i64 a fitting
+signed-exact IntTy.I128 a wrong _ _ = absurd (false≢true wrong)
+
+-- An unsigned number is not negative, and its value has its bits.
+pub unsigned-nonnegative : (it : IntTy) (n : ℕ)
+    → is_signed (int_ty_of it) ≡ false
+    → fits (int_ty_of it) (negsuc n) ≡ true
+    → (A : Type 0)
+    → A
+unsigned-nonnegative IntTy.U8 n _ fitting A = absurd grind
+unsigned-nonnegative IntTy.U16 n _ fitting A = absurd grind
+unsigned-nonnegative IntTy.U32 n _ fitting A = absurd grind
+unsigned-nonnegative IntTy.U64 n _ fitting A = absurd grind
+unsigned-nonnegative IntTy.U128 n _ fitting A = absurd grind
+unsigned-nonnegative IntTy.I8 n wrong _ A = absurd (true≢false wrong)
+unsigned-nonnegative IntTy.I16 n wrong _ A = absurd (true≢false wrong)
+unsigned-nonnegative IntTy.I32 n wrong _ A = absurd (true≢false wrong)
+unsigned-nonnegative IntTy.I64 n wrong _ A = absurd (true≢false wrong)
+unsigned-nonnegative IntTy.I128 n wrong _ A = absurd (true≢false wrong)
+
+pub unsigned-bits : (it : IntTy) (n : ℕ)
+    → sized it ≡ true
+    → is_signed (int_ty_of it) ≡ false
+    → fits (int_ty_of it) (pos n) ≡ true
+    → to_bits (word (long it)) (wrap (word (long it)) (pos n)) ≡ n
+unsigned-bits IntTy.U8 n _ _ fitting = grind_qf
+unsigned-bits IntTy.U16 n _ _ fitting = grind_qf
+unsigned-bits IntTy.U32 n _ _ fitting = grind_qf
+unsigned-bits IntTy.U64 n _ _ fitting = grind_qf
+unsigned-bits IntTy.U128 n wrong _ _ = absurd (false≢true wrong)
+unsigned-bits IntTy.I8 n _ wrong _ = absurd (true≢false wrong)
+unsigned-bits IntTy.I16 n _ wrong _ = absurd (true≢false wrong)
+unsigned-bits IntTy.I32 n _ wrong _ = absurd (true≢false wrong)
+unsigned-bits IntTy.I64 n _ wrong _ = absurd (true≢false wrong)
+unsigned-bits IntTy.I128 n wrong _ _ = absurd (false≢true wrong)
+
+-- The unsigned instructions, from the bits of the two values.
+div_u-of : (big : Syntax.IntTy) (x y : ℤ) (n m : ℕ)
+    → to_bits big x ≡ n
+    → to_bits big y ≡ m
+    → eqb m 0 ≡ false
+    → div_u big x y ≡ Some (from_bits big (n / m))
+div_u-of big x y n m bits_x bits_y nonzero = go (to_bits big x) (to_bits big y) bits_x bits_y
+  where
+    go : (p q : ℕ)
+        → p ≡ n
+        → q ≡ m
+        → cond (eqb q 0) None (Some (from_bits big (p / q))) ≡ Some (from_bits big (n / m))
+    go p q same_p same_q = rw (same_p, same_q, nonzero) refl
+
+rem_u-of : (big : Syntax.IntTy) (x y : ℤ) (n m : ℕ)
+    → to_bits big x ≡ n
+    → to_bits big y ≡ m
+    → eqb m 0 ≡ false
+    → rem_u big x y ≡ Some (from_bits big (n % m))
+rem_u-of big x y n m bits_x bits_y nonzero = go (to_bits big x) (to_bits big y) bits_x bits_y
+  where
+    go : (p q : ℕ)
+        → p ≡ n
+        → q ≡ m
+        → cond (eqb q 0) None (Some (from_bits big (p % q))) ≡ Some (from_bits big (n % m))
+    go p q same_p same_q = rw (same_p, same_q, nonzero) refl
+
+nonzero-bits : (m : ℕ) → eqb_ℤ (pos m) (pos 0) ≡ false → eqb m 0 ≡ false
+nonzero-bits m nonzero = grind
+
+mod _ (it : IntTy) (small : sized it ≡ true) where
+  -- What the unsigned division leaves: a number of the value's width whose low bits are the quotient's.
+  div-unsigned : (a b : ℤ)
+      → is_signed (int_ty_of it) ≡ false
+      → fits (int_ty_of it) a ≡ true
+      → fits (int_ty_of it) b ≡ true
+      → eqb_ℤ b (pos 0) ≡ false
+      → (m : ℤ) × (div_u (word (long it)) (wrap (word (long it)) a) (wrap (word (long it)) b) ≡ Some m)
+        × (fits (word (long it)) m ≡ true) × (to_bits (int_ty_of it) m ≡ to_bits (int_ty_of it) (a /ℤ b))
+  div-unsigned (pos n) (pos k) unsigned fits_a fits_b nonzero =
+      let big = word (long it) in
+      let bits_a = unsigned-bits it n small unsigned fits_a in
+      let below : n / k < 2 ^ width big = omega (bits_a, to_bits-lt big (wrap big (pos n)), div-le_self n k) in
+      (from_bits big (n / k),
+        div_u-of big (wrap big (pos n)) (wrap big (pos k)) n k bits_a (unsigned-bits it k small unsigned fits_b)
+          (nonzero-bits k nonzero),
+        fits-from_bits big (n / k) below,
+        to_bits-from_bits-narrow (int_ty_of it) big (within_word it small) (n / k) below)
+  div-unsigned (pos n) (negsuc k) unsigned fits_a fits_b nonzero = unsigned-nonnegative it k unsigned fits_b _
+  div-unsigned (negsuc n) b unsigned fits_a fits_b nonzero = unsigned-nonnegative it n unsigned fits_a _
+
+  partial : (zero fitting : Bool) (c : ℤ)
+      → zero ≡ false
+      → fitting ≡ true
+      → cond zero None (cond fitting (Some c) None) ≡ Some c
+  partial zero fitting c nonzero within = rw (nonzero, within) refl
+
+  -- The signed division leaves the quotient, if that is a number of the value's width.
+  div-signed : (a b : ℤ)
+      → is_signed (int_ty_of it) ≡ true
+      → fits (int_ty_of it) a ≡ true
+      → fits (int_ty_of it) b ≡ true
+      → eqb_ℤ b (pos 0) ≡ false
+      → fits (word (long it)) (a /ℤ b) ≡ true
+      → (m : ℤ) × (div_s (word (long it)) (wrap (word (long it)) a) (wrap (word (long it)) b) ≡ Some m)
+        × (fits (word (long it)) m ≡ true) × (to_bits (int_ty_of it) m ≡ to_bits (int_ty_of it) (a /ℤ b))
+  div-signed a b signed fits_a fits_b nonzero within =
+      let big = word (long it) in
+      (a /ℤ b,
+        rw (signed-exact it a small signed fits_a, signed-exact it b small signed fits_b)
+          (partial (eqb_ℤ b (pos 0)) (fits big (a /ℤ b)) (a /ℤ b) nonzero within),
+        within, refl)
+
+  rem-unsigned : (a b : ℤ)
+      → is_signed (int_ty_of it) ≡ false
+      → fits (int_ty_of it) a ≡ true
+      → fits (int_ty_of it) b ≡ true
+      → eqb_ℤ b (pos 0) ≡ false
+      → rem_u (word (long it)) (wrap (word (long it)) a) (wrap (word (long it)) b)
+        ≡ Some (wrap (word (long it)) (a %ℤ b))
+  rem-unsigned (pos n) (pos k) unsigned fits_a fits_b nonzero =
+      let big = word (long it) in
+      let bits_a = unsigned-bits it n small unsigned fits_a in
+      let below : n % k < 2 ^ width big = omega (bits_a, to_bits-lt big (wrap big (pos n)), mod-le n k) in
+      rem_u-of big (wrap big (pos n)) (wrap big (pos k)) n k bits_a (unsigned-bits it k small unsigned fits_b)
+          (nonzero-bits k nonzero)
+        ∙ ap (λ bits. Some (from_bits big bits)) (sym (mod-eq_of_lt below))
+  rem-unsigned (pos n) (negsuc k) unsigned fits_a fits_b nonzero = unsigned-nonnegative it k unsigned fits_b _
+  rem-unsigned (negsuc n) b unsigned fits_a fits_b nonzero = unsigned-nonnegative it n unsigned fits_a _
+
+  half : (zero : Bool) (c d : ℤ) → zero ≡ false → c ≡ d → cond zero None (Some c) ≡ Some d
+  half zero c d nonzero same = rw (nonzero, same) refl
+
+  rem-signed : (a b : ℤ)
+      → is_signed (int_ty_of it) ≡ true
+      → fits (int_ty_of it) a ≡ true
+      → fits (int_ty_of it) b ≡ true
+      → eqb_ℤ b (pos 0) ≡ false
+      → rem_s (word (long it)) (wrap (word (long it)) a) (wrap (word (long it)) b)
+        ≡ Some (wrap (word (long it)) (a %ℤ b))
+  rem-signed a b signed fits_a fits_b nonzero =
+      let big = word (long it) in
+      let exact_a = signed-exact it a small signed fits_a in
+      let in_word : fits big a ≡ true = subst (λ v. fits big v ≡ true) exact_a (fits-wrap big a) in
+      rw (exact_a, signed-exact it b small signed fits_b)
+        (half (eqb_ℤ b (pos 0)) (a %ℤ b) (wrap big (a %ℤ b)) nonzero
+          (sym (wrap-fits big (a %ℤ b) (fits-rem big a b in_word))))
+
+-- ---- By the type
+
+pub div-machine : (it : IntTy) (a b : ℤ)
+    → sized it ≡ true
+    → fits (int_ty_of it) a ≡ true
+    → fits (int_ty_of it) b ≡ true
+    → eqb_ℤ b (pos 0) ≡ false
+    → cond (is_signed (int_ty_of it)) (fits (word (long it)) (a /ℤ b)) true ≡ true
+    → (m : ℤ)
+      × (cond (is_signed (int_ty_of it))
+            (div_s (word (long it)) (wrap (word (long it)) a) (wrap (word (long it)) b))
+            (div_u (word (long it)) (wrap (word (long it)) a) (wrap (word (long it)) b))
+          ≡ Some m)
+      × (fits (word (long it)) m ≡ true) × (to_bits (int_ty_of it) m ≡ to_bits (int_ty_of it) (a /ℤ b))
+div-machine IntTy.U8 a b small fits_a fits_b nonzero _ = div-unsigned IntTy.U8 small a b refl fits_a fits_b nonzero
+div-machine IntTy.U16 a b small fits_a fits_b nonzero _ = div-unsigned IntTy.U16 small a b refl fits_a fits_b nonzero
+div-machine IntTy.U32 a b small fits_a fits_b nonzero _ = div-unsigned IntTy.U32 small a b refl fits_a fits_b nonzero
+div-machine IntTy.U64 a b small fits_a fits_b nonzero _ = div-unsigned IntTy.U64 small a b refl fits_a fits_b nonzero
+div-machine IntTy.U128 a b small fits_a fits_b nonzero _ = absurd (false≢true small)
+div-machine IntTy.I8 a b small fits_a fits_b nonzero within = div-signed IntTy.I8 small a b refl fits_a fits_b nonzero within
+div-machine IntTy.I16 a b small fits_a fits_b nonzero within = div-signed IntTy.I16 small a b refl fits_a fits_b nonzero within
+div-machine IntTy.I32 a b small fits_a fits_b nonzero within = div-signed IntTy.I32 small a b refl fits_a fits_b nonzero within
+div-machine IntTy.I64 a b small fits_a fits_b nonzero within = div-signed IntTy.I64 small a b refl fits_a fits_b nonzero within
+div-machine IntTy.I128 a b small fits_a fits_b nonzero _ = absurd (false≢true small)
+
+pub rem-machine : (it : IntTy) (a b : ℤ)
+    → sized it ≡ true
+    → fits (int_ty_of it) a ≡ true
+    → fits (int_ty_of it) b ≡ true
+    → eqb_ℤ b (pos 0) ≡ false
+    → cond (is_signed (int_ty_of it))
+        (rem_s (word (long it)) (wrap (word (long it)) a) (wrap (word (long it)) b))
+        (rem_u (word (long it)) (wrap (word (long it)) a) (wrap (word (long it)) b))
+      ≡ Some (wrap (word (long it)) (a %ℤ b))
+rem-machine IntTy.U8 a b small fits_a fits_b nonzero = rem-unsigned IntTy.U8 small a b refl fits_a fits_b nonzero
+rem-machine IntTy.U16 a b small fits_a fits_b nonzero = rem-unsigned IntTy.U16 small a b refl fits_a fits_b nonzero
+rem-machine IntTy.U32 a b small fits_a fits_b nonzero = rem-unsigned IntTy.U32 small a b refl fits_a fits_b nonzero
+rem-machine IntTy.U64 a b small fits_a fits_b nonzero = rem-unsigned IntTy.U64 small a b refl fits_a fits_b nonzero
+rem-machine IntTy.U128 a b small fits_a fits_b nonzero = absurd (false≢true small)
+rem-machine IntTy.I8 a b small fits_a fits_b nonzero = rem-signed IntTy.I8 small a b refl fits_a fits_b nonzero
+rem-machine IntTy.I16 a b small fits_a fits_b nonzero = rem-signed IntTy.I16 small a b refl fits_a fits_b nonzero
+rem-machine IntTy.I32 a b small fits_a fits_b nonzero = rem-signed IntTy.I32 small a b refl fits_a fits_b nonzero
+rem-machine IntTy.I64 a b small fits_a fits_b nonzero = rem-signed IntTy.I64 small a b refl fits_a fits_b nonzero
+rem-machine IntTy.I128 a b small fits_a fits_b nonzero = absurd (false≢true small)
+
+-- ---- The rows
+
+mod _ (Keep : Locals → Type 0) (it : IntTy) (x y : List Instruction) (a b : ℤ) (small : sized it ≡ true)
+    (fits_a : fits (int_ty_of it) a ≡ true) (fits_b : fits (int_ty_of it) b ≡ true)
+    (nonzero : eqb_ℤ b (pos 0) ≡ false) (pushes_a : Pushes Keep x (stands it a))
+    (pushes_b : Pushes Keep y (stands it b)) where
+  -- `Div`, where the divisor is not 0 and, for a signed type, the quotient is a number of the value's width: the
+  -- quotient, wrapped at the type.
+  pub div-leaves : cond (is_signed (int_ty_of it)) (fits (word (long it)) (a /ℤ b)) true ≡ true
+      → Leaves Keep (applied_narrowed it x y (pick_signed (Class.Int it) i32_div_s i32_div_u i64_div_s i64_div_u))
+          (stands it (wrap (int_ty_of it) (a /ℤ b)))
+  div-leaves within =
+      let ty = int_ty_of it in
+      let big = word (long it) in
+      let code = applied_narrowed it x y (pick_signed (Class.Int it) i32_div_s i32_div_u i64_div_s i64_div_u) in
+      let machine = div-machine it a b small fits_a fits_b nonzero within in
+      subst (λ v. Leaves Keep code (typed (long it) v))
+        (normal-wraps it machine.0 small machine.2 ∙ ap (λ bits. wrap big (from_bits ty bits)) machine.3)
+        (narrowed-leaves Keep it x y (pick_signed (Class.Int it) i32_div_s i32_div_u i64_div_s i64_div_u)
+          (stands it a) (stands it b) machine.0 pushes_a pushes_b
+          (partial-runs (long it) (is_signed ty) i32_div_s i32_div_u i64_div_s i64_div_u div_s div_u (wrap big a)
+            (wrap big b) machine.0 divides_s divides_u machine.1))
+
+  -- `Rem`, where the divisor is not 0: the remainder, which has the sign of the dividend.
+  pub rem-leaves :
+      Leaves Keep (applied x y (pick_signed (Class.Int it) i32_rem_s i32_rem_u i64_rem_s i64_rem_u))
+        (stands it (a %ℤ b))
+  rem-leaves =
+      let ty = int_ty_of it in
+      let big = word (long it) in
+      applied-leaves Keep x y (pick_signed (Class.Int it) i32_rem_s i32_rem_u i64_rem_s i64_rem_u) (stands it a)
+        (stands it b) (stands it (a %ℤ b)) pushes_a pushes_b
+        (partial-runs (long it) (is_signed ty) i32_rem_s i32_rem_u i64_rem_s i64_rem_u rem_s rem_u (wrap big a)
+          (wrap big b) (wrap big (a %ℤ b)) remains_s remains_u
+          (rem-machine it a b small fits_a fits_b nonzero))

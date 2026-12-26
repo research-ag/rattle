@@ -1,0 +1,134 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- `Min`, `Max` and `ThreeWay`: a test, and then a choice between the operands or a difference of two tests.
+
+from RattleGenerated.Prelude use Bool, List, Some, [], cond, false, pos, true, ℤ, ◌∷◌
+from RattleIntegers.Integer use ltb_ℤ, negsuc, ◌-ℤ◌
+from Rattle.mir.specs.Meaning use int_ty_of
+from Rattle.mir.types use ty-IntTy as IntTy
+from Rattle.mir_to_wasm_proved.specs.Computes use Leaves, Pushes, sized, stands, typed, word
+from Rattle.mir_to_wasm_proved.specs.Lemmas.Compare use
+    ordered, signed-tested-runs, tests-gt_s, tests-gt_u, tests-lt_s, tests-lt_u
+from Rattle.mir_to_wasm_proved.specs.Lemmas.Runs use runs-cons, runs-nil, runs-piece
+from Rattle.mir_to_wasm_proved.specs.Lowered use Lit, Sub, chosen, flat, long, pick_signed
+from Rattle.mir_to_wasm_proved.specs.Machine use Locals, State, lt_u, push, run, sub, truth, w32
+from Rattle.mir_to_wasm_proved.specs.Opcodes use
+    i32_gt_s, i32_gt_u, i32_lt_s, i32_lt_u, i32_sub, i64_gt_s, i64_gt_u, i64_lt_s, i64_lt_u, select
+from Rattle.mir_to_wasm_proved.types use types-Class as Class
+from Rattle.wasm_encoder.specs.Instructions use Instruction
+from RattleLanguage.Operators use ordering, wrap
+use RattleLanguage.Syntax
+from RattleLanguage.Syntax use i32
+from RattleLanguage.Value use fits, is_signed
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- `select` leaves the value below the top two if the top is not 0.
+pub selects : (wide c : Bool) (a b : ℤ) (st : State)
+    → run [ select ] (push (w32 (truth c)) (push (typed wide a) (push (typed wide b) st)))
+      ≡ Some (push (typed wide (cond c b a)) st)
+selects true true a b st = refl
+selects true false a b st = refl
+selects false true a b st = refl
+selects false false a b st = refl
+
+-- `b`, `a`, `b`, `a`, a test of the upper two, and `select`.
+pub chosen-leaves : (Keep : Locals → Type 0) (wide : Bool) (x y : List Instruction) (test : Instruction) (a b : ℤ)
+    (c : Bool)
+    → Pushes Keep x (typed wide a)
+    → Pushes Keep y (typed wide b)
+    → ((st : State) → run [ test ] (push (typed wide a) (push (typed wide b) st)) ≡ Some (push (w32 (truth c)) st))
+    → Leaves Keep (chosen test x y) (typed wide (cond c b a))
+chosen-leaves Keep wide x y test a b c pushes_a pushes_b tests st keep =
+    let s1 = push (typed wide b) st in
+    let s2 = push (typed wide a) s1 in
+    let s3 = push (typed wide b) s2 in
+    let s4 = push (typed wide a) s3 in
+    (st.locals, keep,
+      runs-piece (Sub y) _ st s1 _ (pushes_b st keep)
+        (runs-piece (Sub x) _ s1 s2 _ (pushes_a s1 keep)
+          (runs-piece (Sub y) _ s2 s3 _ (pushes_b s2 keep)
+            (runs-piece (Sub x) _ s3 s4 _ (pushes_a s3 keep)
+              (runs-piece (Lit [ test, select ]) [] s4 (push (typed wide (cond c b a)) st) _
+                (runs-cons test [ select ] s4 (push (w32 (truth c)) s2) _ (tests s2) (selects wide c a b st))
+                (runs-nil (push (typed wide (cond c b a)) st)))))))
+
+chooses : (c : Bool) (big : Syntax.IntTy) (a b : ℤ) → cond c (wrap big b) (wrap big a) ≡ wrap big (cond c b a)
+chooses true big a b = refl
+chooses false big a b = refl
+
+-- Two numbers are not each below the other, so the difference of the two tests is the ordering.
+three : (a b : ℤ) (less greater : Bool)
+    → ltb_ℤ a b ≡ less
+    → ltb_ℤ b a ≡ greater
+    → sub i32 (truth greater) (truth less) ≡ wrap i32 (cond less (negsuc 0) (pos (cond greater 1 0)))
+three a b true true is_less is_greater = absurd grind
+three a b true false is_less is_greater = refl
+three a b false true is_less is_greater = refl
+three a b false false is_less is_greater = refl
+
+mod _ (Keep : Locals → Type 0) (it : IntTy) (x y : List Instruction) (a b : ℤ) (small : sized it ≡ true)
+    (fits_a : fits (int_ty_of it) a ≡ true) (fits_b : fits (int_ty_of it) b ≡ true)
+    (pushes_a : Pushes Keep x (stands it a)) (pushes_b : Pushes Keep y (stands it b)) where
+  -- `Min`: `b` if `b < a`, and else `a`.
+  pub min-leaves :
+      Leaves Keep (chosen (pick_signed (Class.Int it) i32_lt_s i32_lt_u i64_lt_s i64_lt_u) x y)
+        (stands it (cond (ltb_ℤ b a) b a))
+  min-leaves =
+      let big = word (long it) in
+      let code = chosen (pick_signed (Class.Int it) i32_lt_s i32_lt_u i64_lt_s i64_lt_u) x y in
+      subst (λ v. Leaves Keep code (typed (long it) v)) (chooses (ltb_ℤ b a) big a b)
+        (chosen-leaves Keep (long it) x y _ (wrap big a) (wrap big b) (ltb_ℤ b a) pushes_a pushes_b
+          (λ st. signed-tested-runs (long it) (is_signed (int_ty_of it)) i32_lt_s i32_lt_u i64_lt_s i64_lt_u
+              (λ _ m n. ltb_ℤ m n) (λ ty m n. lt_u ty m n) (wrap big b) (wrap big a) tests-lt_s tests-lt_u st
+            ∙ ap (λ c. Some (push (w32 (truth c)) st)) (ordered it b a small fits_b fits_a).0))
+
+  -- `Max`: `b` if `a < b`, and else `a`.
+  pub max-leaves :
+      Leaves Keep (chosen (pick_signed (Class.Int it) i32_gt_s i32_gt_u i64_gt_s i64_gt_u) x y)
+        (stands it (cond (ltb_ℤ a b) b a))
+  max-leaves =
+      let big = word (long it) in
+      let code = chosen (pick_signed (Class.Int it) i32_gt_s i32_gt_u i64_gt_s i64_gt_u) x y in
+      subst (λ v. Leaves Keep code (typed (long it) v)) (chooses (ltb_ℤ a b) big a b)
+        (chosen-leaves Keep (long it) x y _ (wrap big a) (wrap big b) (ltb_ℤ a b) pushes_a pushes_b
+          (λ st. signed-tested-runs (long it) (is_signed (int_ty_of it)) i32_gt_s i32_gt_u i64_gt_s i64_gt_u
+              (λ _ m n. ltb_ℤ n m) (λ ty m n. lt_u ty n m) (wrap big b) (wrap big a) tests-gt_s tests-gt_u st
+            ∙ ap (λ c. Some (push (w32 (truth c)) st)) (ordered it a b small fits_a fits_b).0))
+
+  -- `ThreeWay`: `a > b` less `a < b`, which is 1, 0 or -1.
+  pub three_way-leaves :
+      Leaves Keep
+        (flat
+          [ Sub x, Sub y, Lit [ pick_signed (Class.Int it) i32_gt_s i32_gt_u i64_gt_s i64_gt_u ], Sub x, Sub y,
+            Lit [ pick_signed (Class.Int it) i32_lt_s i32_lt_u i64_lt_s i64_lt_u, i32_sub ] ])
+        (w32 (wrap i32 (ordering a b)))
+  three_way-leaves st keep =
+      let big = word (long it) in
+      let greater = ltb_ℤ b a in
+      let less = ltb_ℤ a b in
+      let s1 = push (stands it a) st in
+      let s2 = push (stands it b) s1 in
+      let s3 = push (w32 (truth greater)) st in
+      let s4 = push (stands it a) s3 in
+      let s5 = push (stands it b) s4 in
+      let s6 = push (w32 (truth less)) s3 in
+      let s7 = push (w32 (wrap i32 (ordering a b))) st in
+      (st.locals, keep,
+        runs-piece (Sub x) _ st s1 _ (pushes_a st keep)
+          (runs-piece (Sub y) _ s1 s2 _ (pushes_b s1 keep)
+            (runs-piece (Lit [ pick_signed (Class.Int it) i32_gt_s i32_gt_u i64_gt_s i64_gt_u ]) _ s2 s3 _
+              (signed-tested-runs (long it) (is_signed (int_ty_of it)) i32_gt_s i32_gt_u i64_gt_s i64_gt_u
+                  (λ _ m n. ltb_ℤ n m) (λ ty m n. lt_u ty n m) (wrap big a) (wrap big b) tests-gt_s tests-gt_u st
+                ∙ ap (λ c. Some (push (w32 (truth c)) st)) (ordered it b a small fits_b fits_a).0)
+              (runs-piece (Sub x) _ s3 s4 _ (pushes_a s3 keep)
+                (runs-piece (Sub y) _ s4 s5 _ (pushes_b s4 keep)
+                  (runs-piece (Lit [ pick_signed (Class.Int it) i32_lt_s i32_lt_u i64_lt_s i64_lt_u, i32_sub ]) [] s5
+                    s7 _
+                    (runs-cons (pick_signed (Class.Int it) i32_lt_s i32_lt_u i64_lt_s i64_lt_u) [ i32_sub ] s5 s6 _
+                      (signed-tested-runs (long it) (is_signed (int_ty_of it)) i32_lt_s i32_lt_u i64_lt_s i64_lt_u
+                          (λ _ m n. ltb_ℤ m n) (λ ty m n. lt_u ty m n) (wrap big a) (wrap big b) tests-lt_s
+                          tests-lt_u s3
+                        ∙ ap (λ c. Some (push (w32 (truth c)) s3)) (ordered it a b small fits_a fits_b).0)
+                      (ap (λ v. Some (push (w32 v) st)) (three a b less greater refl refl)))
+                    (runs-nil s7)))))))

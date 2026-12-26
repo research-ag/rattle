@@ -8,6 +8,7 @@ From `rattle/`:
 bazel build //tools/wasm:mir_to_wasm
 bazel test //tools/wasm/...
 tools/wasm/tests/check.sh
+tools/wasm/tests/machine.sh
 POCKET_IC_BIN=/path/to/pocket-ic tools/wasm/canisters/check.sh
 POCKET_IC_BIN=/path/to/pocket-ic tools/wasm/canisters/measure.sh
 CANDID_REPOSITORY=/path/to/candid POCKET_IC_BIN=/path/to/pocket-ic tools/wasm/canisters/vectors.sh
@@ -25,6 +26,10 @@ CANDID_REPOSITORY=/path/to/candid tools/wasm/canisters/vectors-spec.sh
 It also checks that `dump-plain` counts the instances of `instances.txt` (they count what the tool instantiates, so they are on the plain path), and that two runs of `compile` and of `compile-plain` on `primes`, `statics` and `closure` give the bytes of the built modules.
 
 Last it takes `encoded.wasm`, a module that [`tests/encoded.rt`](../tests/encoded.rt) writes with the encoder alone, because no program's MIR gives its parts yet: a start function, a passive data segment, `memory.init` and two custom sections. The module is valid, `main` gives 47, and each part is still there, as written and after `wasm-opt`; and `wasm-tools parse` gives the same bytes for [`tests/encoded.wat`](../tests/encoded.wat), the same module as text.
+
+## `tests/machine.sh`
+
+`tests/machine.sh` needs `python3` and `wasmtime` on the `PATH`, and no build. It checks that [`lemmas/Engine.antt`](../lemmas/Engine.antt) is what [`tests/machine.py`](../tests/machine.py) writes: each instruction of [`specs/Machine.antt`](../specs/Machine.antt) with operands and what wasmtime gives for them. The script builds a module that has the instruction as its opcode and loads the operands from memory, and runs it three times: with Cranelift, with Winch (`-C compiler=winch`) and with Pulley (`--target pulley64`). It prints three lines. The build checks the other half, that the machine computes what the file says, so a change to the machine or to the vectors is followed by this script ([`NOTES-proof-step-a9.md`](../NOTES-proof-step-a9.md)).
 
 ## `canisters/check.sh`
 
