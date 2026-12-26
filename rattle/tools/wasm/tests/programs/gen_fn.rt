@@ -9,5 +9,5 @@ fn swap<T>(pair: (T, T)) -> (T, T) {
 fn main() -> u8 {
     let (a, b) = swap((3u8, 4u8));
     let (c, d) = swap((10u64, 20u64));
-    (a as u64 * 10 + b as u64 + c / 10 + d / 10) as u8
+    (a as u64 * 10 + b as u64 + c / 10 + d / 5) as u8
 }
