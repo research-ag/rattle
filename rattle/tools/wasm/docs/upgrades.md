@@ -16,7 +16,7 @@ A kept module is the way to use where it fits. Stable memory is the way to a mod
 
 | Addresses | What is there | In an upgrade that keeps the memory |
 |---|---|---|
-| 1,048,576 to 1,114,111 | The stack | Starts empty: the stack pointer is a global, and globals are new |
+| 65,536 to 1,114,111 | The stack | Starts empty: the stack pointer is a global, and globals are new |
 | 1,114,112 to 2,097,151, the module area | The tool's own data: a slot for each kept static's address, what the start function needs to find each, and the texts of its traps; then the statics that aren't kept, such as string literals, tables and the canister's statics without the mark, in the order in which the code reaches them; then the thread locals that aren't kept | Written again by each module: a new module's constants are its own, and a static that isn't kept has its first value again |
 | 2,097,152 to 4,194,303, the kept area | A record: a head of 32 bytes, and for each kept static an entry of 72 bytes, its name and its bytes | Kept |
 | From 4,194,304 | The heap's pages | Kept, with the memory's size |

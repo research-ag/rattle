@@ -36,11 +36,14 @@ pub extern "C" fn unstable_by() {
 }
 
 /// `select_nth_unstable` of `core`: the first byte is the index, the rest are the items. Replies with the item at the
-/// index, and 1 if nothing before it is larger and nothing after it smaller, else 0.
+/// index, and 1 if nothing before it is larger and nothing after it smaller, else 0. Traps without an item.
 #[unsafe(export_name = "canister_query_nth")]
 pub extern "C" fn nth() {
     let mut buffer = [0u8; MAX];
     let size = ic0::argument(&mut buffer);
+    if size < 2 {
+        ic0::trap(b"nth: no index or no item");
+    }
     let (index, items) = buffer.split_at_mut(1);
     let index = index[0] as usize;
     let (items, _) = items.split_at_mut(size - 1);
