@@ -80,6 +80,12 @@ canister_module(
 )
 ```
 
+Then build it:
+
+```sh
+bazel build //tools/wasm/canisters:mine_wasm
+```
+
 A canister that allocates names its allocator in the source, and depends on `//library/alloc` and `//library/heap`:
 
 ```rust
@@ -108,17 +114,23 @@ The module installs like any other canister module. With `icp`, the command of i
 icp canister install CANISTER --mode install --wasm mine.wasm -n ic
 ```
 
-Arguments and replies are raw bytes unless the canister uses the [Candid crate](candid.md). `candid_demo` does, so its methods can be called with Candid text:
+Arguments and replies are raw bytes unless the canister uses the [Candid crate](candid.md). `mine` replies with the five bytes of `hello`, whatever its argument is.
+
+`candid_demo` uses the crate, so its methods are called with Candid text. Build it and install it on a canister of its own in the same way:
 
 ```sh
-icp canister call CANISTER greet '("Ada")' --query -n ic
+bazel build //tools/wasm/canisters:candid_demo_wasm
+wasm-opt -O3 --optimize-instructions --enable-memory64 --enable-bulk-memory \
+    bazel-bin/tools/wasm/canisters/candid_demo_wasm.wasm -o candid_demo.wasm
+icp canister install DEMO --mode install --wasm candid_demo.wasm -n ic
+icp canister call DEMO greet '("Ada")' --query -n ic
 ```
 
 To try a canister without a network, add cases for it to [`canisters/cases.txt`](../canisters/cases.txt). The check script plays them in PocketIC ([Tests](testing.md)).
 
 ## 6. Upgrade without losing state
 
-Build the canister as a kept module from its first install on:
+A canister keeps its memory across an upgrade if it runs a kept module from its first install on. Declare one:
 
 ```python
 canister_module(
@@ -128,13 +140,24 @@ canister_module(
 )
 ```
 
-Run `wasm-opt` on it as in step 4, and say `keep` at each upgrade:
+Build it and make its release build as before:
 
 ```sh
-icp canister install CANISTER --mode upgrade --wasm-memory-persistence keep --wasm mine_kept.wasm -n ic
+bazel build //tools/wasm/canisters:mine_kept_wasm
+wasm-opt -O3 --optimize-instructions --enable-memory64 --enable-bulk-memory \
+    bazel-bin/tools/wasm/canisters/mine_kept_wasm.wasm -o mine_kept.wasm
 ```
 
-The canister marks the statics that it keeps; every other static starts anew. [Upgrades](upgrades.md) has the rules, and the other way, through stable memory.
+Install it on a new canister, not on the one of step 5. Then say `keep` at each upgrade, to this module or to a later version of it:
+
+```sh
+icp canister install KEPT --mode install --wasm mine_kept.wasm -n ic
+icp canister install KEPT --mode upgrade --wasm-memory-persistence keep --wasm mine_kept.wasm -n ic
+```
+
+The canister marks the statics that it keeps; every other static starts anew.
+
+A canister that already runs a module that is not kept can't be upgraded this way: a kept module takes only a memory that a kept module wrote. Its state has to go through stable memory. [Upgrades](upgrades.md) has the rules for both ways.
 
 ## Running the tool by hand
 
