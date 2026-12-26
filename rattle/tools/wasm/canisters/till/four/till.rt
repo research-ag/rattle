@@ -255,6 +255,9 @@ pub extern "C" fn sum() {
     let till = take();
     let mut total = 0u64;
     for amount in till.amounts.values() {
+        if *amount > u64::MAX - total {
+            ic0::trap(b"sum: the amounts don't fit in 64 bits");
+        }
         total += *amount;
     }
     let mut lengths = 0u64;

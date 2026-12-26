@@ -14,6 +14,8 @@ CANDID_REPOSITORY=/path/to/candid POCKET_IC_BIN=/path/to/pocket-ic tools/wasm/ca
 CANDID_REPOSITORY=/path/to/candid tools/wasm/canisters/vectors-spec.sh
 ```
 
+The scripts run the tool outside Bazel's sandbox, on the MIR of this repository's own crates.
+
 ## `bazel test`
 
 `bazel test` runs the encoder's tests, the refusal tests of programs (three on each command, and `refuses_dyn` on `compile-plain` only: the default path compiles it), the nine of canisters on each command (`refuses_no_runtime` leaves the page runtime out), fifteen more crates that only `--kept` refuses and nine commands with `--kept` that the tool refuses for their words, for the type of what a word keeps or for the missing kept runtime, and each program of [`tests/programs`](../tests/programs) natively, from the baseline generator and under the interpreter.

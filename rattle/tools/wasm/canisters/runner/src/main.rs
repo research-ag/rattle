@@ -91,8 +91,7 @@ fn main() -> ExitCode {
             continue;
         }
         let number = index + 1;
-        let line_now = line.replace("$START", &format!("({start} : nat64)")).replace("$NOW", &format!("({now} : nat64)"));
-        let outcome = run(&pic, &mut canisters, directory, &line_now);
+        let outcome = run(&pic, &mut canisters, directory, line, start, now);
         if line.starts_with("advance ") {
             now = pic.get_time().as_nanos_since_unix_epoch();
         }
@@ -109,14 +108,27 @@ fn main() -> ExitCode {
     if failed { ExitCode::FAILURE } else { ExitCode::SUCCESS }
 }
 
+/// A word of a case with the runner's two times in it: `$START` and `$NOW` stand for them in Candid text, which is a
+/// word that starts with `(`. In any other word, such as a method's name, they are those characters.
+fn timed(word: &str, start: u64, now: u64) -> String {
+    if word.starts_with('(') {
+        word.replace("$START", &format!("({start} : nat64)")).replace("$NOW", &format!("({now} : nat64)"))
+    } else {
+        word.to_string()
+    }
+}
+
 /// Runs one case. `Ok(Some(..))` is a reply that `*` let pass, to be printed; `Err` says what came back.
 fn run(
     pic: &PocketIc,
     canisters: &mut BTreeMap<String, Option<Principal>>,
     directory: &str,
     line: &str,
+    start: u64,
+    now: u64,
 ) -> Result<Option<String>, String> {
-    let words = words(line);
+    let timed: Vec<String> = words(line).into_iter().map(|word| timed(word, start, now)).collect();
+    let words: Vec<&str> = timed.iter().map(String::as_str).collect();
     match words.as_slice() {
         ["install", id, module, argument] => {
             let argument = bytes(argument)?;
@@ -156,6 +168,8 @@ fn run(
             if !matches!(expected, [] | ["refused", ..]) {
                 return Err(String::from("a line that is no case"));
             }
+            // The words of the line up to `refused`. The text after it is taken from the line, as it is written there.
+            let text = rest_after(line, words.len() + 1 - expected.len());
             let outcome = if skip || persistence.is_some() {
                 upgrade_with_flags(pic, canister, wasm, argument, skip, persistence)
             } else {
@@ -164,10 +178,9 @@ fn run(
             match (expected, outcome) {
                 ([], Ok(())) => Ok(None),
                 ([], Err(reject)) => Err(format!("not upgraded: {}", reject.reject_message)),
-                (["refused", text @ ..], Ok(())) => Err(format!("upgraded, not refused with {}", text.join(" "))),
-                (["refused", text @ ..], Err(reject)) => {
-                    let text = text.join(" ");
-                    if text == "*" || reject.reject_message.contains(&text) {
+                (["refused", ..], Ok(())) => Err(format!("upgraded, not refused with {text}")),
+                (["refused", ..], Err(reject)) => {
+                    if text == "*" || reject.reject_message.contains(text) {
                         Ok(None)
                     } else {
                         Err(format!("refused: {}", reject.reject_message))
@@ -469,8 +482,13 @@ fn word_end(line: &str, start: usize) -> usize {
 /// The text of a `reject` case: the rest of the line after its first six words, which are the kind, the id, the
 /// method, the argument, `reject` and the code. Spaces in the text stay. Empty when no text follows.
 fn reject_text(line: &str) -> &str {
+    rest_after(line, 6)
+}
+
+/// The rest of a line after its first `count` words, with its spaces as they are. Empty when nothing follows.
+fn rest_after(line: &str, count: usize) -> &str {
     let mut start = 0;
-    for _ in 0..6 {
+    for _ in 0..count {
         match next_start(line, word_end(line, start)) {
             Some(next) => start = next,
             None => return "",
@@ -650,7 +668,7 @@ fn message(payload: &Box<dyn std::any::Any + Send>) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{WasmMemoryPersistence, bytes, matches_pattern, named, reject_text, upgrade_flags, words};
+    use super::{WasmMemoryPersistence, bytes, matches_pattern, named, reject_text, rest_after, timed, upgrade_flags, words};
 
     #[test]
     fn upgrade_flags_come_in_one_order() {
@@ -678,6 +696,21 @@ mod tests {
         assert_eq!(reject_text("query reject greet 00 reject 5 *"), "*");
         assert_eq!(reject_text("query c greet - reject 5"), "");
         assert_eq!(reject_text("query c greet (\"a ) b\", 1) reject 4 candid: no"), "candid: no");
+    }
+
+    #[test]
+    fn a_refusal_text_is_as_written() {
+        let line = "upgrade c m (\"a b\") keep refused post_upgrade: (x)é  y";
+        assert_eq!(words(line)[5], "refused");
+        assert_eq!(rest_after(line, 6), "post_upgrade: (x)é  y");
+        assert_eq!(rest_after("upgrade c m - refused", 5), "");
+    }
+
+    #[test]
+    fn times_stand_in_candid_text_only() {
+        assert_eq!(timed("(opt $NOW, $START)", 1, 2), "(opt (2 : nat64), (1 : nat64))");
+        assert_eq!(timed("$NOW", 1, 2), "$NOW");
+        assert_eq!(timed("@$START", 1, 2), "@$START");
     }
 
     #[test]

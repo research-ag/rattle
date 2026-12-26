@@ -23,9 +23,9 @@ DEPS = [
     "//tools/wasm/encoder:wasm_encoder",
 ]
 
-# The tool. Building it proves nothing, so run it only in a sandbox. The contracts in `src/` and in the encoder say
-# what is to be proved: the build doesn't check them, and the `specs/` that they name come with the proof, which is
-# under way on the branch `wasm-backend`.
+# The tool. Building it proves nothing, so run it on MIR that you trust, or in a sandbox. The contracts in `src/` and
+# in the encoder say what is to be proved: the build doesn't check them, and the `specs/` that they name come with the
+# proof, which is under way on the branch `wasm-backend`.
 rattle_binary(
     name = "mir_to_wasm",
     const_eval = True,

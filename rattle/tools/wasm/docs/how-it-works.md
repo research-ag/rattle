@@ -93,7 +93,7 @@ The two optimizers do different work: the compiler's sees types and generic code
 
 ## What it refuses
 
-A form of MIR is supported only once a test program produces it. Everything else is an error such as `error: f: unsupported MIR: WithStorage`, and the tool then writes no module.
+A form of MIR is supported only once a test program produces it. Everything else is an error such as `error: f: unsupported MIR: Vector`, and the tool then writes no module.
 
 ## How it is checked
 

@@ -13,7 +13,7 @@ pub extern "C" fn greet() {
 }
 ```
 
-`canister_init` is exported as it is, `canister_update_NAME` as `canister_update NAME`, and `canister_query_NAME` as `canister_query NAME`; another `canister_` symbol is an error. A method takes no parameters and returns nothing. The walk starts from the methods, sorted by export name, which get the numbers 0, 1, … The module exports them and `memory`, and nothing else. An `extern "C"` export with another symbol is an ordinary function.
+`canister_init`, `canister_pre_upgrade` and `canister_post_upgrade` are exported as they are (the last two are the hooks of an [upgrade](upgrades.md)), `canister_update_NAME` as `canister_update NAME`, and `canister_query_NAME` as `canister_query NAME`; another `canister_` symbol is an error. A method takes no parameters and returns nothing. The walk starts from the methods, sorted by export name, which get the numbers 0, 1, … The module exports them and `memory`, and nothing else. An `extern "C"` export with another symbol is an ordinary function.
 
 ## The system API
 
