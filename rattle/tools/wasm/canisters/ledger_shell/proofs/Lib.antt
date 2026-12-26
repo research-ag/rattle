@@ -658,12 +658,12 @@ account_value-returns known n hb ok =
         × (s < 18446744073709551615) =
         elim known.if-zero.branch [
           inl way ↦
-            let yes : all_zero sub ≡ true = sym all ∙ way.if-zero.is in
+            let all_zero_true : all_zero sub ≡ true = sym all ∙ way.if-zero.is in
             let e = way.none-subaccount.ensures.value in
             let r = absent-holds m way.borrow-none.new way.none-subaccount.result e in
-            rw (way.values-is, way.subaccount-is, yes) (r.0, r.1, e.4)
+            rw (way.values-is, way.subaccount-is, all_zero_true) (r.0, r.1, e.4)
         | inr way ↦
-            let no : all_zero sub ≡ false = sym all ∙ way.if-zero.is in
+            let all_zero_false : all_zero sub ≡ false = sym all ∙ way.if-zero.is in
             let eb = way.blob-blob.ensures.value in
             let es = way.some-subaccount.ensures.value in
             let blob : Holds way.borrow-blob.new way.blob-blob.result (Tree.Blob sub) × Grows m way.borrow-blob.new =
@@ -671,7 +671,7 @@ account_value-returns known n hb ok =
                   (blob-holds m way.borrow-blob.new way.blob-blob.result way.as_slice-else-zero.result.now eb) in
             let r = present-holds way.borrow-blob.new way.borrow-some.new way.some-subaccount.result
                 way.blob-blob.result (Tree.Blob sub) es blob.0 in
-            rw (way.values-is, way.subaccount-is, no)
+            rw (way.values-is, way.subaccount-is, all_zero_false)
               (r.0, grows-trans m way.borrow-blob.new way.borrow-some.new blob.1 r.1, es.4)
         ] in
     let made = named-straight _ _ known.args.built.now.types known.args.built.now.account name_owner name_subaccount
