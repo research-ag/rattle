@@ -28,7 +28,7 @@ tar xzf rattle-build.tgz -C rattle
 
 Bazel then finds the compiler at `rattle/build/rattle`.
 
-The prebuilt compiler fits this branch because the branch changes nothing outside `rattle/tools/wasm`. MIR files are tied to one version of the compiler, so do not use it with a checkout whose `rattle/compiler` or `rattle/library` differ.
+The prebuilt compiler fits this branch because the branch changes nothing outside `rattle/tools/wasm` but the repository's README. MIR files are tied to one version of the compiler, so do not use it with a checkout whose `rattle/compiler` or `rattle/library` differ.
 
 ## 2. Build an example
 
