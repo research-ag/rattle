@@ -1,0 +1,180 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! `vault`, version six (`../one/vault.rt`): version three with a `canister_pre_upgrade` that traps. No upgrade of
+//! it runs that hook and succeeds. In a kept module that is no loss: an upgrade with `keep` and
+//! `skip_pre_upgrade` keeps the memory and the state. A module without `--kept` whose `canister_pre_upgrade` traps
+//! can only be left without its state. After an upgrade it makes a save that it finds no save, as version three
+//! does.
+//!
+//! Arguments and replies are raw bytes, and a number is a `u64`, low byte first.
+
+use heap::Heap;
+use ic0::State;
+use std::collections::BTreeMap;
+use std::vec::Vec;
+
+#[global_allocator]
+static HEAP: Heap = Heap;
+
+/// The state: the owner's bytes, an amount for each key, and the count of the calls that changed it.
+#[derive(Drop)]
+struct Vault {
+    owner: Vec<u8>,
+    amounts: BTreeMap<u64, u64>,
+    count: u64,
+}
+
+/// The state, or `None` until the canister is opened. Kept by the command's word.
+static STATE: State<Option<Vault>> = State::new(None);
+
+/// Runs `work` on the state, or traps if the canister has none.
+fn with<R>(work: impl FnOnce(&mut Vault) -> R) -> R {
+    STATE.with(|state| match state {
+        Some(vault) => work(vault),
+        None => ic0::trap(b"the vault is not open"),
+    })
+}
+
+/// The argument's bytes.
+fn collected() -> Vec<u8> {
+    let mut bytes = Vec::new();
+    let size = ic0::argument_size();
+    let mut chunk = [0u8; 64];
+    let mut start = 0;
+    while start < size {
+        let count = ic0::argument_part(start, &mut chunk);
+        let mut i = 0;
+        while i < count {
+            if let Some(byte) = chunk.get(i) {
+                bytes.push(*byte);
+            }
+            i += 1;
+        }
+        start += count;
+    }
+    bytes
+}
+
+/// The number in the eight bytes from `at`, or 0 for the bytes that the argument lacks.
+fn number_at(bytes: &[u8], at: usize) -> u64 {
+    let mut eight = [0u8; 8];
+    let mut i = 0;
+    while i < 8 {
+        if let Some(byte) = bytes.get(at + i) {
+            eight[i] = *byte;
+        }
+        i += 1;
+    }
+    ic0::from_le_bytes(&eight)
+}
+
+/// Opens the vault for the argument's bytes, the owner.
+#[unsafe(export_name = "canister_init")]
+pub extern "C" fn init() {
+    STATE.with(|state| *state = Some(Vault { owner: collected(), amounts: BTreeMap::new(), count: 0 }));
+}
+
+/// Traps: a save that can't be written. The system then refuses the upgrade, unless the upgrade skips this hook.
+#[unsafe(export_name = "canister_pre_upgrade")]
+pub extern "C" fn pre_upgrade() {
+    ic0::trap(b"pre_upgrade: this version can't save its state");
+}
+
+/// Refuses a memory without a vault: the tool's guard calls it after an upgrade that kept the memory, and can't
+/// tell whose memory that is. A trap here makes the system refuse the upgrade. A memory with a vault has the
+/// state. A save that stable memory has then is another version's, written before an upgrade that kept the
+/// memory, and would be an old state from the next message on: it is made no save.
+#[unsafe(export_name = "canister_post_upgrade")]
+pub extern "C" fn post_upgrade() {
+    if STATE.with(|state| state.is_none()) {
+        ic0::trap(b"post_upgrade: the memory has no vault; install the vault instead");
+    }
+    stable::discard();
+}
+
+/// Sets the amount of the key in the argument's first number to its second. Replies the count of the changes.
+#[unsafe(export_name = "canister_update_put")]
+pub extern "C" fn put() {
+    let argument = collected();
+    let count = with(|vault| {
+        vault.count += 1;
+        let _ = vault.amounts.insert(number_at(argument.as_slice(), 0), number_at(argument.as_slice(), 8));
+        vault.count
+    });
+    ic0::reply(&ic0::le_bytes(count));
+}
+
+/// Sets the amounts of the keys from 0 to the argument's number, less one: key `i` gets `3 * i + 1`. Replies the
+/// count of the changes.
+#[unsafe(export_name = "canister_update_fill")]
+pub extern "C" fn fill() {
+    let argument = collected();
+    let keys = number_at(argument.as_slice(), 0);
+    let count = with(|vault| {
+        vault.count += 1;
+        let mut i = 0;
+        while i < keys {
+            let _ = vault.amounts.insert(i, 3 * i + 1);
+            i += 1;
+        }
+        vault.count
+    });
+    ic0::reply(&ic0::le_bytes(count));
+}
+
+/// The amount of the argument's key, or no bytes if it has none.
+#[unsafe(export_name = "canister_query_get")]
+pub extern "C" fn get() {
+    let argument = collected();
+    let key = number_at(argument.as_slice(), 0);
+    let found = with(|vault| match vault.amounts.get(&key) {
+        Some(amount) => Some(*amount),
+        None => None,
+    });
+    match found {
+        Some(amount) => ic0::reply(&ic0::le_bytes(amount)),
+        None => ic0::reply(&[]),
+    }
+}
+
+/// Three numbers: how many keys have an amount, the sum of the amounts, and the count of the changes.
+#[unsafe(export_name = "canister_query_sum")]
+pub extern "C" fn sum() {
+    let (keys, total, count) = with(|vault| {
+        let mut total = 0u64;
+        for amount in vault.amounts.values() {
+            if *amount > u64::MAX - total {
+                ic0::trap(b"sum: the amounts don't fit in 64 bits");
+            }
+            total += *amount;
+        }
+        (vault.amounts.len() as u64, total, vault.count)
+    });
+    let mut reply = [0u8; 24];
+    reply[..8].copy_from_slice(&ic0::le_bytes(keys));
+    reply[8..16].copy_from_slice(&ic0::le_bytes(total));
+    reply[16..].copy_from_slice(&ic0::le_bytes(count));
+    ic0::reply(&reply);
+}
+
+/// The owner's bytes.
+#[unsafe(export_name = "canister_query_owner")]
+pub extern "C" fn owner() {
+    with(|vault| ic0::reply(vault.owner.as_slice()));
+}
+
+/// Two numbers: the pages of stable memory, and 1 if it starts with a save that was not read, or 0.
+#[unsafe(export_name = "canister_query_stable")]
+pub extern "C" fn stable_memory() {
+    let mut reply = [0u8; 16];
+    reply[..8].copy_from_slice(&ic0::le_bytes(ic0::stable_size()));
+    reply[8..].copy_from_slice(&ic0::le_bytes(if stable::saved() { 1 } else { 0 }));
+    ic0::reply(&reply);
+}
+
+/// The version's name.
+#[unsafe(export_name = "canister_query_version")]
+pub extern "C" fn version() {
+    ic0::reply(b"six");
+}

@@ -1,0 +1,287 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! `till`, version one: a canister that has its state where the ICRC-1 ledger of this backend has it (step 6 of
+//! the upgrades that keep state, `NOTES-upgrades-step-6.md`): in a thread local of `access::thread_local!`, as a
+//! `Box` of one struct, with a text, two of the library's maps, and a boxed slice as the key of one. Its module is
+//! built with `--kept --keep till::STATE::SLOT`.
+//!
+//! `STATE` is kept by the command's word: `access::thread_local!` declares the thread local `till::STATE::SLOT`,
+//! of the library's type `ThreadLocal`, so the mark `persist::Kept` can't be its whole type, and the source of a
+//! state that is kept this way does not name the mark at all. `CALLS` is not kept: it is in the module area, and
+//! counts from 0 again after every upgrade. `TALLY` is a static with the mark, and a map in it.
+//!
+//! Version two (`../two`) has one more kept thread local, and its statics and thread locals are at other
+//! addresses. Version three (`../three`) has another type for an amount. Version four (`../four`) drops version
+//! two's thread local and has another one. Version five (`../five`) is this one in a module without `--keep`.
+//! Version six (`../six`) has the state in a plain static with a cell, kept by the word too.
+//!
+//! `canister_post_upgrade` refuses a memory without a till. A kept module takes the memory of any kept module
+//! that has no kept static that it lacks, another canister's too, and `STATE` then has its first value.
+//!
+//! Arguments and replies are raw bytes, and a number is a `u64`, low byte first.
+
+use access::thread_local;
+use heap::Heap;
+use ic0::State;
+use persist::{Kept, Persist};
+use std::boxed::{Box, BoxSlice};
+use std::collections::BTreeMap;
+use std::vec::Vec;
+
+#[global_allocator]
+static HEAP: Heap = Heap;
+
+/// What the canister holds: who opened it, an amount for each key of four bytes, the notes by their bytes, each
+/// with its number and its length, and how many notes it took.
+#[derive(Drop)]
+struct Till {
+    owner: Vec<u8>,
+    amounts: BTreeMap<[u8; 4], u64>,
+    notes: BTreeMap<BoxSlice<u8>, (u64, u64)>,
+    count: u64,
+}
+
+thread_local! {
+    /// The state, in a box, as the ledger has its own. Kept by the command's word.
+    #[uses(std::alloc::Global)]
+    static STATE: Option<Box<Till>> = None;
+
+    /// Not kept: the calls that changed the state, of those that this module answered.
+    static CALLS: u64 = 0;
+}
+
+/// How many notes the till took of each length. `None` until the first note.
+struct Tally {
+    by_length: Option<BTreeMap<u64, u64>>,
+}
+
+// A map of numbers: its pointers are the library's, to the heap.
+unsafe impl Persist for Tally {}
+
+/// Kept by the mark, as a static of step 4 is, with one of the library's maps in it.
+static TALLY: Kept<State<Tally>> = Kept::new(State::new(Tally { by_length: None }));
+
+/// Takes the state out of the thread local, or traps if the canister has none.
+fn take() -> Box<Till> {
+    match STATE.replace(None) {
+        Some(till) => till,
+        None => ic0::trap(b"the till is not open"),
+    }
+}
+
+/// Puts the state back.
+fn put(till: Box<Till>) {
+    let _ = STATE.replace(Some(till));
+}
+
+/// Whether the canister has a state.
+fn open() -> bool {
+    match STATE.replace(None) {
+        Some(till) => {
+            put(till);
+            true
+        }
+        None => false,
+    }
+}
+
+/// Counts a call that changed the state.
+fn called() {
+    let calls = CALLS.replace(0);
+    let _ = CALLS.replace(calls + 1);
+}
+
+/// The argument's bytes.
+fn collected() -> Vec<u8> {
+    let mut bytes = Vec::new();
+    let size = ic0::argument_size();
+    let mut chunk = [0u8; 64];
+    let mut start = 0;
+    while start < size {
+        let count = ic0::argument_part(start, &mut chunk);
+        let mut i = 0;
+        while i < count {
+            if let Some(byte) = chunk.get(i) {
+                bytes.push(*byte);
+            }
+            i += 1;
+        }
+        start += count;
+    }
+    bytes
+}
+
+/// The number in the eight bytes from `at`, or 0 for the bytes that the argument lacks.
+fn number_at(bytes: &[u8], at: usize) -> u64 {
+    let mut eight = [0u8; 8];
+    let mut i = 0;
+    while i < 8 {
+        if let Some(byte) = bytes.get(at + i) {
+            eight[i] = *byte;
+        }
+        i += 1;
+    }
+    ic0::from_le_bytes(&eight)
+}
+
+/// The key in the argument's first four bytes.
+fn key_of(bytes: &[u8]) -> [u8; 4] {
+    let mut key = [0u8; 4];
+    let mut i = 0;
+    while i < 4 {
+        if let Some(byte) = bytes.get(i) {
+            key[i] = *byte;
+        }
+        i += 1;
+    }
+    key
+}
+
+/// Opens the till for the argument's bytes, the owner.
+#[unsafe(export_name = "canister_init")]
+pub extern "C" fn init() {
+    put(Box::new(Till { owner: collected(), amounts: BTreeMap::new(), notes: BTreeMap::new(), count: 0 }));
+}
+
+/// Refuses a memory without a till. The tool's guard calls it after an upgrade that kept the memory, and the guard
+/// can't tell whose memory that is. A trap here makes the system refuse the upgrade.
+#[unsafe(export_name = "canister_post_upgrade")]
+pub extern "C" fn post_upgrade() {
+    if !open() {
+        ic0::trap(b"post_upgrade: the memory has no till; install the till instead");
+    }
+}
+
+/// Sets the amount of the key in the argument's first four bytes to the number after them.
+#[unsafe(export_name = "canister_update_set")]
+pub extern "C" fn set() {
+    let argument = collected();
+    let mut till = take();
+    let _ = till.amounts.insert(key_of(argument.as_slice()), number_at(argument.as_slice(), 4));
+    put(till);
+    called();
+    ic0::reply(&[]);
+}
+
+/// Sets the amount of each of the first `n` keys, for the argument `n`: key `i`, as four bytes, to `3 * i + 1`.
+/// That many keys are more than one node of the map holds.
+#[unsafe(export_name = "canister_update_fill")]
+pub extern "C" fn fill() {
+    let argument = collected();
+    let n = number_at(argument.as_slice(), 0);
+    let mut till = take();
+    let mut i = 0u64;
+    while i < n {
+        let _ = till.amounts.insert(key_of(&ic0::le_bytes(i)), 3 * i + 1);
+        i += 1;
+    }
+    put(till);
+    called();
+    ic0::reply(&[]);
+}
+
+/// The amount of the argument's key, or no bytes if the key has none.
+#[unsafe(export_name = "canister_query_amount")]
+pub extern "C" fn amount() {
+    let argument = collected();
+    let till = take();
+    match till.amounts.get(&key_of(argument.as_slice())) {
+        Some(amount) => ic0::reply(&ic0::le_bytes(*amount)),
+        None => ic0::reply(&[]),
+    }
+}
+
+/// Takes the argument's bytes as a note, and replies its number: the next one for new bytes, and for bytes that
+/// the till has, the number that they got.
+#[unsafe(export_name = "canister_update_note")]
+pub extern "C" fn note() {
+    let bytes = collected();
+    let length = bytes.len() as u64;
+    let id = bytes.into_boxed_slice();
+    let mut till = take();
+    let earlier = match till.notes.get(&id) {
+        Some(record) => Some(record.0),
+        None => None,
+    };
+    let number = match earlier {
+        Some(number) => number,
+        None => {
+            till.count += 1;
+            let number = till.count;
+            let _ = till.notes.insert(id, (number, length));
+            TALLY.with(|tally| {
+                let mut map = tally.by_length.take().unwrap_or(BTreeMap::new());
+                let before = match map.get(&length) {
+                    Some(count) => *count,
+                    None => 0,
+                };
+                let _ = map.insert(length, before + 1);
+                tally.by_length = Some(map);
+            });
+            number
+        }
+    };
+    put(till);
+    called();
+    ic0::reply(&ic0::le_bytes(number));
+}
+
+/// Five numbers: how many keys have an amount, the sum of the amounts, how many notes the till has, the sum of
+/// their lengths, and how many it took.
+#[unsafe(export_name = "canister_query_sum")]
+pub extern "C" fn sum() {
+    let till = take();
+    let mut total = 0u64;
+    for amount in till.amounts.values() {
+        if *amount > u64::MAX - total {
+            ic0::trap(b"sum: the amounts don't fit in 64 bits");
+        }
+        total += *amount;
+    }
+    let mut lengths = 0u64;
+    for record in till.notes.values() {
+        lengths += record.1;
+    }
+    let mut reply = [0u8; 40];
+    reply[..8].copy_from_slice(&ic0::le_bytes(till.amounts.len() as u64));
+    reply[8..16].copy_from_slice(&ic0::le_bytes(total));
+    reply[16..24].copy_from_slice(&ic0::le_bytes(till.notes.len() as u64));
+    reply[24..32].copy_from_slice(&ic0::le_bytes(lengths));
+    reply[32..].copy_from_slice(&ic0::le_bytes(till.count));
+    ic0::reply(&reply);
+}
+
+/// How many notes the till took of the length that the argument is, as a number.
+#[unsafe(export_name = "canister_query_tally")]
+pub extern "C" fn tally() {
+    let argument = collected();
+    let length = number_at(argument.as_slice(), 0);
+    let count = TALLY.with(|tally| match &tally.by_length {
+        Some(map) => match map.get(&length) {
+            Some(count) => *count,
+            None => 0,
+        },
+        None => 0,
+    });
+    ic0::reply(&ic0::le_bytes(count));
+}
+
+/// The owner's bytes.
+#[unsafe(export_name = "canister_query_owner")]
+pub extern "C" fn owner() {
+    let till = take();
+    ic0::reply(till.owner.as_slice());
+}
+
+/// The calls that changed the state, of those that this module answered.
+#[unsafe(export_name = "canister_query_calls")]
+pub extern "C" fn calls() {
+    let calls = CALLS.replace(0);
+    ic0::reply(&ic0::le_bytes(calls));
+}
+
+#[unsafe(export_name = "canister_query_version")]
+pub extern "C" fn version() {
+    ic0::reply(b"one");
+}

@@ -1,0 +1,266 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! The kept runtime (`NOTES-upgrades-step-3.md`): how a kept module finds its kept statics in the memory that it is
+//! installed onto. The module's start function calls it, before any code of the canister runs.
+//!
+//! The kept area starts with the record's head, four words. After it come blocks that don't overlap, one for each
+//! kept static: an entry of nine words, the static's name, and then, at the static's alignment, the static's bytes.
+//! The entries are a list in the order of their addresses, which starts at the head's word `FIRST`. A thread local
+//! is a kept static like any other: a canister has one thread.
+//!
+//! A module has a descriptor of seven words for each of its kept statics, and a slot for the address of each. `begin`
+//! checks the list. `find` looks one static up by its name: a static that the memory has keeps its address and its
+//! bytes. `sweep` deals with the entries that the module didn't name. `add` gives room to a static that the memory
+//! doesn't have.
+//!
+//! Nothing here uses a kept static or the heap: at that time none has an address. All state is in the kept area, so
+//! a trap rolls it back with the memory.
+
+use core::operations;
+
+unsafe extern "C" {
+    #[link_name = "ic0_trap"]
+    fn ic0_trap(start: *const u8, size: usize);
+}
+
+// The head's words, as offsets in bytes. The start function reads and writes the other three itself: a mark at 0,
+// the record's version at 8, and at 24 the length of the module area.
+/// The address of the first entry, or 0.
+const FIRST: usize = 16;
+const HEAD: usize = 32;
+
+// An entry's words.
+/// The address of the next entry, or 0.
+const NEXT: usize = 0;
+/// 1 if the module that runs named the static, and 0 if not.
+const SEEN: usize = 8;
+/// Where the static's bytes are: the first multiple of its alignment after its name.
+const ADDRESS: usize = 16;
+const SIZE: usize = 24;
+const ALIGN: usize = 32;
+/// The flags of the descriptor that the entry was made from.
+const FLAGS: usize = 40;
+/// The hash of the bytes that the static started with.
+const START: usize = 48;
+/// The length of the name, which follows the entry.
+const LENGTH: usize = 56;
+/// The fingerprint of the static's type, as the tool made it (`NOTES-upgrades-step-5.md`).
+const TYPE: usize = 64;
+const ENTRY: usize = 72;
+
+// A descriptor's words.
+/// The address of the name.
+const D_NAME: usize = 0;
+const D_LENGTH: usize = 8;
+const D_SIZE: usize = 16;
+const D_ALIGN: usize = 24;
+const D_FLAGS: usize = 32;
+const D_START: usize = 40;
+const D_TYPE: usize = 48;
+
+// The flags.
+/// A static of the library or of the tool's runtime. It stays when a module doesn't name it.
+const LIBRARY: usize = 1;
+/// A static that has to start with the bytes that it started with in the module that made it.
+const CHECKED: usize = 2;
+
+/// The longest text of a trap. A longer name is cut.
+const LINE: usize = 256;
+
+const DAMAGED: &[u8] = b"kept: the memory's record is damaged";
+const OTHER_SIZE: &[u8] = b"kept: a static of the memory has another size or alignment in this module: ";
+const OTHER_TYPE: &[u8] = b"kept: a static of the memory has another type in this module: ";
+const OTHER_START: &[u8] = b"kept: a static of the memory starts with another value in this module: ";
+const GONE: &[u8] = b"kept: the memory has a static that this module neither has nor drops: ";
+const NO_ROOM: &[u8] = b"kept: the kept area has no room for the static ";
+
+unsafe fn word(at: usize) -> usize {
+    unsafe { *operations::with_addr(0 as *mut usize, at) }
+}
+
+unsafe fn set(at: usize, value: usize) {
+    unsafe {
+        *operations::with_addr(0 as *mut usize, at) = value;
+    }
+}
+
+unsafe fn byte(at: usize) -> u8 {
+    unsafe { *operations::with_addr(0 as *mut u8, at) }
+}
+
+/// `x` rounded up to a multiple of `unit`, a power of two.
+fn round_up(x: usize, unit: usize) -> usize {
+    (x + (unit - 1)) & !(unit - 1)
+}
+
+/// Whether the `length` bytes at `a` and at `b` are the same.
+unsafe fn same(a: usize, b: usize, length: usize) -> bool {
+    let mut i = 0;
+    while i < length {
+        if unsafe { byte(a + i) != byte(b + i) } {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// Traps with `text` and then the `length` bytes at `name`.
+unsafe fn refuse(text: &[u8], name: usize, length: usize) -> ! {
+    let mut line = [0u8; LINE];
+    let mut size = 0;
+    while size < text.len() && size < LINE {
+        line[size] = text[size];
+        size += 1;
+    }
+    let mut i = 0;
+    while i < length && size < LINE {
+        line[size] = unsafe { byte(name + i) };
+        size += 1;
+        i += 1;
+    }
+    unsafe {
+        ic0_trap(line.as_ptr(), size);
+    }
+    core::process::abort()
+}
+
+/// Checks the record at `record`, whose kept area ends at `limit`, and marks every entry as not named. It traps
+/// unless the entries are a list of blocks in the area, each after the one before it; the other three functions rely
+/// on that.
+pub unsafe fn begin(record: usize, limit: usize) {
+    unsafe {
+        let mut low = record + HEAD;
+        let mut at = word(record + FIRST);
+        while at != 0 {
+            if at < low || at % 8 != 0 || at > limit || limit - at < ENTRY {
+                refuse(DAMAGED, 0, 0);
+            }
+            let length = word(at + LENGTH);
+            let align = word(at + ALIGN);
+            if length > limit - at - ENTRY || align == 0 || align & (align - 1) != 0 {
+                refuse(DAMAGED, 0, 0);
+            }
+            let address = word(at + ADDRESS);
+            if address != round_up(at + ENTRY + length, align) || address > limit || word(at + SIZE) > limit - address {
+                refuse(DAMAGED, 0, 0);
+            }
+            low = address + word(at + SIZE);
+            set(at + SEEN, 0);
+            at = word(at + NEXT);
+        }
+    }
+}
+
+/// Looks for the static of the descriptor at `descriptor` among the entries, and writes its address to the slot at
+/// `slot`, or 0 if the memory doesn't have it. It traps if the memory has it with another size or alignment or
+/// with another fingerprint of its type, or if the descriptor is `CHECKED` and the static started with other bytes.
+pub unsafe fn find(record: usize, descriptor: usize, slot: usize) {
+    unsafe {
+        let name = word(descriptor + D_NAME);
+        let length = word(descriptor + D_LENGTH);
+        let flags = word(descriptor + D_FLAGS);
+        let mut at = word(record + FIRST);
+        while at != 0 {
+            if word(at + LENGTH) == length && same(at + ENTRY, name, length) {
+                if word(at + SIZE) != word(descriptor + D_SIZE) || word(at + ALIGN) != word(descriptor + D_ALIGN) {
+                    refuse(OTHER_SIZE, name, length);
+                }
+                if word(at + TYPE) != word(descriptor + D_TYPE) {
+                    refuse(OTHER_TYPE, name, length);
+                }
+                if flags & CHECKED != 0 && word(at + START) != word(descriptor + D_START) {
+                    refuse(OTHER_START, name, length);
+                }
+                set(at + SEEN, 1);
+                set(slot, word(at + ADDRESS));
+                return;
+            }
+            at = word(at + NEXT);
+        }
+        set(slot, 0);
+    }
+}
+
+/// Whether the name of the entry at `entry` is one of the `count` names at `drops`, each two words: its address and
+/// its length.
+unsafe fn listed(drops: usize, count: usize, entry: usize) -> bool {
+    unsafe {
+        let length = word(entry + LENGTH);
+        let mut i = 0;
+        while i < count {
+            let it = drops + 16 * i;
+            if word(it + 8) == length && same(word(it), entry + ENTRY, length) {
+                return true;
+            }
+            i += 1;
+        }
+        false
+    }
+}
+
+/// Deals with each entry that no `find` named since `begin`. One of the library stays, for a later module that
+/// names it again. One that the module lists at `drops` leaves the list, and its block is free. Any other is a trap.
+pub unsafe fn sweep(record: usize, drops: usize, count: usize) {
+    unsafe {
+        // The word that holds the address of the entry at `at`.
+        let mut link = record + FIRST;
+        let mut at = word(link);
+        while at != 0 {
+            let next = word(at + NEXT);
+            if word(at + SEEN) != 0 || word(at + FLAGS) & LIBRARY != 0 {
+                link = at + NEXT;
+            } else if listed(drops, count, at) {
+                set(link, next);
+            } else {
+                refuse(GONE, at + ENTRY, word(at + LENGTH));
+            }
+            at = next;
+        }
+    }
+}
+
+/// Gives the static of the descriptor at `descriptor` a block in the first gap that has room for it, writes its
+/// entry and zeros for its bytes, and writes its address to the slot at `slot`. It traps if no gap has the room.
+pub unsafe fn add(record: usize, limit: usize, descriptor: usize, slot: usize) {
+    unsafe {
+        let name = word(descriptor + D_NAME);
+        let length = word(descriptor + D_LENGTH);
+        let size = word(descriptor + D_SIZE);
+        let align = word(descriptor + D_ALIGN);
+        let mut link = record + FIRST;
+        let mut low = record + HEAD;
+        loop {
+            let next = word(link);
+            let high = if next == 0 { limit } else { next };
+            let at = round_up(low, 8);
+            let address = round_up(at + ENTRY + length, align);
+            if address <= high && size <= high - address {
+                set(at + NEXT, next);
+                set(at + SEEN, 1);
+                set(at + ADDRESS, address);
+                set(at + SIZE, size);
+                set(at + ALIGN, align);
+                set(at + FLAGS, word(descriptor + D_FLAGS));
+                set(at + START, word(descriptor + D_START));
+                set(at + LENGTH, length);
+                set(at + TYPE, word(descriptor + D_TYPE));
+                let mut i = 0;
+                while i < length {
+                    *operations::with_addr(0 as *mut u8, at + ENTRY + i) = byte(name + i);
+                    i += 1;
+                }
+                set(link, at);
+                core::alloc::write_zeros(operations::with_addr(0 as *mut u8, address), size);
+                set(slot, address);
+                return;
+            }
+            if next == 0 {
+                refuse(NO_ROOM, name, length);
+            }
+            low = word(next + ADDRESS) + word(next + SIZE);
+            link = next + NEXT;
+        }
+    }
+}

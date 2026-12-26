@@ -1,0 +1,18 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! A crate that `canister --kept` refuses (step 4 of the upgrades that keep state): the type of the static `INNER`
+//! has `Kept` inside another type. A kept module keeps a static whose whole type is `Kept`, so it would keep nothing
+//! of this one, against what the crate says. Without `--kept` the tool builds it.
+
+use core::sync::atomic::{AtomicU64, Ordering};
+use ic0::State;
+use persist::Kept;
+
+static INNER: State<Kept<AtomicU64>> = State::new(Kept::new(AtomicU64::new(0)));
+
+#[unsafe(export_name = "canister_update_inc")]
+pub extern "C" fn inc() {
+    let value = INNER.with(|inner| inner.fetch_add(1, Ordering::SeqCst) + 1);
+    ic0::reply(&ic0::le_bytes(value));
+}

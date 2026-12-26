@@ -1,0 +1,35 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! A canister with a `Kept` thread local that is larger than the room that a kept module has for its kept statics
+//! and thread locals. Without `--kept` the tool builds it.
+
+use core::cell::UnsafeCell;
+use persist::{Kept, Persist};
+
+#[derive(Drop)]
+struct Big(UnsafeCell<[u8; 2200000]>);
+
+unsafe impl Sync for Big {}
+
+// Bytes, and no pointer.
+unsafe impl Persist for Big {}
+
+impl Big {
+    fn set(&self, at: usize) {
+        unsafe {
+            (*self.0.get())[at] = 1;
+        }
+    }
+}
+
+#[thread_local]
+static BIG: Kept<Big>;
+
+#[unsafe(export_name = "canister_update_set")]
+pub extern "C" fn set() {
+    unsafe {
+        BIG.set(ic0::argument_size());
+    }
+    ic0::reply(&[]);
+}

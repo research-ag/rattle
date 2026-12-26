@@ -1,0 +1,34 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! A crate that `canister --kept` refuses (step 6 of the upgrades that keep state): the kept static `NAMES` has one
+//! of the library's maps, whose values are boxed slices of borrowed texts. The map's block and the boxed slice's
+//! slots are owners: what they point to is on the heap, which an upgrade keeps. A borrowed text there points to a
+//! constant of the module or to a static's bytes, and an upgrade keeps neither. The tool finds it through the
+//! generic arguments of the two owners, and its line names both after `behind`. `Persist` is not implemented for a
+//! map, so the crate says it of a type of its own, which the compiler can't check. Without `--kept` the tool
+//! builds it.
+
+use ic0::State;
+use persist::{Kept, Persist};
+use std::boxed::BoxSlice;
+use std::collections::BTreeMap;
+
+struct Names {
+    by_number: Option<BTreeMap<u64, BoxSlice<&'static str>>>,
+}
+
+// Not so: a text of a `Names` can point to a constant of the module.
+unsafe impl Persist for Names {}
+
+static NAMES: Kept<State<Names>> = Kept::new(State::new(Names { by_number: None }));
+
+/// Whether there is a map. Nothing makes one, so the crate needs no allocator.
+#[unsafe(export_name = "canister_query_has")]
+pub extern "C" fn has() {
+    let byte = NAMES.with(|names| match &names.by_number {
+        Some(_) => 1u8,
+        None => 0u8,
+    });
+    ic0::reply(&[byte]);
+}

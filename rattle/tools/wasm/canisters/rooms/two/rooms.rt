@@ -1,0 +1,33 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! `rooms`, version two: version one (`../one`) without `A_BIG` and `C_BIG`, which its module drops, and with
+//! `D_WIDE`. In a new memory `D_WIDE` follows `B_MID`. In the memory of version one neither the room before `B_MID`
+//! nor the room after it holds `D_WIDE`: the kept runtime moves no static, and the upgrade is refused.
+
+use ic0::State;
+use persist::Kept;
+
+static B_MID: Kept<State<[u8; 64]>> = Kept::new(State::new([0; 64]));
+static D_WIDE: Kept<State<[u8; 1500000]>> = Kept::new(State::new([0; 1500000]));
+
+/// `B_MID`.
+#[unsafe(export_name = "canister_query_b")]
+pub extern "C" fn b() {
+    B_MID.with(|b| ic0::reply(&b[..]));
+}
+
+/// Writes 1 to the last byte of `D_WIDE`, and replies the byte.
+#[unsafe(export_name = "canister_update_wide")]
+pub extern "C" fn wide() {
+    let last = D_WIDE.with(|d| {
+        d[1499999] = 1;
+        d[1499999]
+    });
+    ic0::reply(&[last]);
+}
+
+#[unsafe(export_name = "canister_query_version")]
+pub extern "C" fn version() {
+    ic0::reply(b"two");
+}

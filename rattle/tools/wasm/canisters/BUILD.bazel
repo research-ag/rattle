@@ -1,0 +1,618 @@
+# Copyright 2026 Anthropic PBC
+# SPDX-License-Identifier: Apache-2.0
+
+# Canisters for the Internet Computer, compiled by `mir_to_wasm canister` and played against PocketIC by `check.sh`.
+
+load("//bazel:rules.bzl", "rattle_library")
+load("//tools/wasm:defs.bzl", "canister_module", "canister_refusal_test", "crate_mir")
+
+rattle_library(
+    name = "hello",
+    srcs = ["hello.rt"],
+    proved = False,
+    root = "hello.rt",
+    rust_deps = [],
+)
+
+rattle_library(
+    name = "ic0",
+    srcs = ["ic0.rt"],
+    proved = False,
+    root = "ic0.rt",
+    rust_deps = [],
+    # The versions of `keeper` are in folders of their own.
+    visibility = ["//tools/wasm/canisters:__subpackages__"],
+)
+
+# Step 7 of the upgrades: a save in stable memory, written before an upgrade and read after it.
+rattle_library(
+    name = "stable",
+    srcs = ["stable.rt"],
+    proved = False,
+    root = "stable.rt",
+    rust_deps = [],
+    visibility = ["//tools/wasm/canisters:__subpackages__"],
+    deps = [":ic0"],
+)
+
+# Step 4 of the upgrades: `Kept` and `Persist`, for the canisters that a kept module keeps statics of.
+rattle_library(
+    name = "persist",
+    srcs = ["persist.rt"],
+    proved = False,
+    root = "persist.rt",
+    rust_deps = [],
+    visibility = ["//tools/wasm/canisters:__subpackages__"],
+    deps = [
+        ":ic0",
+        "//library/alloc",
+    ],
+)
+
+rattle_library(
+    name = "echo",
+    srcs = ["echo.rt"],
+    proved = False,
+    root = "echo.rt",
+    deps = [":ic0"],
+)
+
+rattle_library(
+    name = "counter",
+    srcs = ["counter.rt"],
+    const_eval = True,
+    proved = False,
+    root = "counter.rt",
+    deps = [":ic0"],
+)
+
+rattle_library(
+    name = "upgrade_trap",
+    srcs = ["upgrade_trap.rt"],
+    const_eval = True,
+    proved = False,
+    root = "upgrade_trap.rt",
+    deps = [":ic0"],
+)
+
+rattle_library(
+    name = "upgrade_guard",
+    srcs = ["upgrade_guard.rt"],
+    const_eval = True,
+    proved = False,
+    root = "upgrade_guard.rt",
+    deps = [":ic0"],
+)
+
+rattle_library(
+    name = "upgrade_mark",
+    srcs = ["upgrade_mark.rt"],
+    const_eval = True,
+    proved = False,
+    root = "upgrade_mark.rt",
+    deps = [":ic0"],
+)
+
+rattle_library(
+    name = "chain",
+    srcs = ["chain.rt"],
+    const_eval = True,
+    proved = False,
+    root = "chain.rt",
+    deps = [":ic0"],
+)
+
+rattle_library(
+    name = "library",
+    srcs = ["library.rt"],
+    proved = False,
+    root = "library.rt",
+    deps = [":ic0"],
+)
+
+# Step 6: canisters with a heap, from `bump` (rule R29 of `SPEC-step-6.md`).
+rattle_library(
+    name = "buffer",
+    srcs = ["buffer.rt"],
+    proved = False,
+    root = "buffer.rt",
+    deps = [
+        ":ic0",
+        "//library/alloc",
+        "//library/bump",
+    ],
+)
+
+rattle_library(
+    name = "journal",
+    srcs = ["journal.rt"],
+    const_eval = True,
+    proved = False,
+    root = "journal.rt",
+    deps = [
+        ":ic0",
+        "//library/alloc",
+        "//library/bump",
+    ],
+)
+
+# Section 9.4 of `SPEC-step-6.md`: the deps of a heap, without rule R29's line.
+rattle_library(
+    name = "refuses_no_allocator",
+    srcs = ["refuses_no_allocator.rt"],
+    proved = False,
+    root = "refuses_no_allocator.rt",
+    deps = [
+        ":ic0",
+        "//library/alloc",
+        "//library/bump",
+    ],
+)
+
+# Task T10 of step 6: the same two with `library/heap`, the library's allocator that reuses memory.
+[
+    rattle_library(
+        name = name + "_heap",
+        srcs = [name + "_heap.rt"],
+        const_eval = name == "journal",
+        proved = False,
+        root = name + "_heap.rt",
+        deps = [
+            ":ic0",
+            "//library/alloc",
+            "//library/heap",
+        ],
+    )
+    for name in ["buffer", "journal"]
+]
+
+# Step 7: the page runtime, called directly and through the page intrinsics. No allocator.
+rattle_library(
+    name = "pool",
+    srcs = ["pool.rt"],
+    const_eval = True,
+    proved = False,
+    root = "pool.rt",
+    deps = [
+        ":ic0",
+        "//tools/wasm/runtime:wasm_runtime",
+    ],
+)
+
+# The library's sorts, which reach the intrinsic `Select` (NOTES-select.md).
+rattle_library(
+    name = "sorts",
+    srcs = ["sorts.rt"],
+    proved = False,
+    root = "sorts.rt",
+    deps = [
+        ":ic0",
+        "//library/alloc",
+        "//library/heap",
+        "//library/std",
+    ],
+)
+
+# Step 8: who sent the message, and the time.
+rattle_library(
+    name = "context",
+    srcs = ["context.rt"],
+    const_eval = True,
+    proved = False,
+    root = "context.rt",
+    deps = [":ic0"],
+)
+
+CANISTERS = ["hello", "echo", "counter", "library", "chain", "buffer", "journal", "buffer_heap", "journal_heap", "pool", "sorts", "context", "upgrade_trap", "upgrade_mark", "upgrade_guard"]
+
+[
+    canister_module(
+        name = name + "_wasm",
+        canister = ":" + name,
+    )
+    for name in CANISTERS
+]
+
+# The plain path (section 0 of `SPEC-step-5.md`): `canister-plain`, without the compiler's MIR optimizer.
+[
+    canister_module(
+        name = name + "_plain_wasm",
+        canister = ":" + name,
+        optimized = False,
+    )
+    for name in CANISTERS
+]
+
+# The canister of `measure.sh`, which counts the instructions of `library`'s generic code on both paths. It isn't
+# in `check.sh`: `measure.sh` checks its results.
+rattle_library(
+    name = "generic",
+    srcs = ["generic.rt"],
+    proved = False,
+    root = "generic.rt",
+    deps = [":ic0"],
+)
+
+canister_module(
+    name = "generic_wasm",
+    canister = ":generic",
+)
+
+canister_module(
+    name = "generic_plain_wasm",
+    canister = ":generic",
+    optimized = False,
+)
+
+crate_mir(
+    name = "hello_mir",
+    crate = ":hello",
+)
+
+# Steps 2 to 4 of the upgrades that keep state (`NOTES-upgrades-step-4.md`): three of the canisters as kept
+# modules, which `canister --kept` builds. None of them has a static that is `Kept`, so each keeps the library's
+# statics and nothing of its own; `hello` keeps nothing. `keeper/`, `rooms/` and `locals/` have canisters in several
+# versions that are built that way only, with statics that are `Kept`.
+KEPT = [
+    "counter",
+    "hello",
+    "journal_heap",
+]
+
+[
+    canister_module(
+        name = name + "_kept_wasm",
+        canister = ":" + name,
+        kept = True,
+    )
+    for name in KEPT
+]
+
+[
+    canister_module(
+        name = name + "_kept_plain_wasm",
+        canister = ":" + name,
+        kept = True,
+        optimized = False,
+    )
+    for name in KEPT
+]
+
+# Step 6 of the upgrades that keep state (`NOTES-upgrades-step-6.md`): `counter` once more, in a module that keeps
+# its static by the command's word, `--keep counter::COUNT`. The source has no mark.
+canister_module(
+    name = "counter_keep_wasm",
+    canister = ":counter",
+    keeps = ["counter::COUNT"],
+    kept = True,
+)
+
+canister_module(
+    name = "counter_keep_plain_wasm",
+    canister = ":counter",
+    keeps = ["counter::COUNT"],
+    kept = True,
+    optimized = False,
+)
+
+# Crates that `canister --kept` refuses, on both paths, each with one whole line of its error: a static or a thread
+# local that doesn't fit its area of a kept module, a first value that holds an address which a later module would
+# not find the same, what a crate says with `Kept` that a kept module can't do (step 4), and a kept static or
+# thread local whose type holds a pointer that no `Box` and no `Vec` owns, in the static or behind a `Vec`, and a
+# kept static that is one byte too long for its area (step 5).
+KEPT_REFUSED = [
+    (
+        "refuses_kept_room",
+        "error: refuses_kept_room::BIG: unsupported MIR: a static of 2200004 bytes ends beyond the room that a kept module has for its kept statics and their entries, 2097120 bytes",
+    ),
+    (
+        "refuses_kept_thread_local",
+        "error: refuses_kept_thread_local::BIG: unsupported MIR: a thread local of 2200000 bytes ends beyond the room that a kept module has for its kept statics and their entries, 2097120 bytes",
+    ),
+    (
+        "refuses_kept_constants",
+        "error: refuses_kept_constants::TABLE: unsupported MIR: a static of 1000000 bytes ends beyond the room that this kept module has for what it doesn't keep, 982848 bytes",
+    ),
+    (
+        "refuses_kept_thread_plain",
+        "error: refuses_kept_thread_plain::BIG: unsupported MIR: a thread local of 1000000 bytes ends beyond the room that this kept module has for what it doesn't keep, 982848 bytes",
+    ),
+    (
+        "refuses_kept_points",
+        "error: refuses_kept_points::AT: unsupported MIR: a pointer to a kept static in a static's first value",
+    ),
+    (
+        "refuses_kept_pointer",
+        "error: refuses_kept_pointer::NAME: unsupported MIR: a kept static that starts with a pointer to a static",
+    ),
+    (
+        "refuses_kept_inside",
+        "error: refuses_kept_inside::INNER: unsupported MIR: `persist::Kept` inside another type keeps nothing: it has to be the static's whole type",
+    ),
+    (
+        "refuses_kept_thread_inside",
+        "error: refuses_kept_thread_inside::PAIR: unsupported MIR: `persist::Kept` inside another type keeps nothing: it has to be the static's whole type",
+    ),
+    (
+        "refuses_kept_borrowed",
+        "error: refuses_kept_borrowed::TITLE: unsupported MIR: the type of what is kept holds a pointer that isn't a `Box`'s, a `Vec`'s, a `BoxSlice`'s or a `BTreeMap`'s, in `core::slice::RefSlice` in `core::str::RefStr` in `core::option::Option` in `refuses_kept_borrowed::Title` in `core::cell::UnsafeCell` in `core::cell::ref_cell::RefCell` in `ic0::State` in `persist::Kept`: an upgrade keeps the heap, and not a constant, a function or a static that isn't kept",
+    ),
+    (
+        "refuses_kept_raw",
+        "error: refuses_kept_raw::MARK: unsupported MIR: the type of what is kept holds a pointer that isn't a `Box`'s, a `Vec`'s, a `BoxSlice`'s or a `BTreeMap`'s, in `core::mem::maybe_uninit::MaybeUninit` in `refuses_kept_raw::Mark` in `persist::Kept`: an upgrade keeps the heap, and not a constant, a function or a static that isn't kept",
+    ),
+    (
+        "refuses_kept_function",
+        "error: refuses_kept_function::HOOK: unsupported MIR: the type of what is kept holds a pointer that isn't a `Box`'s, a `Vec`'s, a `BoxSlice`'s or a `BTreeMap`'s, in `core::option::Option` in `refuses_kept_function::Hook` in `core::cell::UnsafeCell` in `core::cell::ref_cell::RefCell` in `ic0::State` in `persist::Kept`: an upgrade keeps the heap, and not a constant, a function or a static that isn't kept",
+    ),
+    (
+        "refuses_kept_thread_pointer",
+        "error: refuses_kept_thread_pointer::LAST: unsupported MIR: the type of what is kept holds a pointer that isn't a `Box`'s, a `Vec`'s, a `BoxSlice`'s or a `BTreeMap`'s, in `core::cell::UnsafeCell` in `refuses_kept_thread_pointer::Last` in `persist::Kept`: an upgrade keeps the heap, and not a constant, a function or a static that isn't kept",
+    ),
+    (
+        "refuses_kept_behind",
+        "error: refuses_kept_behind::LINES: unsupported MIR: the type of what is kept holds a pointer that isn't a `Box`'s, a `Vec`'s, a `BoxSlice`'s or a `BTreeMap`'s, in `core::slice::RefSlice` in `core::str::RefStr` behind `alloc::vec::Header` in `alloc::vec::Vec` in `refuses_kept_behind::Lines` in `core::cell::UnsafeCell` in `core::cell::ref_cell::RefCell` in `ic0::State` in `persist::Kept`: an upgrade keeps the heap, and not a constant, a function or a static that isn't kept",
+    ),
+    (
+        "refuses_kept_map",
+        "error: refuses_kept_map::NAMES: unsupported MIR: the type of what is kept holds a pointer that isn't a `Box`'s, a `Vec`'s, a `BoxSlice`'s or a `BTreeMap`'s, in `core::slice::RefSlice` in `core::str::RefStr` behind `alloc::vec::block::Slots` in `alloc::boxed::slice::BoxSlice` behind `std::collections::btree_map::block::Block` in `std::collections::btree_map::row::Row` in `std::collections::btree_map::node::Node` in `std::collections::btree_map::raw::RawMap` in `std::collections::btree_map::sorted::Sorted` in `std::collections::btree_map::BTreeMap` in `core::option::Option` in `refuses_kept_map::Names` in `core::cell::UnsafeCell` in `core::cell::ref_cell::RefCell` in `ic0::State` in `persist::Kept`: an upgrade keeps the heap, and not a constant, a function or a static that isn't kept",
+    ),
+    (
+        "refuses_kept_nested",
+        "error: refuses_kept_nested::NEST: unsupported MIR: the type of what is kept names more than 1024 types; one that holds itself with a larger generic argument behind a `Box` or a `Vec` names no end of them",
+    ),
+    (
+        "refuses_kept_edge",
+        "error: refuses_kept_edge::EDGE: unsupported MIR: a static of 2097026 bytes ends beyond the room that a kept module has for its kept statics and their entries, 2097120 bytes",
+    ),
+]
+
+[
+    rattle_library(
+        name = name,
+        srcs = [name + ".rt"],
+        const_eval = True,
+        proved = False,
+        root = name + ".rt",
+        deps = [
+            ":ic0",
+            ":persist",
+        ] + (["//library/alloc"] if name in ("refuses_kept_behind", "refuses_kept_nested") else []) +
+        (["//library/alloc", "//library/std"] if name == "refuses_kept_map" else []),
+    )
+    for name, _ in KEPT_REFUSED
+]
+
+[
+    canister_refusal_test(
+        name = name + "_test",
+        canister = ":" + name,
+        error = error,
+        kept = True,
+    )
+    for name, error in KEPT_REFUSED
+]
+
+[
+    canister_refusal_test(
+        name = name + "_plain",
+        canister = ":" + name,
+        error = error,
+        kept = True,
+        optimized = False,
+    )
+    for name, error in KEPT_REFUSED
+]
+
+# What `canister --kept` refuses of a crate that it takes: a name to drop that the module keeps, a name to drop that
+# is the library's, a kept module without the kept runtime among the MIR files, and names that take more room than
+# the module area has. And of step 6's word `--keep`: a name that the module has no static of, a name of the
+# library, which here is the thread's list of thread locals, a name that the command drops too, and a thread local
+# whose value holds a pointer to a constant. On both paths.
+rattle_library(
+    name = "refuses_keep_pointer",
+    srcs = ["refuses_keep_pointer.rt"],
+    const_eval = True,
+    proved = False,
+    root = "refuses_keep_pointer.rt",
+    deps = [
+        ":ic0",
+        "//library/access",
+        "//library/os",
+    ],
+)
+
+KEPT_WORDS_REFUSED = [
+    (
+        "refuses_keep_missing",
+        ":counter",
+        [],
+        ["counter::NONE"],
+        True,
+        "error: --keep counter::NONE: the module has no static or thread local of this name",
+    ),
+    (
+        "refuses_keep_library",
+        ":counter",
+        [],
+        ["os::thread_local::REGISTERED"],
+        True,
+        "error: --keep os::thread_local::REGISTERED: a static of the library is kept or not by the tool's rule, and not by a word",
+    ),
+    (
+        "refuses_keep_dropped",
+        ":counter",
+        ["counter::COUNT"],
+        ["counter::COUNT"],
+        True,
+        "error: --keep counter::COUNT: the command drops this name too",
+    ),
+    (
+        "refuses_keep_pointer",
+        ":refuses_keep_pointer",
+        [],
+        ["refuses_keep_pointer::LAST::SLOT"],
+        True,
+        "error: refuses_keep_pointer::LAST::SLOT: unsupported MIR: the type of what is kept holds a pointer that isn't a `Box`'s, a `Vec`'s, a `BoxSlice`'s or a `BTreeMap`'s, in `core::slice::RefSlice` in `core::option::Option` in `os::thread_local::ThreadLocal`: an upgrade keeps the heap, and not a constant, a function or a static that isn't kept",
+    ),
+    (
+        "refuses_kept_drop_own",
+        "//tools/wasm/canisters/keeper/one:keeper",
+        ["keeper::COUNT"],
+        [],
+        True,
+        "error: --drop keeper::COUNT: the module keeps a static of this name",
+    ),
+    (
+        "refuses_kept_drop_library",
+        ":counter",
+        [
+            "counter::OLD",
+            "heap::HEAPS",
+        ],
+        [],
+        True,
+        "error: --drop heap::HEAPS: a static of the library stays, and can't be dropped",
+    ),
+    (
+        "refuses_kept_no_runtime",
+        ":counter",
+        [],
+        [],
+        False,
+        "error: a kept module without the kept runtime among the MIR files",
+    ),
+    # Eight names of 125,001 bytes: with the tool's words for each, more than the module area has.
+    (
+        "refuses_kept_names",
+        ":counter",
+        ["a::" + 124997 * "x" + str(number) for number in range(8)],
+        [],
+        True,
+        "error: the names of the kept statics and of the statics to drop, with what the tool writes for each, take 1000328 bytes, beyond the 983040 bytes that a kept module has for them",
+    ),
+]
+
+[
+    canister_refusal_test(
+        name = name + ("_test" if optimized else "_plain"),
+        canister = canister,
+        drops = drops,
+        error = error,
+        keeps = keeps,
+        kept = True,
+        optimized = optimized,
+        with_runtime = with_runtime,
+    )
+    for name, canister, drops, keeps, with_runtime, error in KEPT_WORDS_REFUSED
+    for optimized in [
+        True,
+        False,
+    ]
+]
+
+# Step 7 of the upgrades: `--restores` asks the guard to call the canister's `canister_post_upgrade` in a new memory
+# too, and `counter` has none. On both paths.
+[
+    canister_refusal_test(
+        name = "refuses_restores_no_hook" + ("_test" if optimized else "_plain"),
+        canister = ":counter",
+        error = "error: --restores: the canister has no canister_post_upgrade, which is what restores its state in a new memory",
+        kept = True,
+        optimized = optimized,
+        restores = True,
+    )
+    for optimized in [
+        True,
+        False,
+    ]
+]
+
+# Section 9.5 of `SPEC-step-4.md`: crates that `mir_to_wasm canister` refuses, each with one whole line of its error.
+REFUSED = [
+    ("refuses_no_method", "error: no canister method is exported"),
+    (
+        "refuses_entry",
+        "error: refuses_entry::canister_heartbeat: the export canister_heartbeat is not an entry point that this tool knows",
+    ),
+    ("refuses_parameter", "error: refuses_parameter::bad: an entry point takes no parameters and returns nothing"),
+    (
+        "refuses_import",
+        "error: refuses_import::no_such_function: the import ic0_no_such_function is not in the table of the system API",
+    ),
+    (
+        "refuses_signature",
+        "error: refuses_signature::msg_reply: the import ic0_msg_reply has another signature than the table's",
+    ),
+    (
+        "refuses_aggregate",
+        "error: refuses_aggregate::append: the import ic0_msg_reply_data_append has another signature than the table's",
+    ),
+    (
+        "refuses_aggregate_result",
+        "error: refuses_aggregate_result::size: the import ic0_msg_arg_data_size has another signature than the table's",
+    ),
+]
+
+[
+    rattle_library(
+        name = name,
+        srcs = [name + ".rt"],
+        proved = False,
+        root = name + ".rt",
+        rust_deps = [],
+    )
+    for name, _ in REFUSED
+]
+
+[
+    canister_refusal_test(
+        name = name + "_test",
+        canister = ":" + name,
+        error = error,
+    )
+    for name, error in REFUSED
+]
+
+# The same on the plain path: on the default path the crate is refused before the optimizer runs.
+[
+    canister_refusal_test(
+        name = name + "_plain",
+        canister = ":" + name,
+        error = error,
+        optimized = False,
+    )
+    for name, error in REFUSED
+]
+
+# Section 9.4 of `SPEC-step-6.md`: both paths refuse it, by the first line that each prints. The functions that
+# `global::allocate`, `deallocate` and `reallocate` would be have no MIR, and the optimizer inlines the library's
+# callers of them into `push`.
+canister_refusal_test(
+    name = "refuses_no_allocator_test",
+    canister = ":refuses_no_allocator",
+    error = "error: refuses_no_allocator::push: calls a function that has no MIR",
+)
+
+canister_refusal_test(
+    name = "refuses_no_allocator_plain",
+    canister = ":refuses_no_allocator",
+    error = "error: alloc::alloc::give_back: calls a function that has no MIR",
+    optimized = False,
+)
+
+# `BRIEF-step-7.md` section 7.4: a canister that allocates, without the page runtime's MIR files, on both paths.
+canister_refusal_test(
+    name = "refuses_no_runtime_test",
+    canister = ":buffer_heap",
+    error = "error: heap::alloc::kept::keep: maps pages without the page runtime among the MIR files",
+    with_runtime = False,
+)
+
+canister_refusal_test(
+    name = "refuses_no_runtime_plain",
+    canister = ":buffer_heap",
+    error = "error: heap::mapping::fresh: maps pages without the page runtime among the MIR files",
+    optimized = False,
+    with_runtime = False,
+)

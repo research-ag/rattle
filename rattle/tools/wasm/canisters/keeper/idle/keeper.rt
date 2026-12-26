@@ -1,0 +1,75 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! `keeper`, the idle version: version one (`../one`) without the methods that allocate. Its module reaches no
+//! function of the heap, and so none of the heap's own statics, the page runtime's or their thread locals. Those
+//! stay in the memory all the same: a later version finds the heap as it was.
+//!
+//! Arguments and replies are raw bytes, and a number is a `u64`, low byte first.
+
+use alloc::vec::Vec;
+use core::sync::atomic::{AtomicU64, Ordering};
+use heap::Heap;
+use ic0::State;
+use persist::Kept;
+
+#[global_allocator]
+static HEAP: Heap = Heap;
+
+static COUNT: Kept<AtomicU64> = Kept::new(AtomicU64::new(0));
+static UPGRADES: Kept<AtomicU64> = Kept::new(AtomicU64::new(0));
+static LOG: Kept<State<Vec<u8>>> = Kept::new(State::new(Vec::new()));
+
+fn reply_number(value: u64) {
+    ic0::reply(&ic0::le_bytes(value));
+}
+
+#[unsafe(export_name = "canister_init")]
+pub extern "C" fn init() {
+    COUNT.store(10, Ordering::SeqCst);
+}
+
+/// Counts the upgrades. The tool's guard calls it, and only in an upgrade that kept the memory.
+#[unsafe(export_name = "canister_post_upgrade")]
+pub extern "C" fn post_upgrade() {
+    UPGRADES.fetch_add(1, Ordering::SeqCst);
+}
+
+#[unsafe(export_name = "canister_update_inc")]
+pub extern "C" fn inc() {
+    reply_number(COUNT.fetch_add(1, Ordering::SeqCst) + 1);
+}
+
+#[unsafe(export_name = "canister_query_get")]
+pub extern "C" fn get() {
+    reply_number(COUNT.load(Ordering::SeqCst));
+}
+
+#[unsafe(export_name = "canister_query_upgrades")]
+pub extern "C" fn upgrades() {
+    reply_number(UPGRADES.load(Ordering::SeqCst));
+}
+
+#[unsafe(export_name = "canister_query_len")]
+pub extern "C" fn len() {
+    reply_number(LOG.with(|log| log.len() as u64));
+}
+
+/// The first bytes of the log, at most 16.
+#[unsafe(export_name = "canister_query_first")]
+pub extern "C" fn first() {
+    LOG.with(|log| {
+        let count = if log.len() < 16 { log.len() } else { 16 };
+        ic0::reply(&log.as_slice()[..count]);
+    });
+}
+
+#[unsafe(export_name = "canister_query_version")]
+pub extern "C" fn version() {
+    ic0::reply(b"idle");
+}
+
+#[unsafe(export_name = "canister_query_motto")]
+pub extern "C" fn motto() {
+    ic0::reply(b"keeps");
+}

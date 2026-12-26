@@ -1,0 +1,17 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! A crate that `canister --kept` refuses (step 5 of the upgrades that keep state): its kept static `EDGE` is one
+//! byte longer than what fits the kept area of a new memory. The area has 2,097,120 bytes after the record's head.
+//! The static's entry of nine words, 72 bytes, and its name of 23 bytes come before the static's bytes, which leaves
+//! 2,097,025 bytes; the static has 2,097,026. With the entry of eight words that the record had before step 5 it
+//! would fit. Without `--kept` the tool builds it.
+
+use persist::Kept;
+
+static EDGE: Kept<[u8; 2097026]> = Kept::new([0; 2097026]);
+
+#[unsafe(export_name = "canister_query_get")]
+pub extern "C" fn get() {
+    ic0::reply(&[EDGE[ic0::argument_size()]]);
+}

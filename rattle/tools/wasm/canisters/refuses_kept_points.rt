@@ -1,0 +1,17 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! A crate that `canister --kept` refuses (step 3 of the upgrades that keep state): the static `AT` is not kept, and
+//! starts with the address of `COUNT`, which is. The module area is written anew at every start, when a kept
+//! static's address is not known yet.
+
+use core::sync::atomic::{AtomicU64, Ordering};
+use persist::Kept;
+
+static COUNT: Kept<AtomicU64> = Kept::new(AtomicU64::new(0));
+static AT: &Kept<AtomicU64> = &COUNT;
+
+#[unsafe(export_name = "canister_update_inc")]
+pub extern "C" fn inc() {
+    ic0::reply(&ic0::le_bytes(AT.fetch_add(1, Ordering::SeqCst) + 1));
+}

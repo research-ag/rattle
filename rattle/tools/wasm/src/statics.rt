@@ -1,0 +1,785 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! Statics, by section 8.10 of `SPEC-step-2.md`: which ones the program reaches, their addresses, and their
+//! initial bytes, which become one data segment. Thread locals follow them, by section 8.5 of `SPEC-step-6.md`.
+//! In a kept module (`kept.rt`) the kept statics and thread locals have no address here: the module finds each
+//! one's at its start, and keeps it in a slot.
+
+use crate::frame::{self, round_up};
+use crate::kept;
+use crate::lower::STATICS_BASE;
+use crate::types::{self, Class};
+use base::ItemId;
+use codegen::{Named, Unit};
+use layout::{Environment, Types};
+use mir::{
+    Body, Constant, Declaration, Generics, PackedDeclaration, PackedFunction, Rvalue, Statement, Static, ThreadLocal, Ty,
+};
+use std::cmp::Ordering;
+use std::collections::BTreeMap;
+
+/// The reached statics, in address order.
+pub struct Statics {
+    /// By the static's id: its address and its size.
+    pub addresses: BTreeMap<ItemId, (u64, u64)>,
+    /// `(name, id)`, in address order.
+    pub order: Vec<(String, ItemId)>,
+    /// By the thread local's id: its address and its size. A program has one thread, so each has one copy.
+    pub thread_locals: BTreeMap<ItemId, (u64, u64)>,
+    /// `(name, id)` of the thread locals, in address order, after the last static.
+    pub thread_order: Vec<(String, ItemId)>,
+    /// Where `data` starts: `STATICS_BASE`, or in a kept module the address after the tool's own data.
+    pub base: u64,
+    /// The bytes from `base` on, the thread locals' zeros included. In a kept module, only the statics and the
+    /// thread locals that aren't kept.
+    pub data: Vec<u8>,
+    /// A kept module's kept statics. `None` in any other module.
+    pub kept: Option<Kept>,
+}
+
+/// What a kept module keeps: its kept statics, in the order of their names, and then its kept thread locals, in
+/// the order of theirs. The place of each in `items` is the number of its slot.
+pub struct Kept {
+    pub items: Vec<Item>,
+    /// By the id of a kept static: the address of its slot.
+    pub slots: BTreeMap<ItemId, u64>,
+    /// By the id of a thread local: the address of its slot.
+    pub thread_slots: BTreeMap<ItemId, u64>,
+}
+
+/// A kept static or a thread local of a kept module.
+pub struct Item {
+    pub name: String,
+    pub thread: bool,
+    pub size: u64,
+    pub align: u64,
+    /// Whether the type holds no cell. The compiler calls the static writable all the same, so the tool can't tell
+    /// whether the program writes it, and it has to start as it started in the module that made it.
+    pub checked: bool,
+    /// The bytes that it starts with. A thread local's are zeros.
+    pub image: Vec<u8>,
+    /// The lines that describe its type (`types::describe`). Their hash is the type's fingerprint.
+    pub ty: Vec<String>,
+}
+
+impl Statics {
+    pub fn empty() -> Statics {
+        Statics {
+            addresses: BTreeMap::new(),
+            order: Vec::new(),
+            thread_locals: BTreeMap::new(),
+            thread_order: Vec::new(),
+            base: STATICS_BASE,
+            data: Vec::new(),
+            kept: None,
+        }
+    }
+
+    /// The first value of the byte at `address`, if a static or a thread local is there.
+    pub fn byte(&self, address: u64) -> Option<u8> {
+        self.data.get(address.checked_sub(self.base)? as usize).copied()
+    }
+}
+
+/// Where a static goes at or after `end`: its environment, its address, its size, its alignment, and the address
+/// after it.
+fn placed(table: &mut Types<'_>, own: &Static<'_>, end: u64) -> Result<(Environment, u64, u64, u64, u64), String> {
+    let environment = environment(table, own)?;
+    let class = types::class(table, &environment, own.ty)?;
+    let (size, align) = frame::size_and_align(class);
+    let address = round_up(end, align).ok_or_else(|| String::from("a static beyond the memory"))?;
+    let after = address.checked_add(size).ok_or_else(|| String::from("a static beyond the memory"))?;
+    Ok((environment, address, size, align, after))
+}
+
+/// The end of the error for a static or a thread local that doesn't fit the module area of a kept module, where
+/// the room for them starts at `base`.
+fn beyond_module(base: u64) -> String {
+    format!(
+        "ends beyond the room that this kept module has for what it doesn't keep, {} bytes",
+        kept::KEPT_BASE.saturating_sub(base)
+    )
+}
+
+/// The end of the error for a kept static or a thread local that doesn't fit the kept area of a new memory.
+fn beyond_kept() -> String {
+    format!(
+        "ends beyond the room that a kept module has for its kept statics and their entries, {} bytes",
+        kept::HEAP_BASE - kept::KEPT_BASE - kept::HEAD
+    )
+}
+
+/// Where a kept static's block ends in a new memory, if it starts at or after `end`: an entry at a multiple of 8,
+/// the name, and then the static's bytes at its alignment. That is how the kept runtime's `add` places it.
+fn block_end(end: u64, name: &str, size: u64, align: u64) -> Option<u64> {
+    let entry = round_up(end, 8)?;
+    let address = round_up(entry.checked_add(kept::ENTRY)?.checked_add(name.len() as u64)?, align)?;
+    address.checked_add(size)
+}
+
+/// The ids of the types that are named `kept::MARK`. A canister has one such type or none.
+fn marks(units: &[Unit]) -> Vec<ItemId> {
+    let mut found = Vec::new();
+    for unit in units {
+        for it in unit.declarations() {
+            if let Declaration::Type(_) = it.item().get() {
+                if it.name().as_str() == kept::MARK {
+                    found.push(it.id());
+                }
+            }
+        }
+    }
+    found
+}
+
+/// Whether a kept module keeps a static or a thread local of this name and type (`NOTES-upgrades-step-4.md`).
+/// One of the library's is kept if it is a thread local or the compiler calls it `writable`, and it is not the
+/// thread's list (`kept::is_list`, `NOTES-upgrades-step-6.md`). One of the canister's is kept if the command names
+/// it after `--keep`, or if its type is the mark's, whatever the compiler calls it. A mark inside another type
+/// keeps nothing, so it is refused and not passed over.
+fn is_kept(
+    table: &mut Types<'_>,
+    marks: &[ItemId],
+    keeps: &[String],
+    name: &str,
+    environment: &Environment,
+    ty: Ty,
+    writable: bool,
+) -> Result<bool, String> {
+    if kept::of_library(name) {
+        return Ok(writable && !kept::is_list(name));
+    }
+    if keeps.iter().any(|it| it.as_str() == name) {
+        return Ok(true);
+    }
+    let concrete = types::resolve(table, environment, ty)?;
+    if types::is_one_of(table, concrete, marks) {
+        return Ok(true);
+    }
+    if types::holds_one_of(table, concrete, marks)? {
+        return Err(format!("`{}` inside another type keeps nothing: it has to be the static's whole type", kept::MARK));
+    }
+    Ok(false)
+}
+
+/// The end of the error for a kept static or thread local of the canister whose type has a pointer that is none
+/// of an owner's, at `place` (`types::holds_pointer`).
+fn unowned(place: &str) -> String {
+    format!(
+        "the type of what is kept holds a pointer that isn't {}, {place}: an upgrade keeps the heap, and not a constant, a function or a static that isn't kept",
+        types::OWNED
+    )
+}
+
+/// The lines that describe the type of a kept static or thread local of this name, and for one of the canister the
+/// part of the type that holds a pointer which none of the library's owners holds, if there is one. The library's
+/// own statics hold such pointers: they are the allocator's.
+fn described(
+    table: &mut Types<'_>,
+    names: &BTreeMap<ItemId, String>,
+    name: &str,
+    environment: &Environment,
+    ty: Ty,
+) -> Result<(Vec<String>, Option<String>), String> {
+    let concrete = types::resolve(table, environment, ty)?;
+    let lines = types::describe(table, names, concrete)?;
+    let pointer = if kept::of_library(name) { None } else { types::holds_pointer(table, names, concrete)? };
+    Ok((lines, pointer))
+}
+
+/// By name, bytewise, and then by the number that came with it.
+fn by_name(a: &(String, ItemId, usize), b: &(String, ItemId, usize)) -> Ordering {
+    match a.0.as_bytes().cmp(b.0.as_bytes()) {
+        Ordering::Equal => a.2.cmp(&b.2),
+        other => other,
+    }
+}
+
+type Declared<'u> = BTreeMap<ItemId, (String, &'u Named<PackedDeclaration>)>;
+
+/// Every static of every unit, by the id that `StaticPointer` and `Constant::Static` name.
+fn declared(units: &[Unit]) -> Declared<'_> {
+    let mut found = BTreeMap::new();
+    for unit in units {
+        for it in unit.declarations() {
+            if let Declaration::Static(own) = it.item().get() {
+                found.insert(own.id, (String::from(it.name().as_str()), it));
+            }
+        }
+    }
+    found
+}
+
+/// Every thread local of every unit, by the id that `ThreadLocalPointer` names.
+fn declared_thread_locals(units: &[Unit]) -> Declared<'_> {
+    let mut found = BTreeMap::new();
+    for unit in units {
+        for it in unit.declarations() {
+            if let Declaration::ThreadLocal(_) = it.item().get() {
+                found.insert(it.id(), (String::from(it.name().as_str()), it));
+            }
+        }
+    }
+    found
+}
+
+fn thread_local_of(it: &Named<PackedDeclaration>) -> Option<ThreadLocal<'_>> {
+    match it.item().get() {
+        Declaration::ThreadLocal(own) => Some(own),
+        _ => None,
+    }
+}
+
+/// A static's declaration, read afresh.
+fn static_of(it: &Named<PackedDeclaration>) -> Option<Static<'_>> {
+    match it.item().get() {
+        Declaration::Static(own) => Some(own),
+        _ => None,
+    }
+}
+
+/// Collects the reached statics, gives them addresses and writes their bytes. The errors name the statics.
+///
+/// In a kept module, `words` is given: the names that the module drops, and those that it keeps by the command's
+/// word. The statics and the thread locals that
+/// aren't kept (`is_kept`) follow the tool's own data in the module area, in the order in which every static and
+/// thread local of another module is. The kept ones each have a slot, which the start function fills with the
+/// address, and no address here. Each group is in the order of its names, so that the slots, and the places in a
+/// new memory, don't change when the code reaches the statics in another order: the two paths do.
+pub fn lay_out(
+    units: &[Unit],
+    functions: &[&Named<PackedFunction>],
+    table: &mut Types<'_>,
+    words: Option<(&[String], &[String])>,
+) -> Result<Statics, Vec<String>> {
+    let kept = words.is_some();
+    let drops = words.map(|it| it.0);
+    let keeps = words.map(|it| it.1).unwrap_or(&[]);
+    let declared = declared(units);
+
+    // The statics that the functions name, at their first sight, and then those that the statics name.
+    let mut ids = Vec::new();
+    for it in functions {
+        pointers(it.item().get().body, &mut ids);
+    }
+    let mut next = 0;
+    let mut errors = Vec::new();
+    while let Some(id) = ids.get(next).copied() {
+        next += 1;
+        match declared.get(&id).and_then(|found| static_of(found.1)) {
+            Some(own) => named_statics(own.initial, &mut ids),
+            None => errors.push(format!("error: the static {id:?}: unsupported MIR: a static that has no declaration")),
+        }
+    }
+    if !errors.is_empty() {
+        return Err(errors);
+    }
+
+    // The thread locals, in the order the functions first name them.
+    let threads = declared_thread_locals(units);
+    let mut local_ids = Vec::new();
+    for it in functions {
+        thread_local_pointers(it.item().get().body, &mut local_ids);
+    }
+
+    // A kept module's kept statics and thread locals, each group in the order of its names, and the tool's own
+    // data, whose length their names give.
+    let mut statics = Statics::empty();
+    let mut kept_statics = Vec::new();
+    let mut kept_locals = Vec::new();
+    if let Some(drops) = drops {
+        let marks = marks(units);
+        for (number, id) in ids.iter().enumerate() {
+            let Some((name, it)) = declared.get(id) else {
+                continue;
+            };
+            let Some(own) = static_of(it) else {
+                continue;
+            };
+            let found = environment(table, &own)
+                .and_then(|environment| is_kept(table, &marks, keeps, name, &environment, own.ty, own.writable));
+            match found {
+                Ok(true) => kept_statics.push((name.clone(), *id, number)),
+                Ok(false) => {}
+                Err(what) => errors.push(format!("error: {name}: unsupported MIR: {what}")),
+            }
+        }
+        kept_statics.sort_by(by_name);
+        for (number, id) in local_ids.iter().enumerate() {
+            let Some((name, it)) = threads.get(id) else {
+                errors.push(format!(
+                    "error: the thread local {id:?}: unsupported MIR: a thread local that has no declaration"
+                ));
+                continue;
+            };
+            let Some(own) = thread_local_of(it) else {
+                continue;
+            };
+            // Its terms are those its type names, as a static's are: a thread local has no generic parameters.
+            let generics = Generics { parameter_count: 0, terms: own.terms.clone() };
+            let found = types::environment(table, &generics)
+                .and_then(|environment| is_kept(table, &marks, keeps, name, &environment, own.ty, true));
+            match found {
+                Ok(true) => kept_locals.push((name.clone(), *id, number)),
+                Ok(false) => {}
+                Err(what) => errors.push(format!("error: {name}: unsupported MIR: {what}")),
+            }
+        }
+        kept_locals.sort_by(by_name);
+        // A name after `--keep` that names nothing of the module is a mistake of the command, and not a word
+        // without an effect: the state that it was to keep would start anew after the upgrade.
+        for name in keeps {
+            if !kept_statics.iter().chain(kept_locals.iter()).any(|it| it.0 == *name) {
+                errors.push(format!(
+                    "error: --keep {name}: the module has no static or thread local of this name"
+                ));
+            }
+        }
+        // The record finds a kept static by its name, and a thread local is one of them.
+        let mut all: Vec<&str> = kept_statics.iter().chain(kept_locals.iter()).map(|it| it.0.as_str()).collect();
+        all.sort_by(|a, b| a.as_bytes().cmp(b.as_bytes()));
+        for pair in all.windows(2) {
+            if let [a, b] = pair {
+                if a == b {
+                    errors.push(format!("error: {a}: unsupported MIR: two kept statics with one name"));
+                }
+            }
+        }
+        if !errors.is_empty() {
+            return Err(errors);
+        }
+        let mut names = Vec::new();
+        for it in kept_statics.iter().chain(kept_locals.iter()) {
+            names.push(it.0.as_str());
+        }
+        // The tool's own data has a name for each kept static and for each static to drop, and a command can give
+        // names of any length and number.
+        let own = kept::own_length(&names, drops);
+        let area = kept::KEPT_BASE - STATICS_BASE;
+        if own > area {
+            return Err(vec![format!(
+                "error: the names of the kept statics and of the statics to drop, with what the tool writes for each, take {own} bytes, beyond the {area} bytes that a kept module has for them"
+            )]);
+        }
+        statics.base = STATICS_BASE + own;
+    }
+
+    // Addresses, in the order of the first sight.
+    let mut environments = Vec::new();
+    let mut end = statics.base;
+    for id in ids.iter() {
+        let Some((name, it)) = declared.get(id) else {
+            continue;
+        };
+        let Some(own) = static_of(it) else {
+            continue;
+        };
+        if kept_statics.iter().any(|it| it.1 == *id) {
+            continue;
+        }
+        match placed(table, &own, end) {
+            Ok((_, _, size, _, after)) if kept && after > kept::KEPT_BASE => {
+                let what = beyond_module(statics.base);
+                errors.push(format!("error: {name}: unsupported MIR: a static of {size} bytes {what}"));
+                break;
+            }
+            Ok((environment, address, size, _, after)) => {
+                statics.addresses.insert(*id, (address, size));
+                statics.order.push((name.clone(), *id));
+                environments.push(environment);
+                end = after;
+            }
+            Err(what) => errors.push(format!("error: {name}: unsupported MIR: {what}")),
+        }
+    }
+    if !errors.is_empty() {
+        return Err(errors);
+    }
+
+    // A kept module's kept statics: a slot each, and no address. `block` is where the blocks of a new memory end,
+    // so that a module whose kept statics don't fit a new memory is refused here. `unowned` are the errors for the
+    // types that hold a pointer, which come with those of the first values, further down: a static whose type
+    // holds a reference often starts with one.
+    let names = if kept { types::names(units) } else { BTreeMap::new() };
+    let mut unowned_pointers = Vec::new();
+    let mut items = Vec::new();
+    let mut slots = BTreeMap::new();
+    let mut thread_slots = BTreeMap::new();
+    let mut kept_environments = Vec::new();
+    let mut block = kept::KEPT_BASE + kept::HEAD;
+    for (name, id, _) in &kept_statics {
+        let Some(own) = declared.get(id).and_then(|found| static_of(found.1)) else {
+            continue;
+        };
+        let found = placed(table, &own, 0).and_then(|(environment, _, size, align, _)| {
+            let concrete = types::resolve(table, &environment, own.ty)?;
+            let checked = !types::holds_cell(table, concrete)?;
+            let (lines, pointer) = described(table, &names, name, &environment, own.ty)?;
+            Ok((environment, size, align, checked, lines, pointer))
+        });
+        match found {
+            Ok((environment, size, align, checked, lines, pointer)) => {
+                if let Some(holder) = pointer {
+                    unowned_pointers.push(format!("error: {name}: unsupported MIR: {}", unowned(&holder)));
+                }
+                match block_end(block, name, size, align) {
+                    Some(after) if after <= kept::HEAP_BASE => block = after,
+                    _ => {
+                        errors.push(format!("error: {name}: unsupported MIR: a static of {size} bytes {}", beyond_kept()));
+                        break;
+                    }
+                }
+                slots.insert(*id, kept::slot(items.len()));
+                let image = Vec::new();
+                items.push(Item { name: name.clone(), thread: false, size, align, checked, image, ty: lines });
+                kept_environments.push((environment, *id));
+            }
+            Err(what) => errors.push(format!("error: {name}: unsupported MIR: {what}")),
+        }
+    }
+    if !errors.is_empty() {
+        return Err(errors);
+    }
+    for (name, id, _) in &kept_locals {
+        let Some(own) = threads.get(id).and_then(|found| thread_local_of(found.1)) else {
+            continue;
+        };
+        // Its terms are those its type names, as a static's are: a thread local has no generic parameters.
+        let generics = Generics { parameter_count: 0, terms: own.terms.clone() };
+        let found = types::environment(table, &generics).and_then(|environment| {
+            let class = types::class(table, &environment, own.ty)?;
+            let (lines, pointer) = described(table, &names, name, &environment, own.ty)?;
+            Ok((frame::size_and_align(class), lines, pointer))
+        });
+        match found {
+            Ok(((size, align), lines, pointer)) => {
+                if let Some(holder) = pointer {
+                    unowned_pointers.push(format!("error: {name}: unsupported MIR: {}", unowned(&holder)));
+                }
+                match block_end(block, name, size, align) {
+                    Some(after) if after <= kept::HEAP_BASE => block = after,
+                    _ => {
+                        let what = format!("a thread local of {size} bytes {}", beyond_kept());
+                        errors.push(format!("error: {name}: unsupported MIR: {what}"));
+                        break;
+                    }
+                }
+                thread_slots.insert(*id, kept::slot(items.len()));
+                // It starts as zeros, so its image is empty.
+                let image = Vec::new();
+                items.push(Item { name: name.clone(), thread: true, size, align, checked: false, image, ty: lines });
+            }
+            Err(what) => errors.push(format!("error: {name}: unsupported MIR: {what}")),
+        }
+    }
+    if let Some(drops) = drops {
+        for name in drops {
+            if items.iter().any(|it| it.name == *name) {
+                errors.push(format!("error: --drop {name}: the module keeps a static of this name"));
+            }
+        }
+    }
+    if !errors.is_empty() {
+        return Err(errors);
+    }
+
+    // The thread locals that aren't kept, after the last static: any other module's, and those of a kept module
+    // that it doesn't keep. Their bytes are zeros, and a kept module's start function writes them with its statics.
+    for id in &local_ids {
+        let Some((name, it)) = threads.get(id) else {
+            errors.push(format!(
+                "error: the thread local {id:?}: unsupported MIR: a thread local that has no declaration"
+            ));
+            continue;
+        };
+        let Some(own) = thread_local_of(it) else {
+            continue;
+        };
+        if kept_locals.iter().any(|it| it.1 == *id) {
+            continue;
+        }
+        // Its terms are those its type names, as a static's are: a thread local has no generic parameters.
+        let generics = Generics { parameter_count: 0, terms: own.terms.clone() };
+        let placed = types::environment(table, &generics).and_then(|environment| {
+            let class = types::class(table, &environment, own.ty)?;
+            let (size, align) = frame::size_and_align(class);
+            let address = round_up(end, align).ok_or_else(|| String::from("a thread local beyond the memory"))?;
+            let after = address.checked_add(size).ok_or_else(|| String::from("a thread local beyond the memory"))?;
+            Ok((address, size, after))
+        });
+        match placed {
+            Ok((_, size, after)) if kept && after > kept::KEPT_BASE => {
+                let what = beyond_module(statics.base);
+                errors.push(format!("error: {name}: unsupported MIR: a thread local of {size} bytes {what}"));
+                break;
+            }
+            Ok((address, size, after)) => {
+                statics.thread_locals.insert(*id, (address, size));
+                statics.thread_order.push((name.clone(), *id));
+                end = after;
+            }
+            Err(what) => errors.push(format!("error: {name}: unsupported MIR: {what}")),
+        }
+    }
+    if !errors.is_empty() {
+        return Err(errors);
+    }
+
+    // Bytes, once every address is known.
+    let length = end - statics.base;
+    // A data segment's length is a u32 in Wasm, so 4 GiB is already too much; refused before it is allocated.
+    if length > u32::MAX as u64 {
+        return Err(vec![String::from("error: the statics: unsupported MIR: statics of 4 GiB or more")]);
+    }
+    let mut data = vec![0u8; length as usize];
+    for (index, (name, id)) in statics.order.iter().enumerate() {
+        let (Some((_, it)), Some(&(address, _)), Some(environment)) =
+            (declared.get(id), statics.addresses.get(id), environments.get(index))
+        else {
+            continue;
+        };
+        let Some(own) = static_of(it) else {
+            continue;
+        };
+        let mut writer =
+            Writer { table: &mut *table, environment, addresses: &statics.addresses, slots: &slots, kept: false, data: &mut data };
+        if let Err(what) = writer.constant(own.initial, address - statics.base) {
+            errors.push(format!("error: {name}: unsupported MIR: {what}"));
+        }
+    }
+    errors.append(&mut unowned_pointers);
+    // A kept static's bytes are in a buffer of its own.
+    for (index, (environment, id)) in kept_environments.iter().enumerate() {
+        let (Some(own), Some(item)) = (declared.get(id).and_then(|found| static_of(found.1)), items.get_mut(index)) else {
+            continue;
+        };
+        let mut image = vec![0u8; item.size as usize];
+        let mut writer =
+            Writer { table: &mut *table, environment, addresses: &statics.addresses, slots: &slots, kept: true, data: &mut image };
+        if let Err(what) = writer.constant(own.initial, 0) {
+            errors.push(format!("error: {}: unsupported MIR: {what}", item.name));
+        }
+        item.image = image;
+    }
+    if !errors.is_empty() {
+        return Err(errors);
+    }
+    statics.data = data;
+    if kept {
+        statics.kept = Some(Kept { items, slots, thread_slots });
+    }
+    Ok(statics)
+}
+
+/// The bytes of one static's initial constant, laid out as `lay_out` lays out a static, in a buffer of their own.
+/// The constant may not point to a static.
+pub fn bytes_of(table: &mut Types<'_>, own: Static<'_>) -> Result<Vec<u8>, String> {
+    let environment = environment(table, &own)?;
+    let class = types::class(table, &environment, own.ty)?;
+    let (size, _) = frame::size_and_align(class);
+    if size > u32::MAX as u64 {
+        return Err(String::from("a static of 4 GiB or more"));
+    }
+    let mut data = vec![0u8; size as usize];
+    let addresses = BTreeMap::new();
+    let slots = BTreeMap::new();
+    let mut writer =
+        Writer { table, environment: &environment, addresses: &addresses, slots: &slots, kept: false, data: &mut data };
+    writer.constant(own.initial, 0)?;
+    Ok(data)
+}
+
+fn environment(table: &mut Types<'_>, own: &Static<'_>) -> Result<Environment, String> {
+    let generics = Generics { parameter_count: 0, terms: own.terms.clone() };
+    types::environment(table, &generics)
+}
+
+/// The statics that a body takes the address of, in statement order, each once.
+fn pointers(body: Body<'_>, out: &mut Vec<ItemId>) {
+    for statement in body {
+        match statement {
+            Statement::Assign(_, Rvalue::StaticPointer(id)) => {
+                if !out.contains(&id) {
+                    out.push(id);
+                }
+            }
+            Statement::WithStorage(_, _, inner)
+            | Statement::WithWitness(_, _, _, _, inner)
+            | Statement::Block(inner)
+            | Statement::Loop(inner) => pointers(inner, out),
+            Statement::Cond(_, on_true, on_false) => {
+                pointers(on_true, out);
+                pointers(on_false, out);
+            }
+            Statement::Switch(_, arms, otherwise) => {
+                for mir::Arm { keys: _, body } in arms {
+                    pointers(body, out);
+                }
+                pointers(otherwise, out);
+            }
+            _ => {}
+        }
+    }
+}
+
+/// The thread locals that a body takes the address of, in statement order, each once.
+fn thread_local_pointers(body: Body<'_>, out: &mut Vec<ItemId>) {
+    for statement in body {
+        match statement {
+            Statement::Assign(_, Rvalue::ThreadLocalPointer(id)) => {
+                if !out.contains(&id) {
+                    out.push(id);
+                }
+            }
+            Statement::WithStorage(_, _, inner)
+            | Statement::WithWitness(_, _, _, _, inner)
+            | Statement::Block(inner)
+            | Statement::Loop(inner) => thread_local_pointers(inner, out),
+            Statement::Cond(_, on_true, on_false) => {
+                thread_local_pointers(on_true, out);
+                thread_local_pointers(on_false, out);
+            }
+            Statement::Switch(_, arms, otherwise) => {
+                for mir::Arm { keys: _, body } in arms {
+                    thread_local_pointers(body, out);
+                }
+                thread_local_pointers(otherwise, out);
+            }
+            _ => {}
+        }
+    }
+}
+
+/// The statics that a constant points to, each once.
+fn named_statics(constant: Constant<'_>, out: &mut Vec<ItemId>) {
+    match constant {
+        Constant::Static(id, _) => {
+            if !out.contains(&id) {
+                out.push(id);
+            }
+        }
+        Constant::Aggregate(_, _, fields) => {
+            for field in fields {
+                named_statics(field, out);
+            }
+        }
+        Constant::Repeat(_, _, element) => named_statics(element.get(), out),
+        Constant::Scalar(..) | Constant::Function(..) | Constant::Table(_) => {}
+    }
+}
+
+struct Writer<'w, 'a> {
+    table: &'w mut Types<'a>,
+    environment: &'w Environment,
+    addresses: &'w BTreeMap<ItemId, (u64, u64)>,
+    /// The kept statics of a kept module, which have no address here.
+    slots: &'w BTreeMap<ItemId, u64>,
+    /// Whether the constant is a kept static's.
+    kept: bool,
+    data: &'w mut Vec<u8>,
+}
+
+impl<'w, 'a> Writer<'w, 'a> {
+    /// Writes the low `size` bytes of `bits`, little-endian, at `offset` of the data.
+    fn bytes(&mut self, offset: u64, size: u64, bits: u128) -> Result<(), String> {
+        let end = offset.checked_add(size).ok_or_else(|| String::from("a constant beyond its static"))?;
+        if end > self.data.len() as u64 || size > 16 {
+            return Err(String::from("a constant beyond its static"));
+        }
+        for i in 0..size {
+            let byte = (bits >> (8 * i as u32)) as u8;
+            let Some(place) = self.data.get_mut((offset + i) as usize) else {
+                return Err(String::from("a constant beyond its static"));
+            };
+            *place = byte;
+        }
+        Ok(())
+    }
+
+    /// Writes a constant at `offset` of the data.
+    fn constant(&mut self, constant: Constant<'_>, offset: u64) -> Result<(), String> {
+        match constant {
+            Constant::Scalar(ty, bits) => {
+                let class = types::class(self.table, self.environment, ty)?;
+                match class {
+                    Class::Unit | Class::Bool | Class::Int(_) | Class::Pointer => {
+                        let (size, _) = frame::size_and_align(class);
+                        self.bytes(offset, size, bits)
+                    }
+                    other => Err(format!("a scalar constant of {other:?}")),
+                }
+            }
+            Constant::Aggregate(ty, variant, fields) => {
+                let Class::Memory(aggregate) = types::class(self.table, self.environment, ty)? else {
+                    return Err(String::from("an aggregate constant of a type that isn't an aggregate"));
+                };
+                let mut index = 0u64;
+                for field in fields {
+                    let (at, _) = types::field(self.table, aggregate, variant, index)?;
+                    let place = offset.checked_add(at).ok_or_else(|| String::from("a constant beyond its static"))?;
+                    self.constant(field, place)?;
+                    index += 1;
+                }
+                let tags = types::tags(self.table, aggregate)?;
+                if let Some(&(_, number)) = tags.numbers.iter().find(|pair| pair.0 == variant) {
+                    let place =
+                        offset.checked_add(tags.offset).ok_or_else(|| String::from("a constant beyond its static"))?;
+                    self.bytes(place, tags.size, number as u128)?;
+                }
+                Ok(())
+            }
+            Constant::Repeat(ty, count, element) => {
+                let Class::Memory(aggregate) = types::class(self.table, self.environment, ty)? else {
+                    return Err(String::from("a repeated constant of a type that isn't an array"));
+                };
+                let Some((element_type, _)) = types::array(self.table, aggregate.ty) else {
+                    return Err(String::from("a repeated constant of a type that isn't an array"));
+                };
+                let (stride, _) = frame::size_and_align(types::class_of(self.table, element_type)?);
+                let total = stride.checked_mul(count).ok_or_else(|| String::from("a constant beyond its static"))?;
+                if total > aggregate.size {
+                    return Err(String::from("a constant beyond its static"));
+                }
+                if count == 0 {
+                    return Ok(());
+                }
+                // Every element has the same bytes, pointers to statics included, since those are absolute
+                // addresses. So the first is written, and the others are copies of it: the time grows with the
+                // bytes, not with the elements times the work of one.
+                self.constant(element.get(), offset)?;
+                if stride == 0 {
+                    return Ok(());
+                }
+                let end = offset.checked_add(total).ok_or_else(|| String::from("a constant beyond its static"))?;
+                if end > self.data.len() as u64 {
+                    return Err(String::from("a constant beyond its static"));
+                }
+                let first = offset as usize;
+                let size = stride as usize;
+                let mut place = first + size;
+                while place < end as usize {
+                    self.data.as_mut_slice().copy_within(first..first + size, place);
+                    place += size;
+                }
+                Ok(())
+            }
+            Constant::Static(id, extra) => {
+                // The module area is written anew at every start, and a kept static's address is known only then.
+                if self.kept {
+                    return Err(String::from("a kept static that starts with a pointer to a static"));
+                }
+                if self.slots.contains_key(&id) {
+                    return Err(String::from("a pointer to a kept static in a static's first value"));
+                }
+                let Some(&(address, _)) = self.addresses.get(&id) else {
+                    return Err(String::from("a pointer to a static that has no address"));
+                };
+                let target = address.checked_add(extra).ok_or_else(|| String::from("a pointer beyond the memory"))?;
+                self.bytes(offset, 8, target as u128)
+            }
+            Constant::Function(..) => Err(String::from("a static with a function pointer")),
+            Constant::Table(_) => Err(String::from("a static with a table pointer")),
+        }
+    }
+}

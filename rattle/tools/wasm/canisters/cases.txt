@@ -1,0 +1,1381 @@
+# Copyright 2026 Anthropic PBC
+# SPDX-License-Identifier: Apache-2.0
+
+# The hand-written module of section 9.2.
+install h handmade -
+query h greet - reply 68656c6c6f
+# A method that the canister hasn't. Outside Candid text, `$NOW` is those characters for the runner.
+query h $NOW - reject 5 has no query method '$NOW'
+query h echo 010203 reply 010203
+query h get - reply 0a00000000000000
+update h inc - reply 0b00000000000000
+query h get - reply 0b00000000000000
+update h inc_then_trap - reject 5 hello
+query h get - reply 0b00000000000000
+update h stop - reject 5 unreachable
+update h silent - reject 5 *
+
+# hello
+install hello hello -
+query hello greet - reply 68656c6c6f
+query hello greet 0102 reply 68656c6c6f
+update hello greet - reply 68656c6c6f
+
+# echo
+install e echo -
+query e echo 010203 reply 030201
+query e echo 2a reply 2a
+query e echo - reply -
+query e echo 000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f reply 3f3e3d3c3b3a393837363534333231302f2e2d2c2b2a292827262524232221201f1e1d1c1b1a191817161514131211100f0e0d0c0b0a09080706050403020100
+query e echo 000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f40 reject 5 argument too long
+query e size 0102030405 reply 0500000000000000
+query e size - reply 0000000000000000
+query e refuse - reject 4 no
+query e part 01aabb reply aabb
+query e part 02aabb reply bb
+query e part 03aabb reply -
+query e part 04aabb reply -
+query e part ffaabb reply -
+
+# counter
+install c counter 0a00000000000000
+query c get - reply 0a00000000000000
+update c inc - reply 0b00000000000000
+update c inc - reply 0c00000000000000
+query c get - reply 0c00000000000000
+query c peek - reply 0d00000000000000
+query c get - reply 0c00000000000000
+update c add 0500000000000000 reply 1100000000000000
+update c add 01 reject 5 add: the argument is not 8 bytes
+query c get - reply 1100000000000000
+update c inc_then_panic - reject 5 panicked: called `Option::unwrap()` on a `None` value
+query c get - reply 1100000000000000
+update c inc_then_trap - reject 5 stop
+query c get - reply 1100000000000000
+update c silent - reject 5 *
+install d counter -
+query d get - reply 0000000000000000
+update d inc - reply 0100000000000000
+query c get - reply 1100000000000000
+
+# library
+install l library -
+query l sum 0102030405 reply 0f00000000000000
+query l sum - reply 0000000000000000
+query l sort 0503010402 reply 0102030405
+query l sort - reply -
+query l max 0503010402 reply 05
+query l max - reply -
+query l cost - reply *
+
+# chain
+install n chain -
+query n get - reply 0000000000000000
+update n bump - reply 0100000000000000
+update n bump_twice - reply 0300000000000000
+query n get - reply 0300000000000000
+update n bump - reply 0400000000000000
+
+# buffer: a heap that lives for one message (section 9.2 of SPEC-step-6.md)
+install b1 buffer -
+update b1 collect 0a0b0c reply 03000000000000000a0b0c
+query b1 reversed 0a0b0c reply 03000000000000000c0b0a
+query b1 collect - reply 0000000000000000
+query b1 squares e803000000000000 reply dca2d61300000000
+query b1 squares 0000000000000000 reply 0000000000000000
+update b1 boxes 6400000000000000 reply 5613000000000000
+query b1 zeros 400d030000000000 reply 0000000000000000
+query b1 sorted 0504030201 reply 05000000000000000102030405
+
+# journal: a heap that lives as long as the canister, in an ic0::State (section 9.2 of SPEC-step-6.md)
+install j1 journal -
+query j1 len - reply 0000000000000000
+update j1 append 010203 reply 0300000000000000
+query j1 read - reply 010203
+update j1 fill 0a00000000000000 reply 0d00000000000000
+query j1 read - reply 010203030405060708090a0b0c
+query j1 fill_in_query 0500000000000000 reply 1200000000000000
+query j1 len - reply 0d00000000000000
+update j1 fill_then_trap 0500000000000000 reject 5 *
+query j1 len - reply 0d00000000000000
+update j1 fill a086010000000000 reply ad86010000000000
+query j1 sum - reply f0a3be0000000000
+update j1 try_grow 0000000000000400 reply 00
+update j1 try_grow 0010000000000000 reply 01
+update j1 grow 0000000000000400 reject 5 *
+query j1 len - reply ad86010000000000
+query j1 sum - reply f0a3be0000000000
+update j1 append ff reply ae86010000000000
+query j1 sum - reply efa4be0000000000
+install j2 journal -
+query j2 len - reply 0000000000000000
+update j2 append 07 reply 0100000000000000
+query j1 len - reply ae86010000000000
+update j1 clear - reply 0000000000000000
+query j1 len - reply 0000000000000000
+update j1 fill 0300000000000000 reply 0300000000000000
+query j1 read - reply 000102
+query j2 read - reply 07
+
+# buffer_heap: buffer with library/heap (task T10 of step 6)
+install bh1 buffer_heap -
+update bh1 collect 0a0b0c reply 03000000000000000a0b0c
+query bh1 reversed 0a0b0c reply 03000000000000000c0b0a
+query bh1 collect - reply 0000000000000000
+query bh1 squares e803000000000000 reply dca2d61300000000
+query bh1 squares 0000000000000000 reply 0000000000000000
+update bh1 boxes 6400000000000000 reply 5613000000000000
+query bh1 zeros 400d030000000000 reply 0000000000000000
+query bh1 sorted 0504030201 reply 05000000000000000102030405
+
+# journal_heap: journal with library/heap (task T10 of step 6)
+install jh1 journal_heap -
+query jh1 len - reply 0000000000000000
+update jh1 append 010203 reply 0300000000000000
+query jh1 read - reply 010203
+update jh1 fill 0a00000000000000 reply 0d00000000000000
+query jh1 read - reply 010203030405060708090a0b0c
+query jh1 fill_in_query 0500000000000000 reply 1200000000000000
+query jh1 len - reply 0d00000000000000
+update jh1 fill_then_trap 0500000000000000 reject 5 *
+query jh1 len - reply 0d00000000000000
+update jh1 fill a086010000000000 reply ad86010000000000
+query jh1 sum - reply f0a3be0000000000
+update jh1 try_grow 0000000000000400 reply 00
+update jh1 try_grow 0010000000000000 reply 01
+update jh1 grow 0000000000000400 reject 5 *
+query jh1 len - reply ad86010000000000
+query jh1 sum - reply f0a3be0000000000
+update jh1 append ff reply ae86010000000000
+query jh1 sum - reply efa4be0000000000
+install jh2 journal_heap -
+query jh2 len - reply 0000000000000000
+update jh2 append 07 reply 0100000000000000
+query jh1 len - reply ae86010000000000
+update jh1 clear - reply 0000000000000000
+query jh1 len - reply 0000000000000000
+update jh1 fill 0300000000000000 reply 0300000000000000
+query jh1 read - reply 000102
+query jh2 read - reply 07
+# Step 7: 20 vectors of 300,000 bytes at once, each with one byte written, k % 251 + 1 for k below 20.
+update jh2 spread 1400000000000000 reply d200000000000000
+update jh2 spread 1400000000000000 reply d200000000000000
+query jh2 read - reply 07
+
+# pool: the page runtime of step 7 (BRIEF-step-7.md section 7.2), called as functions, and through the page
+# intrinsics in the methods i_*. Each query starts from an empty pool.
+install pl pool -
+query pl big - reply 0000000000000000
+query pl big_twice - reply 0000200000000000
+query pl cycle - reply 0100000000000000
+query pl zero - reply 0000000000000000
+query pl part - reply 0100000000000000
+query pl merge - reply 0100000000000000
+query pl wrong - reply 0100000000000000
+query pl too_much - reply 0100000000000000
+query pl overflow - reply 0100000000000000
+query pl cost - reply *
+query pl i_big - reply 0000000000000000
+query pl i_cycle - reply 0100000000000000
+query pl i_zero - reply 0000000000000000
+# The table full of free ranges that don't fit: the block comes out of the host's new pages (fix of PR 10's review).
+query pl full - reply 0100000000000000
+query pl i_full - reply 0100000000000000
+# churn maps and unmaps 2 MiB a number of times; the memory stays at 64 pages, about 4.2 MB.
+install pc pool -
+update pc churn 6400000000000000 reply -
+memory pc max 6000000
+update pc churn 6400000000000000 reply -
+memory pc max 6000000
+# The same through the page intrinsics, which the tool sends to the runtime. Before step 7 each call grew the
+# memory: about 210 MB after the first 100.
+install pi pool -
+update pi i_churn 6400000000000000 reply -
+memory pi max 6000000
+update pi i_churn 6400000000000000 reply -
+memory pi max 6000000
+
+# sorts: the library's sorts, which reach the intrinsic Select (NOTES-select.md). Both sorts hand 20 items or
+# fewer to insertion sort, so the cases of 64 and 200 items run quicksort and the stable sort's merge.
+install so sorts -
+# empty
+query so unstable - reply -
+query so stable - reply -
+query so unstable_by - reply -
+# one
+query so unstable 2a reply 2a
+query so stable 2a reply 2a
+query so unstable_by 2a reply 2a
+# ascending, 64
+query so unstable 0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f40 reply 0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f40
+query so stable 0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f40 reply 0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f40
+query so unstable_by 0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f40 reply 403f3e3d3c3b3a393837363534333231302f2e2d2c2b2a292827262524232221201f1e1d1c1b1a191817161514131211100f0e0d0c0b0a090807060504030201
+# descending, 64
+query so unstable 403f3e3d3c3b3a393837363534333231302f2e2d2c2b2a292827262524232221201f1e1d1c1b1a191817161514131211100f0e0d0c0b0a090807060504030201 reply 0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f40
+query so stable 403f3e3d3c3b3a393837363534333231302f2e2d2c2b2a292827262524232221201f1e1d1c1b1a191817161514131211100f0e0d0c0b0a090807060504030201 reply 0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f40
+query so unstable_by 403f3e3d3c3b3a393837363534333231302f2e2d2c2b2a292827262524232221201f1e1d1c1b1a191817161514131211100f0e0d0c0b0a090807060504030201 reply 403f3e3d3c3b3a393837363534333231302f2e2d2c2b2a292827262524232221201f1e1d1c1b1a191817161514131211100f0e0d0c0b0a090807060504030201
+# all equal, 64
+query so unstable 07070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707 reply 07070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707
+query so stable 07070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707 reply 07070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707
+query so unstable_by 07070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707 reply 07070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707
+# duplicates
+query so unstable 0301030201030202 reply 0101020202030303
+query so stable 0301030201030202 reply 0101020202030303
+query so unstable_by 0301030201030202 reply 0303030202020101
+# duplicates, 64
+query so unstable 00020204020302040404040204000301020003040103000303030304030002020201000402000004030003020003020204010303000402020004040002000000 reply 00000000000000000000000000000000010101010202020202020202020202020202020203030303030303030303030303030404040404040404040404040404
+query so stable 00020204020302040404040204000301020003040103000303030304030002020201000402000004030003020003020204010303000402020004040002000000 reply 00000000000000000000000000000000010101010202020202020202020202020202020203030303030303030303030303030404040404040404040404040404
+query so unstable_by 00020204020302040404040204000301020003040103000303030304030002020201000402000004030003020003020204010303000402020004040002000000 reply 04040404040404040404040404040303030303030303030303030303020202020202020202020202020202020101010100000000000000000000000000000000
+# random, 64
+query so unstable a54dca182530bb1d6d132cded6237b2ed91e3f721fcb1971174494d6493c9d5c3460be31201e69fedaa0eee8b9997f5c7c2999fdafe593253cd654af4dfad714 reply 13141718191d1e1e1f20232525292c2e3031343c3c3f44494d4d545c5c60696d71727b7c7f939499999da0a5afafb9bbbecacbd6d6d6d7d9dadee5e8eefafdfe
+query so stable a54dca182530bb1d6d132cded6237b2ed91e3f721fcb1971174494d6493c9d5c3460be31201e69fedaa0eee8b9997f5c7c2999fdafe593253cd654af4dfad714 reply 13141718191d1e1e1f20232525292c2e3031343c3c3f44494d4d545c5c60696d71727b7c7f939499999da0a5afafb9bbbecacbd6d6d6d7d9dadee5e8eefafdfe
+query so unstable_by a54dca182530bb1d6d132cded6237b2ed91e3f721fcb1971174494d6493c9d5c3460be31201e69fedaa0eee8b9997f5c7c2999fdafe593253cd654af4dfad714 reply fefdfaeee8e5dedad9d7d6d6d6cbcabebbb9afafa5a09d999994937f7c7b72716d69605c5c544d4d49443f3c3c3431302e2c29252523201f1e1e1d1918171413
+# random, 200
+query so unstable 27a0aeb3fee9232f8af2211f9ee491c5b10becb5563bfc1e6f93427ecbc8fe2955e5cd8e46dc8ed4b7c2764d2a5a4d767706f85d8690024ad6bda3401be9c8cbccc935f6cd1f61226ae15338ae1a34004d33ba0d246ac04c81b1baf23e3bf9eef5f79f2b4934af87f5520b69b94b0d982e85bb55b672a872637acd7466fcb60e0e8ff18463b0e4b2ba29703474f064ac68f700f5b02b3dc666f45bdeaa2ccaedcd2b5157410e4dee4af2b34f430a073447de636c0e806c957ba684d6431fb5ead7424d09e15d024c reply 000002020607090a0b0b0d0d0e0e0e0e1a1b1e1f1f1f212223242729292a2b2b2b2c2e2f333434343435383b3b3d3e4041424243434647494a4a4b4c4c4d4d4d4d4d4f515253555556575a5b5d5d6163636364666668696a6a6c6c6f70727274747676777a7b7e808184848586878a8e8e8f90919395989e9fa0a3a6a8aaacaeaeafb0b0b1b1b2b3b3b5b5b6b6b7b9babababbbdc0c2c5c6c8c8c9cacbcbcccdcdcdcdd4d6d6d7dcdedee1e1e4e4e5e9e9eaecedeeeef0f1f2f2f2f4f5f5f5f6f7f7f8f9fcfcfefe
+query so stable 27a0aeb3fee9232f8af2211f9ee491c5b10becb5563bfc1e6f93427ecbc8fe2955e5cd8e46dc8ed4b7c2764d2a5a4d767706f85d8690024ad6bda3401be9c8cbccc935f6cd1f61226ae15338ae1a34004d33ba0d246ac04c81b1baf23e3bf9eef5f79f2b4934af87f5520b69b94b0d982e85bb55b672a872637acd7466fcb60e0e8ff18463b0e4b2ba29703474f064ac68f700f5b02b3dc666f45bdeaa2ccaedcd2b5157410e4dee4af2b34f430a073447de636c0e806c957ba684d6431fb5ead7424d09e15d024c reply 000002020607090a0b0b0d0d0e0e0e0e1a1b1e1f1f1f212223242729292a2b2b2b2c2e2f333434343435383b3b3d3e4041424243434647494a4a4b4c4c4d4d4d4d4d4f515253555556575a5b5d5d6163636364666668696a6a6c6c6f70727274747676777a7b7e808184848586878a8e8e8f90919395989e9fa0a3a6a8aaacaeaeafb0b0b1b1b2b3b3b5b5b6b6b7b9babababbbdc0c2c5c6c8c8c9cacbcbcccdcdcdcdd4d6d6d7dcdedee1e1e4e4e5e9e9eaecedeeeef0f1f2f2f2f4f5f5f5f6f7f7f8f9fcfcfefe
+query so unstable_by 27a0aeb3fee9232f8af2211f9ee491c5b10becb5563bfc1e6f93427ecbc8fe2955e5cd8e46dc8ed4b7c2764d2a5a4d767706f85d8690024ad6bda3401be9c8cbccc935f6cd1f61226ae15338ae1a34004d33ba0d246ac04c81b1baf23e3bf9eef5f79f2b4934af87f5520b69b94b0d982e85bb55b672a872637acd7466fcb60e0e8ff18463b0e4b2ba29703474f064ac68f700f5b02b3dc666f45bdeaa2ccaedcd2b5157410e4dee4af2b34f430a073447de636c0e806c957ba684d6431fb5ead7424d09e15d024c reply fefefcfcf9f8f7f7f6f5f5f5f4f2f2f2f1f0eeeeedeceae9e9e5e4e4e1e1dededcd7d6d6d4cdcdcdcdcccbcbcac9c8c8c6c5c2c0bdbbbababab9b7b6b6b5b5b3b3b2b1b1b0b0afaeaeacaaa8a6a3a09f9e98959391908f8e8e8a878685848481807e7b7a77767674747272706f6c6c6a6a6968666664636363615d5d5b5a575655555352514f4d4d4d4d4d4c4c4b4a4a4947464343424241403e3d3b3b383534343434332f2e2c2b2b2b2a292927242322211f1f1f1e1b1a0e0e0e0e0d0d0b0b0a09070602020000
+query so nth 002a reply 2a01
+# No argument, and an index without an item.
+query so nth - reject 5 nth: no index or no item
+query so nth 00 reject 5 nth: no index or no item
+query so nth 20a54dca182530bb1d6d132cded6237b2ed91e3f721fcb1971174494d6493c9d5c3460be31201e69fedaa0eee8b9997f5c7c2999fdafe593253cd654af4dfad714 reply 7101
+query so nth 0027a0aeb3fee9232f8af2211f9ee491c5b10becb5563bfc1e6f93427ecbc8fe2955e5cd8e46dc8ed4b7c2764d2a5a4d767706f85d8690024ad6bda3401be9c8cbccc935f6cd1f61226ae15338ae1a34004d33ba0d246ac04c81b1baf23e3bf9eef5f79f2b4934af87f5520b69b94b0d982e85bb55b672a872637acd7466fcb60e0e8ff18463b0e4b2ba29703474f064ac68f700f5b02b3dc666f45bdeaa2ccaedcd2b5157410e4dee4af2b34f430a073447de636c0e806c957ba684d6431fb5ead7424d09e15d024c reply 0001
+query so nth c727a0aeb3fee9232f8af2211f9ee491c5b10becb5563bfc1e6f93427ecbc8fe2955e5cd8e46dc8ed4b7c2764d2a5a4d767706f85d8690024ad6bda3401be9c8cbccc935f6cd1f61226ae15338ae1a34004d33ba0d246ac04c81b1baf23e3bf9eef5f79f2b4934af87f5520b69b94b0d982e85bb55b672a872637acd7466fcb60e0e8ff18463b0e4b2ba29703474f064ac68f700f5b02b3dc666f45bdeaa2ccaedcd2b5157410e4dee4af2b34f430a073447de636c0e806c957ba684d6431fb5ead7424d09e15d024c reply fe01
+query so nth 0a07070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707 reply 0701
+query so nth 05403f3e3d3c3b3a393837363534333231302f2e2d2c2b2a292827262524232221201f1e1d1c1b1a191817161514131211100f0e0d0c0b0a090807060504030201 reply 0601
+
+# An upgrade runs the installed module's canister_pre_upgrade, then the incoming module's canister_post_upgrade; a
+# trap in either refuses the upgrade, and the canister keeps its module and its state. upgrade_trap's post_upgrade
+# traps, so no upgrade to that module succeeds; an upgrade from it to upgrade_mark does, and the state is new.
+install ut upgrade_trap -
+update ut set 0700000000000000 reply 0700000000000000
+upgrade ut upgrade_trap - refused post_upgrade: no upgrade to this module
+query ut get - reply 0700000000000000
+update ut set 0800000000000000 reply 0800000000000000
+upgrade ut upgrade_mark -
+query ut get - reply 2a00000000000000
+# upgrade_guard's pre_upgrade traps, so the installed canister refuses an upgrade to upgrade_mark, whose own hooks
+# would succeed, unless the upgrade skips pre_upgrade.
+install ug upgrade_guard -
+update ug set 0700000000000000 reply 0700000000000000
+upgrade ug upgrade_mark - refused pre_upgrade: no upgrade from this module
+query ug get - reply 0700000000000000
+update ug set 0900000000000000 reply 0900000000000000
+upgrade ug upgrade_mark - skip_pre_upgrade
+query ug get - reply 2a00000000000000
+# upgrade_mark's pre_upgrade returns and its post_upgrade sets the value to 42: both hooks run.
+install um upgrade_mark -
+update um set 0700000000000000 reply 0700000000000000
+upgrade um upgrade_mark -
+query um get - reply 2a00000000000000
+
+# kept and kept_b: two modules written by hand that have the section that the system asks of a module that keeps
+# its memory across an upgrade (step 0 of the upgrades); kept_b also has a start function. `get` replies the counter,
+# `version` the module's letter, a or b, and `hooks` three counts of one byte each: the runs of canister_pre_upgrade,
+# of canister_post_upgrade and of the start function. `status` tells which module the canister runs.
+install k kept -
+status k module kept
+update k inc - reply 0b00000000000000
+query k version - reply 61
+query k hooks - reply 000000
+# The installed module has the section, so the system refuses an upgrade that doesn't say what becomes of the memory.
+upgrade k kept_b - refused Missing upgrade option
+upgrade k kept_b - refused *
+upgrade k kept_b - skip_pre_upgrade refused Missing upgrade option
+status k module kept
+query k hooks - reply 000000
+# keep: the new module finds the counter, and the count that the old module's pre_upgrade made; its start function
+# and its post_upgrade run.
+upgrade k kept_b - keep
+status k module kept_b
+query k version - reply 62
+query k get - reply 0b00000000000000
+query k hooks - reply 010101
+# Back to the module without a start function: the counts stay, and two of them go on.
+upgrade k kept - keep
+status k module kept
+query k version - reply 61
+query k get - reply 0b00000000000000
+query k hooks - reply 020201
+# keep with skip_pre_upgrade: pre_upgrade's count stays at 2.
+upgrade k kept_b - keep skip_pre_upgrade
+query k hooks - reply 020302
+# With an argument post_upgrade traps, after it has counted its run and after pre_upgrade and the start function have
+# counted theirs: the upgrade is refused, and the canister keeps its module and its memory, without those counts.
+upgrade k kept 00 keep refused post_upgrade: asked to trap
+status k module kept_b
+query k hooks - reply 020302
+# kept_b's start function traps when the counter that it finds is 13: it sees the kept memory, and can refuse it.
+update k inc - reply 0c00000000000000
+update k inc - reply 0d00000000000000
+upgrade k kept_b - keep refused start: the counter is 13
+upgrade k kept_b - keep refused *
+status k module kept_b
+query k get - reply 0d00000000000000
+query k hooks - reply 020302
+update k inc - reply 0e00000000000000
+upgrade k kept_b - keep
+query k hooks - reply 030403
+# replace: the memory is new. canister_init doesn't run, so the counter is 0; pre_upgrade's count went with the
+# old memory, and the start function and post_upgrade each counted one run in the new one.
+upgrade k kept_b - replace
+status k module kept_b
+query k get - reply 0000000000000000
+query k hooks - reply 000101
+# keep is refused when the new module doesn't have the section; replace installs it.
+upgrade k handmade - keep refused Invalid upgrade option
+upgrade k handmade - keep refused *
+status k module kept_b
+upgrade k handmade - replace
+status k module handmade
+query k greet - reply 68656c6c6f
+update k inc - reply 0100000000000000
+# The system asks the section of the new module only: with keep it hands handmade's memory to kept, which finds
+# handmade's counter where its own is. handmade has no pre_upgrade, and kept no start function.
+upgrade k kept - keep
+status k module kept
+query k get - reply 0100000000000000
+query k hooks - reply 000100
+# A canister whose module doesn't have the section: without a word, an upgrade to kept gives it a new memory; keep
+# for a module without the section is refused here too.
+install kh handmade -
+update kh inc - reply 0b00000000000000
+upgrade kh handmade - keep refused Invalid upgrade option
+status kh module handmade
+query kh get - reply 0b00000000000000
+upgrade kh kept -
+status kh module kept
+query kh get - reply 0000000000000000
+query kh hooks - reply 000100
+
+# A sum of amounts that doesn't fit in 64 bits is refused, in the two forms of `sum`, and in `till`. The largest that
+# fits is not.
+install oa vault_one -
+update oa put 0000000000000000ffffffffffffffff reply 0100000000000000
+query oa sum - reply 0100000000000000ffffffffffffffff0100000000000000
+update oa put 01000000000000000100000000000000 reply 0200000000000000
+query oa sum - reject 5 sum: the amounts don't fit in 64 bits
+install ob vault_two -
+update ob put 0000000000000000ffffffffffffffff reply 0100000000000000
+query ob sum - reply 0100000000000000ffffffffffffffff0100000000000000
+update ob put 01000000000000000100000000000000 reply 0200000000000000
+query ob sum - reject 5 sum: the amounts don't fit in 64 bits
+install oc till_one -
+update oc set 00000000ffffffffffffffff reply *
+update oc set 010000000100000000000000 reply *
+query oc sum - reject 5 sum: the amounts don't fit in 64 bits
+
+# The kept modules, which the tool builds with `--kept` (steps 2 to 4 of the upgrades): counter_kept, hello_kept and
+# journal_heap_kept are counter, hello and journal_heap built that way, and keeper_one to keeper_eight, keeper_idle,
+# keeper_drops and keeper_eight_drops are versions of one crate, as rooms_one to rooms_three, rooms_half and
+# rooms_strict are of another, and locals_one and locals_two of a third. An upgrade to a kept module with `keep`
+# finds the memory of the module before. A static that is `Kept` is found by its name, and the heap is as it was.
+# The constants and every other static of the canister are the new module's.
+install kc counter_kept 0a00000000000000
+update kc inc - reply 0b00000000000000
+# The same module again. It has the section, so the system wants the word.
+upgrade kc counter_kept - refused Missing upgrade option
+upgrade kc counter_kept - keep
+status kc module counter_kept
+# counter's static is not `Kept`. The module keeps the memory and nothing of the canister's in it: the count is 0,
+# its first value, and neither the 11 of the memory nor the 10 of canister_init, which an upgrade doesn't run.
+query kc get - reply 0000000000000000
+update kc inc - reply 0100000000000000
+# replace gives the module a new memory. The tool's guard, which is the module's canister_post_upgrade, refuses
+# that, and the canister stays as it was. counter has no canister_post_upgrade of its own.
+upgrade kc counter_kept - replace refused kept: an upgrade to this module has to keep the memory of a kept module
+status kc module counter_kept
+query kc get - reply 0100000000000000
+# To a module without the section: the system refuses keep, and replace leaves the state behind, by that word.
+upgrade kc counter - keep refused Invalid upgrade option
+upgrade kc counter - replace
+query kc get - reply 0000000000000000
+# From a module without the section: without a word the memory is new, and with keep it is the old one, which has
+# no record and, grown to the new module's first size, is zeros where the record goes. The guard refuses both.
+upgrade kc counter_kept - refused kept: an upgrade to this module has to keep the memory of a kept module
+upgrade kc counter_kept - keep refused kept: an upgrade to this module has to keep the memory of a kept module
+query kc get - reply 0000000000000000
+# A canister with a heap whose log is not `Kept`: the new module starts with an empty log. The heap's own statics and
+# thread locals and the page runtime's pool are the library's, and kept without a word, so the heap goes on where it
+# was, and grows. The bytes that the log had on it stay there, and nothing owns them.
+install kj journal_heap_kept -
+update kj fill 0a00000000000000 reply 0a00000000000000
+query kj sum - reply 2d00000000000000
+upgrade kj journal_heap_kept - keep
+query kj len - reply 0000000000000000
+query kj sum - reply 0000000000000000
+update kj fill a086010000000000 reply a086010000000000
+upgrade kj journal_heap_kept - keep
+query kj len - reply 0000000000000000
+update kj fill 0a00000000000000 reply 0a00000000000000
+query kj sum - reply 2d00000000000000
+update kj clear - reply 0000000000000000
+# Nothing in this memory is the canister's own, and the library's statics stay for a module that has them. So
+# another canister's kept module takes the memory, and this one takes it back.
+upgrade kj counter_kept - keep
+status kj module counter_kept
+query kj get - reply 0000000000000000
+upgrade kj journal_heap_kept - keep
+update kj fill 0a00000000000000 reply 0a00000000000000
+query kj sum - reply 2d00000000000000
+upgrade kj journal_heap - keep refused Invalid upgrade option
+query kj sum - reply 2d00000000000000
+# keeper: a counter that canister_init sets to 10, a count of the runs of its own canister_post_upgrade, which the
+# guard calls, and a log on the heap whose byte at position p is p % 251. The three statics are `Kept`.
+install ke keeper_one -
+query ke version - reply 6f6e65
+query ke motto - reply 6b65657073
+update ke inc - reply 0b00000000000000
+update ke fill 2003000000000000 reply 2003000000000000
+query ke first - reply 000102030405060708090a0b0c0d0e0f
+query ke upgrades - reply 0000000000000000
+upgrade ke keeper_one - keep
+query ke get - reply 0b00000000000000
+query ke len - reply 2003000000000000
+query ke upgrades - reply 0100000000000000
+# Another canister's kept module doesn't have this memory's statics: the start function names the first that the
+# module neither has nor drops, and traps. The library's statics are not named.
+upgrade ke counter_kept - keep refused kept: the memory has a static that this module neither has nor drops: keeper::COUNT
+upgrade ke journal_heap_kept - keep refused kept: the memory has a static that this module neither has nor drops: keeper::COUNT
+status ke module keeper_one
+# Version two has the same statics, other code and longer constants, and its code reaches the statics in another
+# order: the state is kept, the texts are the new module's, `inc` adds two, and the new method `total` reads the log
+# that version one wrote.
+upgrade ke keeper_two - keep
+status ke module keeper_two
+query ke version - reply 74776f
+query ke motto - reply 61206b6565706572206b65657073207768617420697420697320676976656e2c206163726f73732065766572792075706772616465
+query ke get - reply 0b00000000000000
+update ke inc - reply 0d00000000000000
+query ke upgrades - reply 0200000000000000
+query ke len - reply 2003000000000000
+query ke first - reply 000102030405060708090a0b0c0d0e0f
+query ke total - reply e673010000000000
+update ke fill a086010000000000 reply c089010000000000
+query ke total - reply 1125c00000000000
+# Version three has one more static, `EXTRA`: it gets room in the kept area and its first value, and the others stay.
+upgrade ke keeper_three - keep
+status ke module keeper_three
+query ke version - reply 7468726565
+query ke get - reply 0d00000000000000
+query ke upgrades - reply 0300000000000000
+query ke total - reply 1125c00000000000
+update ke extra - reply 0100000000000000
+update ke extra - reply 0200000000000000
+# Version two doesn't have `EXTRA`. A static of the memory that the module doesn't name is state that would be lost
+# without a word: refused, with the static's name. keeper_drops is version two with that word, `--drop keeper::EXTRA`.
+upgrade ke keeper_two - keep refused kept: the memory has a static that this module neither has nor drops: keeper::EXTRA
+status ke module keeper_three
+update ke extra - reply 0300000000000000
+upgrade ke keeper_drops - keep
+status ke module keeper_drops
+query ke version - reply 74776f
+query ke get - reply 0d00000000000000
+query ke upgrades - reply 0400000000000000
+# A name to drop that the memory doesn't have is nothing to do: the same module again.
+upgrade ke keeper_drops - keep
+# Version three again: `EXTRA` was dropped, so it is new, and starts with its first value.
+upgrade ke keeper_three - keep
+update ke extra - reply 0100000000000000
+# In version five `EXTRA` has 4 bytes, not 8. The memory's `EXTRA` is not that static: refused, with its name. After
+# a module that drops it, version five gets its own, and then version three is the one that doesn't fit.
+upgrade ke keeper_five - keep refused kept: a static of the memory has another size or alignment in this module: keeper::EXTRA
+upgrade ke keeper_drops - keep
+upgrade ke keeper_five - keep
+query ke version - reply 66697665
+update ke extra - reply 0100000000000000
+upgrade ke keeper_three - keep refused kept: a static of the memory has another size or alignment in this module: keeper::EXTRA
+upgrade ke keeper_drops - keep
+# In version four `UPGRADES` starts at 100. Its type holds a cell: the memory's value stays, and counts on.
+upgrade ke keeper_four - keep
+query ke version - reply 666f7572
+query ke upgrades - reply 0a00000000000000
+# The idle version names the canister's three statics and reaches no function of the heap, so none of the heap's
+# statics, thread locals or the page runtime's pool. Those are the library's, and stay: after two idle modules,
+# version two finds the heap and the log as they were, and the heap goes on.
+upgrade ke keeper_idle - keep
+query ke version - reply 69646c65
+query ke len - reply c089010000000000
+query ke first - reply 000102030405060708090a0b0c0d0e0f
+upgrade ke keeper_idle - keep
+update ke inc - reply 0e00000000000000
+upgrade ke keeper_two - keep
+query ke upgrades - reply 0d00000000000000
+query ke total - reply 1125c00000000000
+update ke fill a086010000000000 reply 6010030000000000
+update ke clear - reply 0000000000000000
+update ke fill 2003000000000000 reply 2003000000000000
+query ke total - reply e673010000000000
+# Version six adds `MARK`, whose type holds no cell: `mark` replies its number, 7. Nothing writes such a static, so
+# a module in which it starts with other bytes is refused: version seven, where the number is 8. The type has an
+# array of no cells, which is no cell: if the tool took it for one, version seven would be taken.
+upgrade ke keeper_six - keep
+query ke mark - reply 0700000000000000
+upgrade ke keeper_seven - keep refused kept: a static of the memory starts with another value in this module: keeper::MARK
+status ke module keeper_six
+upgrade ke keeper_six - keep
+query ke mark - reply 0700000000000000
+query ke upgrades - reply 0f00000000000000
+upgrade ke keeper_six - replace refused kept: an upgrade to this module has to keep the memory of a kept module
+upgrade ke keeper_six - refused Missing upgrade option
+query ke upgrades - reply 0f00000000000000
+# kept_peek, written by hand, takes the memory over and shows it: the record starts with `ratlkept` and the format's
+# number, 3, and behind the module area of the module before nothing of a longer one is left.
+upgrade ke kept_peek - keep
+query ke record - reply 7261746c6b6570740300000000000000
+query ke tail - reply 0000000000000000
+# `flip` changes one bit of a word of the record's head, and `poke` writes a word. The start function refuses the
+# memory for the mark, for the format's number, which was 1 in step 2 and 2 in steps 3 and 4, and for a length of
+# the module area that is longer than the area. One bit of the number changed makes it 2.
+update ke flip 0000200000000000 reply -
+upgrade ke keeper_six - keep refused kept: the memory has no record and is not new
+update ke flip 0000200000000000 reply -
+update ke flip 0800200000000000 reply -
+upgrade ke keeper_six - keep refused kept: the memory's record has another format than this module's
+update ke flip 0800200000000000 reply -
+update ke poke 08002000000000000100000000000000 reply -
+upgrade ke keeper_six - keep refused kept: the memory's record has another format than this module's
+update ke poke 08002000000000000300000000000000 reply -
+update ke flip 1b00200000000000 reply -
+upgrade ke keeper_six - keep refused kept: the memory's record has another format than this module's
+update ke flip 1b00200000000000 reply -
+# The head's third word is the address of the first entry, which follows the head. With one bit changed it is no
+# multiple of 8, and the kept runtime refuses the record.
+query ke peek 1000200000000000 reply 2000200000000000
+update ke flip 1000200000000000 reply -
+upgrade ke keeper_six - keep refused kept: the memory's record is damaged
+update ke flip 1000200000000000 reply -
+query ke record - reply 7261746c6b6570740300000000000000
+# With every word back, the memory is version six's again, with all that the canister had.
+upgrade ke keeper_six - keep
+query ke upgrades - reply 1000000000000000
+query ke get - reply 0e00000000000000
+query ke mark - reply 0700000000000000
+query ke len - reply 2003000000000000
+query ke total - reply e673010000000000
+update ke clear - reply 0000000000000000
+update ke fill 1000000000000000 reply 1000000000000000
+query ke total - reply 7800000000000000
+# From version one to version three without version two between them, and version seven on a new memory, where
+# `MARK` starts with its own number: then version six is the one that is refused.
+install k3 keeper_one -
+update k3 inc - reply 0b00000000000000
+update k3 fill 2003000000000000 reply 2003000000000000
+upgrade k3 keeper_three - keep
+query k3 get - reply 0b00000000000000
+query k3 total - reply e673010000000000
+update k3 extra - reply 0100000000000000
+install k7 keeper_seven -
+query k7 mark - reply 0800000000000000
+upgrade k7 keeper_six - keep refused kept: a static of the memory starts with another value in this module: keeper::MARK
+upgrade k7 keeper_seven - keep
+query k7 mark - reply 0800000000000000
+# What is not `Kept` (step 4). Besides its three kept statics, keeper has `CALLS`, which starts as 500 in version one
+# and as 700 in version two, and `DRAFT`, a second list of bytes on the heap. `call` adds one to `CALLS`, `draft`
+# appends bytes to `DRAFT`, and `draft_at` replies the address of the draft's bytes.
+install kt keeper_one -
+update kt inc - reply 0b00000000000000
+update kt fill 2003000000000000 reply 2003000000000000
+update kt call - reply f501000000000000
+update kt call - reply f601000000000000
+update kt draft 0010000000000000 reply 0010000000000000
+query kt drafted - reply 0010000000000000
+query kt draft_at - reply 0000680000000000
+# The same module again, so every static has the address that it had. The kept ones have their values. The other two
+# are as the module starts them, and not as the memory had them.
+upgrade kt keeper_one - keep
+query kt get - reply 0b00000000000000
+query kt len - reply 2003000000000000
+query kt upgrades - reply 0100000000000000
+query kt calls - reply f401000000000000
+query kt drafted - reply 0000000000000000
+# The draft's 4096 bytes are still on the heap, at 6,815,744, and nothing owns them. The heap's statics are the
+# library's, and kept: a new draft of that length gets the 4096 bytes after them, and the log is as it was, and grows.
+update kt draft 0010000000000000 reply 0010000000000000
+query kt draft_at - reply 0010680000000000
+query kt first - reply 000102030405060708090a0b0c0d0e0f
+update kt fill 2003000000000000 reply 4006000000000000
+query kt drafted - reply 0010000000000000
+update kt call - reply f501000000000000
+# Version two starts `CALLS` at 700. Its `total` reads the log.
+upgrade kt keeper_two - keep
+query kt calls - reply bc02000000000000
+query kt drafted - reply 0000000000000000
+query kt get - reply 0b00000000000000
+query kt total - reply 6df0020000000000
+update kt call - reply bd02000000000000
+# Version two has a canister_pre_upgrade, which empties the draft before an upgrade from it. The heap has the memory
+# back, so the draft of the module after it, of version two or of version one, gets the same memory.
+update kt draft 0010000000000000 reply 0010000000000000
+query kt draft_at - reply 0020680000000000
+upgrade kt keeper_two - keep
+query kt drafted - reply 0000000000000000
+update kt draft 0010000000000000 reply 0010000000000000
+query kt draft_at - reply 0020680000000000
+upgrade kt keeper_one - keep
+query kt calls - reply f401000000000000
+update kt draft 0010000000000000 reply 0010000000000000
+query kt draft_at - reply 0020680000000000
+# In version eight `COUNT` is not `Kept`, and starts as 40. The memory's `keeper::COUNT` is state that would be lost
+# without a word: refused, with the static's name. keeper_eight_drops is version eight with that word,
+# `--drop keeper::COUNT`. Its `COUNT` is 40 after every upgrade.
+upgrade kt keeper_eight - keep refused kept: the memory has a static that this module neither has nor drops: keeper::COUNT
+status kt module keeper_one
+upgrade kt keeper_eight_drops - keep
+query kt version - reply 6569676874
+query kt get - reply 2800000000000000
+update kt inc - reply 2900000000000000
+query kt len - reply 4006000000000000
+upgrade kt keeper_eight_drops - keep
+query kt get - reply 2800000000000000
+update kt inc - reply 2900000000000000
+# The memory has no `keeper::COUNT` left, so the module without the word takes it now.
+upgrade kt keeper_eight - keep
+query kt get - reply 2800000000000000
+update kt inc - reply 2900000000000000
+# Version one keeps `COUNT`, and the memory has none: it gets room in the kept area and its first value, 0, and
+# not the 41 that the module area had. From then on it is kept.
+upgrade kt keeper_one - keep
+query kt get - reply 0000000000000000
+update kt inc - reply 0100000000000000
+upgrade kt keeper_one - keep
+query kt get - reply 0100000000000000
+query kt len - reply 4006000000000000
+# locals: a thread local that is `Kept`, one that is not, and a static that is not and starts as 7. `tick` adds one to
+# each and replies the three, and `ticks` replies them as they are. `PAIR` is a kept static of two numbers that start
+# as 1 and 2: `tick` adds one to the second, and `pair` replies both.
+install kl locals_one -
+query kl ticks - reply 000000000000000000000000000000000700000000000000
+query kl pair - reply 01000000000000000200000000000000
+update kl tick - reply 010000000000000001000000000000000800000000000000
+update kl tick - reply 020000000000000002000000000000000900000000000000
+update kl tick - reply 030000000000000003000000000000000a00000000000000
+query kl pair - reply 01000000000000000500000000000000
+# Version two has each of the three at the address that it has in version one. The kept thread local has its value.
+# The other one is zeros again and the static is 7 again: the start function wrote both. Version two starts the pair
+# as 5 and 6. Its cells are the elements of an array, which the tool takes for cells: the upgrade is taken, and the
+# numbers are the memory's.
+upgrade kl locals_two - keep
+query kl version - reply 74776f
+query kl ticks - reply 030000000000000000000000000000000700000000000000
+query kl pair - reply 01000000000000000500000000000000
+update kl tick - reply 040000000000000001000000000000000800000000000000
+query kl pair - reply 01000000000000000600000000000000
+upgrade kl locals_one - keep
+query kl version - reply 6f6e65
+query kl ticks - reply 040000000000000000000000000000000700000000000000
+query kl pair - reply 01000000000000000600000000000000
+# rooms: three statics that take most of the kept area. `fill` writes each, and `ends` replies bytes of the two
+# large ones: 255, 255, 0 of `A_BIG` and 204 of `C_BIG`.
+install kr rooms_one -
+update kr fill - reply -
+query kr b - reply 0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f40
+query kr ends - reply ffff00cc
+# Version two drops the two large statics and adds `D_WIDE`, which fits neither the room before `B_MID` nor the
+# room after it: the kept runtime moves no static, and refuses. The trap takes the drops back with it.
+upgrade kr rooms_two - keep refused kept: the kept area has no room for the static rooms::D_WIDE
+status kr module rooms_one
+query kr ends - reply ffff00cc
+# Version three has `A_B` in their place, whose name is how `A_BIG`'s starts: it is another static. Its module that
+# drops neither is refused with the first of the two, by its address, and the one that drops only `A_BIG` with the
+# other.
+upgrade kr rooms_strict - keep refused kept: the memory has a static that this module neither has nor drops: rooms::A_BIG
+upgrade kr rooms_half - keep refused kept: the memory has a static that this module neither has nor drops: rooms::C_BIG
+query kr ends - reply ffff00cc
+# The one that drops both gives `A_B` the room that `A_BIG` had. `fit` replies its first number, the sum of the 1000
+# bytes after it, which are zeros in no data segment and were 255 in `A_BIG`, and its last number.
+upgrade kr rooms_three - keep
+query kr version - reply 7468726565
+query kr b - reply 0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f40
+query kr fit - reply 110000000000000000000000000000002200000000000000
+upgrade kr rooms_one - keep refused kept: the memory has a static that this module neither has nor drops: rooms::A_B
+# kept_peek shows where `A_B` is: the first entry is its own, with a name of 10 bytes that ends with `oms::A_B`, 1024
+# bytes at the next multiple of 8 after it, and the next entry is still that of `B_MID`. The first room that fits is
+# taken, though the room after `B_MID` is larger.
+upgrade kr kept_peek - keep
+query kr peek 1000200000000000 reply 2000200000000000
+query kr peek 2000200000000000 reply 18bc2d0000000000
+query kr peek 3000200000000000 reply 7800200000000000
+query kr peek 3800200000000000 reply 0004000000000000
+query kr peek 5800200000000000 reply 0a00000000000000
+query kr peek 6a00200000000000 reply 6f6d733a3a415f42
+query kr peek 60bc2d0000000000 reply 726f6f6d733a3a42
+query kr peek 18bc2d0000000000 reply 0000000000000000
+upgrade kr rooms_three - keep
+# The memory has nothing left that the other two modules of version three would have to drop.
+upgrade kr rooms_strict - keep
+upgrade kr rooms_half - keep
+query kr fit - reply 110000000000000000000000000000002200000000000000
+query kr b - reply 0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f40
+# In a new memory `D_WIDE` has room.
+install kw rooms_two -
+update kw wide - reply 01
+query kw b - reply 00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+upgrade kw rooms_two - keep
+update kw wide - reply 01
+upgrade kw rooms_three - keep refused kept: the memory has a static that this module neither has nor drops: rooms::D_WIDE
+# The record's entries, in the memory of rooms_one, which is the same on both paths: kept_peek shows the first, that
+# of `A_BIG`, and changes one word of it at a time. Its words are the next entry's address, a mark, the static's
+# address, its size, its alignment, its flags, the hash of its first bytes, the length of its name, and the
+# fingerprint of its type; the name follows. The kept runtime checks the entries before it uses them.
+install kd rooms_one -
+update kd fill - reply -
+upgrade kd kept_peek - keep
+query kd record - reply 7261746c6b6570740300000000000000
+query kd peek 1000200000000000 reply 2000200000000000
+query kd peek 2000200000000000 reply 18bc2d0000000000
+query kd peek 3000200000000000 reply 7400200000000000
+query kd peek 3800200000000000 reply a4bb0d0000000000
+query kd peek 4000200000000000 reply 0400000000000000
+query kd peek 4800200000000000 reply 0000000000000000
+query kd peek 5800200000000000 reply 0c00000000000000
+query kd peek 6800200000000000 reply 726f6f6d733a3a41
+# A first entry before the end of the head, one without the room of an entry before the end of the kept area, and
+# one beyond the area. The second is 56 bytes before the area's end, which is the memory's end here: a runtime that
+# read the entry's eighth word would trap with another text.
+update kd poke 10002000000000001800200000000000 reply -
+upgrade kd rooms_one - keep refused kept: the memory's record is damaged
+update kd poke 1000200000000000c8ff3f0000000000 reply -
+upgrade kd rooms_one - keep refused kept: the memory's record is damaged
+update kd poke 10002000000000000800400000000000 reply -
+upgrade kd rooms_one - keep refused kept: the memory's record is damaged
+update kd poke 10002000000000002000200000000000 reply -
+# A next entry that is not after this entry's block: the entry itself.
+update kd poke 20002000000000002000200000000000 reply -
+upgrade kd rooms_one - keep refused kept: the memory's record is damaged
+update kd poke 200020000000000018bc2d0000000000 reply -
+# A name that is longer than the area, and one after which the static's address is not the next place.
+update kd poke 58002000000000000000200000000000 reply -
+upgrade kd rooms_one - keep refused kept: the memory's record is damaged
+update kd poke 58002000000000000d00000000000000 reply -
+upgrade kd rooms_one - keep refused kept: the memory's record is damaged
+update kd poke 58002000000000000c00000000000000 reply -
+# An alignment that is 0, and one that is no power of two. With 2 the entry is sound, and not this module's static.
+update kd poke 40002000000000000000000000000000 reply -
+upgrade kd rooms_one - keep refused kept: the memory's record is damaged
+update kd poke 40002000000000000300000000000000 reply -
+upgrade kd rooms_one - keep refused kept: the memory's record is damaged
+update kd poke 40002000000000000200000000000000 reply -
+upgrade kd rooms_one - keep refused kept: a static of the memory has another size or alignment in this module: rooms::A_BIG
+update kd poke 40002000000000000400000000000000 reply -
+# Another address of the static.
+update kd poke 30002000000000007800200000000000 reply -
+upgrade kd rooms_one - keep refused kept: the memory's record is damaged
+update kd poke 30002000000000007400200000000000 reply -
+# A size beyond the kept area, and one that reaches the next entry by one byte. With 4 bytes fewer the entry is
+# sound, and not this module's static.
+update kd poke 38002000000000000000400000000000 reply -
+upgrade kd rooms_one - keep refused kept: the memory's record is damaged
+update kd poke 3800200000000000a5bb0d0000000000 reply -
+upgrade kd rooms_one - keep refused kept: the memory's record is damaged
+update kd poke 3800200000000000a0bb0d0000000000 reply -
+upgrade kd rooms_one - keep refused kept: a static of the memory has another size or alignment in this module: rooms::A_BIG
+update kd poke 3800200000000000a4bb0d0000000000 reply -
+# The ninth word, the fingerprint of the static's type (step 5). With one bit changed the entry is sound, and its
+# static has another type than this module's. So has one whose size differs too, and the size is what the refusal
+# names then.
+update kd flip 6000200000000000 reply -
+upgrade kd rooms_one - keep refused kept: a static of the memory has another type in this module: rooms::A_BIG
+update kd poke 3800200000000000a0bb0d0000000000 reply -
+upgrade kd rooms_one - keep refused kept: a static of the memory has another size or alignment in this module: rooms::A_BIG
+update kd poke 3800200000000000a4bb0d0000000000 reply -
+update kd flip 6000200000000000 reply -
+# A name's length that wraps around to the address after the entry, and an alignment of 0 with the address 0, which
+# is what rounding up to a multiple of 0 gives.
+update kd poke 5800200000000000ffffffffffffffff reply -
+update kd poke 30002000000000006800200000000000 reply -
+upgrade kd rooms_one - keep refused kept: the memory's record is damaged
+update kd poke 58002000000000000c00000000000000 reply -
+update kd poke 40002000000000000000000000000000 reply -
+update kd poke 30002000000000000000000000000000 reply -
+upgrade kd rooms_one - keep refused kept: the memory's record is damaged
+update kd poke 40002000000000000400000000000000 reply -
+update kd poke 30002000000000007400200000000000 reply -
+# The last entry, that of `C_BIG`. Its static may end where the kept area ends: the entry is sound then, and not this
+# module's static. One byte more is damage. So is an alignment of 2^40, which puts the static beyond the area.
+query kd peek 18bc2d0000000000 reply b0bc2d0000000000
+query kd peek b0bc2d0000000000 reply 0000000000000000
+query kd peek c0bc2d0000000000 reply 04bd2d0000000000
+query kd peek c8bc2d0000000000 reply a4bb0d0000000000
+update kd poke c8bc2d0000000000fc42120000000000 reply -
+upgrade kd rooms_one - keep refused kept: a static of the memory has another size or alignment in this module: rooms::C_BIG
+update kd poke c8bc2d0000000000fd42120000000000 reply -
+upgrade kd rooms_one - keep refused kept: the memory's record is damaged
+update kd poke c8bc2d0000000000a4bb0d0000000000 reply -
+update kd poke d0bc2d00000000000000000000010000 reply -
+update kd poke c0bc2d00000000000000000000010000 reply -
+upgrade kd rooms_one - keep refused kept: the memory's record is damaged
+update kd poke d0bc2d00000000000400000000000000 reply -
+update kd poke c0bc2d000000000004bd2d0000000000 reply -
+# An entry after the last, in the room that is free: no name, and a static of no bytes. At a multiple of 8 it is
+# sound, a static that this module doesn't have. At an odd address it is damage.
+update kd poke b8783b0000000000f0783b0000000000 reply -
+update kd poke c8783b00000000000100000000000000 reply -
+update kd poke b0bc2d0000000000a8783b0000000000 reply -
+upgrade kd rooms_one - keep refused kept: the memory has a static that this module neither has nor drops:
+update kd poke 21793b000000000059793b0000000000 reply -
+update kd poke 31793b00000000000100000000000000 reply -
+update kd poke b0bc2d000000000011793b0000000000 reply -
+upgrade kd rooms_one - keep refused kept: the memory's record is damaged
+update kd poke b0bc2d00000000000000000000000000 reply -
+update kd poke b8783b00000000000000000000000000 reply -
+update kd poke c8783b00000000000000000000000000 reply -
+update kd poke 21793b00000000000000000000000000 reply -
+update kd poke 31793b00000000000000000000000000 reply -
+# With every word back, the memory is that of rooms_one again.
+upgrade kd rooms_one - keep
+query kd ends - reply ffff00cc
+query kd b - reply 0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f40
+# shapes (step 5): six kept statics, each of a type of the canister's own: a struct, a list on the heap whose items
+# each own the next one in a `Box`, a `Vec` of structs, an enum, a struct without a cell, and a grid. `add` adds its
+# argument to each but the fifth. `all` replies four numbers: of the pair, of the list, of the rows and of the mode.
+# `grid` replies the grid's three cells and its count of the calls of `add`.
+install ks shapes_one -
+query ks all - reply 0000000000000000000000000000000000000000000000000000000000000000
+update ks add 0500000000000000 reply -
+update ks add 0700000000000000 reply -
+query ks all - reply 0e000000000000000c0000000000000030000000000000000700000000000000
+query ks grid - reply 07000002
+# The same module again: each static's type has the fingerprint that the memory's entry has, and the list's items
+# are where the memory has them.
+upgrade ks shapes_one - keep
+query ks all - reply 0e000000000000000c0000000000000030000000000000000700000000000000
+query ks grid - reply 07000002
+# Each of the versions two to eight has one type that differs from version one's, and every static has the size and
+# the alignment that it has there. Two's `Pair` has one field of 8 bytes for two of 4. Three's `Item`, which is on
+# the heap and not in the static, has one more field. Four's `Row`, on the heap too, has one field for two. Five's
+# `Mode` has one more variant. Six's `Pair` has another name and the same fields. Seven's `Scale` has a signed
+# number for an unsigned one, and its static, which has no cell, starts with another number too: the type is what
+# the refusal names. Eight's `Pair` has the fields of version one's at other offsets: in the order of their
+# declaration, where the compiler puts the sum first. Each is refused with the name of the static whose type it
+# is, and version one runs on, with what it had.
+upgrade ks shapes_two - keep refused kept: a static of the memory has another type in this module: shapes::PAIR
+upgrade ks shapes_three - keep refused kept: a static of the memory has another type in this module: shapes::HEAD
+upgrade ks shapes_four - keep refused kept: a static of the memory has another type in this module: shapes::ROWS
+upgrade ks shapes_five - keep refused kept: a static of the memory has another type in this module: shapes::MODE
+upgrade ks shapes_six - keep refused kept: a static of the memory has another type in this module: shapes::PAIR
+upgrade ks shapes_seven - keep refused kept: a static of the memory has another type in this module: shapes::SCALE
+upgrade ks shapes_eight - keep refused kept: a static of the memory has another type in this module: shapes::PAIR
+status ks module shapes_one
+query ks version - reply 6f6e65
+query ks all - reply 0e000000000000000c0000000000000030000000000000000700000000000000
+update ks add 0100000000000000 reply -
+query ks all - reply 10000000000000000d0000000000000034000000000000000100000000000000
+query ks grid - reply 01000003
+# How a kept value gets another type, since nothing converts one: version nine has `PAIR` with the type that version
+# one has it with, and a new static, `WIDE`, of the new type. So it is taken. Its `canister_post_upgrade` moves the
+# pair's numbers to `WIDE`: the sum of 13, and the 3 calls. `add` and `all` go by `WIDE` from then on.
+upgrade ks shapes_nine - keep
+query ks version - reply 6e696e65
+query ks all - reply 10000000000000000d0000000000000034000000000000000100000000000000
+update ks add 0200000000000000 reply -
+query ks all - reply 13000000000000000f000000000000003c000000000000000200000000000000
+# Once: after a second upgrade `WIDE` has what it had, and not the pair's numbers again.
+upgrade ks shapes_nine - keep
+query ks all - reply 13000000000000000f000000000000003c000000000000000200000000000000
+# Version ten has no `PAIR`, and its module drops the memory's. `WIDE` and the others are kept.
+upgrade ks shapes_ten - keep
+query ks version - reply 74656e
+query ks all - reply 13000000000000000f000000000000003c000000000000000200000000000000
+query ks grid - reply 02000004
+# Version one no longer takes the memory, which has `WIDE` now.
+upgrade ks shapes_one - keep refused kept: the memory has a static that this module neither has nor drops: shapes::WIDE
+# Version nine takes it. Its `PAIR` is new, and zeros, and `WIDE` says that a pair was moved: it keeps its numbers.
+upgrade ks shapes_nine - keep
+query ks all - reply 13000000000000000f000000000000003c000000000000000200000000000000
+# Without version nine between them, the pair's numbers are lost: version ten on a memory of version one drops
+# `PAIR`, and its `WIDE` is new. The list, the rows and the mode are kept.
+install kx shapes_one -
+update kx add 0500000000000000 reply -
+query kx all - reply 0600000000000000050000000000000014000000000000000500000000000000
+upgrade kx shapes_ten - keep
+query kx all - reply 0000000000000000050000000000000014000000000000000500000000000000
+# What a call adds to `WIDE` in version ten counts in version nine after it: its `PAIR` is new, since version ten
+# dropped the memory's, and `canister_post_upgrade` moves no pair over numbers that a call wrote.
+update kx add 0300000000000000 reply -
+query kx all - reply 0400000000000000080000000000000020000000000000000300000000000000
+upgrade kx shapes_nine - keep
+query kx version - reply 6e696e65
+query kx all - reply 0400000000000000080000000000000020000000000000000300000000000000
+# The same for version nine installed new, which has no pair of version one's: an upgrade to it keeps what `add`
+# wrote to `WIDE`, the first time and the second.
+install ky shapes_nine -
+update ky add 0500000000000000 reply -
+query ky all - reply 0600000000000000050000000000000014000000000000000500000000000000
+upgrade ky shapes_nine - keep
+query ky version - reply 6e696e65
+query ky all - reply 0600000000000000050000000000000014000000000000000500000000000000
+update ky add 0200000000000000 reply -
+query ky all - reply 090000000000000007000000000000001c000000000000000200000000000000
+upgrade ky shapes_nine - keep
+query ky all - reply 090000000000000007000000000000001c000000000000000200000000000000
+# And for version ten installed new, and version nine after it.
+install kz shapes_ten -
+update kz add 0500000000000000 reply -
+query kz all - reply 0600000000000000050000000000000014000000000000000500000000000000
+upgrade kz shapes_nine - keep
+query kz version - reply 6e696e65
+query kz all - reply 0600000000000000050000000000000014000000000000000500000000000000
+# The other way: version one is refused on a memory that version two made, and version two takes it.
+install kv shapes_two -
+update kv add 0500000000000000 reply -
+query kv all - reply 0600000000000000050000000000000014000000000000000500000000000000
+upgrade kv shapes_one - keep refused kept: a static of the memory has another type in this module: shapes::PAIR
+upgrade kv shapes_two - keep
+query kv version - reply 74776f
+query kv all - reply 0600000000000000050000000000000014000000000000000500000000000000
+query kv grid - reply 05000001
+# A kept module without a kept static: its record has no entry, and the head's third word is 0. counter_kept keeps
+# nothing either, and leaves it so. locals_one after it adds the first entries, those of its kept static and of its
+# kept thread local, and then hello_kept is a module that doesn't name a static of the memory.
+install kn hello_kept -
+query kn greet - reply 68656c6c6f
+upgrade kn hello_kept - keep
+query kn greet - reply 68656c6c6f
+upgrade kn kept_peek - keep
+query kn record - reply 7261746c6b6570740300000000000000
+query kn peek 1000200000000000 reply 0000000000000000
+upgrade kn counter_kept - keep
+query kn get - reply 0000000000000000
+update kn inc - reply 0100000000000000
+upgrade kn kept_peek - keep
+query kn peek 1000200000000000 reply 0000000000000000
+upgrade kn locals_one - keep
+update kn tick - reply 010000000000000001000000000000000800000000000000
+upgrade kn hello_kept - keep refused kept: the memory has a static that this module neither has nor drops: locals::PAIR
+status kn module locals_one
+query kn ticks - reply 010000000000000001000000000000000800000000000000
+upgrade kn kept_peek - keep
+query kn peek 1000200000000000 reply 2000200000000000
+# A memory without a record. kept_peek's own is zeros and has the first size of a kept module's, so the start function
+# takes it for new, and the guard refuses the upgrade. With one bit set in any word where the record's head goes, or
+# with one page more, the start function refuses it.
+install kp kept_peek -
+upgrade kp keeper_one - keep refused kept: an upgrade to this module has to keep the memory of a kept module
+update kp flip 0800200000000000 reply -
+upgrade kp keeper_one - keep refused kept: the memory has no record and is not new
+update kp flip 0800200000000000 reply -
+update kp flip 1000200000000000 reply -
+upgrade kp keeper_one - keep refused kept: the memory has no record and is not new
+update kp flip 1000200000000000 reply -
+update kp flip 1800200000000000 reply -
+upgrade kp keeper_one - keep refused kept: the memory has no record and is not new
+update kp flip 1800200000000000 reply -
+update kp flip 0000200000000000 reply -
+upgrade kp keeper_one - keep refused kept: the memory has no record and is not new
+update kp flip 0000200000000000 reply -
+upgrade kp keeper_one - keep refused kept: an upgrade to this module has to keep the memory of a kept module
+update kp grow - reply -
+upgrade kp keeper_one - keep refused kept: the memory has no record and is not new
+# The hand-written kept of step 0 has the section and a memory of 18 pages, which the system makes 64 for the new
+# module: zeros where the record goes, so the guard refuses.
+install kh kept -
+upgrade kh keeper_one - keep refused kept: an upgrade to this module has to keep the memory of a kept module
+query kh get - reply 0a00000000000000
+# Step 6: thread locals of `access::thread_local!`, the command's word `--keep`, and the library's maps.
+# visits has two thread locals of `access::thread_local!` that are not kept, and a kept count of the calls. `visit`
+# replies the count, how many calls this module answered, and the argument of the call before. After an upgrade to
+# the same module the count goes on and the two start anew. Until this step every call after the upgrade failed:
+# the library's list of thread locals was kept, and led to where one of the two was.
+install ki visits_one -
+update ki visit 0500000000000000 reply 010000000000000001000000000000000000000000000000
+update ki visit 0600000000000000 reply 020000000000000002000000000000000500000000000000
+upgrade ki visits_one - keep
+update ki visit 0700000000000000 reply 030000000000000001000000000000000000000000000000
+update ki visit 0800000000000000 reply 040000000000000002000000000000000700000000000000
+# Version two has one more static, so the two thread locals are at other addresses.
+upgrade ki visits_two - keep
+query ki version - reply 74776f
+update ki visit 0900000000000000 reply 050000000000000001000000000000000000000000000000
+update ki visit 0a00000000000000 reply 060000000000000002000000000000000900000000000000
+upgrade ki visits_one - keep
+query ki version - reply 6f6e65
+update ki visit 0b00000000000000 reply 070000000000000001000000000000000000000000000000
+# counter's static has no mark, and counter_kept keeps nothing of it. counter_keep is the same crate in a module
+# whose command has `--keep counter::COUNT`: the count is kept. counter_kept is then refused on that memory, since
+# it neither has the kept static nor drops it.
+install kb counter_keep 0a00000000000000
+update kb inc - reply 0b00000000000000
+upgrade kb counter_keep - keep
+query kb get - reply 0b00000000000000
+update kb inc - reply 0c00000000000000
+upgrade kb counter_kept - keep refused kept: the memory has a static that this module neither has nor drops: counter::COUNT
+status kb module counter_keep
+query kb get - reply 0c00000000000000
+# till has its state as the ledger has its own: a `Box` of one struct in a thread local of
+# `access::thread_local!`, which the command's word keeps. The struct has a text, a map of 1,001 amounts, more than
+# one node holds, and a map whose keys are boxed slices. `sum` replies how many keys, the sum of the amounts, how
+# many notes, the sum of their lengths, and how many notes were taken. `TALLY` is a static with the mark and a
+# map in it. `calls` is a thread local without a word, and counts from 0 after an upgrade.
+install kq till_one 6f776e
+query kq owner - reply 6f776e
+query kq sum - reply 00000000000000000000000000000000000000000000000000000000000000000000000000000000
+update kq set 010203040a00000000000000 reply -
+query kq amount 01020304 reply 0a00000000000000
+query kq amount 01020305 reply -
+update kq fill e803000000000000 reply -
+query kq amount e7030000 reply b60b000000000000
+update kq note 68656c6c6f reply 0100000000000000
+update kq note 776f726c64 reply 0200000000000000
+update kq note 68656c6c6f reply 0100000000000000
+query kq sum - reply e90300000000000076e116000000000002000000000000000a000000000000000200000000000000
+query kq tally 0500000000000000 reply 0200000000000000
+query kq calls - reply 0500000000000000
+upgrade kq till_one - keep
+query kq owner - reply 6f776e
+query kq sum - reply e90300000000000076e116000000000002000000000000000a000000000000000200000000000000
+query kq amount e7030000 reply b60b000000000000
+query kq tally 0500000000000000 reply 0200000000000000
+query kq calls - reply 0000000000000000
+# The maps work on: a note that the till has gets its number, and a new one the next.
+update kq note 776f726c64 reply 0200000000000000
+update kq note 6e6577 reply 0300000000000000
+query kq sum - reply e90300000000000076e116000000000003000000000000000d000000000000000300000000000000
+query kq tally 0300000000000000 reply 0100000000000000
+query kq calls - reply 0200000000000000
+# Version five is version one without the word: it neither has the kept thread local nor drops it. Version three
+# has another type for an amount, behind the map's pointer. Both are refused, and version one runs on.
+upgrade kq till_five - keep refused kept: the memory has a static that this module neither has nor drops: till::STATE::SLOT
+status kq module till_one
+upgrade kq till_three - keep refused kept: a static of the memory has another type in this module: till::STATE::SLOT
+status kq module till_one
+query kq sum - reply e90300000000000076e116000000000003000000000000000d000000000000000300000000000000
+query kq calls - reply 0200000000000000
+# Version two has one more kept thread local, `UPGRADES`, which its `canister_post_upgrade` uses first, and 64
+# bytes more in the module area, which `pad` reads.
+upgrade kq till_two - keep
+query kq version - reply 74776f
+query kq upgrades - reply 0100000000000000
+query kq owner - reply 6f776e
+query kq sum - reply e90300000000000076e116000000000003000000000000000d000000000000000300000000000000
+query kq calls - reply 0000000000000000
+query kq pad - reply 0000000000000000
+update kq note 6e6577 reply 0300000000000000
+update kq set 0a0b0c0d0100000000000000 reply -
+query kq sum - reply ea0300000000000077e116000000000003000000000000000d000000000000000300000000000000
+query kq calls - reply 0200000000000000
+query kq pad - reply 0200000000000000
+upgrade kq till_two - keep
+query kq upgrades - reply 0200000000000000
+query kq sum - reply ea0300000000000077e116000000000003000000000000000d000000000000000300000000000000
+query kq pad - reply 0000000000000000
+upgrade kq till_one - keep refused kept: the memory has a static that this module neither has nor drops: till::UPGRADES::SLOT
+# Version four drops `UPGRADES`, a thread local that was used, and keeps a new one, `MOVES`.
+upgrade kq till_four - keep
+query kq version - reply 666f7572
+query kq moves - reply 0100000000000000
+query kq sum - reply ea0300000000000077e116000000000003000000000000000d000000000000000300000000000000
+update kq note 666f7572 reply 0400000000000000
+query kq tally 0400000000000000 reply 0100000000000000
+upgrade kq till_four - keep
+query kq moves - reply 0200000000000000
+upgrade kq till_two - keep refused kept: the memory has a static that this module neither has nor drops: till::MOVES::SLOT
+query kq sum - reply ea0300000000000077e1160000000000040000000000000011000000000000000400000000000000
+query kq amount 0a0b0c0d reply 0100000000000000
+# Version six has the state in a plain static with a cell, `till::STATE`, which the command's word keeps as it
+# keeps a thread local: `--keep till::STATE`. The static has no mark. By its name it is another static than
+# `till::STATE::SLOT`, so versions one and six refuse each other's memory.
+install ku till_six 6f776e
+update ku set 010203040a00000000000000 reply -
+update ku fill e803000000000000 reply -
+update ku note 68656c6c6f reply 0100000000000000
+update ku note 776f726c64 reply 0200000000000000
+update ku note 68656c6c6f reply 0100000000000000
+query ku sum - reply e90300000000000076e116000000000002000000000000000a000000000000000200000000000000
+query ku calls - reply 0500000000000000
+upgrade ku till_six - keep
+query ku version - reply 736978
+query ku owner - reply 6f776e
+query ku sum - reply e90300000000000076e116000000000002000000000000000a000000000000000200000000000000
+query ku amount e7030000 reply b60b000000000000
+query ku tally 0500000000000000 reply 0200000000000000
+query ku calls - reply 0000000000000000
+update ku note 776f726c64 reply 0200000000000000
+update ku note 6e6577 reply 0300000000000000
+query ku sum - reply e90300000000000076e116000000000003000000000000000d000000000000000300000000000000
+upgrade ku till_one - keep refused kept: the memory has a static that this module neither has nor drops: till::STATE
+status ku module till_six
+install km till_one 6f776e
+upgrade km till_six - keep refused kept: the memory has a static that this module neither has nor drops: till::STATE::SLOT
+status km module till_one
+# A kept module takes the memory of any kept module that has no kept static that it lacks: nothing in a memory of
+# counter_kept is the canister's own. till would then have no state, so its own canister_post_upgrade refuses
+# such a memory, with the state in a thread local and with it in a static. The counter stays, and counts on.
+install kg counter_kept 0a00000000000000
+update kg inc - reply 0b00000000000000
+upgrade kg till_one - keep refused post_upgrade: the memory has no till; install the till instead
+upgrade kg till_six - keep refused post_upgrade: the memory has no till; install the till instead
+status kg module counter_kept
+update kg inc - reply 0c00000000000000
+# Version five is version one in a module whose command lacks the word, so its state is not kept. Installed new, it
+# is a till. Its hook then refuses the upgrade to itself, which would start from no state, and the upgrade to
+# version one too, whose state the memory has not. It can't be upgraded, and loses nothing.
+install kf till_five 6f776e
+update kf set 010203040a00000000000000 reply -
+upgrade kf till_five - keep refused post_upgrade: the memory has no till; install the till instead
+upgrade kf till_one - keep refused post_upgrade: the memory has no till; install the till instead
+status kf module till_five
+query kf owner - reply 6f776e
+query kf amount 01020304 reply 0a00000000000000
+# Step 7 of the upgrades: stable memory, a save before an upgrade and a load after it, and the word `--restores`.
+# vault (step 7 of the upgrades that keep state, NOTES-upgrades-step-7.md) saves its state to stable memory before
+# an upgrade and loads it after one. Versions one and two are modules without `--kept`: an upgrade gives the next
+# module a new memory, and the save is the one way of the state to it. `sum` replies how many keys have an amount,
+# the sum of the amounts, and the count of the changes; `stable` the pages of stable memory, and 1 if it starts
+# with a save that was not read. A save is read once: after an upgrade stable memory has none.
+install va vault_one 6f776e
+query va version - reply 6f6e65
+query va stable - reply 00000000000000000000000000000000
+update va put 05000000000000003200000000000000 reply 0100000000000000
+update va fill 0300000000000000 reply 0200000000000000
+query va sum - reply 04000000000000003e000000000000000200000000000000
+upgrade va vault_one -
+query va owner - reply 6f776e
+query va sum - reply 04000000000000003e000000000000000200000000000000
+query va get 0500000000000000 reply 3200000000000000
+query va get 0900000000000000 reply -
+query va stable - reply 01000000000000000000000000000000
+query va peek 0000000000000000 reply 0000000000000000
+# The save as it is in stable memory, written by `save` in a message that is no upgrade: the eight bytes `ratlsave`,
+# the format's number, the count of the bytes, which is 91 for an owner of 3 bytes and 4 amounts, and the bytes.
+# `peek` reads eight bytes, and the system traps where the stable memory ends before them.
+update va save - reply 5b00000000000000
+query va stable - reply 01000000000000000100000000000000
+query va peek 0000000000000000 reply 7261746c73617665
+query va peek 0800000000000000 reply 0100000000000000
+query va peek 1000000000000000 reply 5b00000000000000
+query va peek 1800000000000000 reply 0300000000000000
+query va peek 2000000000000000 reply 6f776e0200000000
+query va peek f8ff000000000000 reply 0000000000000000
+query va peek f9ff000000000000 reject 5 stable memory out of bounds
+# `load` in a message that is no upgrade makes the state the save's: the amount that was put after the save is
+# gone. The save is then read, and a second `load` finds none.
+update va put 06000000000000003c00000000000000 reply 0300000000000000
+query va sum - reply 05000000000000007a000000000000000300000000000000
+update va load - reply -
+query va sum - reply 04000000000000003e000000000000000200000000000000
+query va stable - reply 01000000000000000000000000000000
+update va load - reject 5 vault: stable memory has no save
+# More stable memory: one page, and then more pages than the system gives, which leaves it as it was.
+update va grow 0100000000000000 reply 0100000000000000
+query va stable - reply 02000000000000000000000000000000
+update va grow 0000000000010000 reply 0000000000000000
+query va stable - reply 02000000000000000000000000000000
+# The system's time, which this module calls for the check of the imports' order.
+query va clock - reply 0100000000000000
+# An upgrade that skips `canister_pre_upgrade` writes no save. The next module finds none and traps, so the system
+# refuses the upgrade, and the canister keeps its module and its state.
+upgrade va vault_one - skip_pre_upgrade refused vault: stable memory has no save
+query va sum - reply 04000000000000003e000000000000000200000000000000
+# Version two lays the state out in another way: each key has an amount and a stamp. It reads a save of format 1,
+# whose amounts get the stamp 0, and writes format 2, which it reads too. Version one does not read format 2.
+upgrade va vault_two -
+query va version - reply 74776f
+query va owner - reply 6f776e
+query va sum - reply 04000000000000003e000000000000000200000000000000
+query va stamp 0500000000000000 reply 0000000000000000
+update va put 06000000000000003c00000000000000 reply 0300000000000000
+query va stamp 0600000000000000 reply 0300000000000000
+upgrade va vault_two -
+query va stamp 0500000000000000 reply 0000000000000000
+query va stamp 0600000000000000 reply 0300000000000000
+query va sum - reply 05000000000000007a000000000000000300000000000000
+upgrade va vault_one - refused vault: the save has a format that this module does not read
+status va module vault_two
+query va sum - reply 05000000000000007a000000000000000300000000000000
+# With `keep` the system hands this module's memory to a kept module, whose start function refuses it: it has
+# no record, and is not as a new memory is.
+upgrade va vault_five - keep refused kept: the memory has no record and is not new
+status va module vault_two
+# A save that is wrong in one way, written by `spoil`: `load` traps on each, and the state is as it was.
+install vb vault_one -
+update vb put 01000000000000000100000000000000 reply 0100000000000000
+update vb spoil 0100000000000000 reply -
+update vb load - reject 5 vault: the save has fewer amounts than it says
+update vb spoil 0200000000000000 reply -
+update vb load - reject 5 stable: the save has bytes that were not read
+update vb spoil 0300000000000000 reply -
+update vb load - reject 5 stable: the save's count is more than the stable memory has
+update vb spoil 0400000000000000 reply -
+update vb load - reject 5 vault: the save has a format that this module does not read
+update vb spoil 0500000000000000 reply -
+update vb load - reject 5 stable: the save ends before what is read from it
+update vb spoil 0600000000000000 reply -
+update vb load - reject 5 vault: the save's owner is longer than the save
+query vb sum - reply 010000000000000001000000000000000100000000000000
+# A writer that is not finished leaves no save, also where there was one.
+update vb spoil 0000000000000000 reply -
+query vb stable - reply 01000000000000000100000000000000
+update vb spoil 0700000000000000 reply -
+query vb stable - reply 01000000000000000000000000000000
+update vb load - reject 5 vault: stable memory has no save
+# An upgrade that finds such a save is refused. One that finds a right save, with no owner, 7 changes and the
+# amount 50 for the key 5, takes it.
+update vb spoil 0200000000000000 reply -
+upgrade vb vault_one - skip_pre_upgrade refused stable: the save has bytes that were not read
+upgrade vb vault_two - skip_pre_upgrade refused stable: the save has bytes that were not read
+query vb sum - reply 010000000000000001000000000000000100000000000000
+update vb spoil 0000000000000000 reply -
+upgrade vb vault_two - skip_pre_upgrade
+status vb module vault_two
+query vb owner - reply -
+query vb sum - reply 010000000000000032000000000000000700000000000000
+# From a module without `--kept` to the kept module of version five, with `replace`: as without a word, below.
+upgrade vb vault_five - replace
+status vb module vault_five
+query vb sum - reply 010000000000000032000000000000000700000000000000
+query vb stamp 0500000000000000 reply 0000000000000000
+# A save of more than one page of stable memory and of many buffers: an owner of 70 bytes and 5,000 amounts. Then
+# from a module without `--kept` to a kept module: version five is built with `--restores`, so its guard calls its
+# `canister_post_upgrade` in a new memory too, and that loads the save. From there on an upgrade keeps the memory.
+install vc vault_one 0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f40414243444546
+update vc fill 8813000000000000 reply 0100000000000000
+query vc sum - reply 88130000000000009c2a3c02000000000100000000000000
+upgrade vc vault_one -
+query vc owner - reply 0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f40414243444546
+query vc sum - reply 88130000000000009c2a3c02000000000100000000000000
+query vc get 8713000000000000 reply 963a000000000000
+query vc stable - reply 02000000000000000000000000000000
+# What that save costs, and that load: the instructions of a message that does it and nothing else of size.
+update vc cost 0000000000000000 reply *
+update vc cost 0100000000000000 reply *
+query vc sum - reply 88130000000000009c2a3c02000000000100000000000000
+upgrade vc vault_two -
+query vc sum - reply 88130000000000009c2a3c02000000000100000000000000
+update vc put 88130000000000000900000000000000 reply 0200000000000000
+upgrade vc vault_five -
+status vc module vault_five
+query vc version - reply 66697665
+query vc owner - reply 0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f40414243444546
+query vc sum - reply 8913000000000000a52a3c02000000000200000000000000
+query vc stamp 8813000000000000 reply 0200000000000000
+query vc stable - reply 02000000000000000000000000000000
+update vc put 89130000000000000100000000000000 reply 0300000000000000
+upgrade vc vault_five - keep
+query vc sum - reply 8a13000000000000a62a3c02000000000300000000000000
+# Version five writes no save: an upgrade of it to a new memory finds none, and is refused.
+upgrade vc vault_five - replace refused vault: stable memory has no save
+upgrade vc vault_two - replace refused vault: stable memory has no save
+query vc sum - reply 8a13000000000000a62a3c02000000000300000000000000
+# The way of a kept canister to a module that lays its state out in another way, in two upgrades. Version three
+# is a kept module that writes no save. Version five has another type for the state, so it is refused in the
+# memory of version three; and in a new memory it finds no save. Version four fits the memory of version three and
+# has a `canister_pre_upgrade` that saves: the first upgrade, with `keep`, is to it. The second, with `replace`, is
+# to version five, which loads what version four saved, and is a kept module too.
+install vm vault_three 6f776e
+update vm fill 6400000000000000 reply 0100000000000000
+update vm put e8030000000000000a00000000000000 reply 0200000000000000
+query vm sum - reply 6500000000000000703a0000000000000200000000000000
+upgrade vm vault_five - keep refused kept: a static of the memory has another type in this module: vault::STATE
+upgrade vm vault_five - replace refused vault: stable memory has no save
+status vm module vault_three
+upgrade vm vault_four - keep
+status vm module vault_four
+query vm sum - reply 6500000000000000703a0000000000000200000000000000
+update vm put e9030000000000001400000000000000 reply 0300000000000000
+upgrade vm vault_five - replace
+status vm module vault_five
+query vm owner - reply 6f776e
+query vm sum - reply 6600000000000000843a0000000000000300000000000000
+query vm get e903000000000000 reply 1400000000000000
+query vm stamp e903000000000000 reply 0000000000000000
+query vm stable - reply 01000000000000000000000000000000
+update vm put ea030000000000001e00000000000000 reply 0400000000000000
+query vm stamp ea03000000000000 reply 0400000000000000
+upgrade vm vault_five - keep
+query vm sum - reply 6700000000000000a23a0000000000000400000000000000
+# There is no way back: version four is refused in the memory of version five, and in a new memory by its guard,
+# which without `--restores` refuses every new memory.
+upgrade vm vault_four - keep refused kept: a static of the memory has another type in this module: vault::STATE
+upgrade vm vault_four - replace refused kept: an upgrade to this module has to keep the memory of a kept module
+status vm module vault_five
+query vm sum - reply 6700000000000000a23a0000000000000400000000000000
+# A save that an upgrade didn't need is no save after it. Version four saves before every upgrade, also before
+# one that keeps the memory; after that one it has its state, and makes the save none. If it stayed, a later
+# upgrade to a new memory that skips `canister_pre_upgrade` would load it, an old state: here that upgrade finds
+# no save and is refused, and the canister keeps what it has.
+install vs vault_four 6f776e
+update vs put 01000000000000000a00000000000000 reply 0100000000000000
+upgrade vs vault_four - keep
+query vs stable - reply 01000000000000000000000000000000
+update vs put 02000000000000001400000000000000 reply 0200000000000000
+upgrade vs vault_five - replace skip_pre_upgrade refused vault: stable memory has no save
+status vs module vault_four
+query vs sum - reply 02000000000000001e000000000000000200000000000000
+upgrade vs vault_five - replace
+query vs sum - reply 02000000000000001e000000000000000200000000000000
+# Version five does the same with a save that it finds beside its state: here one that its method `save` wrote in
+# a message that is no upgrade.
+install vt vault_five 6f776e
+update vt put 01000000000000000a00000000000000 reply 0100000000000000
+update vt save - reply 3300000000000000
+query vt stable - reply 01000000000000000100000000000000
+upgrade vt vault_five - keep
+query vt stable - reply 01000000000000000000000000000000
+query vt sum - reply 01000000000000000a000000000000000100000000000000
+# So does every kept version that has its state after an upgrade, also one that writes no save: the save is then
+# another version's. Version four saves before the upgrade to version three, which keeps the memory, and version
+# three makes that save none. If it stayed, the upgrade to a new memory after it would load it, since version
+# three has no `canister_pre_upgrade` to write the state of that time: here that upgrade is refused. The way to
+# version five is then the two upgrades, and the amount that was put last gets there.
+install vo vault_four 6f776e
+update vo put 01000000000000000a00000000000000 reply 0100000000000000
+upgrade vo vault_three - keep
+query vo stable - reply 01000000000000000000000000000000
+update vo put 01000000000000001400000000000000 reply 0200000000000000
+upgrade vo vault_five - replace refused vault: stable memory has no save
+status vo module vault_three
+query vo sum - reply 010000000000000014000000000000000200000000000000
+upgrade vo vault_four - keep
+upgrade vo vault_five - replace
+query vo sum - reply 010000000000000014000000000000000200000000000000
+# The same through version six, whose `canister_pre_upgrade` traps, so that the upgrade to a new memory skips it.
+install vp vault_four 6f776e
+update vp put 01000000000000000a00000000000000 reply 0100000000000000
+upgrade vp vault_six - keep
+query vp stable - reply 01000000000000000000000000000000
+update vp put 01000000000000001400000000000000 reply 0200000000000000
+upgrade vp vault_five - replace skip_pre_upgrade refused vault: stable memory has no save
+status vp module vault_six
+query vp sum - reply 010000000000000014000000000000000200000000000000
+# A `canister_pre_upgrade` that traps: the system refuses every upgrade that runs it. A kept module loses nothing
+# by an upgrade that skips it, since the memory is kept.
+install vx vault_six 6f776e
+update vx put 01000000000000000a00000000000000 reply 0100000000000000
+upgrade vx vault_six - keep refused pre_upgrade: this version can't save its state
+upgrade vx vault_three - keep refused pre_upgrade: this version can't save its state
+status vx module vault_six
+upgrade vx vault_three - keep skip_pre_upgrade
+status vx module vault_three
+query vx sum - reply 01000000000000000a000000000000000100000000000000
+# The memory of another kept canister, which has no vault. Version three's own `canister_post_upgrade` refuses
+# it, as step 6 has it. Version five's finds no state and then no save, and traps too.
+install vh hello_kept -
+upgrade vh vault_three - keep refused post_upgrade: the memory has no vault; install the vault instead
+upgrade vh vault_five - keep refused vault: stable memory has no save
+upgrade vh vault_five - replace refused vault: stable memory has no save
+status vh module hello_kept
+# context stays the last section: all cases share one PocketIC, and this section moves its clock on by more than a
+# day, so a section after it that writes times relative to the runner's start would find them out of date. A new
+# section goes before it.
+# context: the caller and the time (step 8). Without a sender the caller is the anonymous principal, 04; the
+# management canister aaaaa-aa has no bytes; rrkah-fqaaa-aaaaa-aaaaq-cai is 00000000000000010101.
+install cx context -
+query cx caller - reply 04
+query@aaaaa-aa cx caller - reply -
+query@rrkah-fqaaa-aaaaa-aaaaq-cai cx caller - reply 00000000000000010101
+update@rrkah-fqaaa-aaaaa-aaaaq-cai cx caller - reply 00000000000000010101
+# The time is a clock, not 0; it moves with `advance`, and by that much.
+query cx recent - reply 01
+query cx minute - reply 00
+update cx stamp - reply -
+query cx minute - reply 00
+advance 60
+query cx minute - reply 01
+advance 86400
+query cx minute - reply 00
+update cx stamp - reply -
+advance 59
+query cx minute - reply 00
+advance 1
+query cx minute - reply 01

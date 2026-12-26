@@ -1,0 +1,570 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! A kept module: a canister's module that is installed onto the memory of the module before it, and keeps the
+//! canister's state that way (`NOTES-upgrades-step-2.md`, `NOTES-upgrades-step-3.md`). The Internet Computer hands
+//! the memory on when the upgrade asks for it and the new module has the custom section `SECTION`.
+//!
+//! Such a module differs from another canister's in six things. Its memory has two areas for statics: the module
+//! area, which every instance writes anew, and the kept area. Some of its statics and thread locals are kept
+//! (`NOTES-upgrades-step-4.md`): those whose type the canister marks with `MARK`, and of the library's crates the
+//! writable statics and the thread locals. Each kept one is found by its name in the record of the kept area, or
+//! gets room there, and the code reads its address from a slot. The record also has the fingerprint of each one's
+//! type, and a module that has the static with another type is refused (`NOTES-upgrades-step-5.md`). Every other
+//! static and thread local is in the module area, and so starts anew in every module. Its data is a passive
+//! segment, so that nothing is written unless the module's own code writes it.
+//! It has a start function, which writes the module area and then, with the kept runtime (`runtime/kept.rt`),
+//! fills the slots. Its `canister_post_upgrade` goes through a guard, which traps when the memory was new, unless
+//! the command has `--restores` (`NOTES-upgrades-step-7.md`). And its memory has the same first size in every
+//! version.
+
+use crate::lower::STATICS_BASE;
+use crate::statics::{Item, Statics};
+use wasm_encoder::{Code, Export, Function, ValType, op};
+
+/// The name of the custom section that the Internet Computer asks of a module that keeps its memory. It is empty.
+pub const SECTION: &str = "icp:private enhanced-orthogonal-persistence";
+
+/// Where the kept area starts: the record's head, then a block for each kept static. Below it, from `STATICS_BASE`,
+/// is the module area: the tool's own data, then the statics that aren't kept.
+pub const KEPT_BASE: u64 = 2097152;
+
+/// Where the kept area ends, and the heap's first page starts.
+pub const HEAP_BASE: u64 = 4194304;
+
+/// The memory's first size in pages, in every kept module: up to `HEAP_BASE`. A module that asked for more than the
+/// module before it would meet a memory that is smaller than it declares.
+pub const PAGES: u64 = 64;
+
+/// The record's head, at `KEPT_BASE`: four words of 8 bytes, low byte first. The kept runtime reads and writes the
+/// third, and the start function the other three.
+///
+/// | Offset | Word |
+/// |---|---|
+/// | 0 | `MAGIC` |
+/// | 8 | `VERSION`, of the record and of the memory map |
+/// | 16 | the address of the first entry, or 0 |
+/// | 24 | the length of the module area as the installed module wrote it |
+pub const HEAD: u64 = 32;
+
+/// An entry of the record: nine words, which the static's name follows, and then the static's bytes at the
+/// static's alignment. The kept runtime writes and reads it.
+pub const ENTRY: u64 = 72;
+
+/// The bytes `ratlkept`.
+const MAGIC: u64 = 0x7470656b6c746172;
+/// 3 since an entry has the fingerprint of its static's type (`NOTES-upgrades-step-5.md`). A change of the areas,
+/// of the record, or of how the library's allocators lay out the heap takes a new number: the fingerprints are of
+/// types, and don't see what code does with the memory behind a pointer.
+const VERSION: u64 = 3;
+/// The offset of the module area's length in the head.
+const LENGTH: u64 = 24;
+
+/// A descriptor, which the kept runtime reads: seven words. The address of the name, its length, the static's
+/// size, its alignment, its flags, the hash of the bytes that it starts with, and the fingerprint of its type.
+const DESCRIPTOR: u64 = 56;
+
+/// The flags of a descriptor, and of an entry.
+const LIBRARY: u64 = 1;
+const CHECKED: u64 = 2;
+
+/// The crates whose writable statics and thread locals a kept module keeps without a mark, and whose statics stay
+/// in the memory when a module doesn't name them: the library's, and the page runtime's. Whether a module reaches
+/// one of them changes with what the canister calls, and the kept heap can't be read without the allocator's.
+const LIBRARY_CRATES: [&str; 10] =
+    ["access", "alloc", "arena", "bump", "core", "global", "heap", "os", "std", "wasm_runtime"];
+
+/// The type that a canister marks a static with that a kept module keeps (`canisters/persist.rt`). The tool knows
+/// the type by this name, as it knows a system function by the name `ic0_...` of its import.
+pub const MARK: &str = "persist::Kept";
+
+/// The type of a thread local that `access::thread_local!` declares, `ThreadLocal<T>` with the value's type `T`
+/// (`library/os/src/thread_local.rt`). A kept module keeps one of the canister's that its command names
+/// (`NOTES-upgrades-step-6.md`).
+pub const LOCAL: &str = "os::thread_local::ThreadLocal";
+
+/// The one thread local of the library that a kept module does not keep: the list of the thread locals whose
+/// destructors a thread runs when it ends. Each `ThreadLocal` has a node of the list in its own bytes, and joins
+/// the list at its first use. A canister's thread does not end, so nothing reads the list but the next one that
+/// joins it, and that one walks it. Kept, the list would lead through the thread locals that the module before
+/// had and this one does not keep, or has dropped: through bytes that are no node any more. So it starts empty in
+/// every module, as it does in a new thread.
+const LIST: &str = "os::thread_local::REGISTERED";
+
+/// The texts that the two functions trap with. The kept runtime has its own.
+const FORMAT: &str = "kept: the memory's record has another format than this module's";
+const NONE: &str = "kept: the memory has no record and is not new";
+const NEW: &str = "kept: an upgrade to this module has to keep the memory of a kept module";
+
+/// The export that the guard takes.
+const HOOK: &str = "canister_post_upgrade";
+
+/// Two runs of bytes with fewer zeros than this between them are copied as one: a copy takes about that many bytes
+/// of code.
+const GAP: usize = 16;
+
+/// Whether a static of this name is one of the library's or of the page runtime's.
+pub fn of_library(name: &str) -> bool {
+    LIBRARY_CRATES
+        .iter()
+        .any(|it| name.strip_prefix(*it).is_some_and(|rest| rest.starts_with("::")))
+}
+
+/// Whether a thread local of this name is the library's `LIST`, which no module keeps.
+pub fn is_list(name: &str) -> bool {
+    name == LIST
+}
+
+/// The names that the command of a kept module gives: those of the statics that the module drops, each after
+/// `--drop`, and those of the canister's statics and thread locals that it keeps without the mark, each after
+/// `--keep` (`NOTES-upgrades-step-6.md`). A crate that can't name the mark's crate has its state kept so: a
+/// proved crate can't, since `persist` is not proved.
+///
+/// `restores` is the word `--restores` (`NOTES-upgrades-step-7.md`): the module may come to a new memory by an
+/// upgrade, and its guard then calls the canister's `canister_post_upgrade` there too, which restores the state
+/// from stable memory or traps. Without the word the guard refuses a new memory.
+#[derive(Clone, Debug)]
+pub struct Words {
+    pub drops: Vec<String>,
+    pub keeps: Vec<String>,
+    pub restores: bool,
+}
+
+/// The names of one of the two words, in the order of their bytes and each once, or the error for one that is no
+/// name. A static's name has its crate's before `::`, so a word without `::` is none: a file's name that follows
+/// the word by mistake is refused, and not taken for a name while the next word is taken for the output.
+fn names(word: &str, names: &[String]) -> Result<Vec<String>, String> {
+    let mut sorted = names.to_vec();
+    sorted.sort_by(|a, b| a.as_bytes().cmp(b.as_bytes()));
+    sorted.dedup();
+    for name in &sorted {
+        if !name.contains("::") {
+            return Err(format!("error: {word} {name}: not the name of a static, which is as the dump prints it"));
+        }
+    }
+    Ok(sorted)
+}
+
+/// The command's names, each list in the order of its bytes and each name once, or the error for a word that the
+/// command can't give. The library's statics are kept or not by the tool's rule, so neither word takes one.
+/// `exports` are the export names of the canister's entry points: `--restores` needs the one that restores.
+pub fn words(given: &Words, exports: &[String]) -> Result<Words, String> {
+    let drops = names("--drop", &given.drops)?;
+    let keeps = names("--keep", &given.keeps)?;
+    if given.restores && !exports.iter().any(|it| it.as_str() == HOOK) {
+        return Err(format!(
+            "error: --restores: the canister has no {HOOK}, which is what restores its state in a new memory"
+        ));
+    }
+    for name in &drops {
+        if of_library(name) {
+            return Err(format!("error: --drop {name}: a static of the library stays, and can't be dropped"));
+        }
+    }
+    for name in &keeps {
+        if of_library(name) {
+            return Err(format!(
+                "error: --keep {name}: a static of the library is kept or not by the tool's rule, and not by a word"
+            ));
+        }
+        if drops.contains(name) {
+            return Err(format!("error: --keep {name}: the command drops this name too"));
+        }
+    }
+    Ok(Words { drops, keeps, restores: given.restores })
+}
+
+/// The hash of the bytes that a static starts with: FNV-1a, 64 bits.
+///
+/// A kept static whose type holds a cell is written by the program, so its bytes in a kept memory are the
+/// canister's state, and what it starts with in a new module doesn't matter. One without a cell, such as a struct
+/// of a raw pointer, an array of bytes or a type with an `impl Owns` of its own, may be written or not; the tool
+/// can't tell. Its bytes are kept, and a module in which it starts with other bytes is refused: if nothing ever
+/// wrote it, the memory would hold a value that isn't the module's.
+pub fn start_hash(image: &[u8]) -> u64 {
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for byte in image.iter() {
+        hash ^= *byte as u64;
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    hash
+}
+
+/// The fingerprint of a kept static's type: the same hash, of the lines that describe the type
+/// (`types::describe`), each with a line feed after it. A module whose static of a name has another fingerprint
+/// than the memory's is refused: it would read the memory's value as a value of another type.
+pub fn fingerprint(lines: &[String]) -> u64 {
+    let mut text = Vec::new();
+    for line in lines {
+        text.extend_from_slice(line.as_bytes());
+        text.push(b'\n');
+    }
+    start_hash(&text)
+}
+
+/// The address of the slot of the kept static with this number: the slots are first in the module area.
+pub fn slot(number: usize) -> u64 {
+    STATICS_BASE + 8 * number as u64
+}
+
+/// The Wasm function indices of a kept module's two functions, which follow its instances, of the entry point that
+/// the guard calls, if the canister has one, and of the kept runtime's four functions; and the names that the
+/// module drops, those that it keeps by the command's word, and whether the command has `--restores`.
+#[derive(Clone, Debug)]
+pub struct Extra {
+    pub guard: u32,
+    pub start: u32,
+    pub hook: Option<u32>,
+    /// `begin`, `find`, `sweep` and `add`.
+    pub runtime: [u32; 4],
+    pub drops: Vec<String>,
+    pub keeps: Vec<String>,
+    pub restores: bool,
+}
+
+/// Puts the guard in the place of `canister_post_upgrade` among the exports, or adds that export where the order of
+/// the names has it. `first` is the function index after the last instance, and `runtime` that of the kept
+/// runtime's first function.
+pub fn extra(exports: &mut Vec<Export>, first: u32, runtime: u32, words: &Words) -> Extra {
+    let (guard, start) = (first, first + 1);
+    let mut hook = None;
+    for it in exports.iter_mut() {
+        if it.name.as_str() == HOOK {
+            hook = Some(it.function);
+            it.function = guard;
+        }
+    }
+    if hook.is_none() {
+        let place = exports.iter().position(|it| it.name.as_bytes() > HOOK.as_bytes()).unwrap_or(exports.len());
+        exports.insert(place, Export { name: String::from(HOOK), function: guard });
+    }
+    let runtime = [runtime, runtime + 1, runtime + 2, runtime + 3];
+    Extra {
+        guard,
+        start,
+        hook,
+        runtime,
+        drops: words.drops.clone(),
+        keeps: words.keeps.clone(),
+        restores: words.restores,
+    }
+}
+
+/// What a kept module has beyond its instances.
+pub struct Parts {
+    /// The module's one data segment, which is passive: the module area's bytes, and then, for each kept static,
+    /// each run of the bytes that it starts with that isn't zeros.
+    pub segment: Vec<u8>,
+    pub guard: Function,
+    pub start: Function,
+}
+
+/// A text of the module area: its address and its length.
+#[derive(Clone, Copy)]
+struct Text {
+    address: u64,
+    length: u64,
+}
+
+/// Appends `text` to the module area's bytes.
+fn place(module: &mut Vec<u8>, text: &str) -> Text {
+    let address = STATICS_BASE + module.len() as u64;
+    module.extend_from_slice(text.as_bytes());
+    Text { address, length: text.len() as u64 }
+}
+
+/// The tool's own data, which is first in the module area: a slot for each kept static, a descriptor for each, the
+/// names that the module drops, each as its address and its length, then the names themselves, the texts and the
+/// flag.
+struct Own {
+    bytes: Vec<u8>,
+    /// The address of the first descriptor.
+    descriptors: u64,
+    /// The address of the first of the names that the module drops.
+    drops: u64,
+    format: Text,
+    none: Text,
+    new: Text,
+    /// The address of a word that is 1 while the instance runs on a memory that it found new.
+    flag: u64,
+}
+
+fn write_word(bytes: &mut Vec<u8>, offset: u64, word: u64) {
+    for (i, byte) in word.to_le_bytes().iter().enumerate() {
+        if let Some(place) = bytes.get_mut(offset as usize + i) {
+            *place = *byte;
+        }
+    }
+}
+
+/// The own data of a module with these kept statics, as `(name, size, alignment, flags, hash, fingerprint)`, and
+/// these drops.
+fn own(items: &[(&str, u64, u64, u64, u64, u64)], drops: &[String]) -> Own {
+    let count = items.len() as u64;
+    let descriptors = 8 * count;
+    let dropped = descriptors + DESCRIPTOR * count;
+    let mut bytes = vec![0u8; (dropped + 16 * drops.len() as u64) as usize];
+    for (number, (name, size, align, flags, hash, fingerprint)) in items.iter().enumerate() {
+        let at = descriptors + DESCRIPTOR * number as u64;
+        let text = place(&mut bytes, name);
+        write_word(&mut bytes, at, text.address);
+        write_word(&mut bytes, at + 8, text.length);
+        write_word(&mut bytes, at + 16, *size);
+        write_word(&mut bytes, at + 24, *align);
+        write_word(&mut bytes, at + 32, *flags);
+        write_word(&mut bytes, at + 40, *hash);
+        write_word(&mut bytes, at + 48, *fingerprint);
+    }
+    for (number, name) in drops.iter().enumerate() {
+        let at = dropped + 16 * number as u64;
+        let text = place(&mut bytes, name);
+        write_word(&mut bytes, at, text.address);
+        write_word(&mut bytes, at + 8, text.length);
+    }
+    let format = place(&mut bytes, FORMAT);
+    let none = place(&mut bytes, NONE);
+    let new = place(&mut bytes, NEW);
+    while bytes.len() % 8 != 0 {
+        bytes.push(0);
+    }
+    let flag = STATICS_BASE + bytes.len() as u64;
+    bytes.extend_from_slice(&[0u8; 8]);
+    Own { bytes, descriptors: STATICS_BASE + descriptors, drops: STATICS_BASE + dropped, format, none, new, flag }
+}
+
+/// The length of the own data of a module that keeps statics of these names, in the order of their slots, and
+/// drops these.
+pub fn own_length(names: &[&str], drops: &[String]) -> u64 {
+    let mut items = Vec::new();
+    for name in names {
+        items.push((*name, 0, 0, 0, 0, 0));
+    }
+    own(&items, drops).bytes.len() as u64
+}
+
+/// The flags of a kept static.
+pub fn flags(item: &Item) -> u64 {
+    let mut flags = 0;
+    if of_library(&item.name) {
+        flags |= LIBRARY;
+    }
+    if item.checked {
+        flags |= CHECKED;
+    }
+    flags
+}
+
+/// The runs of `image` that aren't zeros, as `(offset, length)`, in order. Runs with fewer than `GAP` zeros between
+/// them are one run.
+pub fn runs(image: &[u8]) -> Vec<(usize, usize)> {
+    let mut found: Vec<(usize, usize)> = Vec::new();
+    let mut at = 0;
+    while at < image.len() {
+        if image.get(at).copied().unwrap_or(0) == 0 {
+            at += 1;
+            continue;
+        }
+        let start = at;
+        let mut end = at + 1;
+        let mut next = end;
+        while next < image.len() && next - end < GAP {
+            if image.get(next).copied().unwrap_or(0) != 0 {
+                end = next + 1;
+            }
+            next += 1;
+        }
+        found.push((start, end - start));
+        at = end;
+    }
+    found
+}
+
+/// `ic0.trap` with a text, which is import 0 of every canister. It doesn't return.
+fn trap(code: &mut Code, text: Text) {
+    code.i64_const(text.address as i64);
+    code.i64_const(text.length as i64);
+    code.call(0);
+    code.op(op::UNREACHABLE);
+}
+
+/// The word at `address`.
+fn load(code: &mut Code, address: u64) {
+    code.i64_const(address as i64);
+    code.memory(op::I64_LOAD);
+}
+
+/// Writes `word` at `address`.
+fn store(code: &mut Code, address: u64, word: u64) {
+    code.i64_const(address as i64);
+    code.i64_const(word as i64);
+    code.memory(op::I64_STORE);
+}
+
+/// The data segment and the two functions of a kept module whose statics are laid out.
+pub fn parts(statics: &Statics, extra: &Extra) -> Result<Parts, String> {
+    let Some(kept) = &statics.kept else {
+        return Err(String::from("error: internal error: a kept module without its kept statics"));
+    };
+
+    // The module area: the tool's own data, then the statics that aren't kept.
+    let mut described = Vec::new();
+    for item in &kept.items {
+        let start = start_hash(&item.image);
+        described.push((item.name.as_str(), item.size, item.align, flags(item), start, fingerprint(&item.ty)));
+    }
+    let own = own(&described, &extra.drops);
+    if STATICS_BASE + own.bytes.len() as u64 != statics.base {
+        return Err(String::from("error: internal error: a kept module's own data is not as long as its statics have it"));
+    }
+    let mut segment = own.bytes;
+    segment.extend_from_slice(&statics.data);
+    let length = segment.len() as u64;
+    let area = KEPT_BASE - STATICS_BASE;
+    if length > area {
+        return Err(String::from("error: internal error: a kept module's statics beyond their area"));
+    }
+
+    // Then what each kept static starts with, for the memory that doesn't have it: its runs, each as the offset in
+    // the static, the offset in the segment and the length.
+    let mut copies = Vec::new();
+    for item in &kept.items {
+        let mut own_copies = Vec::new();
+        for (offset, size) in runs(&item.image) {
+            let Some(bytes) = item.image.get(offset..offset + size) else {
+                return Err(String::from("error: internal error: a run of bytes beyond its static"));
+            };
+            own_copies.push((offset, segment.len(), size));
+            segment.extend_from_slice(bytes);
+        }
+        copies.push(own_copies);
+    }
+    // `memory.init` takes the offset in the segment and the length as `i32`.
+    if segment.len() > i32::MAX as usize {
+        return Err(String::from("error: internal error: a data segment of 2 GiB or more"));
+    }
+
+    // The start function. Local 0 is the length of the module area that the module before this one wrote.
+    let [begin, find, sweep, add] = extra.runtime;
+    let mut code = Code::new();
+    // The module area, texts included, so that the traps below have their texts. The slots are zeros in it.
+    code.i64_const(STATICS_BASE as i64);
+    code.i32_const(0);
+    code.i32_const(length as i32);
+    code.memory_init();
+    load(&mut code, KEPT_BASE);
+    code.i64_const(MAGIC as i64);
+    code.op(op::I64_EQ);
+    code.begin(op::IF);
+    {
+        // A record: the memory is kept, and its record has to be of this format.
+        load(&mut code, KEPT_BASE + 8);
+        code.i64_const(VERSION as i64);
+        code.op(op::I64_NE);
+        code.begin(op::IF);
+        trap(&mut code, own.format);
+        code.op(op::END);
+        load(&mut code, KEPT_BASE + LENGTH);
+        code.local_tee(0);
+        code.i64_const(area as i64);
+        code.op(op::I64_GT_U);
+        code.begin(op::IF);
+        trap(&mut code, own.format);
+        code.op(op::END);
+        // What the module before this one wrote beyond this module's own area is zeros again.
+        code.local_get(0);
+        code.i64_const(length as i64);
+        code.op(op::I64_GT_U);
+        code.begin(op::IF);
+        code.i64_const((STATICS_BASE + length) as i64);
+        code.i32_const(0);
+        code.local_get(0);
+        code.i64_const(length as i64);
+        code.op(op::I64_SUB);
+        code.memory_fill();
+        code.op(op::END);
+        store(&mut code, KEPT_BASE + LENGTH, length);
+    }
+    code.op(op::ELSE);
+    {
+        // No record. A new memory has its first size, and zeros where the head goes; any other memory was kept
+        // from a module that isn't a kept module of this format. A new memory gets the head of a record without
+        // entries.
+        code.memory_size();
+        code.i64_const(PAGES as i64);
+        code.op(op::I64_XOR);
+        for word in 0..HEAD / 8 {
+            load(&mut code, KEPT_BASE + 8 * word);
+            code.op(op::I64_OR);
+        }
+        code.i64_const(0);
+        code.op(op::I64_NE);
+        code.begin(op::IF);
+        trap(&mut code, own.none);
+        code.op(op::END);
+        store(&mut code, KEPT_BASE, MAGIC);
+        store(&mut code, KEPT_BASE + 8, VERSION);
+        store(&mut code, KEPT_BASE + LENGTH, length);
+        store(&mut code, own.flag, 1);
+    }
+    code.op(op::END);
+    // The kept runtime checks the record's entries. Then each kept static is looked up by its name: one that the
+    // memory has keeps its address and its bytes, and its slot gets the address.
+    code.i64_const(KEPT_BASE as i64);
+    code.i64_const(HEAP_BASE as i64);
+    code.call(begin);
+    for number in 0..kept.items.len() {
+        code.i64_const(KEPT_BASE as i64);
+        code.i64_const((own.descriptors + DESCRIPTOR * number as u64) as i64);
+        code.i64_const(slot(number) as i64);
+        code.call(find);
+    }
+    // The entries that this module didn't name stay, leave, or refuse the module. That is before the next step, so
+    // that the room of those that leave is free for it.
+    code.i64_const(KEPT_BASE as i64);
+    code.i64_const(own.drops as i64);
+    code.i64_const(extra.drops.len() as i64);
+    code.call(sweep);
+    // Each static that the memory doesn't have gets room, which the runtime fills with zeros, and then the bytes
+    // that it starts with.
+    for (number, own_copies) in copies.iter().enumerate() {
+        load(&mut code, slot(number));
+        code.op(op::I64_EQZ);
+        code.begin(op::IF);
+        code.i64_const(KEPT_BASE as i64);
+        code.i64_const(HEAP_BASE as i64);
+        code.i64_const((own.descriptors + DESCRIPTOR * number as u64) as i64);
+        code.i64_const(slot(number) as i64);
+        code.call(add);
+        for (offset, at, size) in own_copies {
+            load(&mut code, slot(number));
+            if *offset != 0 {
+                code.i64_const(*offset as i64);
+                code.op(op::I64_ADD);
+            }
+            code.i32_const(*at as i32);
+            code.i32_const(*size as i32);
+            code.memory_init();
+        }
+        code.op(op::END);
+    }
+    let start = Function { parameters: Vec::new(), results: Vec::new(), locals: vec![ValType::I64], code };
+
+    // The guard: an upgrade that didn't keep the memory is refused, and any other goes on to the canister's own
+    // `canister_post_upgrade`. With `--restores` no upgrade is refused here: that function is called in a new
+    // memory too, and it is the one that restores the state there or traps.
+    let mut code = Code::new();
+    if !extra.restores {
+        load(&mut code, own.flag);
+        code.i64_const(0);
+        code.op(op::I64_NE);
+        code.begin(op::IF);
+        trap(&mut code, own.new);
+        code.op(op::END);
+    }
+    if let Some(hook) = extra.hook {
+        code.call(hook);
+    }
+    let guard = Function { parameters: Vec::new(), results: Vec::new(), locals: Vec::new(), code };
+
+    Ok(Parts { segment, guard, start })
+}

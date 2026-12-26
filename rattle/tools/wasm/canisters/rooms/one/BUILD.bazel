@@ -1,0 +1,33 @@
+# Copyright 2026 Anthropic PBC
+# SPDX-License-Identifier: Apache-2.0
+
+# Version one of the canister `rooms`, as a kept module (`../one/rooms.rt`). The versions are one crate, by its name, in one
+# folder each.
+
+load("//bazel:rules.bzl", "rattle_library")
+load("//tools/wasm:defs.bzl", "canister_module")
+
+rattle_library(
+    name = "rooms",
+    srcs = ["rooms.rt"],
+    const_eval = True,
+    proved = False,
+    root = "rooms.rt",
+    deps = [
+        "//tools/wasm/canisters:ic0",
+        "//tools/wasm/canisters:persist",
+    ],
+)
+
+canister_module(
+    name = "rooms_wasm",
+    canister = ":rooms",
+    kept = True,
+)
+
+canister_module(
+    name = "rooms_plain_wasm",
+    canister = ":rooms",
+    kept = True,
+    optimized = False,
+)
