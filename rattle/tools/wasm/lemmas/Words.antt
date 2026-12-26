@@ -1,0 +1,47 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The bits of a number at one width and at another. A WebAssembly value has 32 or 64 bits and stands for a number
+-- of a type that may have fewer; an operator on the values is right when the result's low bits are.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from RattleIntegers.Integer use floor_div, modulo, negative_part, positive_part, ℤ
+from RattleIntegers.Proofs.Modulo use floor_div-modulo, modulo_of_congruent
+from RattleLanguage.Operators use wrap
+from RattleLanguage.Proofs.Value use to_bits-from_bits, to_bits-lt
+from RattleLanguage.Syntax use IntTy
+from RattleLanguage.Value use from_bits, to_bits, width
+from native.Bits use two-pow-pos
+from native.Nat use mul-pos, pow-add
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- The remainder by a multiple of `d`, and then by `d`.
+pub modulo-mod : (d k : ℕ) → 0 < d → 0 < k → (n : ℤ) → modulo n (d * k) % d ≡ modulo n d
+modulo-mod d k d_positive k_positive n =
+    sym
+      (modulo_of_congruent d d_positive n (modulo n (d * k)) (positive_part (floor_div n (d * k)) * k)
+        (negative_part (floor_div n (d * k)) * k)
+        (omega (floor_div-modulo (d * k) (mul-pos d_positive k_positive) n)))
+
+mod _ (small big : IntTy) (narrower : width small ≤ width big) where
+  split : 2 ^ width big ≡ 2 ^ width small * 2 ^ (width big - width small)
+  split = ap (λ w. 2 ^ w) {x = width big} {y = width small + (width big - width small)} omega
+      ∙ pow-add 2 (width small) (width big - width small)
+
+  -- The low bits of the bits at the larger width.
+  pub to_bits-narrow : (n : ℤ) → to_bits big n % 2 ^ width small ≡ to_bits small n
+  to_bits-narrow n =
+      rw split
+        (modulo-mod (2 ^ width small) (2 ^ (width big - width small)) (two-pow-pos _) (two-pow-pos _) n)
+
+  pub to_bits-from_bits-narrow :
+      (bits : ℕ) → bits < 2 ^ width big → to_bits small (from_bits big bits) ≡ bits % 2 ^ width small
+  to_bits-from_bits-narrow bits below =
+      sym (to_bits-narrow (from_bits big bits)) ∙ ap (λ m. m % 2 ^ width small) (to_bits-from_bits big bits below)
+
+  -- A number that was wrapped at the larger width has the low bits that it had.
+  pub to_bits-wrap-narrow : (n : ℤ) → to_bits small (wrap big n) ≡ to_bits small n
+  to_bits-wrap-narrow n = to_bits-from_bits-narrow (to_bits big n) (to_bits-lt big n) ∙ to_bits-narrow n
+
+  pub wrap-wrap-narrow : (n : ℤ) → wrap small (wrap big n) ≡ wrap small n
+  wrap-wrap-narrow n = ap (from_bits small) (to_bits-wrap-narrow n)

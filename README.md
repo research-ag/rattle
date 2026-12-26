@@ -12,7 +12,7 @@ This repository is a fork of [Rattle](https://github.com/anthropics/rattle), Ant
 
 - **Rattle is experimental and may change fast.** The compiler is not patched, so there is nothing to merge when it moves.
 - **There is one seam.** The tool depends on the compiler only through the MIR format and the crates that it links: the MIR reader, the type layouts and the optimizer. A new compiler means rebuilding the tool against it, and adapting it only where that seam changed.
-- **Rattle's proofs stay as they are.** Its own backend, to x86, is verified. The tool leaves that work untouched. It is tested, and its own proof is under way, at its own pace.
+- **Rattle's proofs stay as they are.** Its own backend, to x86, is verified. The tool leaves that work untouched and is tested, and proved part by part, at its own pace.
 - **It can be left out.** Someone who wants Rattle without WebAssembly loses nothing.
 
 ## How it works
@@ -84,6 +84,7 @@ pub extern "C" fn greet() {
 | [Candid](rattle/tools/wasm/docs/candid.md) | The Candid crate and its demo canister |
 | [An ICRC-1 ledger](rattle/tools/wasm/docs/ledger.md) | The example ledger: its methods, what is proved of it, its upgrades |
 | [Tests](rattle/tools/wasm/docs/testing.md) | The test scripts and the tools they need |
+| [What is proved](rattle/tools/wasm/docs/proofs.md) | What the prover checks of the tool, and what it does not |
 | [Pull request 9](https://github.com/research-ag/rattle-wasm/pull/9), a draft | The proof of the tool, which is under way on the branch [`wasm-backend`](https://github.com/research-ag/rattle-wasm/tree/wasm-backend) |
 
 The history is on the branch [`wasm-history`](https://github.com/research-ag/rattle-wasm/tree/wasm-history): the plan of each step, what it found, and the study that came first. `BACKEND.md` is there too: the complete specification of the backend, as it was on 2026-12-26. It is not kept up.
@@ -92,7 +93,7 @@ The history is on the branch [`wasm-history`](https://github.com/research-ag/rat
 
 - The build runs on x86-64 Linux only, as Rattle itself does.
 - No floats, no 128-bit integers, no `dyn`, no calls through function pointers, and no calls to other canisters yet. [What is supported](rattle/tools/wasm/docs/lowering.md) has the whole list.
-- The tool is not proved to keep a program's meaning. A proof is under way, on the branch [`wasm-backend`](https://github.com/research-ag/rattle-wasm/tree/wasm-backend), in the draft [pull request 9](https://github.com/research-ag/rattle-wasm/pull/9). The contracts in the tool's sources say what is to be proved; a build doesn't check them.
+- The tool is not proved to keep a program's meaning. Parts of it are proved: see [What is proved](rattle/tools/wasm/docs/proofs.md). The rest of the proof is under way, on the branch [`wasm-backend`](https://github.com/research-ag/rattle-wasm/tree/wasm-backend), in the draft [pull request 9](https://github.com/research-ag/rattle-wasm/pull/9).
 
 ## The rest of the repository
 

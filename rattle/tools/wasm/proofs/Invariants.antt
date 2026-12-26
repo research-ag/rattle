@@ -1,0 +1,71 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.mir_to_wasm_proved.crate.given use
+    lower-impl-Lowering-c-t-a-compare_bytes-given, lower-impl-Lowering-c-t-a-reverse_rounds-given,
+    lower-impl-Lowering-c-t-a-switch-given, lower-impl-Lowering-c-t-a-widening_mul-given, lower-lower-given
+from Rattle.mir_to_wasm_proved.specs.Lowered use
+    Appends, Building, Tabled, operand_code, rounds_code, scratch_of
+from Rattle.mir_to_wasm_proved.types use lower-Lowering as Lowering
+from Rattle.wasm_encoder.specs.Instructions use plain
+from RattleGenerated.Prelude use Bool, List, true, ℕ, ⊤, ◌&&◌, ◌∷◌, ◌≡◌, []
+
+-- Is each opcode of the list an instruction of one byte?
+abbrev pub all_plain : List ℕ → Bool
+all_plain [] = true
+all_plain (opcode ∷ rest) = plain opcode && all_plain rest
+
+-- What holds of the table of the locals of every `Lowering`. A loop keeps only what its invariant says. In the
+-- eight loops of methods below, and in one of `lower`, the prover asks that the lowering at the loop's head is
+-- still one with such a table, so their invariants say it. Which loops those are, the trial told: without the
+-- line it names an open goal `invariant_of-self`.
+abbrev pub tabled : Lowering → Type 0
+tabled lowering = Tabled lowering.types lowering.locals lowering.fp
+
+-- The comparison of two ranges of bytes takes `i32.gt_u` and then `i32.lt_u` from an array. What is left in it are
+-- instructions of one byte, which `Code::op` asks for.
+abbrev pub lower-impl-Lowering-c-t-a-compare_bytes {𝓁} : lower-impl-Lowering-c-t-a-compare_bytes-given {𝓁, _}
+lower-impl-Lowering-c-t-a-compare_bytes = record {
+  loop-opcode = λ now. (all_plain now.opcode-iterator ≡ true) × tabled now.self.old;
+  loop-side = λ now. tabled now.self.old;
+}
+
+-- The rounds of `ReverseBits`: after each turn the code has the rounds that are done.
+abbrev pub lower-impl-Lowering-c-t-a-reverse_rounds {𝓁} : lower-impl-Lowering-c-t-a-reverse_rounds-given {𝓁, _}
+lower-impl-Lowering-c-t-a-reverse_rounds = record {
+  loop-round = λ now.
+      Appends now.args.self.old now.self.old
+          (rounds_code now.round now.args.scalar (scratch_of now.args.self.old)
+            (operand_code now.args.self.old.locals now.args.a now.args.scalar))
+        × tabled now.self.old;
+}
+
+-- The arms of a `Switch` and the keys of an arm. The last loop, which ends the blocks that were opened, needs
+-- no invariant.
+abbrev pub lower-impl-Lowering-c-t-a-switch {𝓁} : lower-impl-Lowering-c-t-a-switch-given {𝓁, _}
+lower-impl-Lowering-c-t-a-switch = record {
+  loop-keys = λ now. tabled now.self.old;
+  loop-key = λ now. tabled now.self.old;
+  loop-self = λ now. ⊤;
+}
+
+-- The addends of `WideningMul`, at each of the three widths.
+abbrev pub lower-impl-Lowering-c-t-a-widening_mul {𝓁} : lower-impl-Lowering-c-t-a-widening_mul-given {𝓁, _}
+lower-impl-Lowering-c-t-a-widening_mul = record {
+  loop-addend = λ now. tabled now.self.old;
+  loop-addend-in_32 = λ now. tabled now.self.old;
+  loop-addend-in_default = λ now. tabled now.self.old;
+}
+
+-- The table of the locals. The loop over the classes builds it, and the loop that copies the parameters in
+-- memory has the `Lowering` that was made of it.
+abbrev pub lower-lower {𝓁} : lower-lower-given {𝓁, _}
+lower-lower = record {
+  loop-ty = λ now. ⊤;
+  loop-ty-2 = λ now. ⊤;
+  loop-index = λ now. Building now.classes now.locals_of now.next now.index-iterator.source;
+  loop-parameter = λ now. tabled now.lowering;
+}
