@@ -340,7 +340,59 @@ rattle_library(
     ],
 )
 
-# Version three's interface: the ledger's, with the one method more before the brace that closes the service.
+# Version four of the ledger: version three's, with the count under the proofs. Its part has the same static, by
+# its name and its type, and hands it to the functions of the crate `ledger_count` that count and that reply with
+# the count (`ledger_core/NOTES.md`). The build makes it of the entry file as it makes version three.
+genrule(
+    name = "icrc1_ledger_four_source",
+    srcs = [
+        "icrc1_ledger.rt",
+        "icrc1_ledger_four.part",
+    ],
+    outs = ["icrc1_ledger_four.rt"],
+    cmd = "test \"$$(grep -c -x '    update(ledger_canister::icrc1_transfer);' $(location icrc1_ledger.rt))\" = 1 && " +
+          "sed 's/^    update(ledger_canister::icrc1_transfer);$$/    update(counted_transfer);/' $(location icrc1_ledger.rt) " +
+          "| cat - $(location icrc1_ledger_four.part) > $@",
+)
+
+rattle_library(
+    name = "icrc1_ledger.four",
+    srcs = [":icrc1_ledger_four.rt"],
+    const_eval = True,
+    proved = False,
+    root = ":icrc1_ledger_four.rt",
+    deps = [
+        ":ic0",
+        "//library/alloc",
+        "//library/heap",
+        "//library/std",
+        "//tools/wasm/canisters/ledger_canister",
+        "//tools/wasm/canisters/ledger_count",
+        "//tools/wasm/canisters/ledger_shell",
+    ],
+)
+
+# The same over the crates built without their proofs, as `icrc1_ledger.unproved_core` is of the ledger: its modules
+# are compared with version four's, which are to be the same bytes.
+rattle_library(
+    name = "icrc1_ledger.four_unproved_core",
+    srcs = [":icrc1_ledger_four.rt"],
+    const_eval = True,
+    proved = False,
+    root = ":icrc1_ledger_four.rt",
+    deps = [
+        ":ic0",
+        "//library/alloc",
+        "//library/heap",
+        "//library/std",
+        "//tools/wasm/canisters/ledger_canister:ledger_canister.unproved",
+        "//tools/wasm/canisters/ledger_count:ledger_count.unproved",
+        "//tools/wasm/canisters/ledger_shell:ledger_shell.unproved",
+    ],
+)
+
+# Version three's interface: the ledger's, with the one method more before the brace that closes the service. It is
+# version four's too.
 genrule(
     name = "icrc1_ledger_three_interface",
     srcs = ["icrc1_ledger.did"],
@@ -411,8 +463,9 @@ LEDGER_KEEPS = ["icrc1_ledger::STATE"]
     ]
 ]
 
-# Version three keeps the count too, by its name. And the way back from it: the ledger of the entry file alone, in
-# a module whose command drops the count. Without that word a module of the ledger is refused a memory that has it.
+# Versions three and four keep the count too, by its name. And the way back from them: the ledger of the entry file
+# alone, in a module whose command drops the count. Without that word a module of the ledger is refused a memory
+# that has it.
 LEDGER_COUNT = ["icrc1_ledger::TRANSFERS"]
 
 [
@@ -426,6 +479,8 @@ LEDGER_COUNT = ["icrc1_ledger::TRANSFERS"]
     )
     for name, crate, keeps, drops in [
         ("icrc1_ledger_three", "icrc1_ledger.three", LEDGER_KEEPS + LEDGER_COUNT, []),
+        ("icrc1_ledger_four", "icrc1_ledger.four", LEDGER_KEEPS + LEDGER_COUNT, []),
+        ("icrc1_ledger_four_unproved_core", "icrc1_ledger.four_unproved_core", LEDGER_KEEPS + LEDGER_COUNT, []),
         ("icrc1_ledger_drops_count", "icrc1_ledger", LEDGER_KEEPS, LEDGER_COUNT),
     ]
     for suffix, optimized in [
