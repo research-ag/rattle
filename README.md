@@ -85,7 +85,7 @@ pub extern "C" fn greet() {
 | [Tests](rattle/tools/wasm/docs/testing.md) | The test scripts and the tools they need |
 | [Pull request 9](https://github.com/research-ag/rattle-wasm/pull/9), a draft | The proof of the tool, which is under way on the branch [`wasm-backend`](https://github.com/research-ag/rattle-wasm/tree/wasm-backend) |
 
-The history is on the branch [`wasm-history`](https://github.com/research-ag/rattle-wasm/tree/wasm-history): the plan of each step, what it found, and the study that came first. `BACKEND.md` is there too: the specification that the steps were built from, as it was on 2026-12-26. It is not kept up.
+The history is on the branch [`wasm-history`](https://github.com/research-ag/rattle-wasm/tree/wasm-history): the plan of each step, what it found, and the study that came first. `BACKEND.md` is there too: the complete specification of the backend, as it was on 2026-12-26. It is not kept up.
 
 ## Limits
 

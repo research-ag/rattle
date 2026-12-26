@@ -80,10 +80,9 @@ Every MIR type has a class, which says how a value of it is held.
 | `FRAME_ALIGN` | 16 | Frame sizes are rounded up to it |
 | `MAX_ALIGN` | 16 | Largest alignment of an aggregate |
 | `MAX_INSTANCES` | 50,000 | Most instances of a module |
-| `PAGE` | 65,536 | A Wasm page |
 
 - The module has one memory, memory 0, with 64-bit addresses and no maximum. The Internet Computer allows a canister only this one.
-- Its first size is the pages up to the end of the data, and at least up to the stack's top: 17 pages for a module without statics.
+- Its first size is the pages up to the end of the data, and at least up to the stack's top: 17 pages for a module without statics. A Wasm page has 65,536 bytes.
 - Only the page runtime grows the memory ([The heap](heap.md#the-page-runtime)). Nothing shrinks it; Wasm has no way to.
 - There is one global, `SP`, a mutable `i64`: the stack pointer, global 0.
 - A kept module has the same stack and lays out the rest in another way, with a first size of 64 pages ([Upgrades](upgrades.md#kept-modules)).
@@ -434,4 +433,4 @@ Comments in the code cite these rules by number.
 | R38 | A canister whose kept module has `--restores` restores its state in its own `canister_post_upgrade` when the memory has none, or traps |
 | R39 | A save is read once, and a kept canister that has its state after an upgrade makes a save none |
 
-The numbers that are missing are rules of the proof and rules on how a step was worked. They are in `BACKEND.md` on the branch [`wasm-history`](https://github.com/research-ag/rattle-wasm/tree/wasm-history), the specification that the steps were built from and that this page is the short form of.
+The numbers that are missing are rules of the proof and rules on how a step was worked. They are in `BACKEND.md` on the branch [`wasm-history`](https://github.com/research-ag/rattle-wasm/tree/wasm-history), the complete specification of the backend as it was on 2026-12-26. This page is its short form.
