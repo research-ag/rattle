@@ -15,6 +15,8 @@
 # Run it from `rattle/`, with `POCKET_IC_BIN` naming the PocketIC server. It runs outside Bazel's sandbox, so that it
 # finds wasm-tools, wasm-opt, Cargo and the server. The runner's build output goes to `CARGO_TARGET_DIR`, which is
 # outside the repository: `~/.cache/rattle-wasm-runner` if it isn't set.
+# The runs of the tool and the plays of the cases go on several at once (`several`), and what they print comes in the
+# order of the lists.
 
 set -uo pipefail
 
@@ -138,6 +140,46 @@ scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 failed=0
 
+# How many runs of the tool, of wasm-opt or of wasm-tools go on at once, and how many plays of the cases: a play
+# has the runner, the PocketIC server and the canisters' sandboxes, more than one processor's work.
+most=$(nproc)
+[ "$most" -le 4 ] || most=4
+plays=$((most > 1 ? most - 1 : 1))
+# several MOST JOB NAME...: the function JOB for each NAME, up to MOST of them at once, each in a shell of its own.
+# A job gets the name and a folder for its own files, and says that a check failed with `failed=1`, as the code
+# outside a job does. What the jobs print comes when all are done, in the order of the names. A job that doesn't
+# come to its end fails the check.
+several() {
+  local most=$1 job=$2 name dir running=0
+  shift 2
+  rm -rf "$scratch/jobs"
+  for name in "$@"; do
+    if [ $running = "$most" ]; then
+      wait -n
+      running=$((running - 1))
+    fi
+    dir=$scratch/jobs/$name
+    mkdir -p "$dir"
+    {
+      failed=0
+      "$job" "$name" "$dir" > "$dir/printed"
+      echo $failed > "$dir/failed"
+    } &
+    running=$((running + 1))
+  done
+  wait
+  for name in "$@"; do
+    dir=$scratch/jobs/$name
+    cat "$dir/printed"
+    if [ ! -s "$dir/failed" ]; then
+      echo "FAILED $job ($name): it didn't come to its end"
+      failed=1
+    elif [ "$(cat "$dir/failed")" != 0 ]; then
+      failed=1
+    fi
+  done
+}
+
 mkdir "$scratch/default" "$scratch/plain"
 for name in "${canisters[@]}"; do
   for suffix in _wasm _plain_wasm; do
@@ -172,24 +214,38 @@ done
 optimise() {
   local from=$1 to=$2 mark=$3
   mkdir "$to"
-  for name in "${handwritten[@]}" "${canisters[@]}" "${kept[@]}"; do
-    if ! wasm-opt "${WASM_OPT_FLAGS[@]}" "$from/$name.wasm" -o "$to/$name.wasm" \
-      2> "$scratch/errors"; then
-      echo "FAILED valid ($name$mark): wasm-opt refused it: $(head -n 1 "$scratch/errors")"
-      failed=1
-    elif [ ! -f "$to/$name.wasm" ]; then
-      echo "FAILED valid ($name$mark): wasm-opt wrote no module"
-      failed=1
-    fi
-  done
+  several "$most" optimise_one "${handwritten[@]}" "${canisters[@]}" "${kept[@]}"
+}
+optimise_one() {
+  local name=$1 dir=$2
+  if ! wasm-opt "${WASM_OPT_FLAGS[@]}" "$from/$name.wasm" -o "$to/$name.wasm" 2> "$dir/errors"; then
+    echo "FAILED valid ($name$mark): wasm-opt refused it: $(head -n 1 "$dir/errors")"
+    failed=1
+  elif [ ! -f "$to/$name.wasm" ]; then
+    echo "FAILED valid ($name$mark): wasm-opt wrote no module"
+    failed=1
+  fi
 }
 optimise "$scratch/default" "$scratch/release" ""
 optimise "$scratch/plain" "$scratch/plain-opt" ", plain, wasm-opt"
 
-# run_build DIR MARK CASES: each module of DIR is valid, and the cases pass on DIR. The runner's lines go to CASES,
-# and are printed with ` (MARK)` at their ends.
+# play BUILD: the cases on the modules of the folder BUILD, or those of wrong-cases.txt for `wrong`. The runner's
+# lines go to cases-BUILD, and its exit status to status-BUILD.
+play() {
+  local cases=$here/cases.txt modules=$scratch/$1
+  if [ "$1" = wrong ]; then
+    cases=$here/wrong-cases.txt
+    modules=$scratch/default
+  fi
+  "$CARGO_TARGET_DIR/release/runner" "$cases" "$modules" > "$scratch/cases-$1"
+  echo $? > "$scratch/status-$1"
+}
+several "$plays" play release default plain plain-opt wrong
+
+# run_build BUILD MARK: each module of the folder BUILD is valid, and the cases passed on it. The runner's lines are
+# printed with ` (MARK)` at their ends.
 run_build() {
-  local dir=$1 mark=$2 cases=$3
+  local dir=$scratch/$1 mark=$2 cases=$scratch/cases-$1 status
   for name in "${handwritten[@]}" "${canisters[@]}" "${kept[@]}"; do
     if [ ! -f "$dir/$name.wasm" ]; then
       echo "FAILED valid ($name${mark:+, $mark}): the module $name.wasm is not there"
@@ -201,21 +257,27 @@ run_build() {
       failed=1
     fi
   done
-  "$CARGO_TARGET_DIR/release/runner" "$here/cases.txt" "$dir" > "$cases"
-  local status=$?
+  status=$(cat "$scratch/status-$1")
   if [ -n "$mark" ]; then
     sed "s/\$/ ($mark)/" "$cases"
   else
     cat "$cases"
   fi
-  if [ $status != 0 ] || grep -qv '^ok ' "$cases"; then
+  if [ "$status" != 0 ] || grep -qv '^ok ' "$cases"; then
     failed=1
   fi
 }
 
 # A crate's MIR files, and then the page runtime's that are not among them, as the rules of `defs.bzl` pass them.
+# One query gives the files of every crate, a line for each: its label, which Bazel writes with `@@` in front, and
+# its files.
+declare -A mir_files
+while read -r label files; do
+  mir_files[${label#@@}]=$files
+done < <(bazel cquery --output=starlark --starlark:expr='" ".join([str(target.label)] + [f.path for f in providers(target)["//bazel:rules.bzl%CrateInfo"].mir.to_list()]) if "//bazel:rules.bzl%CrateInfo" in providers(target) else ""' \
+  "//$here/... + //tools/wasm/runtime:all" 2> /dev/null | grep .)
 crate_mir_files() {
-  bazel cquery --output=starlark --starlark:expr='" ".join([f.path for f in providers(target)["//bazel:rules.bzl%CrateInfo"].mir.to_list()])' "$1" 2> /dev/null
+  echo "${mir_files[$1]:-}"
 }
 mir_of() {
   local own label=$1
@@ -236,17 +298,16 @@ kept_mir_of() {
 }
 
 # The release build.
-run_build "$scratch/release" "" "$scratch/cases-release"
+run_build release ""
 
 # The default path without wasm-opt.
-run_build "$scratch/default" "no wasm-opt" "$scratch/cases-default"
+run_build default "no wasm-opt"
 
 # The runner fails a case that is wrong, and says what came instead: the output for wrong-cases.txt is that of
 # wrong-expected.txt, with HASH for each hash of a module, which changes with the tool that wrote the module.
-"$CARGO_TARGET_DIR/release/runner" "$here/wrong-cases.txt" "$scratch/default" > "$scratch/wrong"
-status=$?
-sed -E -i 's/[0-9a-f]{64}/HASH/g' "$scratch/wrong"
-if [ $status = 1 ] && diff "$here/wrong-expected.txt" "$scratch/wrong" > "$scratch/diff"; then
+status=$(cat "$scratch/status-wrong")
+sed -E -i 's/[0-9a-f]{64}/HASH/g' "$scratch/cases-wrong"
+if [ "$status" = 1 ] && diff "$here/wrong-expected.txt" "$scratch/cases-wrong" > "$scratch/diff"; then
   echo "ok wrong cases fail"
 else
   echo "FAILED wrong cases fail: status $status, $(head -n 4 "$scratch/diff" | tr '\n' '|')"
@@ -254,16 +315,18 @@ else
 fi
 
 # The same input gives the same bytes: on the default path for each canister, and on the plain path for counter.
-for name in "${canisters[@]}"; do
+same_bytes() {
+  local name=$1 dir=$2 mir
   mir=$(mir_of "$(plain_crate "$name")")
-  if [ -n "$mir" ] && "$tool" canister "$scratch/first.wasm" $mir && "$tool" canister "$scratch/second.wasm" $mir \
-    && cmp -s "$scratch/first.wasm" "$scratch/second.wasm" && cmp -s "$scratch/first.wasm" "$scratch/default/$name.wasm"; then
+  if [ -n "$mir" ] && "$tool" canister "$dir/first.wasm" $mir && "$tool" canister "$dir/second.wasm" $mir \
+    && cmp -s "$dir/first.wasm" "$dir/second.wasm" && cmp -s "$dir/first.wasm" "$scratch/default/$name.wasm"; then
     echo "ok determinism ($name)"
   else
     echo "FAILED determinism ($name): two runs of canister didn't give the bytes of the built module"
     failed=1
   fi
-done
+}
+several "$most" same_bytes "${canisters[@]}"
 mir=$(mir_of counter)
 if [ -n "$mir" ] && "$tool" canister-plain "$scratch/first.wasm" $mir && "$tool" canister-plain "$scratch/second.wasm" $mir \
   && cmp -s "$scratch/first.wasm" "$scratch/second.wasm" && cmp -s "$scratch/first.wasm" "$scratch/plain/counter.wasm"; then
@@ -280,17 +343,18 @@ fi
 # keeps them, but for the segment, which it may cut into several: where the module area ends with the zeros of
 # thread locals, as in `till`, it fills those and leaves them out. Each segment is passive then too, so the system
 # still writes nothing into the memory.
-for name in "${kept[@]}"; do
+kept_module() {
+  local name=$1 dir=$2 mir words build text sections segments
   mir=$(kept_mir_of "$(kept_crate "$name")")
   words=$(kept_words "$name")
-  if [ -n "$mir" ] && "$tool" canister $words "$scratch/first.wasm" $mir \
-    && "$tool" canister $words "$scratch/second.wasm" $mir \
-    && cmp -s "$scratch/first.wasm" "$scratch/second.wasm" \
-    && cmp -s "$scratch/first.wasm" "$scratch/default/$name.wasm" \
-    && "$tool" canister-plain $words "$scratch/first.wasm" $mir \
-    && "$tool" canister-plain $words "$scratch/second.wasm" $mir \
-    && cmp -s "$scratch/first.wasm" "$scratch/second.wasm" \
-    && cmp -s "$scratch/first.wasm" "$scratch/plain/$name.wasm"; then
+  if [ -n "$mir" ] && "$tool" canister $words "$dir/first.wasm" $mir \
+    && "$tool" canister $words "$dir/second.wasm" $mir \
+    && cmp -s "$dir/first.wasm" "$dir/second.wasm" \
+    && cmp -s "$dir/first.wasm" "$scratch/default/$name.wasm" \
+    && "$tool" canister-plain $words "$dir/first.wasm" $mir \
+    && "$tool" canister-plain $words "$dir/second.wasm" $mir \
+    && cmp -s "$dir/first.wasm" "$dir/second.wasm" \
+    && cmp -s "$dir/first.wasm" "$scratch/plain/$name.wasm"; then
     echo "ok determinism ($name)"
   else
     echo "FAILED determinism ($name): two runs with --kept didn't give the bytes of the built modules"
@@ -312,7 +376,8 @@ for name in "${kept[@]}"; do
       failed=1
     fi
   done
-done
+}
+several "$most" kept_module "${kept[@]}"
 # Without `--kept` the same crate gives a module with none of those parts: `keeper` is built that way only here.
 mir=$(mir_of "$(kept_crate keeper_one)")
 if [ -n "$mir" ] && "$tool" canister "$scratch/first.wasm" $mir && wasm-tools validate "$scratch/first.wasm" \
@@ -329,7 +394,8 @@ fi
 keeps_none() {
   [ "$1" = hello_kept ] || [ "$1" = counter_kept ]
 }
-for name in "${kept[@]}"; do
+kept_dump() {
+  local name=$1
   "$tool" dump-canister $(kept_words "$name") $(kept_mir_of "$(kept_crate "$name")") > "$scratch/dump-$name" 2> /dev/null
   grep '^kept: ' "$scratch/dump-$name" > "$scratch/kept-$name"
   grep -e '^kept: static ' -e '^kept: thread local ' "$scratch/kept-$name" > "$scratch/items-$name"
@@ -346,7 +412,8 @@ for name in "${kept[@]}"; do
     echo "FAILED dump ($name, kept statics by name): $(head -n 8 "$scratch/kept-$name" | cut -c 1-120 | tr '\n' '|')"
     failed=1
   fi
-done
+}
+several "$most" kept_dump "${kept[@]}"
 # The versions of keeper. One and two keep the same statics at the same slots. Three has `EXTRA` more. Four has the
 # lines of two but for the bytes that `UPGRADES` starts with. Six and seven have `MARK`, which holds no cell (an
 # array of no cells is none) and so has the hash of its first bytes in its line, another in each. The idle version has the canister's three statics
@@ -465,9 +532,10 @@ types_hold() {
   done < <(grep -e '^kept: type of ' -e '^kept:   t[0-9]* = ' "$1")
   [ -n "$name" ] && [ "$(printf '%s' "$text" | fnv)" = "$print" ]
 }
-for name in "${kept[@]}"; do
+kept_types() {
+  local name=$1
   if keeps_none "$name"; then
-    continue
+    return
   fi
   if awk '/^kept: (static|thread local) / { if (want != "") bad = 1; want = ($2 == "static") ? $3 : $4; next }
       /^kept: type of / { if ($4 != want) bad = 1; want = ""; next }
@@ -478,7 +546,8 @@ for name in "${kept[@]}"; do
     echo "FAILED dump ($name, the types of the kept statics): $(grep '^kept: type of ' "$scratch/kept-$name" | head -n 4 | tr '\n' '|')"
     failed=1
   fi
-done
+}
+several "$most" kept_types "${kept[@]}"
 # The lines that describe the type of the kept static $2 of the module $1, and its fingerprint.
 type_of() {
   awk -v head="kept: type of $2, fingerprint " 'index($0, head) == 1 { on = 1; next }
@@ -844,8 +913,8 @@ else
 fi
 
 # The plain path, before and after wasm-opt.
-run_build "$scratch/plain" "plain" "$scratch/cases-plain"
-run_build "$scratch/plain-opt" "plain, wasm-opt" "$scratch/cases-plain-opt"
+run_build plain "plain"
+run_build plain-opt "plain, wasm-opt"
 
 # A case that takes any reply prints it: the release build's are the plain path's, but for `cost`'s count and the
 # memory sizes, which take in the size of the code.
@@ -874,31 +943,35 @@ kind_words() {
     plain) echo "the plain path" ;;
   esac
 }
-# crossed FOLDER_ONE FOLDER_OTHER WHAT ONE OTHER [same]: the cases on the modules of the two folders, which are of
-# the kinds ONE and OTHER; WHAT says what both are. A line for each of the two runs, and before it the runner's line
+# The four pairs of folders, as the arguments of the function that is named: first `cross`, which makes the folder
+# and the cases of a pair's two runs, and after the plays `crossed`, which prints what they gave.
+crossings() {
+  "$1" default release "default path" raw opt
+  "$1" plain plain-opt "plain path" raw opt
+  "$1" default plain "without wasm-opt" default plain same
+  "$1" release plain-opt "after wasm-opt" default plain same
+}
+# FOLDER_ONE FOLDER_OTHER WHAT ONE OTHER [same]: the cases on the modules of the two folders, which are of the
+# kinds ONE and OTHER; WHAT says what both are. A line for each of the two runs, and before it the runner's line
 # for each case that failed. The count of a line is of the upgrades with `keep` that are taken where both modules,
 # the one that goes and the one that comes, have other bytes in the other kind: a run without one fails. A module
 # with the same bytes in both kinds fails the check too, unless the last word is `same`: wasm-opt changes every
 # module, but the hand-written modules are the same files on both paths, and a small module can come out of wasm-opt
 # the same on both, as `hello` does.
-crossed() {
-  local folder_one=$1 folder_other=$2 what=$3 one=$4 other=$5 may=${6:-} name first mark status taken passed alike=""
-  rm -rf "$scratch/crossed"
-  mkdir "$scratch/crossed"
+crossed_runs=()
+cross() {
+  local one=$4 other=$5 name first alike=""
+  local both=$scratch/crossed/$1-$2
+  mkdir -p "$both"
   for name in "${handwritten[@]}" "${canisters[@]}" "${kept[@]}"; do
-    if cmp -s "$folder_one/$name.wasm" "$folder_other/$name.wasm"; then
-      alike="$alike $name"
-      if [ "$may" != same ]; then
-        echo "FAILED crossed ($name, $what): the same bytes $(kind_words $one) and $(kind_words $other)"
-        failed=1
-      fi
-    fi
-    cp "$folder_one/$name.wasm" "$scratch/crossed/${name}__$one.wasm" 2> /dev/null
-    cp "$folder_other/$name.wasm" "$scratch/crossed/${name}__$other.wasm" 2> /dev/null
+    cmp -s "$scratch/$1/$name.wasm" "$scratch/$2/$name.wasm" && alike="$alike $name"
+    ln "$scratch/$1/$name.wasm" "$both/${name}__$one.wasm" 2> /dev/null
+    ln "$scratch/$2/$name.wasm" "$both/${name}__$other.wasm" 2> /dev/null
   done
+  echo "$alike" > "$both-alike"
   for first in $one $other; do
-    mark="$what, first $(kind_words $first)"
-    awk -v first=$first -v one=$one -v other=$other -v same="$alike" -v count="$scratch/crossed-count" '
+    crossed_runs+=("$1-$2-$first")
+    awk -v first=$first -v one=$one -v other=$other -v same="$alike" -v count="$both-$first-count" '
       BEGIN {
         n = split(same, names, " ")
         for (i = 1; i <= n; i++) alike[names[i]] = 1
@@ -929,23 +1002,38 @@ crossed() {
       }
       { print }
       END { print taken + 0 > count }
-    ' "$here/cases.txt" > "$scratch/crossed-cases"
-    "$CARGO_TARGET_DIR/release/runner" "$scratch/crossed-cases" "$scratch/crossed" > "$scratch/crossed-out"
-    status=$?
-    taken=$(cat "$scratch/crossed-count")
-    passed=$(grep -c '^ok ' "$scratch/crossed-out")
-    if [ $status = 0 ] && ! grep -qv '^ok ' "$scratch/crossed-out" && [ "$taken" -gt 0 ]; then
+    ' "$here/cases.txt" > "$both-$first-cases"
+  done
+}
+play_crossed() {
+  local run=$scratch/crossed/$1
+  "$CARGO_TARGET_DIR/release/runner" "$run-cases" "${run%-*}" > "$run-out"
+  echo $? > "$run-status"
+}
+crossed() {
+  local what=$3 one=$4 other=$5 may=${6:-} name first mark run taken passed
+  if [ "$may" != same ]; then
+    for name in $(cat "$scratch/crossed/$1-$2-alike"); do
+      echo "FAILED crossed ($name, $what): the same bytes $(kind_words $one) and $(kind_words $other)"
+      failed=1
+    done
+  fi
+  for first in $one $other; do
+    mark="$what, first $(kind_words $first)"
+    run=$scratch/crossed/$1-$2-$first
+    taken=$(cat "$run-count")
+    passed=$(grep -c '^ok ' "$run-out")
+    if [ "$(cat "$run-status")" = 0 ] && ! grep -qv '^ok ' "$run-out" && [ "$taken" -gt 0 ]; then
       echo "ok crossed ($mark): $passed cases, $taken upgrades with keep to the other kind"
     else
-      grep -v '^ok ' "$scratch/crossed-out" | sed "s/\$/ (crossed, $mark)/"
+      grep -v '^ok ' "$run-out" | sed "s/\$/ (crossed, $mark)/"
       echo "FAILED crossed ($mark): $passed cases passed; $taken upgrades with keep are to the other kind"
       failed=1
     fi
   done
 }
-crossed "$scratch/default" "$scratch/release" "default path" raw opt
-crossed "$scratch/plain" "$scratch/plain-opt" "plain path" raw opt
-crossed "$scratch/default" "$scratch/plain" "without wasm-opt" default plain same
-crossed "$scratch/release" "$scratch/plain-opt" "after wasm-opt" default plain same
+crossings cross
+several "$plays" play_crossed "${crossed_runs[@]}"
+crossings crossed
 
 exit $failed
