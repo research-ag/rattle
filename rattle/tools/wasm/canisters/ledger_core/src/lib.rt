@@ -271,6 +271,13 @@ pub fn minter_in(ledger: &Ledger) -> [u8; KEY]
     minter(&ledger.book)
 }
 
+/// The number of the ledger's transactions so far, which is the next one's index.
+pub fn count_in(ledger: &Ledger) -> u64
+    ensures { result ≡ ledger.now.count }
+{
+    ledger.count
+}
+
 impl Book {
     /// No balances, a supply of 0, a fee of 0 and an all-zero minting account: a placeholder for a static, until
     /// `open` gives the book its rules.

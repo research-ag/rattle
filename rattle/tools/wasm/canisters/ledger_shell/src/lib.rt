@@ -1112,3 +1112,14 @@ pub fn icrc1_transfer(token: &mut Token, message: Message, argument: Vec<u8>) ->
         Err(error) => Answer::Trap(error.text()),
     }
 }
+
+// ---- Counting
+
+/// The number of the token's transactions so far: the mints of the install, and the transfers that the core
+/// accepted since. It is the index that the next one gets, so it is another number after a transfer exactly when
+/// the core accepted the transfer (`Count` of the core's lemmas).
+pub fn transactions(token: &Token) -> u64
+    ensures { result ≡ token.now.core.count }
+{
+    ledger_core::count_in(&token.core)
+}
