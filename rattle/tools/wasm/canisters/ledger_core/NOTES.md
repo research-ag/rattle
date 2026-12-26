@@ -3685,6 +3685,14 @@ It is upgraded with `keep` from here on. **For that canister the name `icrc1_led
 fingerprint `749f32155ac3b8e3`, are fixed now:** a module with another type for it is refused its memory, as
 "Upgrades that keep the state" says of any kept ledger once installed.
 
+Later that day, reported the same way: that canister was upgraded with `keep` to version three, the module of the
+last row of the table above (`eb43968c…26c6`). Its queries of the settings and of three balances answered as
+before, and `transfer_count` answered 0; no transfer had been made on it since. Its memory has
+`icrc1_ledger::TRANSFERS` from then on, with the type of the fingerprint `f5a9be2c602ca97f`: the ledger's own
+module is refused it, and the way back is `icrc1_ledger_drops_count`. **So version three runs on a canister that
+others can call**, and with it the count that is read from one byte of the reply: what "What is not done" says of
+it, below, weighs more than it did for a build that only the cases ran.
+
 ### What is not done (version three)
 
 - Nothing of version three is proved, and its test of a transfer's success rests on the layout of the reply.
