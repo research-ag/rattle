@@ -308,41 +308,13 @@ rattle_library(
     ],
 )
 
-# Version three of the ledger, for the cases of an upgrade that adds a kept static to a ledger that runs: the entry
-# file with one more static of state, a count of the transfers that succeeded, and one more method, which reads it.
-# The build makes it of the entry file, as version two: it appends the part, and makes the one line of the entry
-# point of `icrc1_transfer` call the part's function, which counts. It fails if the entry file has no such line.
-genrule(
-    name = "icrc1_ledger_three_source",
-    srcs = [
-        "icrc1_ledger.rt",
-        "icrc1_ledger_three.part",
-    ],
-    outs = ["icrc1_ledger_three.rt"],
-    cmd = "test \"$$(grep -c -x '    update(ledger_canister::icrc1_transfer);' $(location icrc1_ledger.rt))\" = 1 && " +
-          "sed 's/^    update(ledger_canister::icrc1_transfer);$$/    update(counted_transfer);/' $(location icrc1_ledger.rt) " +
-          "| cat - $(location icrc1_ledger_three.part) > $@",
-)
-
-rattle_library(
-    name = "icrc1_ledger.three",
-    srcs = [":icrc1_ledger_three.rt"],
-    const_eval = True,
-    proved = False,
-    root = ":icrc1_ledger_three.rt",
-    deps = [
-        ":ic0",
-        "//library/alloc",
-        "//library/heap",
-        "//library/std",
-        "//tools/wasm/canisters/ledger_canister",
-        "//tools/wasm/canisters/ledger_shell",
-    ],
-)
-
-# Version four of the ledger: version three's, with the count under the proofs. Its part has the same static, by
-# its name and its type, and hands it to the functions of the crate `ledger_count` that count and that reply with
-# the count (`ledger_core/NOTES.md`). The build makes it of the entry file as it makes version three.
+# Version four of the ledger, for an upgrade that adds a kept static to a ledger that runs: the entry file with one
+# more static of state, a count of the transfers that the core accepted, and one more method, which reads it. Its
+# part has the static, and hands it to the functions of the crate `ledger_count` that count and that reply with the
+# count (`ledger_core/NOTES.md`). The build makes it of the entry file, as version two: it appends the part, and
+# makes the one line of the entry point of `icrc1_transfer` call the part's function, which counts. It fails if the
+# entry file has no such line. There is no version three: it had the count without proofs, in the same static, and
+# was taken out of the tree when the ledger that ran it had been upgraded to this one.
 genrule(
     name = "icrc1_ledger_four_source",
     srcs = [
@@ -391,12 +363,11 @@ rattle_library(
     ],
 )
 
-# Version three's interface: the ledger's, with the one method more before the brace that closes the service. It is
-# version four's too.
+# Version four's interface: the ledger's, with the one method more before the brace that closes the service.
 genrule(
-    name = "icrc1_ledger_three_interface",
+    name = "icrc1_ledger_four_interface",
     srcs = ["icrc1_ledger.did"],
-    outs = ["icrc1_ledger_three.did"],
+    outs = ["icrc1_ledger_four.did"],
     cmd = "test \"$$(tail -n 1 $<)\" = '}' && " +
           "{ sed '$$d' $<; echo '  transfer_count : () -> (nat64) query;'; echo '}'; } > $@",
 )
@@ -463,9 +434,9 @@ LEDGER_KEEPS = ["icrc1_ledger::STATE"]
     ]
 ]
 
-# Versions three and four keep the count too, by its name. And the way back from them: the ledger of the entry file
-# alone, in a module whose command drops the count. Without that word a module of the ledger is refused a memory
-# that has it.
+# Version four keeps the count too, by its name. And the way back from it: the ledger of the entry file alone, in
+# a module whose command drops the count. Without that word a module of the ledger is refused a memory that has
+# it.
 LEDGER_COUNT = ["icrc1_ledger::TRANSFERS"]
 
 [
@@ -478,7 +449,6 @@ LEDGER_COUNT = ["icrc1_ledger::TRANSFERS"]
         optimized = optimized,
     )
     for name, crate, keeps, drops in [
-        ("icrc1_ledger_three", "icrc1_ledger.three", LEDGER_KEEPS + LEDGER_COUNT, []),
         ("icrc1_ledger_four", "icrc1_ledger.four", LEDGER_KEEPS + LEDGER_COUNT, []),
         ("icrc1_ledger_four_unproved_core", "icrc1_ledger.four_unproved_core", LEDGER_KEEPS + LEDGER_COUNT, []),
         ("icrc1_ledger_drops_count", "icrc1_ledger", LEDGER_KEEPS, LEDGER_COUNT),

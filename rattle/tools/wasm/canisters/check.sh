@@ -65,17 +65,15 @@ handwritten=(handmade kept kept_b kept_peek)
 # with its static kept by the command's word. icrc1_ledger is the ledger, whose state the command's word keeps,
 # icrc1_ledger_two the same with one more method, and icrc1_ledger_wordless the ledger's crate without the word.
 # icrc1_ledger_drops is the ledger's crate, and counter_drops_ledger `counter`, with a word that drops that state.
-# icrc1_ledger_three is the ledger with one more static, a count, which the command's word keeps too,
-# icrc1_ledger_four the same with the count under the proofs, and icrc1_ledger_drops_count the ledger's crate with
-# a word that drops the count.
+# icrc1_ledger_four is the ledger with one more static, a count, which the command's word keeps too, and
+# icrc1_ledger_drops_count the ledger's crate with a word that drops the count.
 # The last four are the kept versions of `vault`, of which version five has the word `--restores`.
 kept=(counter_kept hello_kept journal_heap_kept keeper_one keeper_two keeper_three keeper_four keeper_five keeper_six
   keeper_seven keeper_eight keeper_idle keeper_drops keeper_eight_drops rooms_one rooms_two rooms_three rooms_half
   rooms_strict locals_one locals_two shapes_one shapes_two shapes_three shapes_four shapes_five shapes_six
   shapes_seven shapes_eight shapes_nine shapes_ten counter_keep visits_one visits_two till_one till_two till_three
   till_four till_five till_six icrc1_ledger icrc1_ledger_two icrc1_ledger_wordless icrc1_ledger_drops
-  counter_drops_ledger icrc1_ledger_three icrc1_ledger_four icrc1_ledger_drops_count vault_three vault_four
-  vault_five vault_six)
+  counter_drops_ledger icrc1_ledger_four icrc1_ledger_drops_count vault_three vault_four vault_five vault_six)
 kept_folder() {
   case $1 in
     keeper_drops) echo keeper/two ;;
@@ -101,7 +99,6 @@ kept_crate() {
     vault_*) echo "//$here/$(kept_folder "$1"):vault" ;;
     counter_keep | counter_drops_ledger) echo "//$here:counter" ;;
     icrc1_ledger_two) echo "//$here:icrc1_ledger.two" ;;
-    icrc1_ledger_three) echo "//$here:icrc1_ledger.three" ;;
     icrc1_ledger_four) echo "//$here:icrc1_ledger.four" ;;
     icrc1_ledger_wordless | icrc1_ledger_drops | icrc1_ledger_drops_count) echo "//$here:icrc1_ledger" ;;
     *) echo "//$here:${1%_kept}" ;;
@@ -135,7 +132,7 @@ kept_words() {
     till_six) echo "--kept --keep till::STATE" ;;
     icrc1_ledger | icrc1_ledger_two) echo "--kept --keep icrc1_ledger::STATE" ;;
     icrc1_ledger_drops | counter_drops_ledger) echo "--kept --drop icrc1_ledger::STATE" ;;
-    icrc1_ledger_three | icrc1_ledger_four) echo "--kept --keep icrc1_ledger::STATE --keep icrc1_ledger::TRANSFERS" ;;
+    icrc1_ledger_four) echo "--kept --keep icrc1_ledger::STATE --keep icrc1_ledger::TRANSFERS" ;;
     icrc1_ledger_drops_count) echo "--kept --drop icrc1_ledger::TRANSFERS --keep icrc1_ledger::STATE" ;;
     vault_five) echo "--kept --keep vault::STATE --restores" ;;
     vault_*) echo "--kept --keep vault::STATE" ;;
@@ -792,44 +789,34 @@ else
   echo "FAILED dump (the ledger's state, kept by the command's word): $(grep -h -e 'icrc1_ledger::STATE' "$scratch"/kept-icrc1_ledger "$scratch"/kept-icrc1_ledger_two "$scratch"/kept-icrc1_ledger_wordless "$scratch"/kept-icrc1_ledger_drops "$scratch"/kept-counter_drops_ledger | cut -c 1-110 | tr '\n' '|')"
   failed=1
 fi
-# Version three of the ledger keeps one more static, the count, by the command's word too, and the state with the
-# type that it has in the ledger's module: the two lines with the word are these two. The ledger's module that
-# drops the count names the drop, and keeps the state with that type.
+# Version four of the ledger keeps one more static, the count, by the command's word too, and the state with the
+# type that it has in the ledger's module: the two lines with the word are these two, and it has nothing else of
+# the ledger's crates, of which it has one more, `ledger_count`. The ledger's module that drops the count names the
+# drop, and keeps the state with that type. The count's fingerprint and its type's lines are those of the static in
+# the memory of a ledger that ran version three, which is no longer in the tree, or that runs this one. As with the
+# state, another fingerprint makes every later module refuse that memory, so they are written here and change only
+# with intent.
 count_print=f5a9be2c602ca97f
-if grep -qE "^kept: static icrc1_ledger::TRANSFERS, 16 bytes, aligned to 8, slot [0-9]+ at [0-9]+$word: 00( 00){15}\$" "$scratch/items-icrc1_ledger_three" \
-  && grep -qE "^kept: static icrc1_ledger::STATE, 312 bytes, aligned to 8, slot [0-9]+ at [0-9]+$word: 00( 00){311}\$" "$scratch/items-icrc1_ledger_three" \
-  && [ "$(grep -c "$word" "$scratch/items-icrc1_ledger_three")" = 2 ] \
-  && [ "$(print_of icrc1_ledger_three icrc1_ledger::TRANSFERS)" = "$count_print" ] \
-  && [ "$(type_of icrc1_ledger_three icrc1_ledger::TRANSFERS | sed -n 1p)" = 't0 = ic0::State<U64>, 16 bytes, aligned to 8: (t1 at 0)' ] \
-  && [ "$(print_of icrc1_ledger_three icrc1_ledger::STATE)" = "$ledger_print" ] \
-  && [ "$(type_of icrc1_ledger_three icrc1_ledger::STATE)" = "$(type_of icrc1_ledger icrc1_ledger::STATE)" ] \
-  && [ "$("$tool" dump-canister-plain $(kept_words icrc1_ledger_three) $(kept_mir_of "$(kept_crate icrc1_ledger_three)") 2> /dev/null \
-    | sed -n 's/^kept: type of icrc1_ledger::TRANSFERS, fingerprint //p')" = "$count_print" ] \
-  && ! grep -q 'icrc1_ledger::TRANSFERS' "$scratch/kept-icrc1_ledger" \
-  && [ "$(grep '^kept: drops ' "$scratch/kept-icrc1_ledger_drops_count")" = "kept: drops icrc1_ledger::TRANSFERS" ] \
-  && [ "$(grep -c "$word" "$scratch/items-icrc1_ledger_drops_count")" = 1 ] \
-  && [ "$(print_of icrc1_ledger_drops_count icrc1_ledger::STATE)" = "$ledger_print" ]; then
-  echo "ok dump (version three's count, kept by the command's word)"
-else
-  echo "FAILED dump (version three's count, kept by the command's word): $(grep -h -e 'icrc1_ledger::TRANSFERS' -e '^kept: drops ' "$scratch"/kept-icrc1_ledger_three "$scratch"/kept-icrc1_ledger_drops_count | cut -c 1-110 | tr '\n' '|')"
-  failed=1
-fi
-# Version four of the ledger, whose count is under the proofs, keeps the same two statics by the command's word,
-# each with the type that it has in version three's module, and nothing else of the ledger's crates, of which it
-# has one more, `ledger_count`. So each of the two modules takes the other's memory.
 if grep -qE "^kept: static icrc1_ledger::TRANSFERS, 16 bytes, aligned to 8, slot [0-9]+ at [0-9]+$word: 00( 00){15}\$" "$scratch/items-icrc1_ledger_four" \
   && grep -qE "^kept: static icrc1_ledger::STATE, 312 bytes, aligned to 8, slot [0-9]+ at [0-9]+$word: 00( 00){311}\$" "$scratch/items-icrc1_ledger_four" \
   && [ "$(grep -c "$word" "$scratch/items-icrc1_ledger_four")" = 2 ] \
   && [ "$(grep -c -e 'icrc1_ledger::' -e 'ledger_count::' -e 'ledger_canister::' -e 'ledger_shell::' -e 'ledger_core::' "$scratch/items-icrc1_ledger_four")" = 2 ] \
   && [ "$(print_of icrc1_ledger_four icrc1_ledger::TRANSFERS)" = "$count_print" ] \
-  && [ "$(type_of icrc1_ledger_four icrc1_ledger::TRANSFERS)" = "$(type_of icrc1_ledger_three icrc1_ledger::TRANSFERS)" ] \
+  && [ "$(type_of icrc1_ledger_four icrc1_ledger::TRANSFERS)" = 't0 = ic0::State<U64>, 16 bytes, aligned to 8: (t1 at 0)
+t1 = core::cell::ref_cell::RefCell<U64>, 16 bytes, aligned to 8: (t2 at 0, t3 at 8)
+t2 = core::cell::UnsafeCell<U32>, 4 bytes, aligned to 4: (U32 at 0)
+t3 = core::cell::UnsafeCell<U64>, 8 bytes, aligned to 8: (U64 at 0)' ] \
   && [ "$(print_of icrc1_ledger_four icrc1_ledger::STATE)" = "$ledger_print" ] \
   && [ "$(type_of icrc1_ledger_four icrc1_ledger::STATE)" = "$(type_of icrc1_ledger icrc1_ledger::STATE)" ] \
   && [ "$("$tool" dump-canister-plain $(kept_words icrc1_ledger_four) $(kept_mir_of "$(kept_crate icrc1_ledger_four)") 2> /dev/null \
-    | sed -n 's/^kept: type of icrc1_ledger::TRANSFERS, fingerprint //p')" = "$count_print" ]; then
-  echo "ok dump (version four's count and state, kept as version three's)"
+    | sed -n 's/^kept: type of icrc1_ledger::TRANSFERS, fingerprint //p')" = "$count_print" ] \
+  && ! grep -q 'icrc1_ledger::TRANSFERS' "$scratch/kept-icrc1_ledger" \
+  && [ "$(grep '^kept: drops ' "$scratch/kept-icrc1_ledger_drops_count")" = "kept: drops icrc1_ledger::TRANSFERS" ] \
+  && [ "$(grep -c "$word" "$scratch/items-icrc1_ledger_drops_count")" = 1 ] \
+  && [ "$(print_of icrc1_ledger_drops_count icrc1_ledger::STATE)" = "$ledger_print" ]; then
+  echo "ok dump (version four's count, kept by the command's word)"
 else
-  echo "FAILED dump (version four's count and state, kept as version three's): $(grep -h -e 'icrc1_ledger::TRANSFERS' -e 'icrc1_ledger::STATE' "$scratch"/kept-icrc1_ledger_four | cut -c 1-110 | tr '\n' '|')"
+  echo "FAILED dump (version four's count, kept by the command's word): $(grep -h -e 'icrc1_ledger::TRANSFERS' -e 'icrc1_ledger::STATE' -e '^kept: drops ' "$scratch"/kept-icrc1_ledger_four "$scratch"/kept-icrc1_ledger_drops_count | cut -c 1-110 | tr '\n' '|')"
   failed=1
 fi
 dump=$("$tool" dump-canister --kept $(kept_mir_of "$(kept_crate keeper_one)") 2> /dev/null)

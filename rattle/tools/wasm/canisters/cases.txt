@@ -518,7 +518,7 @@ query L2 icrc1_balance_of (record { owner = principal "jmf34-nyd" }) reply (8 : 
 # icrc1_ledger::STATE`: an upgrade with `keep` to a module of the crate finds the state. icrc1_ledger_two is the
 # ledger with one more method, built that way too. icrc1_ledger_wordless is the ledger in a kept module whose
 # command lacks the word, and icrc1_ledger_unkept the ledger in a module without `--kept`: neither keeps the state.
-# icrc1_ledger_drops and counter_drops_ledger are further down, and version three after them.
+# icrc1_ledger_drops and counter_drops_ledger are further down, and version four after them.
 install LU icrc1_ledger (record { token_name = "Test Token"; token_symbol = "TT"; decimals = 8 : nat8; transfer_fee = 10 : nat; minting_account = record { owner = principal "z6277-2iq" }; initial_balances = vec { record { record { owner = principal "uuc56-gyb" }; 1000 : nat } } })
 query LU icrc1_total_supply () reply (1000 : nat)
 update@uuc56-gyb LU icrc1_transfer (record { to = record { owner = principal "hqgi5-iic" }; amount = 100 : nat }) reply (variant { Ok = 1 : nat })
@@ -641,213 +641,112 @@ query ld get - reply 0000000000000000
 query ld icrc1_total_supply () reject 5 *
 upgrade ld icrc1_ledger - keep refused post_upgrade: the memory has no ledger's state; install the ledger instead
 status ld module counter_drops_ledger
-# icrc1_ledger_three, an upgrade that adds a kept static to a ledger that runs (`ledger_core/NOTES.md`). It is the
-# ledger with one more static of state, `icrc1_ledger::TRANSFERS`, a count of the transfers that succeeded, which
-# its command keeps by its name too, and one more method, `transfer_count`, which reads it
-# (`icrc1_ledger_three.part`). The ledger never had the static: an upgrade with `keep` finds the state as it was,
-# and the count at its first value, 0. It counts from the upgrade on.
-install LT icrc1_ledger (record { token_name = "Test Token"; token_symbol = "TT"; decimals = 8 : nat8; transfer_fee = 10 : nat; minting_account = record { owner = principal "z6277-2iq" }; initial_balances = vec { record { record { owner = principal "uuc56-gyb" }; 1000 : nat } } })
-update@uuc56-gyb LT icrc1_transfer (record { to = record { owner = principal "hqgi5-iic" }; amount = 100 : nat }) reply (variant { Ok = 1 : nat })
-update@uuc56-gyb LT icrc1_transfer (record { to = record { owner = principal "hqgi5-iic" }; amount = 1 : nat; created_at_time = opt $NOW }) reply (variant { Ok = 2 : nat })
-query LT icrc1_balance_of (record { owner = principal "uuc56-gyb" }) reply (879 : nat)
-query LT icrc1_balance_of (record { owner = principal "hqgi5-iic" }) reply (101 : nat)
-query LT icrc1_total_supply () reply (980 : nat)
-query LT transfer_count () reject 5 *
-upgrade LT icrc1_ledger_three - keep
-status LT module icrc1_ledger_three
-# Every query of the ledger answers as before, and the new one says 0.
-query LT icrc1_name () reply ("Test Token")
-query LT icrc1_symbol () reply ("TT")
-query LT icrc1_decimals () reply (8 : nat8)
-query LT icrc1_fee () reply (10 : nat)
-query LT icrc1_metadata () reply (vec { record { "icrc1:name"; variant { Text = "Test Token" } }; record { "icrc1:symbol"; variant { Text = "TT" } }; record { "icrc1:decimals"; variant { Nat = 8 : nat } }; record { "icrc1:fee"; variant { Nat = 10 : nat } } } : vec record { text; variant { Nat : nat; Int : int; Text : text; Blob : blob } })
-query LT icrc1_total_supply () reply (980 : nat)
-query LT icrc1_minting_account () reply (opt record { owner = principal "z6277-2iq"; subaccount = null : opt blob })
-query LT icrc1_balance_of (record { owner = principal "uuc56-gyb" }) reply (879 : nat)
-query LT icrc1_balance_of (record { owner = principal "hqgi5-iic" }) reply (101 : nat)
-query LT icrc1_supported_standards () reply (vec { record { name = "ICRC-1"; url = "https://github.com/dfinity/ICRC-1/tree/main/standards/ICRC-1" } })
-query LT transfer_count () reply (0 : nat64)
-# A transfer that doesn't succeed leaves the count: a duplicate of the transfer before the upgrade, which the
-# recent transfers still have, one for more than the balance, and one that is rejected for its argument.
-update@uuc56-gyb LT icrc1_transfer (record { to = record { owner = principal "hqgi5-iic" }; amount = 1 : nat; created_at_time = opt $NOW }) reply (variant { Err = variant { Duplicate = record { duplicate_of = 2 : nat } } })
-update@hqgi5-iic LT icrc1_transfer (record { to = record { owner = principal "uuc56-gyb" }; amount = 95 : nat }) reply (variant { Err = variant { InsufficientFunds = record { balance = 101 : nat } } })
-update@uuc56-gyb LT icrc1_transfer (record { to = record { owner = principal "hqgi5-iic" } }) reject 4 candid: a missing field or argument
-query LT transfer_count () reply (0 : nat64)
-# One that succeeds moves it: a transfer, then a mint and a burn. The token's own number of transactions goes on
-# from before the upgrade.
-update@hqgi5-iic LT icrc1_transfer (record { to = record { owner = principal "uuc56-gyb" }; amount = 50 : nat }) reply (variant { Ok = 3 : nat })
-query LT transfer_count () reply (1 : nat64)
-update@z6277-2iq LT icrc1_transfer (record { to = record { owner = principal "jmf34-nyd" }; amount = 500 : nat }) reply (variant { Ok = 4 : nat })
-update@jmf34-nyd LT icrc1_transfer (record { to = record { owner = principal "z6277-2iq" }; amount = 50 : nat; fee = opt (0 : nat) }) reply (variant { Ok = 5 : nat })
-query LT transfer_count () reply (3 : nat64)
-query LT icrc1_balance_of (record { owner = principal "uuc56-gyb" }) reply (929 : nat)
-query LT icrc1_balance_of (record { owner = principal "hqgi5-iic" }) reply (41 : nat)
-query LT icrc1_balance_of (record { owner = principal "jmf34-nyd" }) reply (450 : nat)
-query LT icrc1_total_supply () reply (1420 : nat)
-# Version three onto itself: the count is kept as the state is.
-upgrade LT icrc1_ledger_three - keep
-status LT module icrc1_ledger_three
-query LT transfer_count () reply (3 : nat64)
-query LT icrc1_balance_of (record { owner = principal "uuc56-gyb" }) reply (929 : nat)
-query LT icrc1_total_supply () reply (1420 : nat)
-update@uuc56-gyb LT icrc1_transfer (record { to = record { owner = principal "hqgi5-iic" }; amount = 9 : nat }) reply (variant { Ok = 6 : nat })
-query LT transfer_count () reply (4 : nat64)
-# The way back. The ledger, and version two, have no static of the count's name and don't drop it: their start
-# functions refuse the memory, and the canister keeps its module, its state and its count.
-upgrade LT icrc1_ledger - keep refused kept: the memory has a static that this module neither has nor drops: icrc1_ledger::TRANSFERS
-upgrade LT icrc1_ledger_two - keep refused kept: the memory has a static that this module neither has nor drops: icrc1_ledger::TRANSFERS
-status LT module icrc1_ledger_three
-query LT transfer_count () reply (4 : nat64)
-query LT icrc1_total_supply () reply (1410 : nat)
-# icrc1_ledger_drops_count is the ledger in a module whose command drops the count, `--drop
-# icrc1_ledger::TRANSFERS`: it is handed the memory, leaves the count out and has the state.
-upgrade LT icrc1_ledger_drops_count - keep
-status LT module icrc1_ledger_drops_count
-query LT transfer_count () reject 5 *
-query LT icrc1_balance_of (record { owner = principal "uuc56-gyb" }) reply (910 : nat)
-query LT icrc1_balance_of (record { owner = principal "hqgi5-iic" }) reply (50 : nat)
-query LT icrc1_total_supply () reply (1410 : nat)
-update@hqgi5-iic LT icrc1_transfer (record { to = record { owner = principal "uuc56-gyb" }; amount = 2 : nat }) reply (variant { Ok = 7 : nat })
-# Version three once more: the memory has no count again, and it starts at 0.
-upgrade LT icrc1_ledger_three - keep
-status LT module icrc1_ledger_three
-query LT transfer_count () reply (0 : nat64)
-update@hqgi5-iic LT icrc1_transfer (record { to = record { owner = principal "uuc56-gyb" }; amount = 2 : nat }) reply (variant { Ok = 8 : nat })
-query LT transfer_count () reply (1 : nat64)
-query LT icrc1_balance_of (record { owner = principal "hqgi5-iic" }) reply (26 : nat)
-query LT icrc1_total_supply () reply (1390 : nat)
-# The whole way back. The module that drops the count is taken once more, and onto itself, where the memory has no
-# count to drop. From it the ledger is handed the memory that it was refused while the count was there: the state
-# is as it was, and the token's own number of transactions goes on.
-upgrade LT icrc1_ledger_drops_count - keep
-upgrade LT icrc1_ledger_drops_count - keep
-status LT module icrc1_ledger_drops_count
-upgrade LT icrc1_ledger - keep
-status LT module icrc1_ledger
-query LT transfer_count () reject 5 *
-query LT icrc1_balance_of (record { owner = principal "hqgi5-iic" }) reply (26 : nat)
-query LT icrc1_total_supply () reply (1390 : nat)
-update@uuc56-gyb LT icrc1_transfer (record { to = record { owner = principal "hqgi5-iic" }; amount = 4 : nat }) reply (variant { Ok = 9 : nat })
-# From the ledger the dropping module is taken too, with no count in the memory, and version two after it. Version
-# three takes version two's memory as it takes the ledger's, and starts the count at 0.
-upgrade LT icrc1_ledger_drops_count - keep
-upgrade LT icrc1_ledger_two - keep
-status LT module icrc1_ledger_two
-upgrade LT icrc1_ledger_three - keep
-status LT module icrc1_ledger_three
-query LT transfer_count () reply (0 : nat64)
-query LT icrc1_balance_of (record { owner = principal "hqgi5-iic" }) reply (30 : nat)
-query LT icrc1_total_supply () reply (1380 : nat)
-# Version three installed new: the initial balances are the core's mints and no transfers of the method, so the
-# count starts at 0 too.
-install LN icrc1_ledger_three (record { token_name = "Test Token"; token_symbol = "TT"; decimals = 8 : nat8; transfer_fee = 10 : nat; minting_account = record { owner = principal "z6277-2iq" }; initial_balances = vec { record { record { owner = principal "uuc56-gyb" }; 1000 : nat } } })
-query LN transfer_count () reply (0 : nat64)
-update@uuc56-gyb LN icrc1_transfer (record { to = record { owner = principal "hqgi5-iic" }; amount = 100 : nat }) reply (variant { Ok = 1 : nat })
-query LN transfer_count () reply (1 : nat64)
-query LN transfer_count - reply 4449444c0001780100000000000000
-# Its hook is the ledger's: it refuses the memory of another kept canister, which has no ledger's state.
-install lk counter_kept 0a00000000000000
-upgrade lk icrc1_ledger_three - keep refused post_upgrade: the memory has no ledger's state; install the ledger instead
-status lk module counter_kept
-query lk get - reply 0a00000000000000
-# icrc1_ledger_four, version three's ledger with the count under the proofs (`ledger_core/NOTES.md`). Its static is
-# version three's, `icrc1_ledger::TRANSFERS` with the same type, which its command keeps by its name beside the
-# state (`icrc1_ledger_four.part`). The count and `transfer_count`'s reply are the crate `ledger_count`'s, with
-# contracts: one more exactly when the core accepted the transfer. LF goes the way of a ledger that runs version
-# three: the ledger, an upgrade to version three, transfers that it counts, and then the upgrade to version four.
+# icrc1_ledger_four, an upgrade that adds a kept static to a ledger that runs (`ledger_core/NOTES.md`). It is the
+# ledger with one more static of state, `icrc1_ledger::TRANSFERS`, a count of the transfers that the core accepted,
+# which its command keeps by its name beside the state, and one more method, `transfer_count`, which reads it
+# (`icrc1_ledger_four.part`). The count and `transfer_count`'s reply are the crate `ledger_count`'s, with
+# contracts: a call adds one, up to the last `u64`, exactly when the core accepted its transfer. The ledger never
+# had the static: an upgrade with `keep` finds the state as it was, and the count at its first value, 0. It counts
+# from the upgrade on.
 install LF icrc1_ledger (record { token_name = "Test Token"; token_symbol = "TT"; decimals = 8 : nat8; transfer_fee = 10 : nat; minting_account = record { owner = principal "z6277-2iq" }; initial_balances = vec { record { record { owner = principal "uuc56-gyb" }; 1000 : nat } } })
 update@uuc56-gyb LF icrc1_transfer (record { to = record { owner = principal "hqgi5-iic" }; amount = 100 : nat }) reply (variant { Ok = 1 : nat })
-upgrade LF icrc1_ledger_three - keep
-status LF module icrc1_ledger_three
-query LF transfer_count () reply (0 : nat64)
 update@uuc56-gyb LF icrc1_transfer (record { to = record { owner = principal "hqgi5-iic" }; amount = 1 : nat; created_at_time = opt $NOW }) reply (variant { Ok = 2 : nat })
-update@hqgi5-iic LF icrc1_transfer (record { to = record { owner = principal "uuc56-gyb" }; amount = 50 : nat }) reply (variant { Ok = 3 : nat })
-query LF transfer_count () reply (2 : nat64)
-query LF transfer_count - reply 4449444c0001780200000000000000
-# The upgrade with `keep` from version three: the state and the count are as version three left them. The count's
-# reply is the same bytes as version three's, and like it for any argument's bytes.
+query LF icrc1_balance_of (record { owner = principal "uuc56-gyb" }) reply (879 : nat)
+query LF icrc1_balance_of (record { owner = principal "hqgi5-iic" }) reply (101 : nat)
+query LF icrc1_total_supply () reply (980 : nat)
+query LF transfer_count () reject 5 *
 upgrade LF icrc1_ledger_four - keep
 status LF module icrc1_ledger_four
-query LF transfer_count () reply (2 : nat64)
-query LF transfer_count - reply 4449444c0001780200000000000000
+# Every query of the ledger answers as before, and the new one says 0. Its argument is not read: no bytes here,
+# and one byte that is no Candid further down, get the count's reply.
 query LF icrc1_name () reply ("Test Token")
 query LF icrc1_symbol () reply ("TT")
 query LF icrc1_decimals () reply (8 : nat8)
 query LF icrc1_fee () reply (10 : nat)
 query LF icrc1_metadata () reply (vec { record { "icrc1:name"; variant { Text = "Test Token" } }; record { "icrc1:symbol"; variant { Text = "TT" } }; record { "icrc1:decimals"; variant { Nat = 8 : nat } }; record { "icrc1:fee"; variant { Nat = 10 : nat } } } : vec record { text; variant { Nat : nat; Int : int; Text : text; Blob : blob } })
-query LF icrc1_total_supply () reply (970 : nat)
+query LF icrc1_total_supply () reply (980 : nat)
 query LF icrc1_minting_account () reply (opt record { owner = principal "z6277-2iq"; subaccount = null : opt blob })
-query LF icrc1_balance_of (record { owner = principal "uuc56-gyb" }) reply (929 : nat)
-query LF icrc1_balance_of (record { owner = principal "hqgi5-iic" }) reply (41 : nat)
+query LF icrc1_balance_of (record { owner = principal "uuc56-gyb" }) reply (879 : nat)
+query LF icrc1_balance_of (record { owner = principal "hqgi5-iic" }) reply (101 : nat)
 query LF icrc1_supported_standards () reply (vec { record { name = "ICRC-1"; url = "https://github.com/dfinity/ICRC-1/tree/main/standards/ICRC-1" } })
-# A transfer that the core refuses leaves the count: a duplicate of a transfer that version three took, which the
+query LF transfer_count () reply (0 : nat64)
+query LF transfer_count - reply 4449444c0001780000000000000000
+# A transfer that the core refuses leaves the count: a duplicate of the transfer before the upgrade, which the
 # recent transfers still have, one for more than the balance, and one with another fee. So does one that is
 # rejected for its argument.
 update@uuc56-gyb LF icrc1_transfer (record { to = record { owner = principal "hqgi5-iic" }; amount = 1 : nat; created_at_time = opt $NOW }) reply (variant { Err = variant { Duplicate = record { duplicate_of = 2 : nat } } })
-update@hqgi5-iic LF icrc1_transfer (record { to = record { owner = principal "uuc56-gyb" }; amount = 95 : nat }) reply (variant { Err = variant { InsufficientFunds = record { balance = 41 : nat } } })
+update@hqgi5-iic LF icrc1_transfer (record { to = record { owner = principal "uuc56-gyb" }; amount = 95 : nat }) reply (variant { Err = variant { InsufficientFunds = record { balance = 101 : nat } } })
 update@uuc56-gyb LF icrc1_transfer (record { to = record { owner = principal "hqgi5-iic" }; amount = 1 : nat; fee = opt (3 : nat) }) reply (variant { Err = variant { BadFee = record { expected_fee = 10 : nat } } })
 update@uuc56-gyb LF icrc1_transfer (record { to = record { owner = principal "hqgi5-iic" } }) reject 4 candid: a missing field or argument
-query LF transfer_count () reply (2 : nat64)
+query LF transfer_count () reply (0 : nat64)
 # One that the core accepts adds one: a transfer, then a mint and a burn. The token's own number of transactions
-# goes on from before the upgrades.
-update@uuc56-gyb LF icrc1_transfer (record { to = record { owner = principal "hqgi5-iic" }; amount = 20 : nat }) reply (variant { Ok = 4 : nat })
+# goes on from before the upgrade.
+update@hqgi5-iic LF icrc1_transfer (record { to = record { owner = principal "uuc56-gyb" }; amount = 50 : nat }) reply (variant { Ok = 3 : nat })
+query LF transfer_count () reply (1 : nat64)
+update@z6277-2iq LF icrc1_transfer (record { to = record { owner = principal "jmf34-nyd" }; amount = 500 : nat }) reply (variant { Ok = 4 : nat })
+update@jmf34-nyd LF icrc1_transfer (record { to = record { owner = principal "z6277-2iq" }; amount = 50 : nat; fee = opt (0 : nat) }) reply (variant { Ok = 5 : nat })
 query LF transfer_count () reply (3 : nat64)
-update@z6277-2iq LF icrc1_transfer (record { to = record { owner = principal "jmf34-nyd" }; amount = 500 : nat }) reply (variant { Ok = 5 : nat })
-update@jmf34-nyd LF icrc1_transfer (record { to = record { owner = principal "z6277-2iq" }; amount = 50 : nat; fee = opt (0 : nat) }) reply (variant { Ok = 6 : nat })
-query LF transfer_count () reply (5 : nat64)
-query LF icrc1_balance_of (record { owner = principal "uuc56-gyb" }) reply (899 : nat)
-query LF icrc1_balance_of (record { owner = principal "hqgi5-iic" }) reply (61 : nat)
+query LF icrc1_balance_of (record { owner = principal "uuc56-gyb" }) reply (929 : nat)
+query LF icrc1_balance_of (record { owner = principal "hqgi5-iic" }) reply (41 : nat)
 query LF icrc1_balance_of (record { owner = principal "jmf34-nyd" }) reply (450 : nat)
-query LF icrc1_total_supply () reply (1410 : nat)
-query LF transfer_count 00 reply 4449444c0001780500000000000000
+query LF icrc1_total_supply () reply (1420 : nat)
+query LF transfer_count 00 reply 4449444c0001780300000000000000
 # Version four onto itself: the count is kept as the state is.
 upgrade LF icrc1_ledger_four - keep
 status LF module icrc1_ledger_four
-query LF transfer_count () reply (5 : nat64)
-query LF icrc1_total_supply () reply (1410 : nat)
-update@uuc56-gyb LF icrc1_transfer (record { to = record { owner = principal "hqgi5-iic" }; amount = 9 : nat }) reply (variant { Ok = 7 : nat })
-query LF transfer_count () reply (6 : nat64)
-# The way back to version three, which has the same two statics: it is handed the memory, and counts on from
-# version four's count. And version four takes it again.
-upgrade LF icrc1_ledger_three - keep
-status LF module icrc1_ledger_three
-query LF transfer_count () reply (6 : nat64)
-update@hqgi5-iic LF icrc1_transfer (record { to = record { owner = principal "uuc56-gyb" }; amount = 5 : nat }) reply (variant { Ok = 8 : nat })
-query LF transfer_count () reply (7 : nat64)
-upgrade LF icrc1_ledger_four - keep
-status LF module icrc1_ledger_four
-query LF transfer_count () reply (7 : nat64)
-query LF icrc1_balance_of (record { owner = principal "uuc56-gyb" }) reply (885 : nat)
-query LF icrc1_balance_of (record { owner = principal "hqgi5-iic" }) reply (55 : nat)
-query LF icrc1_total_supply () reply (1390 : nat)
-# The ledger and version two are refused the memory, as they are after version three: it has the count.
+query LF transfer_count () reply (3 : nat64)
+query LF icrc1_balance_of (record { owner = principal "uuc56-gyb" }) reply (929 : nat)
+query LF icrc1_total_supply () reply (1420 : nat)
+update@uuc56-gyb LF icrc1_transfer (record { to = record { owner = principal "hqgi5-iic" }; amount = 9 : nat }) reply (variant { Ok = 6 : nat })
+query LF transfer_count () reply (4 : nat64)
+# The way back. The ledger, and version two, have no static of the count's name and don't drop it: their start
+# functions refuse the memory, and the canister keeps its module, its state and its count.
 upgrade LF icrc1_ledger - keep refused kept: the memory has a static that this module neither has nor drops: icrc1_ledger::TRANSFERS
 upgrade LF icrc1_ledger_two - keep refused kept: the memory has a static that this module neither has nor drops: icrc1_ledger::TRANSFERS
 status LF module icrc1_ledger_four
-query LF transfer_count () reply (7 : nat64)
-# The module that drops the count is handed the memory, and has the state. After it version four starts the count
-# at 0, as it does from the ledger.
+query LF transfer_count () reply (4 : nat64)
+query LF icrc1_total_supply () reply (1410 : nat)
+# icrc1_ledger_drops_count is the ledger in a module whose command drops the count, `--drop
+# icrc1_ledger::TRANSFERS`: it is handed the memory, leaves the count out and has the state.
 upgrade LF icrc1_ledger_drops_count - keep
 status LF module icrc1_ledger_drops_count
 query LF transfer_count () reject 5 *
-query LF icrc1_total_supply () reply (1390 : nat)
-update@hqgi5-iic LF icrc1_transfer (record { to = record { owner = principal "uuc56-gyb" }; amount = 2 : nat }) reply (variant { Ok = 9 : nat })
+query LF icrc1_balance_of (record { owner = principal "uuc56-gyb" }) reply (910 : nat)
+query LF icrc1_balance_of (record { owner = principal "hqgi5-iic" }) reply (50 : nat)
+query LF icrc1_total_supply () reply (1410 : nat)
+update@hqgi5-iic LF icrc1_transfer (record { to = record { owner = principal "uuc56-gyb" }; amount = 2 : nat }) reply (variant { Ok = 7 : nat })
+# Version four once more: the memory has no count again, and it starts at 0.
 upgrade LF icrc1_ledger_four - keep
 status LF module icrc1_ledger_four
 query LF transfer_count () reply (0 : nat64)
-update@hqgi5-iic LF icrc1_transfer (record { to = record { owner = principal "uuc56-gyb" }; amount = 2 : nat }) reply (variant { Ok = 10 : nat })
+update@hqgi5-iic LF icrc1_transfer (record { to = record { owner = principal "uuc56-gyb" }; amount = 2 : nat }) reply (variant { Ok = 8 : nat })
 query LF transfer_count () reply (1 : nat64)
+query LF icrc1_balance_of (record { owner = principal "hqgi5-iic" }) reply (26 : nat)
+query LF icrc1_total_supply () reply (1390 : nat)
+# The whole way back. The module that drops the count is taken once more, and onto itself, where the memory has no
+# count to drop. From it the ledger is handed the memory that it was refused while the count was there: the state
+# is as it was, and the token's own number of transactions goes on.
 upgrade LF icrc1_ledger_drops_count - keep
+upgrade LF icrc1_ledger_drops_count - keep
+status LF module icrc1_ledger_drops_count
 upgrade LF icrc1_ledger - keep
 status LF module icrc1_ledger
+query LF transfer_count () reject 5 *
+query LF icrc1_balance_of (record { owner = principal "hqgi5-iic" }) reply (26 : nat)
+query LF icrc1_total_supply () reply (1390 : nat)
+update@uuc56-gyb LF icrc1_transfer (record { to = record { owner = principal "hqgi5-iic" }; amount = 4 : nat }) reply (variant { Ok = 9 : nat })
+# From the ledger the dropping module is taken too, with no count in the memory, and version two after it. Version
+# four takes version two's memory as it takes the ledger's, and starts the count at 0.
+upgrade LF icrc1_ledger_drops_count - keep
+upgrade LF icrc1_ledger_two - keep
+status LF module icrc1_ledger_two
 upgrade LF icrc1_ledger_four - keep
 status LF module icrc1_ledger_four
 query LF transfer_count () reply (0 : nat64)
-query LF icrc1_balance_of (record { owner = principal "uuc56-gyb" }) reply (889 : nat)
-query LF icrc1_balance_of (record { owner = principal "hqgi5-iic" }) reply (31 : nat)
-query LF icrc1_total_supply () reply (1370 : nat)
+query LF icrc1_balance_of (record { owner = principal "hqgi5-iic" }) reply (30 : nat)
+query LF icrc1_total_supply () reply (1380 : nat)
 # Version four installed new: the initial balances are the core's mints and no transfers of the method, so the
-# count starts at 0.
+# count starts at 0 too.
 install LG icrc1_ledger_four (record { token_name = "Test Token"; token_symbol = "TT"; decimals = 8 : nat8; transfer_fee = 10 : nat; minting_account = record { owner = principal "z6277-2iq" }; initial_balances = vec { record { record { owner = principal "uuc56-gyb" }; 1000 : nat } } })
 query LG transfer_count () reply (0 : nat64)
 update@uuc56-gyb LG icrc1_transfer (record { to = record { owner = principal "hqgi5-iic" }; amount = 100 : nat }) reply (variant { Ok = 1 : nat })
@@ -858,7 +757,6 @@ install lf counter_kept 0a00000000000000
 upgrade lf icrc1_ledger_four - keep refused post_upgrade: the memory has no ledger's state; install the ledger instead
 status lf module counter_kept
 query lf get - reply 0a00000000000000
-
 # sorts: the library's sorts, which reach the intrinsic Select (NOTES-select.md). Both sorts hand 20 items or
 # fewer to insertion sort, so the cases of 64 and 200 items run quicksort and the stable sort's merge.
 install so sorts -
