@@ -1,6 +1,6 @@
 # How it works
 
-`mir_to_wasm` is a compiler backend in the shape of a separate tool. This page explains the approach. The exact rules are in [`BACKEND.md`](../BACKEND.md).
+`mir_to_wasm` is a compiler backend in the shape of a separate tool. This page explains the approach. The exact rules are in [Inside the tool](internals.md).
 
 ## The pipeline
 
