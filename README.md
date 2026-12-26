@@ -77,15 +77,15 @@ pub extern "C" fn greet() {
 | [Getting started](rattle/tools/wasm/docs/getting-started.md) | From a fresh machine to an installed canister |
 | [Commands](rattle/tools/wasm/docs/commands.md) | The tool's commands, the Bazel rules, the two paths |
 | [What is supported](rattle/tools/wasm/docs/lowering.md) | The language forms that compile, instances, memory and calls |
+| [Inside the tool](rattle/tools/wasm/docs/internals.md) | The stages of a run and the exact rules: how a value is held, frames and calls, what each form becomes, the module's sections |
 | [The heap](rattle/tools/wasm/docs/heap.md) | The allocators and the page runtime |
 | [Canisters](rattle/tools/wasm/docs/canisters.md) | Methods, the system API, state, panics |
 | [Upgrades](rattle/tools/wasm/docs/upgrades.md) | Kept modules, which keep their memory, and stable memory |
 | [Candid](rattle/tools/wasm/docs/candid.md) | The Candid crate and its demo canister |
 | [Tests](rattle/tools/wasm/docs/testing.md) | The test scripts and the tools they need |
 | [Pull request 9](https://github.com/research-ag/rattle-wasm/pull/9), a draft | The proof of the tool, which is under way on the branch [`wasm-backend`](https://github.com/research-ag/rattle-wasm/tree/wasm-backend) |
-| [`BACKEND.md`](rattle/tools/wasm/BACKEND.md) | The complete specification of the backend as it is now |
 
-The history is on the branch [`wasm-history`](https://github.com/research-ag/rattle-wasm/tree/wasm-history): the plan of each step, what it found, and the study that came first.
+The history is on the branch [`wasm-history`](https://github.com/research-ag/rattle-wasm/tree/wasm-history): the plan of each step, what it found, and the study that came first. `BACKEND.md` is there too: the specification that the steps were built from, as it was on 2026-12-26. It is not kept up.
 
 ## Limits
 
