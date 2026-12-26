@@ -20,7 +20,7 @@ Specification of the whole backend, as it stands after step 9, the lowering of `
 
 **Name in the repository.** `rattle/tools/wasm/BACKEND.md`. `SPEC.md` is step 1's specification and the code cites it, so that name was not reused. A step's task brief is `BRIEF-step-N.md`.
 
-**The README and `docs/`.** `README.md` introduces the tool in a page, and the pages of `docs/` say how it works and how to use it. Until 2026-12-26 those pages were the sections of the README; their text was moved as it was. They are written for a reader who uses the tool. This document stays the one that says everything, and where a page and this document disagree, one of the two has a mistake.
+**The README and `docs/`.** The repository's `README.md`, at its root, introduces the tool in a page (the `README.md` of this folder points to it), and the pages of `docs/` say how it works and how to use it. Until 2026-12-26 those pages were the sections of the README; their text was moved as it was. They are written for a reader who uses the tool. This document stays the one that says everything, and where a page and this document disagree, one of the two has a mistake.
 
 **Words.**
 
