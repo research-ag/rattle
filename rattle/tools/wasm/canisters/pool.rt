@@ -88,7 +88,11 @@ fn fill(address: usize, size: usize, byte: u8) {
 
 #[unsafe(export_name = "canister_query_big")]
 pub extern "C" fn big() {
-    reply((map(MIB_2) % MIB_2) as u64);
+    let address = map(MIB_2);
+    if address == 0 {
+        ic0::trap(b"big: no pages");
+    }
+    reply((address % MIB_2) as u64);
 }
 
 #[unsafe(export_name = "canister_query_big_twice")]
@@ -243,7 +247,11 @@ pub extern "C" fn cost() {
 
 #[unsafe(export_name = "canister_query_i_big")]
 pub extern "C" fn i_big() {
-    reply((i_map(MIB_2) % MIB_2) as u64);
+    let address = i_map(MIB_2);
+    if address == 0 {
+        ic0::trap(b"i_big: no pages");
+    }
+    reply((address % MIB_2) as u64);
 }
 
 #[unsafe(export_name = "canister_query_i_cycle")]

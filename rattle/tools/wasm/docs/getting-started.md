@@ -157,4 +157,4 @@ bazel build //tools/wasm:mir_to_wasm //tools/wasm/canisters:hello_mir
 bazel-bin/tools/wasm/mir_to_wasm            # prints its commands
 ```
 
-The rule `crate_mir` in [`defs.bzl`](../defs.bzl) gives a crate's MIR files, as `hello_mir` does for `hello`. The release also has the tool as a prebuilt binary, `mir_to_wasm.tgz`. [Commands](commands.md) describes each command.
+The tool is not proved, and run like this it is in no sandbox: give it only MIR that you trust, such as that of your own crates. The rule `crate_mir` in [`defs.bzl`](../defs.bzl) gives a crate's MIR files, as `hello_mir` does for `hello`. The release also has the tool as a prebuilt binary, `mir_to_wasm.tgz`. [Commands](commands.md) describes each command.

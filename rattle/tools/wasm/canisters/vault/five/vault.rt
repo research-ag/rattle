@@ -237,6 +237,9 @@ pub extern "C" fn sum() {
     let (keys, total, count) = with(|vault| {
         let mut total = 0u64;
         for entry in vault.amounts.values() {
+            if entry.0 > u64::MAX - total {
+                ic0::trap(b"sum: the amounts don't fit in 64 bits");
+            }
             total += entry.0;
         }
         (vault.amounts.len() as u64, total, vault.count)
