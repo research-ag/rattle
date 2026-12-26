@@ -19,8 +19,9 @@ one, and those six are rejected only for the argument, or for a token that can't
 proved.
 
 The crate is proved (the default), `#![total]`, with `//library/std` as its only dep. It has no `unsafe`, no axiom
-and no unproved module. It keeps the balances in `std::collections::BTreeMap<[u8; 62], u64>`, as the probe of
-`../NOTES-maps.md` chose, and the recent transfers in a `BTreeMap<BoxSlice<u8>, (u64, u64)>`.
+and no unproved module. It keeps the balances in `std::collections::BTreeMap<[u8; 62], u64>`, as a probe of
+`std`'s maps chose, and the recent transfers in a `BTreeMap<BoxSlice<u8>, (u64, u64)>`. The probe's notes,
+`NOTES-maps.md`, and its canisters are not in this tree.
 
 ## What it offers
 
@@ -264,7 +265,8 @@ plain path, before `wasm-opt` (366,264 and 356,392 before the order and the rule
 
 Release build, PocketIC 15.0.0. A transfer's instructions are `ic0.performance_counter(0)` at the end of
 `icrc1_transfer`, printed to the canister's log by a scratch copy of each ledger. The ledger is set up with alice
-and either 4 or 9,999 other accounts, as in `../NOTES-maps.md` (Q3). Repeated runs give the same counts.
+and either 4 or 9,999 other accounts, as in the probe's notes (`NOTES-maps.md`, Q3, not in this tree). Repeated runs
+give the same counts.
 
 | Transfer | Table, 5 | Map, 5 | Core, 5 | Order, 5 | Table, 10,000 | Map, 10,000 | Core, 10,000 | Order, 10,000 |
 |---|---|---|---|---|---|---|---|---|
@@ -640,10 +642,12 @@ The Candid crate is proved, in steps S4a to S4b3. It and the runner have notes o
 
 - `icrc1_ledger.unproved_core` takes `candid.unproved`, and its modules stay the same bytes as the ledger's on both
   paths: 425,472 bytes on the default path, before `wasm-opt`.
-- `../candid/proofs/Ledger.antt` computes the hashes of the names of each of the ledger's records and variants (Account,
-  TransferArg, TransferError and its GenericError, the result, InitArgs, the metadata value, the standard) and shows them
-  distinct, whatever the fields' types, as `Types::record` and `Types::variant` ask. The ledger's table is made only by
-  these builders, from those fields and from positions 0 and 1.
+- A file of Candid's proofs, `Ledger.antt`, computes the hashes of the names of each of the ledger's records and
+  variants (Account, TransferArg, TransferError and its GenericError, the result, InitArgs, the metadata value, the
+  standard) and shows them distinct, whatever the fields' types, as `Types::record` and `Types::variant` ask. The
+  ledger's table is made only by these builders, from those fields and from positions 0 and 1. That file is not in
+  this tree, and nothing of the ledger's names it: since H3, below, the ledger's own `interface-tabled` says more of
+  the table.
 - Every type of the ledger's interface is covered by `round_trip` and its getters' contracts, and `record_named` by its
   own. The shell isn't proved, so that it builds its table from these calls and uses the getters rightly is read and
   tested, not checked. Its `unwrap_or(usize::MAX)` gives a number that no node has where a build failed, and the record
@@ -697,7 +701,7 @@ ledger's state.
 The first fix of the upgrade (F2 above) made the ledger's `canister_post_upgrade` trap. That hook runs from the
 incoming module, so it refuses every upgrade *to* the ledger, but not an upgrade of a ledger to another module, which
 succeeds and loses the state. The hook that runs on the installed ledger is `canister_pre_upgrade`, and the tool now
-exports it too (`../../NOTES-post-upgrade.md`).
+exports it too (`NOTES-post-upgrade.md`, one of the tool's step notes, which are on the branch `wasm-history`).
 
 - The ledger exports both, and both trap. `pre_upgrade` refuses every upgrade of a ledger, to any module;
   `post_upgrade` refuses every upgrade of any canister to the ledger.
@@ -1120,7 +1124,8 @@ Candid's `sorted`, one list after the other. A name is its bytes (`name_owner`),
 Nothing in the table is a variable, so what a proof needs of it, it computes. `interface-tabled` in
 `../ledger_shell/proofs/Interface.antt` is `refl`: the table is one that a message can carry (`Tabled`: each record's
 and variant's fields follow those before, their ids rise and fit 32 bits, and no field is left over). The ten lemmas
-of `../candid/proofs/Ledger.antt`, that each record's names hash to different ids, aren't needed for it.
+of Candid's `proofs/Ledger.antt`, a file that is not in this tree, that each record's names hash to different ids,
+aren't needed for it.
 
 That the specs' table is the one of `../icrc1_ledger.did` is read, not proved: the file is text. The lists stand
 in the file's order, with its lines as their comments.
@@ -3241,10 +3246,11 @@ the change, on that merge: the same counts, with 63 of the 343 run anew, and the
 
 ## Upgrades that keep the state (after H7)
 
-The ledger's part of the upgrades' step 6 (`../../NOTES-upgrades-step-6.md`, "What the ledger needs"), which tried
-it on a copy and left the ledger as it was. The ledger's module is a kept module (`../../BACKEND.md`, 11.10): an
-upgrade with `keep` hands the next module the memory, and the balances, the supply, the count of the transactions
-and the recent transfers are what they were. Three files carry it: the build file, the entry file and the cases.
+The ledger's part of the upgrades' step 6 (`NOTES-upgrades-step-6.md`, "What the ledger needs", on the branch
+`wasm-history` with the tool's other step notes), which tried it on a copy and left the ledger as it was. The
+ledger's module is a kept module (`../../BACKEND.md`, 11.10): an upgrade with `keep` hands the next module the
+memory, and the balances, the supply, the count of the transactions and the recent transfers are what they were.
+Three files carry it: the build file, the entry file and the cases.
 No code of a proved crate changed.
 
 ### The module
@@ -3461,8 +3467,9 @@ unproved. `check.sh` was not run on them.
 - **The cost of an upgrade** in instructions, and an upgrade of a ledger larger than 10,000 accounts.
 - **Another system than PocketIC 15.0.0.** The option of `dfx` in `../NOTES-deploy.md` was not run.
 - **Balances over a life**, as before: no lemma adds the steps up, with or without an upgrade.
-- The section "What the ledger needs" of `../../NOTES-upgrades-step-6.md` describes the trial on a copy, with the
-  state in a thread local of `ledger_canister`. That file is the upgrades' and was left as it is.
+- The section "What the ledger needs" of `NOTES-upgrades-step-6.md`, on the branch `wasm-history`, describes the
+  trial on a copy, with the state in a thread local of `ledger_canister`. That file is the upgrades' and was left
+  as it is.
 
 ### Numbers (upgrades)
 
